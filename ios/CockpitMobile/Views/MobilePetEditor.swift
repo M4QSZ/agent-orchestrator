@@ -68,7 +68,7 @@ struct MobilePetEditor: View {
                             .frame(width: 60, height: 60)
                             .accessibilityHidden(true)
                             .task(id: design + hex) { await refreshPreview() }
-                            TextField("Nombre del asistente", text: $name)
+                            TextField(uiText("Assistant name", "Nombre del asistente"), text: $name)
                                 .textFieldStyle(.roundedBorder)
                                 .submitLabel(.done)
                                 .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
@@ -76,7 +76,7 @@ struct MobilePetEditor: View {
                         HStack {
                             Text("Color").font(.headline)
                             Button { pet = "" } label: {
-                                Label("Solo icono", systemImage: pet.isEmpty ? "checkmark.circle.fill" : "person.crop.circle")
+                                Label(uiText("Icon only", "Solo icono"), systemImage: pet.isEmpty ? "checkmark.circle.fill" : "person.crop.circle")
                                     .frame(minHeight: 44)
                             }.accessibilityAddTraits(pet.isEmpty ? .isSelected : [])
                         }
@@ -91,9 +91,9 @@ struct MobilePetEditor: View {
                                 }.accessibilityLabel("Color \(color)").accessibilityAddTraits(hex == color ? .isSelected : [])
                             }
                         }
-                        tiles("Personalizar Pit", catalog.shapes, selected: simple ? shape : nil) { shape = $0; pet = "simple:" }
-                        tiles("Mirada", catalog.eyes, selected: simple ? eyes : nil) { eyes = $0; pet = "simple:" }
-                        DisclosureGroup("Mascotas pixel", isExpanded: $pixelsOpen) {
+                        tiles(uiText("Customize Pit", "Personalizar Pit"), catalog.shapes, selected: simple ? shape : nil) { shape = $0; pet = "simple:" }
+                        tiles(uiText("Eyes", "Mirada"), catalog.eyes, selected: simple ? eyes : nil) { eyes = $0; pet = "simple:" }
+                        DisclosureGroup(uiText("Pixel pets", "Mascotas pixel"), isExpanded: $pixelsOpen) {
                             if pixelsOpen {
                                 tiles("", catalog.pets, selected: catalog.pets.firstIndex { $0.id == pet }) { index in
                                     let tile = catalog.pets[index]
@@ -106,19 +106,19 @@ struct MobilePetEditor: View {
                         .padding(.vertical, 12)
                         .background(CockpitTheme.elevated, in: RoundedRectangle(cornerRadius: 22))
                         if catalog.removable == true {
-                            Button("Eliminar asistente", role: .destructive) { confirmRemoval = true }
+                            Button(uiText("Delete assistant", "Eliminar asistente"), role: .destructive) { confirmRemoval = true }
                                 .frame(minHeight: 44)
-                                .confirmationDialog("¿Eliminar a \(catalog.name)?", isPresented: $confirmRemoval, titleVisibility: .visible) {
-                                    Button("Eliminar asistente", role: .destructive) { Task { await remove(catalog) } }
-                                    Button("Cancelar", role: .cancel) {}
+                                .confirmationDialog(uiText("Delete \(catalog.name)?", "¿Eliminar a \(catalog.name)?"), isPresented: $confirmRemoval, titleVisibility: .visible) {
+                                    Button(uiText("Delete assistant", "Eliminar asistente"), role: .destructive) { Task { await remove(catalog) } }
+                                    Button(uiText("Cancel", "Cancelar"), role: .cancel) {}
                                 } message: {
-                                    Text("Se eliminará de Cockpit y Cluster. Se archivará el chat y se conservarán la memoria, los destacados y el borrador.")
+                                    Text(uiText("This assistant will be removed from Cockpit and Cluster. The chat will be archived, keeping its memory, starred items and draft.", "Se eliminará de Cockpit y Cluster. Se archivará el chat y se conservarán la memoria, los destacados y el borrador."))
                                 }
                         }
                     } else if failure.isEmpty {
-                        ProgressView("Cargando asistentes").frame(maxWidth: .infinity)
+                        ProgressView(uiText("Loading assistants", "Cargando asistentes")).frame(maxWidth: .infinity)
                     } else {
-                        Button("Reintentar") { Task { await load() } }
+                        Button(uiText("Try again", "Reintentar")) { Task { await load() } }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,12 +133,12 @@ struct MobilePetEditor: View {
                     Text(failure).font(.callout).padding().frame(maxWidth: .infinity).background(CockpitTheme.elevated)
                 }
             }
-            .navigationTitle(target.thread == nil ? "Nuevo asistente" : "Editar asistente")
+            .navigationTitle(target.thread == nil ? uiText("New assistant", "Nuevo asistente") : uiText("Edit assistant", "Editar asistente"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarLeading) {
                     if saving { ProgressView() } else {
-                        Button("Guardar") { Task { await save() } }
+                        Button(uiText("Save", "Guardar")) { Task { await save() } }
                             .disabled(catalog == nil || cleanName.isEmpty)
                             .fontWeight(.semibold)
                     }
@@ -146,7 +146,7 @@ struct MobilePetEditor: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
-                    }.accessibilityLabel("Cerrar").disabled(saving)
+                    }.accessibilityLabel(uiText("Close", "Cerrar")).disabled(saving)
                 }
             }
         }
@@ -180,7 +180,7 @@ struct MobilePetEditor: View {
 
     @MainActor private func load() async {
         failure = ""
-        guard let node = store.node, store.isTrustedDevice == true else { failure = "Conecta un equipo de confianza."; return }
+        guard let node = store.node, store.isTrustedDevice == true else { failure = uiText("Connect a trusted device.", "Conecta un equipo de confianza."); return }
         var body = ["op": "catalog"]
         body["thread"] = target.thread
         do {
@@ -197,7 +197,7 @@ struct MobilePetEditor: View {
                 eyes = Int(parts[2]) ?? 0
             }
             catalog = options
-        } catch { failure = "No se pudo cargar el editor. Comprueba la conexión." }
+        } catch { failure = uiText("Couldn’t load the editor. Check your connection.", "No se pudo cargar el editor. Comprueba la conexión.") }
     }
 
     @MainActor private func refreshPreview() async {
@@ -232,12 +232,12 @@ struct MobilePetEditor: View {
             dismiss()
             if store.selectedThreadId == thread { store.startNewChat() }
             await store.refreshNow()
-        } catch { failure = "No se pudo eliminar. Revisa el perfil y espera a que termine el chat." }
+        } catch { failure = uiText("Couldn’t delete the assistant. Check the profile and wait for the chat to finish.", "No se pudo eliminar. Revisa el perfil y espera a que termine el chat.") }
     }
 
     @MainActor private func save() async {
         guard !saving, let catalog, let node = host, store.node == node, store.isTrustedDevice == true else {
-            failure = "Vuelve a conectar el equipo de confianza."
+            failure = uiText("Reconnect the trusted device.", "Vuelve a conectar el equipo de confianza.")
             return
         }
         saving = true
@@ -253,6 +253,6 @@ struct MobilePetEditor: View {
             dismiss()
             store.selectThread(id)
             await store.refreshNow()
-        } catch { failure = "No se pudo guardar. Comprueba la conexión y si el perfil cambió en otro equipo." }
+        } catch { failure = uiText("Couldn’t save. Check your connection and whether the profile changed on another device.", "No se pudo guardar. Comprueba la conexión y si el perfil cambió en otro equipo.") }
     }
 }

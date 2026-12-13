@@ -24,7 +24,7 @@ struct PairingWelcomeView: View {
                             .tracking(-0.5)
                             .foregroundColor(CockpitTheme.ink)
 
-                        Text("Conecta tu PC o empieza aquí")
+                        Text(uiText("Connect your PC or start here", "Conecta tu PC o empieza aquí"))
                             .font(.system(size: 13))
                             .foregroundColor(CockpitTheme.muted)
                             .padding(.top, 5)
@@ -58,7 +58,7 @@ struct PairingWelcomeView: View {
                                                 .foregroundColor(CockpitTheme.muted)
                                         }
                                         Spacer()
-                                        Text("Conectar")
+                                        Text(uiText("Connect", "Conectar"))
                                             .font(.system(size: 12, weight: .bold))
                                             .foregroundColor(CockpitTheme.ink)
                                     }
@@ -84,7 +84,7 @@ struct PairingWelcomeView: View {
                             } else {
                                 Image(systemName: "wifi").font(.system(size: 15, weight: .semibold))
                             }
-                            Text(store.isScanningLan ? "Buscando en Wi-Fi…" : "Buscar PC en Wi-Fi")
+                            Text(store.isScanningLan ? uiText("Searching Wi-Fi…", "Buscando en Wi-Fi…") : uiText("Find PC on Wi-Fi", "Buscar PC en Wi-Fi"))
                                 .font(.system(size: 15, weight: .bold))
                         }
                         .foregroundColor(CockpitTheme.primaryFg)
@@ -102,7 +102,7 @@ struct PairingWelcomeView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "qrcode.viewfinder").font(.system(size: 14))
-                                Text("Escanear QR").font(.system(size: 13, weight: .bold))
+                                Text(uiText("Scan QR", "Escanear QR")).font(.system(size: 13, weight: .bold))
                             }
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
@@ -116,7 +116,7 @@ struct PairingWelcomeView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "keyboard").font(.system(size: 14))
-                                Text("Código").font(.system(size: 13, weight: .medium))
+                                Text(uiText("Code", "Código")).font(.system(size: 13, weight: .medium))
                             }
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
@@ -132,8 +132,8 @@ struct PairingWelcomeView: View {
 
                     minimalRow(
                         icon: "shield",
-                        title: "Sesión Cockpit",
-                        trailing: store.cloudEmail ?? "Sin QR"
+                        title: uiText("Cockpit account", "Sesión Cockpit"),
+                        trailing: store.cloudEmail ?? uiText("No QR", "Sin QR")
                     ) {
                         store.showCloudAccountSheet = true
                     }
@@ -142,8 +142,8 @@ struct PairingWelcomeView: View {
 
                     minimalRow(
                         icon: "sparkles",
-                        title: "Usar sin PC",
-                        trailing: "IA local"
+                        title: uiText("Use without a PC", "Usar sin PC"),
+                        trailing: uiText("Local AI", "IA local")
                     ) {
                         store.openLocalAiChat()
                     }
@@ -152,7 +152,7 @@ struct PairingWelcomeView: View {
 
                     minimalRow(
                         icon: "square.3.layers.3d",
-                        title: "Apariencia",
+                        title: uiText("Appearance", "Apariencia"),
                         trailing: CockpitTheme.currentSpec.shortName
                     ) {
                         store.showThemePickerSheet = true
@@ -216,14 +216,15 @@ struct ManualPairingSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Ingresa la dirección Wi-Fi o enlace 4G y el código de 8 dígitos")
+                    Text(uiText("Enter the Wi-Fi address or 4G link and the 8-digit code", "Ingresa la dirección Wi-Fi o enlace 4G y el código de 8 dígitos"))
                         .font(.system(size: 13))
                         .foregroundColor(CockpitTheme.muted)
 
-                    Text("Dirección del equipo")
+                    Text(uiText("Device address", "Dirección del equipo"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(CockpitTheme.muted)
-                    TextField("http://192.168.1.10:47823 o https://...workers.dev/n/...", text: $urlText)
+                    TextField("http://192.168.1.10:47823", text: $urlText)
+                        .accessibilityLabel(uiText("Device address", "Dirección del equipo"))
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -234,10 +235,11 @@ struct ManualPairingSheetView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
                         .cornerRadius(10)
 
-                    Text("Código de 8 dígitos")
+                    Text(uiText("8-digit code", "Código de 8 dígitos"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(CockpitTheme.muted)
                     TextField("1234 5678", text: $otpText)
+                        .accessibilityLabel(uiText("8-digit code", "Código de 8 dígitos"))
                         .keyboardType(.numberPad)
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                         .foregroundColor(CockpitTheme.ink)
@@ -249,7 +251,9 @@ struct ManualPairingSheetView: View {
                     if let errorMsg {
                         Text(errorMsg)
                             .font(.system(size: 12))
-                            .foregroundColor(CockpitTheme.dangerRed)
+                            .foregroundColor(CockpitTheme.ink)
+                            .onAppear { UIAccessibility.post(notification: .announcement, argument: errorMsg) }
+                            .id(errorMsg)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(CockpitTheme.dangerTint)
@@ -260,7 +264,7 @@ struct ManualPairingSheetView: View {
                     Button {
                         submit()
                     } label: {
-                        Text(isSubmitting ? "Emparejando…" : "Emparejar")
+                        Text(isSubmitting ? uiText("Pairing…", "Emparejando…") : uiText("Pair", "Emparejar"))
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(CockpitTheme.primaryFg)
                             .frame(maxWidth: .infinity)
@@ -274,11 +278,11 @@ struct ManualPairingSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle(prefillHost.isEmpty ? "Emparejar equipo" : "Conectar \(prefillHost)")
+            .navigationTitle(prefillHost.isEmpty ? uiText("Pair device", "Emparejar equipo") : uiText("Connect to \(prefillHost)", "Conectar \(prefillHost)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }
@@ -287,11 +291,11 @@ struct ManualPairingSheetView: View {
     private func submit() {
         errorMsg = nil
         guard let address = CockpitTransport.validNode(urlText) else {
-            errorMsg = "Usa una dirección IP local (ej. 192.168.1.10:47823) o enlace Relay 4G HTTPS válido."
+            errorMsg = uiText("Enter a local IP address (e.g. 192.168.1.10:47823) or a valid HTTPS 4G Relay link.", "Usa una dirección IP local (ej. 192.168.1.10:47823) o enlace Relay 4G HTTPS válido.")
             return
         }
         guard let otp = PairingHelpers.normalizeOtp(otpText) else {
-            errorMsg = "Introduce los 8 dígitos del código"
+            errorMsg = uiText("Enter all 8 digits of the code", "Introduce los 8 dígitos del código")
             return
         }
         isSubmitting = true
@@ -327,7 +331,7 @@ struct QrConfirmSheetView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Equipo detectado").font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
+                    Text(uiText("Device detected", "Equipo detectado")).font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
                     Text(hostLabel).font(.system(size: 15, weight: .bold)).foregroundColor(CockpitTheme.ink)
                 }
                 .padding(14)
@@ -336,7 +340,7 @@ struct QrConfirmSheetView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
                 .cornerRadius(12)
 
-                Text("Código de verificación").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
+                Text(uiText("Verification code", "Código de verificación")).font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
                 Text(PairingHelpers.formatOtp(payload.otp))
                     .font(.system(size: 26, weight: .bold, design: .monospaced))
                     .foregroundColor(CockpitTheme.ink)
@@ -346,7 +350,7 @@ struct QrConfirmSheetView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.accent, lineWidth: 1))
                     .cornerRadius(12)
 
-                Text("Si los 8 dígitos coinciden con los de Cockpit en tu PC, pulsa Emparejar.")
+                Text(uiText("If the 8 digits match the code in Cockpit on your PC, tap Pair.", "Si los 8 dígitos coinciden con los de Cockpit en tu PC, pulsa Emparejar."))
                     .font(.system(size: 12))
                     .foregroundColor(CockpitTheme.muted)
 
@@ -362,11 +366,11 @@ struct QrConfirmSheetView: View {
                         isPairing = false
                         dismiss()
                         if case .failure(let err) = res {
-                            store.errorAlert = ("No se pudo emparejar", CockpitTransport.friendlyPairError(err))
+                            store.errorAlert = (uiText("Couldn’t pair", "No se pudo emparejar"), CockpitTransport.friendlyPairError(err))
                         }
                     }
                 } label: {
-                    Text(isPairing ? "Emparejando…" : "Emparejar")
+                    Text(isPairing ? uiText("Pairing…", "Emparejando…") : uiText("Pair", "Emparejar"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(CockpitTheme.primaryFg)
                         .frame(maxWidth: .infinity)
@@ -379,11 +383,11 @@ struct QrConfirmSheetView: View {
             }
             .padding(18)
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Confirmar emparejamiento")
+            .navigationTitle(uiText("Confirm pairing", "Confirmar emparejamiento"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Cancel", "Cancelar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }

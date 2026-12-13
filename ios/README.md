@@ -28,3 +28,21 @@ xcodebuild -project CockpitMobile.xcodeproj \
   -destination 'generic/platform=iOS Simulator' \
   CODE_SIGNING_ALLOWED=NO build
 ```
+
+## Language and state checks
+
+Choose English or Spanish in Appearance. The saved choice takes precedence over the device language. The app keeps user-entered text, model identifiers and theme IDs unchanged.
+
+Run `python3 scripts/check-mobile-i18n.py` from the repository root to check display strings in both mobile clients. To run the iOS tests, generate the QA scheme in a temporary directory. Use a fresh simulator with no accounts. The QA app uses a separate bundle identifier. The tests use fictitious chats, device records and voice settings.
+
+```bash
+cd ios
+qa=$(mktemp -d)
+cp project.yml qa.yml "$qa/"
+for folder in CockpitMobile StateTests UITests; do
+  ln -s "$PWD/$folder" "$qa/$folder"
+done
+xcodegen generate --spec "$qa/qa.yml" --project-root "$qa" --project "$qa"
+xcodebuild test -project "$qa/CockpitMobile.xcodeproj" -scheme MobileQA \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -parallel-testing-enabled NO
+```

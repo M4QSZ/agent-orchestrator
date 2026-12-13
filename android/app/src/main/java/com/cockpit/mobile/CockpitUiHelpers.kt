@@ -25,6 +25,11 @@ import android.widget.TextView
  * construidos programáticamente para Cockpit Android.
  */
 
+internal fun android.app.Activity.restoreUiLanguage(store: PrivateStore) {
+    val locales = resources.configuration.locales
+    MobileLanguage.restore(store.get(MobileLanguage.KEY), List(locales.size()) { locales[it].language })
+}
+
 internal fun CockpitActivity.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 internal fun CockpitActivity.column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 internal fun CockpitActivity.row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -346,12 +351,14 @@ internal fun CockpitActivity.showSheet(
     header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
 
     val closeBtn = ImageView(this).apply {
+        contentDescription = uiText("Close", "Cerrar")
+        isFocusable = true
         setImageDrawable(CockpitIcons.drawable(CockpitIcon.CLOSE, dp(14), CockpitTheme.muted))
         scaleType = ImageView.ScaleType.CENTER
         background = cardDrawable(CockpitTheme.elevated, Color.TRANSPARENT, 16)
         setOnClickListener { dialog.dismiss() }
     }
-    header.addView(closeBtn, LinearLayout.LayoutParams(dp(30), dp(30)))
+    header.addView(closeBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
     sheet.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     sheet.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(14) })
 
@@ -407,13 +414,24 @@ internal fun CockpitActivity.showSheet(
     return dialog
 }
 
-/** Muestra un diálogo de error uniforme en formato hoja inferior. */
-internal fun CockpitActivity.showErrorDialog(title: String, message: String) {
-    IncidentReports.record(when (title) {
-        "No se pudo emparejar", "Escáner QR no disponible", "QR no reconocido" -> IncidentReports.Code.pairing
-        "No se pudo iniciar sesión" -> IncidentReports.Code.auth
-        else -> IncidentReports.Code.ui
-    })
+/** Permanent actions always require an explicit choice. */
+internal fun CockpitActivity.confirmRemoval(
+    title: String, message: String, action: String, onConfirm: () -> Unit,
+) {
+    val style = if (CockpitTheme.isDark) android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK
+        else android.app.AlertDialog.THEME_DEVICE_DEFAULT_LIGHT
+    android.app.AlertDialog.Builder(this, style)
+        .setTitle(title)
+        .setMessage(message)
+        .setNegativeButton(uiText("Cancel", "Cancelar"), null)
+        .setPositiveButton(action) { _, _ -> onConfirm() }
+        .show()
+}
+
+internal fun CockpitActivity.showErrorDialog(
+    title: String, message: String, code: IncidentReports.Code = IncidentReports.Code.ui,
+) {
+    IncidentReports.record(code)
     showSheet(title) { dialog, body ->
         val msgBox = row().apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -423,7 +441,7 @@ internal fun CockpitActivity.showErrorDialog(title: String, message: String) {
             addView(text(message, 13, CockpitTheme.ink).apply { setLineSpacing(dp(2).toFloat(), 1.15f) }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         body.addView(msgBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        val okBtn = pillButton("Entendido", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) { dialog.dismiss() }.apply {
+        val okBtn = pillButton(uiText("Got it", "Entendido"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) { dialog.dismiss() }.apply {
             minHeight = dp(46)
             background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12)
         }

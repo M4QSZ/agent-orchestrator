@@ -60,7 +60,7 @@ struct ContentView: View {
                         Button { store.toastMessage = nil } label: {
                             Text(toast).lineLimit(4)
                         }
-                            .accessibilityHint("Toca para cerrar")
+                            .accessibilityHint(uiText("Tap to dismiss", "Toca para cerrar"))
                             .buttonStyle(.plain)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(CockpitTheme.ink)
@@ -140,13 +140,13 @@ struct ContentView: View {
             liveVoice.stop(clearBanner: false)
         }
         .alert(
-            store.errorAlert?.title ?? "Aviso",
+            store.errorAlert?.title ?? uiText("Notice", "Aviso"),
             isPresented: Binding(
                 get: { store.errorAlert != nil },
                 set: { if !$0 { store.errorAlert = nil } }
             )
         ) {
-            Button("Entendido", role: .cancel) { store.errorAlert = nil }
+            Button(uiText("Got it", "Entendido"), role: .cancel) { store.errorAlert = nil }
         } message: {
             Text(store.errorAlert?.message ?? "")
         }
@@ -162,7 +162,7 @@ struct ContentView: View {
                     .foregroundColor(CockpitTheme.ink)
                     .frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Abrir menú")
+            .accessibilityLabel(uiText("Open menu", "Abrir menú"))
 
             let assistant = store.localAiMode ? nil : store.activeThread.flatMap { $0.assistant == nil ? nil : $0 }
             let heading = isLandscape ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 0))
@@ -205,6 +205,7 @@ struct ContentView: View {
                         .foregroundColor(CockpitTheme.muted)
                         .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel(uiText("Modified files", "Archivos modificados"))
             }
 
             transportButton(isLandscape: isLandscape)
@@ -223,10 +224,10 @@ struct ContentView: View {
         }()
         let iconColor = (store.isConnected || store.localAiMode) ? CockpitTheme.ink : CockpitTheme.muted
         let labelText: String = {
-            if store.localAiMode { return "Salir" }
-            if store.node == nil { return "Sin PC" }
-            if !store.isConnected { return "Sin conexión" }
-            return store.isUsingRelay ? "Datos · \(store.transportHostName)" : "Wi-Fi · \(store.transportHostName)"
+            if store.localAiMode { return uiText("Exit", "Salir") }
+            if store.node == nil { return uiText("No PC", "Sin PC") }
+            if !store.isConnected { return uiText("Offline", "Sin conexión") }
+            return store.isUsingRelay ? uiText("Cellular · \(store.transportHostName)", "Datos · \(store.transportHostName)") : "Wi-Fi · \(store.transportHostName)"
         }()
 
         return Button {
@@ -258,5 +259,7 @@ struct ContentView: View {
                     .frame(width: 44, height: 44)
             }
         }
+        .accessibilityLabel(store.localAiMode ? uiText("Exit local AI", "Salir de IA local") : uiText("Connection and devices", "Conexión y equipos"))
+        .accessibilityValue(store.localAiMode ? "" : labelText)
     }
 }

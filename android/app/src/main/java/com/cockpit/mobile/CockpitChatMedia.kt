@@ -31,10 +31,10 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
         setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("code", code))
-            this@buildCodeBlockView.showNotice("Copiado")
+            this@buildCodeBlockView.showNotice(uiText("Copied", "Copiado"))
         }
         addView(iconView(CockpitIcon.COPY, 12, CockpitTheme.ink), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
-        addView(text("Copiar", 11, CockpitTheme.ink))
+        addView(text(uiText("Copy", "Copiar"), 11, CockpitTheme.ink))
     }
     header.addView(copyBtn)
     box.addView(header, LinearLayout.LayoutParams(-1, -2))
@@ -145,9 +145,9 @@ internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: 
 internal fun CockpitActivity.showUsageDialog() {
     val usage = snapshot.optJSONArray("usage") ?: JSONArray()
     val resLine = snapshot.optString("resources").takeIf { it.isNotBlank() }
-    showSheet("Uso y recursos", resLine) { dialog, body ->
+    showSheet(uiText("Usage and resources", "Uso y recursos"), resLine) { dialog, body ->
         if (usage.length() == 0) {
-            body.addView(text("Sin métricas de uso disponibles todavía.", 14, CockpitTheme.muted).apply {
+            body.addView(text(uiText("No usage data available yet.", "Sin métricas de uso disponibles todavía."), 14, CockpitTheme.muted).apply {
                 setPadding(dp(4), dp(8), dp(4), dp(12))
             })
         } else {
@@ -163,7 +163,7 @@ internal fun CockpitActivity.showUsageDialog() {
                 body.addView(cardBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
         }
-        val closeAction = pillButton("Cerrar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) { dialog.dismiss() }.apply {
+        val closeAction = pillButton(uiText("Close", "Cerrar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) { dialog.dismiss() }.apply {
             minHeight = dp(46)
             background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12)
         }
@@ -187,10 +187,10 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
         }
     }
     val targetNode = node
-    showSheet("Diff y archivos", "Cargando cambios en vivo desde tu PC…") { dialog, body ->
+    showSheet(uiText("Diff and files", "Diff y archivos"), uiText("Loading live changes from your PC…", "Cargando cambios en vivo desde tu PC…")) { dialog, body ->
         val contentHost = column()
         body.addView(contentHost, LinearLayout.LayoutParams(-1, -2))
-        val loadingLabel = text("Consultando /v1/diff…", 12, CockpitTheme.muted).apply {
+        val loadingLabel = text(uiText("Checking /v1/diff…", "Consultando /v1/diff…"), 12, CockpitTheme.muted).apply {
             setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         contentHost.addView(loadingLabel)
@@ -198,7 +198,7 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
         fun renderFallback() {
             contentHost.removeAllViews()
             if (fallbackFiles.isEmpty()) {
-                contentHost.addView(text("Sin archivos modificados todavía.", 13, CockpitTheme.muted).apply {
+                contentHost.addView(text(uiText("No modified files yet.", "Sin archivos modificados todavía."), 13, CockpitTheme.muted).apply {
                     setPadding(dp(4), dp(8), dp(4), dp(12))
                 })
                 return
@@ -207,7 +207,7 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                 val rowCard = sheetOptionCard(title = name, subtitle = path, leadingIcon = CockpitIcon.FILE_DIFF) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("path", path))
-                    this@showActiveModifiedFilesSheet.showNotice("Ruta copiada")
+                    this@showActiveModifiedFilesSheet.showNotice(uiText("Path copied", "Ruta copiada"))
                 }
                 contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
@@ -236,7 +236,7 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                     val adds = diffJson.optInt("total_additions", 0)
                     val dels = diffJson.optInt("total_deletions", 0)
                     contentHost.addView(
-                        text("Rama: $branch · +$adds / -$dels · ${filesArr.length()} archivo(s)", 12, CockpitTheme.muted)
+                        text((if (MobileLanguage.english) "Branch: $branch · +$adds / -$dels · Files: ${filesArr.length()}" else "Rama: $branch · +$adds / -$dels · ${filesArr.length()} archivo(s)"), 12, CockpitTheme.muted)
                             .apply { setPadding(dp(2), dp(2), dp(2), dp(8)) },
                     )
                     for (i in 0 until minOf(filesArr.length(), 30)) {
@@ -252,13 +252,13 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                         ) {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("path", fPath))
-                            this@showActiveModifiedFilesSheet.showNotice("Ruta copiada: $fPath")
+                            this@showActiveModifiedFilesSheet.showNotice((if (MobileLanguage.english) "Path copied: $fPath" else "Ruta copiada: $fPath"))
                         }
                         contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }
                     if (hunksArr.length() > 0) {
                         contentHost.addView(
-                            text("Vista previa de cambios (hunks)", 12, CockpitTheme.ink, bold = true)
+                            text(uiText("Preview changes", "Vista previa de cambios (hunks)"), 12, CockpitTheme.ink, bold = true)
                                 .apply { setPadding(dp(2), dp(10), dp(2), dp(6)) },
                         )
                     }
@@ -287,8 +287,11 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                         }
                         contentHost.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
-                    val reviewBtn = pillButton("Pedir revisión en el chat", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 13, bold = true) {
-                        input.setText("Revisa el diff actual en `$branch` (+$adds/-$dels) y dime si hay algún riesgo antes de hacer commit.")
+                    val reviewBtn = pillButton(uiText("Request review in chat", "Pedir revisión en el chat"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 13, bold = true) {
+                        input.setText(uiText(
+                            "Review the current diff on `$branch` (+$adds/-$dels) and flag any risks before I commit.",
+                            "Revisa el diff actual en `$branch` (+$adds/-$dels) y dime si hay algún riesgo antes de hacer commit."
+                        ))
                         dialog.dismiss()
                     }
                     contentHost.addView(reviewBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })

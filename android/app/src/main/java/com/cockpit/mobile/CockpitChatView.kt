@@ -37,7 +37,7 @@ internal fun CockpitActivity.renderState() {
         store.put("last_thread:${node!!.url}", selected!!)
     }
 
-    val titleText = if (isPendingNewThread) "Nuevo chat" else thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
+    val titleText = if (isPendingNewThread) uiText("New chat", "Nuevo chat") else thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
     val projectTag = thread?.optString("project").orEmpty()
     companion.bind(thread)
     hostTitle.text = thread?.assistantName() ?: titleText
@@ -50,8 +50,8 @@ internal fun CockpitActivity.renderState() {
 
     val subParts = listOfNotNull(
         if (proMode && projectTag.isNotBlank()) projectTag else null,
-        if (isRunning) "Trabajando…" else null,
-        if (queued > 0) "$queued en fila" else null,
+        if (isRunning) uiText("Working…", "Trabajando…") else null,
+        if (queued > 0) (if (MobileLanguage.english) "$queued queued" else "$queued en fila") else null,
         if (proMode) snapshot.optString("resources").takeIf { it.isNotBlank() } else null,
     )
     if (subParts.isEmpty()) {
@@ -88,8 +88,8 @@ internal fun CockpitActivity.renderState() {
             iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
             LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
         )
-        empty.addView(text(if (isPendingNewThread) "¿En qué te ayudo?" else "Listo para empezar", 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
-        empty.addView(text("Escribe abajo o abre ☰ para ver tus chats.", 13, CockpitTheme.muted).apply {
+        empty.addView(text(if (isPendingNewThread) uiText("How can I help?", "¿En qué te ayudo?") else uiText("Ready to start", "Listo para empezar"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+        empty.addView(text(uiText("Type below or open ☰ to see your chats.", "Escribe abajo o abre ☰ para ver tus chats."), 13, CockpitTheme.muted).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -194,7 +194,7 @@ internal fun CockpitActivity.addAssistantCard(
             var expanded = false
             val chevron = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
             val summaryParts = listOfNotNull(
-                if (stepsCount > 0) "$stepsCount pasos" else "Pensamiento",
+                if (stepsCount > 0) (if (MobileLanguage.english) "$stepsCount steps" else "$stepsCount pasos") else uiText("Thinking", "Pensamiento"),
                 if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
             ).joinToString(" · ")
             val toggle = row().apply {
@@ -266,7 +266,7 @@ internal fun CockpitActivity.addAssistantCard(
             }
         }
     } else if (thinkingOrStatus.isNullOrBlank() && errorText.isNullOrBlank()) {
-        cardView.addView(text("Pensando…", 14, CockpitTheme.muted))
+        cardView.addView(text(uiText("Thinking…", "Pensando…"), 14, CockpitTheme.muted))
     }
 
     if (subagents != null && subagents.length() > 0) {
@@ -293,9 +293,9 @@ private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents
     val chev = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
     val subLabel = if (count == 1) {
         val s = subagents.optJSONObject(0)
-        "${s?.optString("model").orEmpty().ifBlank { "1 subagente" }} · ${s?.optString("status").orEmpty().ifBlank { "Listo" }}"
+        "${s?.optString("model").orEmpty().ifBlank { "1 subagente" }} · ${s?.optString("status").orEmpty().ifBlank { uiText("Ready", "Listo") }}"
     } else {
-        "$count subagentes · Listo"
+        (if (MobileLanguage.english) "$count subagents · Ready" else "$count subagentes · Listo")
     }
     val subBar = row().apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -317,11 +317,11 @@ private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents
             s.optString("model").takeIf { it.isNotBlank() },
             s.optString("title").takeIf { it.isNotBlank() }?.take(48),
         ).joinToString(" · ")
-        sRow.addView(text(sTxt.ifBlank { "Subagente" }, 12, CockpitTheme.ink).apply {
+        sRow.addView(text(sTxt.ifBlank { uiText("Subagent", "Subagente") }, 12, CockpitTheme.ink).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        sRow.addView(text(s.optString("status").ifBlank { "Listo" }, 11, CockpitTheme.muted))
+        sRow.addView(text(s.optString("status").ifBlank { uiText("Ready", "Listo") }, 11, CockpitTheme.muted))
         subList.addView(sRow, LinearLayout.LayoutParams(-1, -2))
     }
     subBar.setOnClickListener {
@@ -340,7 +340,7 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
     }
     val modHdr = row().apply { gravity = Gravity.CENTER_VERTICAL }
     modHdr.addView(iconView(CockpitIcon.FILE_DIFF, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
-    modHdr.addView(text("Archivos modificados · ${modifiedFiles.length()}", 12, CockpitTheme.ink).apply {
+    modHdr.addView(text((if (MobileLanguage.english) "Modified files · ${modifiedFiles.length()}" else "Archivos modificados · ${modifiedFiles.length()}"), 12, CockpitTheme.ink).apply {
         typeface = Typeface.DEFAULT_BOLD
     }, LinearLayout.LayoutParams(0, -2, 1f))
     modBox.addView(modHdr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })

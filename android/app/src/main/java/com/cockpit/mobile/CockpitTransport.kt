@@ -164,7 +164,7 @@ internal fun callMeshRaw(
         if (code !in 200..299) {
             val errBody = runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
             val serverMsg = runCatching { JSONObject(errBody).optString("error") }.getOrNull().orEmpty()
-            throw IOException(serverMsg.ifBlank { if (code == 401) "Sesión Cockpit Mesh revocada o expirada." else "Error Mesh HTTP $code" })
+            throw IOException(serverMsg.ifBlank { if (code == 401) uiText("Cockpit Mesh session revoked or expired.", "Sesión Cockpit Mesh revocada o expirada.") else (if (MobileLanguage.english) "Mesh HTTP error $code" else "Error Mesh HTTP $code") })
         }
         val rawResp = connection.inputStream.bufferedReader().use { it.readText() }
         return MeshCrypto.openResponse(
@@ -190,7 +190,7 @@ internal fun callMeshJson(
     val res = callMeshRaw(endpoint, target, method, path, body, connectMs)
     if (res.status !in 200..299) {
         val serverMsg = res.body?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }.orEmpty()
-        throw IOException(serverMsg.ifBlank { "Error interno HTTP ${res.status}" })
+        throw IOException(serverMsg.ifBlank { (if (MobileLanguage.english) "Internal HTTP error ${res.status}" else "Error interno HTTP ${res.status}") })
     }
     val txt = res.body.orEmpty().trim()
     return if (txt.isEmpty() || txt == "null") JSONObject() else JSONObject(txt)
@@ -202,10 +202,10 @@ internal fun CockpitActivity.handleDeviceRequest(target: Node, req: JSONObject) 
     if (shownDeviceReqId == reqId) return
     shownDeviceReqId = reqId
     val kind = req.optString("kind", "approve")
-    val title = req.optString("title", "Solicitud del agente")
+    val title = req.optString("title", uiText("Agent request", "Solicitud del agente"))
     val detail = req.optString("body", "")
 
-    showSheet(title, "Solicitud enviada desde ${target.host.ifBlank { "tu PC" }}") { dialog, body ->
+    showSheet(title, uiText("Request from", "Solicitud enviada desde") + " " + target.host.ifBlank { uiText("your PC", "tu PC") }) { dialog, body ->
         if (detail.isNotBlank()) {
             body.addView(text(detail, 13, CockpitTheme.ink).apply {
                 background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
@@ -229,7 +229,7 @@ internal fun CockpitActivity.handleDeviceRequest(target: Node, req: JSONObject) 
             }
         }
         if (kind == "clipboard") {
-            val clipBtn = pillButton("Enviar portapapeles a la PC", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
+            val clipBtn = pillButton(uiText("Send clipboard to PC", "Enviar portapapeles a la PC"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
                 sendReply(true, clip)
@@ -237,10 +237,10 @@ internal fun CockpitActivity.handleDeviceRequest(target: Node, req: JSONObject) 
             body.addView(clipBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         val actions = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val rejectBtn = pillButton("Rechazar", CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 14, bold = true) {
+        val rejectBtn = pillButton(uiText("Reject", "Rechazar"), CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 14, bold = true) {
             sendReply(false, "Rechazado desde Android")
         }.apply { minHeight = dp(46) }
-        val approveBtn = pillButton("Aprobar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
+        val approveBtn = pillButton(uiText("Approve", "Aprobar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
             sendReply(true, "Aprobado desde Android")
         }.apply { minHeight = dp(46) }
         actions.addView(rejectBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
@@ -274,10 +274,10 @@ internal fun call(
             val serverMsg = runCatching { JSONObject(errBody).optString("error") }.getOrNull().orEmpty()
             val detail = serverMsg.ifBlank {
                 when (code) {
-                    401 -> "Sesión revocada o expirada. Vuelve a emparejar."
-                    403 -> "Código de 8 dígitos incorrecto o QR no activo en la PC."
-                    429 -> "El código QR caducó (120 s). Genera uno nuevo en tu PC."
-                    else -> "Error HTTP $code"
+                    401 -> uiText("Session revoked or expired. Pair again.", "Sesión revocada o expirada. Vuelve a emparejar.")
+                    403 -> uiText("Incorrect 8-digit code or inactive QR code on your PC.", "Código de 8 dígitos incorrecto o QR no activo en la PC.")
+                    429 -> uiText("The QR code expired after 120 seconds. Generate a new one on your PC.", "El código QR caducó (120 s). Genera uno nuevo en tu PC.")
+                    else -> (if (MobileLanguage.english) "HTTP error $code" else "Error HTTP $code")
                 }
             }
             throw IOException(detail)
@@ -291,11 +291,11 @@ internal fun call(
 
 internal fun friendlyPairError(err: Throwable): String = when (err) {
     is SocketException, is SocketTimeoutException, is UnknownHostException ->
-        "No se pudo conectar con la PC. Verifica que ambos estén en el mismo Wi-Fi (o 4G Relay activo) y que el firewall permita el puerto 47823."
-    else -> err.message?.takeIf { it.isNotBlank() } ?: "No se pudo emparejar. Genera un nuevo QR e inténtalo otra vez."
+        uiText("Couldn’t reach your PC. Check that both devices are on the same Wi-Fi network or 4G Relay is active, and the firewall allows port 47823.", "No se pudo conectar con la PC. Verifica que ambos estén en el mismo Wi-Fi (o 4G Relay activo) y que el firewall permita el puerto 47823.")
+    else -> err.message?.takeIf { it.isNotBlank() } ?: uiText("Couldn’t pair. Generate a new QR code and try again.", "No se pudo emparejar. Genera un nuevo QR e inténtalo otra vez.")
 }
 
 internal fun shortNetError(err: Throwable): String = when (err) {
-    is SocketException, is SocketTimeoutException, is UnknownHostException -> "PC inalcanzable"
-    else -> err.message?.take(36) ?: "reintentando…"
+    is SocketException, is SocketTimeoutException, is UnknownHostException -> uiText("PC unreachable", "PC inalcanzable")
+    else -> err.message?.take(36) ?: uiText("retrying…", "reintentando…")
 }

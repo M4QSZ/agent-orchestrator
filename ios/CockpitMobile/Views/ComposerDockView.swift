@@ -25,9 +25,9 @@ struct ComposerDockView: View {
     }
 
     private var placeholder: String {
-        if store.localAiMode { return "Escribe en modo sin PC…" }
-        if store.proMode { return "Escribe o guía al agente…" }
-        return "Escribe un mensaje…"
+        if store.localAiMode { return uiText("Type without a PC…", "Escribe en modo sin PC…") }
+        if store.proMode { return uiText("Type or guide the agent…", "Escribe o guía al agente…") }
+        return uiText("Type a message…", "Escribe un mensaje…")
     }
 
     private var isAutoModel: Bool {
@@ -152,7 +152,7 @@ struct ComposerDockView: View {
                             .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
                     }
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: voice.audioLevel)
-                    .accessibilityLabel(voice.isRecording ? "Detener dictado" : "Dictar por voz")
+                    .accessibilityLabel(voice.isRecording ? uiText("Stop dictation", "Detener dictado") : uiText("Dictate", "Dictar por voz"))
 
                     if showSteer {
                         Button {
@@ -164,7 +164,7 @@ struct ComposerDockView: View {
                                     .font(.system(size: 15))
                                     .foregroundColor(CockpitTheme.ink)
                                 if isLandscape {
-                                    Text("Guiar")
+                                    Text(uiText("Guide", "Guiar"))
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundColor(CockpitTheme.ink)
                                 }
@@ -217,7 +217,7 @@ struct ComposerDockView: View {
                     .clipShape(Circle())
             }
             .transition(.scale(scale: 0.82).combined(with: .opacity))
-            .accessibilityLabel("Detener turno")
+            .accessibilityLabel(uiText("Stop turn", "Detener turno"))
 
         case .send:
             Button {
@@ -235,7 +235,7 @@ struct ComposerDockView: View {
             .opacity(canSend ? 1 : 0.35)
             .disabled(!canSend)
             .transition(.scale(scale: 0.82).combined(with: .opacity))
-            .accessibilityLabel("Enviar mensaje")
+            .accessibilityLabel(uiText("Send message", "Enviar mensaje"))
 
         case .liveActive(let lvState):
             let activeBg: Color = {
@@ -264,7 +264,7 @@ struct ComposerDockView: View {
             }
             .transition(.scale(scale: 0.82).combined(with: .opacity))
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Finalizar Voz en Vivo")
+            .accessibilityLabel(uiText("End Live Voice", "Finalizar Voz en Vivo"))
 
         case .liveIdle:
             LiveVoiceWaveformView(
@@ -293,7 +293,7 @@ struct ComposerDockView: View {
             }
             .transition(.scale(scale: 0.82).combined(with: .opacity))
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Iniciar Voz en Vivo")
+            .accessibilityLabel(uiText("Start Live Voice", "Iniciar Voz en Vivo"))
         }
     }
 }

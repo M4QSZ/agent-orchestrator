@@ -109,11 +109,11 @@ internal fun CockpitActivity.startVoice() {
 internal fun CockpitActivity.launchLegacyVoiceIntent() {
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla tu instrucción para Cockpit")
+        putExtra(RecognizerIntent.EXTRA_PROMPT, uiText("Speak your instructions for Cockpit", "Habla tu instrucción para Cockpit"))
     }
     runCatching { startActivityForResult(intent, 7041) }
         .onFailure {
-            statusLine.text = "Dictado de voz no disponible en este equipo"
+            statusLine.text = uiText("Dictation is not available on this device", "Dictado de voz no disponible en este equipo")
             statusLine.visibility = View.VISIBLE
         }
 }
@@ -149,7 +149,7 @@ internal fun CockpitActivity.buildDictationStrip(): LinearLayout {
     }
     dictationDot = View(this).apply { background = circle(CockpitTheme.dangerRed) }
     dictationStrip.addView(dictationDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
-    dictationLabel = text("Escuchando dictado…", 12, CockpitTheme.ink, bold = true).apply {
+    dictationLabel = text(uiText("Listening for dictation…", "Escuchando dictado…"), 12, CockpitTheme.ink, bold = true).apply {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
@@ -165,7 +165,7 @@ internal fun CockpitActivity.buildDictationStrip(): LinearLayout {
     }
     dictationStrip.addView(bars, LinearLayout.LayoutParams(-2, dp(16)).apply { rightMargin = dp(8) })
 
-    val donePill = text("Listo", 11, CockpitTheme.dangerRed, bold = true).apply {
+    val donePill = text(uiText("Ready", "Listo"), 11, CockpitTheme.dangerRed, bold = true).apply {
         background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 10)
         setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { inlineDictation?.stop() }
@@ -267,7 +267,7 @@ internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
         }
     }
     lvEndIcon = iconView(CockpitIcon.CLOSE, 12, Color.WHITE)
-    lvEndLabel = text("Fin", 11, Color.WHITE, bold = true)
+    lvEndLabel = text(uiText("End", "Fin"), 11, Color.WHITE, bold = true)
     lvEndBtn.addView(lvEndIcon, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
     lvEndBtn.addView(lvEndLabel, LinearLayout.LayoutParams(-2, -2))
     controls.addView(lvEndBtn, LinearLayout.LayoutParams(-2, dp(28)))
@@ -298,7 +298,7 @@ internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
         setOnClickListener { liveVoiceManager?.toggleMic() }
     }
     lvPttIcon = iconView(CockpitIcon.MIC, 14, CockpitTheme.ink)
-    lvPttLabel = text("Toca para hablar", 12, CockpitTheme.ink, bold = true)
+    lvPttLabel = text(uiText("Tap to speak", "Toca para hablar"), 12, CockpitTheme.ink, bold = true)
     lvPttChip.addView(lvPttIcon, LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(6) })
     lvPttChip.addView(lvPttLabel, LinearLayout.LayoutParams(-2, -2))
     lvBodyWrap.addView(lvPttChip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
@@ -318,6 +318,10 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
     if (!show) return
 
     val active = snap.isActive
+    lvMicBtn.contentDescription = if (snap.micActive) uiText("Mute microphone", "Silenciar micrófono") else uiText("Unmute microphone", "Activar micrófono")
+    lvSpeakerBtn.contentDescription = if (snap.speakerMuted) uiText("Unmute speaker", "Activar altavoz") else uiText("Mute speaker", "Silenciar altavoz")
+    lvCollapseBtn.contentDescription = if (snap.collapsed) uiText("Expand transcript", "Mostrar transcripción") else uiText("Collapse transcript", "Ocultar transcripción")
+    lvSettingsBtn.contentDescription = uiText("Live Voice settings", "Ajustes de Voz en Vivo")
     val dotColor = when (snap.state) {
         LiveVoiceState.CONNECTING -> CockpitTheme.workingAmber
         LiveVoiceState.LISTENING -> if (snap.micActive) CockpitTheme.connectedGreen else CockpitTheme.muted
@@ -345,11 +349,11 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
     val suffix = when {
         snap.collapsed && !snap.error.isNullOrBlank() -> snap.error!!
         snap.collapsed && snap.outputTranscript.isNotBlank() -> snap.outputTranscript.trim()
-        snap.collapsed && snap.inputTranscript.isNotBlank() -> "Tú: ${snap.inputTranscript.trim()}"
-        snap.state == LiveVoiceState.CONNECTING -> "· Conectando…"
-        snap.state == LiveVoiceState.LISTENING && !snap.micActive -> "· Silenciado"
-        snap.state == LiveVoiceState.SPEAKING -> "· Hablando…"
-        snap.state == LiveVoiceState.EXECUTING_TOOL -> "· Enviando…"
+        snap.collapsed && snap.inputTranscript.isNotBlank() -> (if (MobileLanguage.english) "You: ${snap.inputTranscript.trim()}" else "Tú: ${snap.inputTranscript.trim()}")
+        snap.state == LiveVoiceState.CONNECTING -> uiText("· Connecting…", "· Conectando…")
+        snap.state == LiveVoiceState.LISTENING && !snap.micActive -> uiText("· Muted", "· Silenciado")
+        snap.state == LiveVoiceState.SPEAKING -> uiText("· Speaking…", "· Hablando…")
+        snap.state == LiveVoiceState.EXECUTING_TOOL -> uiText("· Sending…", "· Enviando…")
         snap.state == LiveVoiceState.ERROR -> "· Error"
         else -> ""
     }
@@ -403,7 +407,7 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
     lvEndBtn.background = cardDrawable(endBg, Color.TRANSPARENT, 14)
     lvEndIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.CLOSE, dp(12), endFg))
     lvEndLabel.setTextColor(endFg)
-    lvEndLabel.text = if (active) "Fin" else "Cerrar"
+    lvEndLabel.text = if (active) uiText("End", "Fin") else uiText("Close", "Cerrar")
 
     val showBody = !snap.collapsed
     lvDivider.visibility = if (showBody) View.VISIBLE else View.GONE
@@ -443,7 +447,7 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
         }
         if (inTxt.isNotEmpty()) {
             lvTranscriptCol.addView(
-                text("Tú: $inTxt", if (outTxt.isEmpty()) 13 else 11, CockpitTheme.muted).apply {
+                text((if (MobileLanguage.english) "You: $inTxt" else "Tú: $inTxt"), if (outTxt.isEmpty()) 13 else 11, CockpitTheme.muted).apply {
                     setLineSpacing(dp(1).toFloat(), 1.14f)
                 },
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) },
@@ -454,9 +458,9 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
         }
         if (outTxt.isEmpty() && inTxt.isEmpty() && notice == null) {
             val placeholder = when {
-                snap.state == LiveVoiceState.CONNECTING -> "Conectando con Gemini Live…"
-                snap.mode == LiveVoiceMode.PUSH_TO_TALK && !snap.micActive -> "Toca el botón de micrófono para hablar…"
-                else -> "Escuchando… habla con naturalidad"
+                snap.state == LiveVoiceState.CONNECTING -> uiText("Connecting to Gemini Live…", "Conectando con Gemini Live…")
+                snap.mode == LiveVoiceMode.PUSH_TO_TALK && !snap.micActive -> uiText("Tap the microphone to speak…", "Toca el botón de micrófono para hablar…")
+                else -> uiText("Listening… speak naturally", "Escuchando… habla con naturalidad")
             }
             lvTranscriptCol.addView(text(placeholder, 13, CockpitTheme.muted))
         }
@@ -469,12 +473,12 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
             lvPttChip.background = cardDrawable(CockpitTheme.greenTint, CockpitTheme.connectedGreen, 14)
             lvPttIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MIC, dp(14), CockpitTheme.connectedGreen))
             lvPttLabel.setTextColor(CockpitTheme.connectedGreen)
-            lvPttLabel.text = "Hablando… toca para pausar"
+            lvPttLabel.text = uiText("Speaking… tap to pause", "Hablando… toca para pausar")
         } else {
             lvPttChip.background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 14)
             lvPttIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MIC, dp(14), CockpitTheme.ink))
             lvPttLabel.setTextColor(CockpitTheme.ink)
-            lvPttLabel.text = "Toca para hablar (Push-to-Talk)"
+            lvPttLabel.text = uiText("Tap to speak (push to talk)", "Toca para hablar (Push-to-Talk)")
         }
     }
 
@@ -513,16 +517,22 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
     var chosenEcho = currentSnap.echoGuard
 
     showSheet(
-        "Voz en Vivo · Gemini Live",
-        "Audio bidireccional en tiempo real (BYOK · ${LiveVoiceDefaults.MODEL})",
+        uiText("Live Voice · Gemini Live", "Voz en Vivo · Gemini Live"),
+        (if (MobileLanguage.english) "Two-way audio in real time (BYOK · ${LiveVoiceDefaults.MODEL})" else "Audio bidireccional en tiempo real (BYOK · ${LiveVoiceDefaults.MODEL})"),
         hasInput = true,
     ) { dialog, body ->
-        body.addView(sectionHeader("GEMINI_API_KEY (BYOK)", if (resolvedKey.isNotBlank()) LiveVoiceDefaults.maskKey(resolvedKey) else "Requerida"))
+        val keyHeader = column()
+        fun displayKeyStatus(key: String) {
+            keyHeader.removeAllViews()
+            keyHeader.addView(sectionHeader("GEMINI_API_KEY (BYOK)", if (key.isNotBlank()) LiveVoiceDefaults.maskKey(key) else uiText("Required", "Requerida")))
+        }
+        displayKeyStatus(resolvedKey)
+        body.addView(keyHeader)
         val keyField = EditText(this).apply {
             hint = if (resolvedKey.isNotBlank() && existingDedicated.isBlank()) {
-                "Usando clave Gemini de IA local (${LiveVoiceDefaults.maskKey(resolvedKey)})"
+                (if (MobileLanguage.english) "Using the local AI Gemini key (${LiveVoiceDefaults.maskKey(resolvedKey)})" else "Usando clave Gemini de IA local (${LiveVoiceDefaults.maskKey(resolvedKey)})")
             } else {
-                "Pega tu GEMINI_API_KEY (AIza…)"
+                uiText("Paste your GEMINI_API_KEY (AIza…)", "Pega tu GEMINI_API_KEY (AIza…)")
             }
             if (existingDedicated.isNotBlank()) setText(existingDedicated)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -535,24 +545,36 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
 
         val keyLinks = row().apply { gravity = Gravity.CENTER_VERTICAL }
         keyLinks.addView(
-            pillButton("Obtener clave en AI Studio", CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 12, bold = false) {
+            pillButton(uiText("Get a key in AI Studio", "Obtener clave en AI Studio"), CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 12, bold = false) {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
             },
             LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = if (existingDedicated.isNotBlank()) dp(8) else 0 },
         )
         if (existingDedicated.isNotBlank()) {
-            keyLinks.addView(
-                pillButton("Borrar", CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 12, bold = true) {
+            val removeKey = pillButton(
+                uiText("Delete", "Borrar"), CockpitTheme.dangerRed, CockpitTheme.dangerTint,
+                CockpitTheme.dangerRed, 12, bold = true,
+            ) {}
+            removeKey.setOnClickListener {
+                confirmRemoval(
+                    uiText("Delete Live Voice key?", "¿Borrar la clave de Voz en Vivo?"),
+                    uiText("Only the dedicated voice key on this phone will be removed.",
+                        "Solo se borrará la clave de voz guardada en este teléfono."),
+                    uiText("Delete", "Borrar"),
+                ) {
+                    store.remove(LiveVoiceDefaults.KEY_API)
                     keyField.setText("")
-                    mgr.saveSettings("", chosenVoice, chosenMode, chosenEcho)
-                    this@openLiveVoiceSettingsSheet.showNotice("Clave eliminada")
-                },
-                LinearLayout.LayoutParams(-2, -2),
-            )
+                    val fallbackKey = LiveVoiceDefaults.resolveApiKey(store)
+                    displayKeyStatus(fallbackKey)
+                    if (fallbackKey.isNotBlank()) keyField.hint = uiText("Using the local AI Gemini key", "Usando la clave Gemini de IA local")
+                    keyLinks.removeView(removeKey)
+                }
+            }
+            keyLinks.addView(removeKey, LinearLayout.LayoutParams(-2, -2))
         }
         body.addView(keyLinks, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        body.addView(sectionHeader("Modo de micrófono"))
+        body.addView(sectionHeader(uiText("Microphone mode", "Modo de micrófono")))
         val modeContainer = row().apply { gravity = Gravity.CENTER_VERTICAL }
         val modeButtons = mutableMapOf<LiveVoiceMode, TextView>()
         fun refreshModeStyles() {
@@ -579,7 +601,7 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
         refreshModeStyles()
         body.addView(modeContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        body.addView(sectionHeader("Voz del asistente"))
+        body.addView(sectionHeader(uiText("Assistant voice", "Voz del asistente")))
         val voiceScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val voiceRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
         val voiceChips = mutableMapOf<String, TextView>()
@@ -611,8 +633,8 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
             echoRowContainer.removeAllViews()
             echoRowContainer.addView(
                 sheetOptionCard(
-                    title = "Protección contra eco",
-                    subtitle = if (chosenEcho) "Activa · pausa envío de mic mientras habla la IA" else "Desactivada · permite interrupción constante",
+                    title = uiText("Echo protection", "Protección contra eco"),
+                    subtitle = if (chosenEcho) uiText("On · pause microphone input while the AI speaks", "Activa · pausa envío de mic mientras habla la IA") else uiText("Off · allow interruptions at any time", "Desactivada · permite interrupción constante"),
                     selectedItem = chosenEcho,
                     leadingIcon = CockpitIcon.SPEAKER_ON,
                 ) {
@@ -624,7 +646,7 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
         renderEchoRow()
         body.addView(echoRowContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        val saveLabel = if (autoStartAfterSave || !currentSnap.isActive) "Guardar e iniciar Voz en Vivo" else "Guardar ajustes"
+        val saveLabel = if (autoStartAfterSave || !currentSnap.isActive) uiText("Save and start Live Voice", "Guardar e iniciar Voz en Vivo") else uiText("Save settings", "Guardar ajustes")
         body.addView(
             iconPillButton(
                 CockpitIcon.LIVE_VOICE_WAVE,
@@ -647,10 +669,10 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
                             mgr.start()
                         }
                     } else {
-                        this@openLiveVoiceSettingsSheet.showNotice("Ingresa tu GEMINI_API_KEY primero")
+                        this@openLiveVoiceSettingsSheet.showNotice(uiText("Enter your GEMINI_API_KEY first", "Ingresa tu GEMINI_API_KEY primero"))
                     }
                 } else {
-                    this@openLiveVoiceSettingsSheet.showNotice("Ajustes de Voz en Vivo guardados")
+                    this@openLiveVoiceSettingsSheet.showNotice(uiText("Live Voice settings saved", "Ajustes de Voz en Vivo guardados"))
                 }
             },
             LinearLayout.LayoutParams(-1, -2),
@@ -692,7 +714,7 @@ internal fun CockpitActivity.dispatchPromptFromLiveVoice(
     val pending = JSONArray(store.get(name) ?: "[]").put(payload)
     store.put(name, pending.toString())
     ui.post {
-        statusLine.text = "Enviando desde Voz en Vivo…"
+        statusLine.text = uiText("Sending from Live Voice…", "Enviando desde Voz en Vivo…")
         statusLine.visibility = View.VISIBLE
         refresh()
     }

@@ -145,7 +145,7 @@ class CockpitActivity : Activity() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channelId = "cockpit_alerts"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(channelId, "Alertas de Cockpit", NotificationManager.IMPORTANCE_HIGH)
+                val ch = NotificationChannel(channelId, uiText("Cockpit alerts", "Alertas de Cockpit"), NotificationManager.IMPORTANCE_HIGH)
                 nm.createNotificationChannel(ch)
             }
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -168,6 +168,7 @@ class CockpitActivity : Activity() {
         super.onCreate(savedInstanceState)
         IncidentReports.start(this)
         store = PrivateStore(this)
+        restoreUiLanguage(store)
         proMode = store.get("mobile_pro_mode") == "1"
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
         val savedThemeId = store.get("mobile_theme_id") ?: "suite-cockpit"
@@ -299,8 +300,19 @@ class CockpitActivity : Activity() {
             store.put("mobile_theme_sync", "0")
         }
         if (!changed) return
-        val draft = if (::input.isInitialized) input.text?.toString().orEmpty() else ""
         CockpitTheme.apply(targetSpec.id, mono)
+        rebuildAppearance()
+    }
+
+    internal fun changeUiLanguage(code: String) {
+        if ((code == "en") == MobileLanguage.english) return
+        store.put(MobileLanguage.KEY, code)
+        restoreUiLanguage(store)
+        rebuildAppearance()
+    }
+
+    private fun rebuildAppearance() {
+        val draft = if (::input.isInitialized) input.text?.toString().orEmpty() else ""
         applySystemBarAppearance()
         buildMainContent(draft)
         adaptiveActionMode = ""
@@ -351,7 +363,7 @@ class CockpitActivity : Activity() {
                 ensureVoiceControllers()
                 liveVoiceManager?.start()
             } else {
-                this.showNotice("Activa el permiso de Micrófono para Voz en Vivo")
+                this.showNotice(uiText("Allow microphone access to use Live Voice", "Activa el permiso de Micrófono para Voz en Vivo"))
             }
         }
     }
@@ -435,14 +447,16 @@ class CockpitActivity : Activity() {
 
         val hostName = snapshot.optString("host").removePrefix("Cockpit · ").takeIf { it.isNotBlank() }
             ?: node?.host?.removePrefix("Cockpit · ")?.takeIf { it.isNotBlank() }
-            ?: "Mi PC"
+            ?: uiText("My PC", "Mi PC")
         devicePillLabel.text = when {
-            localAiMode -> "Salir"
-            node == null -> "Sin PC"
-            !isConnected -> "Sin conexión"
-            isData -> "Datos · $hostName"
+            localAiMode -> uiText("Exit", "Salir")
+            node == null -> uiText("No PC", "Sin PC")
+            !isConnected -> uiText("Offline", "Sin conexión")
+            isData -> (if (MobileLanguage.english) "Cellular · $hostName" else "Datos · $hostName")
             else -> "Wi-Fi · $hostName"
         }
+        devicePill.contentDescription = if (localAiMode) uiText("Exit local AI", "Salir de IA local")
+            else uiText("Connection and devices", "Conexión y equipos") + ", " + devicePillLabel.text
         devicePillLabel.setTextColor(iconColor)
         devicePillLabel.visibility = if (landscape) View.VISIBLE else View.GONE
 
@@ -469,6 +483,7 @@ class CockpitActivity : Activity() {
         val showSteer = isRunning && hasText && !localAiMode
 
         if (::voiceBtn.isInitialized) {
+            voiceBtn.contentDescription = if (dictationRecording) uiText("Stop dictation", "Detener dictado") else uiText("Dictate", "Dictar por voz")
             if (dictationRecording) {
                 voiceBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MIC, dp(18), CockpitTheme.dangerRed))
                 voiceBtn.background = android.graphics.drawable.GradientDrawable().apply {
@@ -522,7 +537,7 @@ class CockpitActivity : Activity() {
                 }
                 sendBtn.isEnabled = true
                 sendBtn.alpha = 1f
-                sendBtn.contentDescription = "Detener turno"
+                sendBtn.contentDescription = uiText("Stop turn", "Detener turno")
                 sendBtn.setOnClickListener { stop() }
             }
             hasText -> {
@@ -534,7 +549,7 @@ class CockpitActivity : Activity() {
                 }
                 sendBtn.isEnabled = canSend
                 sendBtn.alpha = if (canSend) 1f else 0.35f
-                sendBtn.contentDescription = "Enviar mensaje"
+                sendBtn.contentDescription = uiText("Send message", "Enviar mensaje")
                 sendBtn.setOnClickListener { send() }
             }
             lvActive -> {
@@ -550,7 +565,7 @@ class CockpitActivity : Activity() {
                 }
                 sendBtn.isEnabled = true
                 sendBtn.alpha = 1f
-                sendBtn.contentDescription = "Finalizar Voz en Vivo"
+                sendBtn.contentDescription = uiText("End Live Voice", "Finalizar Voz en Vivo")
                 sendBtn.setOnClickListener { toggleLiveVoiceFromAdaptiveButton() }
             }
             else -> {
@@ -561,7 +576,7 @@ class CockpitActivity : Activity() {
                 }
                 sendBtn.isEnabled = true
                 sendBtn.alpha = 1f
-                sendBtn.contentDescription = "Iniciar Voz en Vivo"
+                sendBtn.contentDescription = uiText("Start Live Voice", "Iniciar Voz en Vivo")
                 sendBtn.setOnClickListener { toggleLiveVoiceFromAdaptiveButton() }
             }
         }
@@ -595,7 +610,7 @@ class CockpitActivity : Activity() {
             aiPillLabel.text = if (k.startsWith("sk-or-")) "OpenRouter" else "Gemini"
             aiPillPace.text = "· Local"
             aiPillPace.visibility = View.VISIBLE
-            input.hint = "Escribe en modo sin PC…"
+            input.hint = uiText("Type without a PC…", "Escribe en modo sin PC…")
             updateSendStopUi()
             return
         }
@@ -604,9 +619,9 @@ class CockpitActivity : Activity() {
         val fullModel = (selectedModelLabel ?: selectedModelId.orEmpty()).ifBlank { activeModelHint }
         val labelText = if (landscape) {
             if (isAuto) {
-                if (activeModelHint.isNotBlank()) "Auto · $activeModelHint" else "Automático"
+                if (activeModelHint.isNotBlank()) "Auto · $activeModelHint" else uiText("Automatic", "Automático")
             } else {
-                fullModel.ifBlank { "Automático" }
+                fullModel.ifBlank { uiText("Automatic", "Automático") }
             }
         } else {
             if (isAuto) {
@@ -618,25 +633,25 @@ class CockpitActivity : Activity() {
         aiPillLabel.text = labelText
         val paceTag = if (proMode) {
             when (selectedEffort) {
-                "low" -> "Bajo"
+                "low" -> uiText("Low", "Bajo")
                 "medium" -> "Med"
-                "high" -> "Alto"
+                "high" -> uiText("High", "Alto")
                 "xhigh" -> "XHigh"
-                "max" -> "Máx"
+                "max" -> uiText("Max", "Máx")
                 else -> if (labelText.equals("Auto", ignoreCase = true) || labelText.startsWith("Auto ·")) "" else "Auto"
             }
         } else {
             when (simplePaceIndex()) {
-                0 -> "Rápido"
-                2 -> "Profundo"
-                else -> if (landscape) "Equilibrado" else "Equil."
+                0 -> uiText("Fast", "Rápido")
+                2 -> uiText("Deep", "Profundo")
+                else -> if (landscape) uiText("Balanced", "Equilibrado") else uiText("Bal.", "Equil.")
             }
         }
         val permTag = if (landscape && !localAiMode) {
             when (selectedProfile) {
-                "AcceptEdits" -> "Editar"
+                "AcceptEdits" -> uiText("Edit", "Editar")
                 "FullAutoBypass" -> "Full Auto"
-                else -> "Lectura"
+                else -> uiText("Read", "Lectura")
             }
         } else {
             ""
@@ -645,9 +660,9 @@ class CockpitActivity : Activity() {
         aiPillPace.text = if (metaParts.isNotEmpty()) "· ${metaParts.joinToString(" · ")}" else ""
         aiPillPace.visibility = if (metaParts.isNotEmpty()) View.VISIBLE else View.GONE
         input.hint = when {
-            localAiMode -> "Escribe en modo teléfono…"
-            proMode -> "Escribe o guía al agente…"
-            else -> "Escribe un mensaje…"
+            localAiMode -> uiText("Type on your phone…", "Escribe en modo teléfono…")
+            proMode -> uiText("Type or guide the agent…", "Escribe o guía al agente…")
+            else -> uiText("Type a message…", "Escribe un mensaje…")
         }
         updateSendStopUi()
     }
@@ -672,7 +687,7 @@ class CockpitActivity : Activity() {
             headerDiffBtn.visibility = View.GONE
         } else if (inLocalAi) {
             hostTitle.text = currentLocalChatTitle()
-            statusLine.text = "IA local · sin PC"
+            statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
             statusLine.visibility = View.VISIBLE
             headerDiffBtn.visibility = View.GONE
         }
@@ -714,7 +729,7 @@ class CockpitActivity : Activity() {
                         renderState()
                         if (prevRunning && !isRunning) {
                             val title = threads().find { it.optString("id") == selected }?.optString("title").orEmpty().ifBlank { "Cockpit" }
-                            postLocalAlert("Turno completado", title, 9011)
+                            postLocalAlert(uiText("Turn complete", "Turno completado"), title, 9011)
                         }
                         prevRunning = isRunning
                         if (pushRegisteredFor != target.url) {
@@ -733,8 +748,8 @@ class CockpitActivity : Activity() {
                             val reqId = pendingReq.optString("id")
                             if (reqId.isNotBlank() && reqId != shownDeviceReqId) {
                                 postLocalAlert(
-                                    pendingReq.optString("title", "Aprobación requerida"),
-                                    pendingReq.optString("body", "Un agente en tu PC espera confirmación."),
+                                    pendingReq.optString("title", uiText("Approval required", "Aprobación requerida")),
+                                    pendingReq.optString("body", uiText("An agent on your PC needs confirmation.", "Un agente en tu PC espera confirmación.")),
                                     9012,
                                 )
                             }
@@ -770,7 +785,7 @@ class CockpitActivity : Activity() {
         val submitted = chatDrafts.owner
         val thread = selected ?: UUID.randomUUID().toString().also { selected = it }
         if (text.toByteArray().size > 24_000) {
-            statusLine.text = "El mensaje supera el tamaño permitido."
+            statusLine.text = uiText("The message is too long.", "El mensaje supera el tamaño permitido.")
             statusLine.visibility = View.VISIBLE
             return
         }
@@ -788,7 +803,7 @@ class CockpitActivity : Activity() {
             }
             ui.post {
                 if (stored.isSuccess) chatDrafts.finish(submitted, text)
-                statusLine.text = if (stored.isSuccess) "Enviando…" else "No se pudo guardar el mensaje"
+                statusLine.text = if (stored.isSuccess) uiText("Sending…", "Enviando…") else uiText("Couldn’t save message", "No se pudo guardar el mensaje")
                 statusLine.visibility = View.VISIBLE
                 updateSendStopUi()
                 refresh()
@@ -813,7 +828,7 @@ class CockpitActivity : Activity() {
         worker.execute {
             val sent = runCatching { callNode(target, "/v1/stop", JSONObject().put("thread", thread)) }.isSuccess
             ui.post {
-                statusLine.text = if (sent) "Parada solicitada" else "El equipo no recibió la solicitud"
+                statusLine.text = if (sent) uiText("Stop requested", "Parada solicitada") else uiText("The device didn’t receive the request", "El equipo no recibió la solicitud")
                 refresh()
             }
         }
@@ -824,7 +839,7 @@ class CockpitActivity : Activity() {
         val thread = selected ?: return
         val text = input.text.toString().trim()
         if (text.isEmpty()) {
-            this.showNotice("Escribe primero la guía en la caja de texto")
+            this.showNotice(uiText("Type your instructions in the message field first", "Escribe primero la guía en la caja de texto"))
             return
         }
         val submitted = chatDrafts.owner
@@ -833,9 +848,9 @@ class CockpitActivity : Activity() {
             ui.post {
                 if (res.isSuccess) {
                     chatDrafts.finish(submitted, text)
-                    statusLine.text = "Guía enviada en vivo al agente"
+                    statusLine.text = uiText("Instructions sent to the running agent", "Guía enviada en vivo al agente")
                 } else {
-                    statusLine.text = "Error al guiar: ${res.exceptionOrNull()?.message ?: "red"}"
+                    statusLine.text = uiText("Couldn’t guide the agent: ", "Error al guiar: ") + (res.exceptionOrNull()?.message ?: uiText("network", "red"))
                 }
             }
         }

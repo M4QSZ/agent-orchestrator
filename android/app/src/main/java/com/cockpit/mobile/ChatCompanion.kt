@@ -47,7 +47,7 @@ internal class ChatCompanion(private val host: CockpitActivity) : ImageView(host
             setOnClickListener(null)
             return
         }
-        contentDescription = "Jugar con $name"
+        contentDescription = (if (MobileLanguage.english) "Play with $name" else "Jugar con $name")
         setOnClickListener {
             if (!ValueAnimator.areAnimatorsEnabled()) return@setOnClickListener
             if (playback != null) { stop(); return@setOnClickListener }

@@ -40,7 +40,7 @@ internal class LiveVoiceWebSocket(
         val thread = Thread({
             try {
                 val uri = URI(url)
-                val host = uri.host ?: throw IOException("Host WebSocket inválido")
+                val host = uri.host ?: throw IOException(uiText("Invalid WebSocket host", "Host WebSocket inválido"))
                 val port = if (uri.port > 0) uri.port else 443
                 val rawPath = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
                 val target = if (!uri.rawQuery.isNullOrEmpty()) "$rawPath?${uri.rawQuery}" else rawPath
@@ -79,10 +79,10 @@ internal class LiveVoiceWebSocket(
                 out.flush()
 
                 val input = BufferedInputStream(ssl.inputStream, 32_768)
-                val statusLine = readHeaderLine(input) ?: throw IOException("Servidor cerró conexión en handshake")
+                val statusLine = readHeaderLine(input) ?: throw IOException(uiText("Server closed the connection during the handshake", "Servidor cerró conexión en handshake"))
                 if (!statusLine.contains(" 101 ")) {
                     val detail = readRemainingHeadersSummary(input)
-                    throw IOException("Handshake WebSocket rechazado ($statusLine)$detail")
+                    throw IOException((if (MobileLanguage.english) "WebSocket handshake rejected ($statusLine)$detail" else "Handshake WebSocket rechazado ($statusLine)$detail"))
                 }
                 while (true) {
                     val line = readHeaderLine(input) ?: break
@@ -142,11 +142,11 @@ internal class LiveVoiceWebSocket(
         while (!closed.get()) {
             val b0 = input.read()
             if (b0 < 0) {
-                if (!closed.getAndSet(true)) onClosed(1006, "Conexión cerrada")
+                if (!closed.getAndSet(true)) onClosed(1006, uiText("Connection closed", "Conexión cerrada"))
                 return
             }
             val b1 = input.read()
-            if (b1 < 0) throw EOFException("Trama WebSocket truncada")
+            if (b1 < 0) throw EOFException(uiText("Truncated WebSocket frame", "Trama WebSocket truncada"))
 
             val fin = (b0 and 0x80) != 0
             val opcode = b0 and 0x0F
@@ -167,7 +167,7 @@ internal class LiveVoiceWebSocket(
                 }
             }
             if (payloadLen < 0 || payloadLen > 16 * 1024 * 1024) {
-                throw IOException("Tamaño de trama WebSocket inválido: $payloadLen")
+                throw IOException((if (MobileLanguage.english) "Invalid WebSocket frame size: $payloadLen" else "Tamaño de trama WebSocket inválido: $payloadLen"))
             }
             val maskKey = if (masked) ByteArray(4).also { readFully(input, it) } else null
             val payload = ByteArray(payloadLen.toInt())
@@ -226,7 +226,7 @@ internal class LiveVoiceWebSocket(
 
     private fun writeFrame(opcode: Int, payload: ByteArray) {
         synchronized(writeLock) {
-            val out = output ?: throw IOException("WebSocket sin flujo de salida")
+            val out = output ?: throw IOException(uiText("No WebSocket output stream", "WebSocket sin flujo de salida"))
             val mask = ByteArray(4).also { random.nextBytes(it) }
             val header = ByteArrayOutputStream(14)
             header.write(0x80 or (opcode and 0x0F))
@@ -292,7 +292,7 @@ internal class LiveVoiceWebSocket(
 
     private fun readExactByte(input: InputStream): Int {
         val v = input.read()
-        if (v < 0) throw EOFException("Fin inesperado del stream WebSocket")
+        if (v < 0) throw EOFException(uiText("Unexpected end of WebSocket stream", "Fin inesperado del stream WebSocket"))
         return v
     }
 
@@ -300,7 +300,7 @@ internal class LiveVoiceWebSocket(
         var off = 0
         while (off < dst.size) {
             val n = input.read(dst, off, dst.size - off)
-            if (n < 0) throw EOFException("Fin inesperado del stream WebSocket")
+            if (n < 0) throw EOFException(uiText("Unexpected end of WebSocket stream", "Fin inesperado del stream WebSocket"))
             off += n
         }
     }

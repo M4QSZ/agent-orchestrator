@@ -51,7 +51,7 @@ impl AgentCockpitApp {
                         Button::new("rbx-ui-audit-prompt")
                             .xsmall()
                             .outline()
-                            .label("+ Prompt")
+                            .label(crate::i18n::t("+ Prompt", "+ Mensaje"))
                             .tooltip(crate::i18n::t("Add the UI audit report ($0) to the prompt to fix issues without screenshots", "Insertar reporte UI Audit ($0) en el composer para arreglar sin screenshots"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.insert_roblox_ref_into_composer(&prompt_text, window, cx);
@@ -142,8 +142,12 @@ impl AgentCockpitApp {
                         .text_size(px(9.5))
                         .text_color(muted)
                         .child(format!(
-                            "+{} más (usa '+ Prompt' para adjuntar el reporte completo)",
-                            total_issues - 8
+                            "+{} {}",
+                            total_issues - 8,
+                            crate::i18n::t(
+                                "more (use '+ Prompt' to attach the full report)",
+                                "más (usa '+ Mensaje' para adjuntar el informe completo)",
+                            )
                         )),
                 )
             })
@@ -212,7 +216,7 @@ impl AgentCockpitApp {
                                     Button::new("rbx-watch-prompt")
                                         .xsmall()
                                         .outline()
-                                        .label("+ Prompt")
+                                        .label(crate::i18n::t("+ Prompt", "+ Mensaje"))
                                         .tooltip(crate::i18n::t("Attach the current watchlist to the prompt", "Adjuntar snapshot actual del Watchlist al composer"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.insert_roblox_ref_into_composer(

@@ -12,9 +12,9 @@ final class CockpitTransport {
 
         var errorDescription: String? {
             switch self {
-            case .meshNotSupported: return "Host sin /v1/mesh"
+            case .meshNotSupported: return uiText("Host does not support /v1/mesh", "Host sin /v1/mesh")
             case .httpError(_, let msg): return msg
-            case .invalidURL: return "Dirección de equipo no válida."
+            case .invalidURL: return uiText("Invalid device address.", "Dirección de equipo no válida.")
             case .unreachable(let msg): return msg
             }
         }
@@ -113,16 +113,16 @@ final class CockpitTransport {
 
     static func friendlyPairError(_ error: Error) -> String {
         if isNetworkUnreachable(error) {
-            return "No se pudo conectar con la PC. Verifica que ambos estén en el mismo Wi-Fi y que el firewall permita el puerto 47823."
+            return uiText("Couldn’t reach your PC. Check that both devices are on the same Wi-Fi network and the firewall allows port 47823.", "No se pudo conectar con la PC. Verifica que ambos estén en el mismo Wi-Fi y que el firewall permita el puerto 47823.")
         }
         let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return msg.isEmpty ? "No se pudo emparejar. Genera un nuevo QR e inténtalo otra vez." : msg
+        return msg.isEmpty ? uiText("Couldn’t pair. Generate a new QR code and try again.", "No se pudo emparejar. Genera un nuevo QR e inténtalo otra vez.") : msg
     }
 
     static func shortNetError(_ error: Error) -> String {
-        if isNetworkUnreachable(error) { return "PC inalcanzable" }
+        if isNetworkUnreachable(error) { return uiText("PC unreachable", "PC inalcanzable") }
         let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return msg.isEmpty ? "reintentando…" : String(msg.prefix(36))
+        return msg.isEmpty ? uiText("retrying…", "reintentando…") : String(msg.prefix(36))
     }
 
     func callNode(target: Node, path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
@@ -225,10 +225,10 @@ final class CockpitTransport {
                 detail = serverMsg
             } else {
                 switch code {
-                case 401: detail = "Sesión revocada o expirada. Vuelve a emparejar."
-                case 403: detail = "Código de 8 dígitos incorrecto o QR no activo en la PC."
-                case 429: detail = "El código QR caducó (120 s). Genera uno nuevo en tu PC."
-                default: detail = "Error HTTP \(code)"
+                case 401: detail = uiText("Session revoked or expired. Pair again.", "Sesión revocada o expirada. Vuelve a emparejar.")
+                case 403: detail = uiText("Incorrect 8-digit code or inactive QR code on your PC.", "Código de 8 dígitos incorrecto o QR no activo en la PC.")
+                case 429: detail = uiText("The QR code expired after 120 seconds. Generate a new one on your PC.", "El código QR caducó (120 s). Genera uno nuevo en tu PC.")
+                default: detail = uiText("HTTP error \(code)", "Error HTTP \(code)")
                 }
             }
             throw TransportError.httpError(code: code, message: detail)
@@ -267,7 +267,7 @@ final class CockpitTransport {
         if code == 404 { throw TransportError.meshNotSupported }
         guard (200...299).contains(code) else {
             let serverMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
-            let fallback = code == 401 ? "Sesión Cockpit Mesh revocada o expirada." : "Error Mesh HTTP \(code)"
+            let fallback = code == 401 ? uiText("Cockpit Mesh session revoked or expired.", "Sesión Cockpit Mesh revocada o expirada.") : uiText("Mesh HTTP error \(code)", "Error Mesh HTTP \(code)")
             throw TransportError.httpError(code: code, message: serverMsg.isEmpty ? fallback : serverMsg)
         }
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -298,7 +298,7 @@ final class CockpitTransport {
                let err = obj["error"] as? String {
                 serverMsg = err
             }
-            throw TransportError.httpError(code: res.status, message: serverMsg.isEmpty ? "Error interno HTTP \(res.status)" : serverMsg)
+            throw TransportError.httpError(code: res.status, message: serverMsg.isEmpty ? uiText("Internal HTTP error \(res.status)", "Error interno HTTP \(res.status)") : serverMsg)
         }
         let txt = (res.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if txt.isEmpty || txt == "null" { return [:] }
@@ -343,7 +343,7 @@ final class CockpitTransport {
         deviceLabel: String
     ) async throws -> Node {
         guard let cleanOtp = PairingHelpers.normalizeOtp(otp) else {
-            throw TransportError.httpError(code: 400, message: "El código debe tener 8 dígitos.")
+            throw TransportError.httpError(code: 400, message: uiText("The code must have 8 digits.", "El código debe tener 8 dígitos."))
         }
         let payload: [String: Any] = ["otp": cleanOtp, "label": deviceLabel]
         var finalUrl = address
@@ -382,7 +382,7 @@ final class CockpitTransport {
         }
 
         guard let token = response["token"] as? String, !token.isEmpty else {
-            throw TransportError.httpError(code: 500, message: "El equipo no devolvió un token válido.")
+            throw TransportError.httpError(code: 500, message: uiText("The device didn’t return a valid token.", "El equipo no devolvió un token válido."))
         }
         let rawHost = (response["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let host = rawHost.isEmpty ? (URL(string: finalUrl)?.host ?? "PC") : rawHost

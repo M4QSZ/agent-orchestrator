@@ -19,7 +19,7 @@ enum CockpitCloudClient {
 
         var errorDescription: String? {
             switch self {
-            case .notConfigured: return "Primero configura tu proyecto Supabase."
+            case .notConfigured: return uiText("Set up your Supabase project first.", "Primero configura tu proyecto Supabase.")
             case .message(let m): return m
             }
         }
@@ -111,7 +111,7 @@ enum CockpitCloudClient {
     static func persistAuthJSON(_ resp: [String: Any], fallbackProvider: String, into store: PrivateStore) throws -> String {
         guard let token = (resp["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty else {
-            throw CloudError.message("Respuesta sin access_token")
+            throw CloudError.message(uiText("No access token in the response", "Respuesta sin access_token"))
         }
         let refresh = ((resp["refresh_token"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Int64(Date().timeIntervalSince1970)
@@ -138,7 +138,7 @@ enum CockpitCloudClient {
         if !token.isEmpty && exp > now + 90 { return token }
         let refresh = store.get("cloud_refresh_token") ?? ""
         guard !refresh.isEmpty else {
-            throw CloudError.message("Sesión expirada. Vuelve a iniciar sesión.")
+            throw CloudError.message(uiText("Your session expired. Sign in again.", "Sesión expirada. Vuelve a iniciar sesión."))
         }
         let resp = try await supabaseJSON(
             baseUrl: baseUrl, pubKey: pubKey, method: "POST", path: "/auth/v1/token?grant_type=refresh_token", bearer: nil,
@@ -217,7 +217,7 @@ enum CockpitCloudClient {
     ) async throws -> Data {
         let base = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(base)\(path)") else {
-            throw CloudError.message("URL Supabase inválida.")
+            throw CloudError.message(uiText("Invalid Supabase URL.", "URL Supabase inválida."))
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = method
@@ -241,7 +241,7 @@ enum CockpitCloudClient {
                     }
                 }
             }
-            throw CloudError.message(msg.isEmpty ? "Error Supabase HTTP \(code)" : msg)
+            throw CloudError.message(msg.isEmpty ? uiText("Supabase HTTP error \(code)", "Error Supabase HTTP \(code)") : msg)
         }
         return data
     }
@@ -258,7 +258,7 @@ final class OAuthSessionRunner: NSObject, ObservableObject, ASWebAuthenticationP
                 if let callbackURL {
                     completion(.success(callbackURL))
                 } else {
-                    completion(.failure(error ?? CockpitCloudClient.CloudError.message("Inicio de sesión cancelado.")))
+                    completion(.failure(error ?? CockpitCloudClient.CloudError.message(uiText("Sign-in canceled.", "Inicio de sesión cancelado."))))
                 }
             }
         }
@@ -292,8 +292,8 @@ struct CloudAccountSheetView: View {
             Divider()
             Toggle(isOn: $reportsEnabled) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Enviar errores a Cockpit").font(.subheadline.weight(.medium))
-                    Text("Solo app, plataforma, versión, hora y tipo de fallo. Sin mensajes ni datos de cuenta.")
+                    Text(uiText("Send error reports to Cockpit", "Enviar errores a Cockpit")).font(.subheadline.weight(.medium))
+                    Text(uiText("Only the app, platform, version, time and error type are included. No messages or account details.", "Solo app, plataforma, versión, hora y tipo de fallo. Sin mensajes ni datos de cuenta."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -322,10 +322,10 @@ private struct CloudSignInSheetView: View {
     @State private var sbKey = ""
 
     private let allProviders: [(id: String, label: String)] = [
-        ("google", "Continuar con Google"),
-        ("github", "Continuar con GitHub"),
-        ("discord", "Continuar con Discord"),
-        ("apple", "Continuar con Apple"),
+        ("google", uiText("Continue with Google", "Continuar con Google")),
+        ("github", uiText("Continue with GitHub", "Continuar con GitHub")),
+        ("discord", uiText("Continue with Discord", "Continuar con Discord")),
+        ("apple", uiText("Continue with Apple", "Continuar con Apple")),
     ]
 
     var body: some View {
@@ -333,13 +333,13 @@ private struct CloudSignInSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Conecta tus PCs con el mismo correo sin escanear QR.")
+                    Text(uiText("Connect your PCs using the same email address without scanning a QR code.", "Conecta tus PCs con el mismo correo sin escanear QR."))
                         .font(.system(size: 13))
                         .foregroundColor(CockpitTheme.muted)
 
                     let activeProvs = allProviders.filter { enabledProviders.contains($0.id) }
                     if loadingProviders {
-                        Text("Cargando métodos de acceso…")
+                        Text(uiText("Loading sign-in options…", "Cargando métodos de acceso…"))
                             .font(.system(size: 11))
                             .foregroundColor(CockpitTheme.dim)
                             .padding(.vertical, 4)
@@ -363,7 +363,7 @@ private struct CloudSignInSheetView: View {
                         Divider().background(CockpitTheme.border).padding(.vertical, 4)
                     }
 
-                    TextField("tu-correo@ejemplo.com", text: $email)
+                    TextField(uiText("you@example.com", "tu-correo@ejemplo.com"), text: $email)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -375,7 +375,7 @@ private struct CloudSignInSheetView: View {
                         .cornerRadius(10)
 
                     if useOtpMode && otpSent {
-                        TextField("Código de 6 dígitos", text: $code)
+                        TextField(uiText("6-digit code", "Código de 6 dígitos"), text: $code)
                             .keyboardType(.numberPad)
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
                             .foregroundColor(CockpitTheme.ink)
@@ -386,7 +386,7 @@ private struct CloudSignInSheetView: View {
                     }
 
                     if !useOtpMode {
-                        SecureField("Contraseña (mín. 8 caracteres)", text: $password)
+                        SecureField(uiText("Password (at least 8 characters)", "Contraseña (mín. 8 caracteres)"), text: $password)
                             .font(.system(size: 14))
                             .foregroundColor(CockpitTheme.ink)
                             .padding(12)
@@ -423,7 +423,7 @@ private struct CloudSignInSheetView: View {
                         useOtpMode.toggle()
                         errorMsg = nil
                     } label: {
-                        Text(useOtpMode ? "Usar contraseña" : "Usar código al correo")
+                        Text(useOtpMode ? uiText("Use password", "Usar contraseña") : uiText("Use an email code", "Usar código al correo"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
@@ -437,7 +437,7 @@ private struct CloudSignInSheetView: View {
                         Button {
                             signUpPassword()
                         } label: {
-                            Text("Crear cuenta nueva")
+                            Text(uiText("Create a new account", "Crear cuenta nueva"))
                                 .font(.system(size: 13))
                                 .foregroundColor(CockpitTheme.muted)
                                 .frame(maxWidth: .infinity)
@@ -452,7 +452,7 @@ private struct CloudSignInSheetView: View {
                     Button {
                         showServerCfg.toggle()
                     } label: {
-                        Text(showServerCfg ? "Ocultar servidor personalizado" : "Servidor personalizado")
+                        Text(showServerCfg ? uiText("Hide custom server", "Ocultar servidor personalizado") : uiText("Custom server", "Servidor personalizado"))
                             .font(.system(size: 12))
                             .foregroundColor(CockpitTheme.dim)
                             .frame(maxWidth: .infinity)
@@ -461,10 +461,10 @@ private struct CloudSignInSheetView: View {
 
                     if showServerCfg {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Servidor Supabase personalizado")
+                            Text(uiText("Custom Supabase server", "Servidor Supabase personalizado"))
                                 .font(.system(size: 11))
                                 .foregroundColor(CockpitTheme.muted)
-                            TextField("https://tu-proyecto.supabase.co", text: $sbUrl)
+                            TextField(uiText("https://your-project.supabase.co", "https://tu-proyecto.supabase.co"), text: $sbUrl)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(.system(size: 13, design: .monospaced))
@@ -473,7 +473,7 @@ private struct CloudSignInSheetView: View {
                                 .background(CockpitTheme.inputBg)
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
                                 .cornerRadius(10)
-                            TextField("Publishable Key (sb_publishable_...)", text: $sbKey)
+                            TextField(uiText("Publishable Key (sb_publishable_...)", "Clave pública (sb_publishable_...)"), text: $sbKey)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(.system(size: 13, design: .monospaced))
@@ -485,7 +485,7 @@ private struct CloudSignInSheetView: View {
                             Button {
                                 saveCustomServer()
                             } label: {
-                                Text("Guardar servidor")
+                                Text(uiText("Save server", "Guardar servidor"))
                                     .font(.system(size: 13, weight: .bold))
                                     .foregroundColor(CockpitTheme.ink)
                                     .frame(maxWidth: .infinity)
@@ -504,11 +504,11 @@ private struct CloudSignInSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Sesión Cockpit")
+            .navigationTitle(uiText("Cockpit account", "Sesión Cockpit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
             .onAppear {
@@ -521,9 +521,9 @@ private struct CloudSignInSheetView: View {
 
     private var primaryButtonTitle: String {
         if useOtpMode {
-            return otpSent ? "Verificar código" : "Enviar código al correo"
+            return otpSent ? uiText("Verify code", "Verificar código") : uiText("Email me a code", "Enviar código al correo")
         }
-        return "Iniciar sesión"
+        return uiText("Sign in", "Iniciar sesión")
     }
 
     private func loadProviders() {
@@ -540,7 +540,7 @@ private struct CloudSignInSheetView: View {
 
     private func startOAuth(provider: String) {
         guard let cfg = store.cloudSupabaseConfig() else {
-            errorMsg = "Primero configura tu proyecto Supabase abajo."
+            errorMsg = uiText("Set up your Supabase project below first.", "Primero configura tu proyecto Supabase abajo.")
             return
         }
         let pkce = CockpitCloudClient.generatePkcePair()
@@ -553,7 +553,7 @@ private struct CloudSignInSheetView: View {
             URLQueryItem(name: "code_challenge_method", value: "s256"),
         ]
         guard let url = comps?.url else {
-            errorMsg = "URL OAuth inválida."
+            errorMsg = uiText("Invalid OAuth URL.", "URL OAuth inválida.")
             return
         }
         errorMsg = nil
@@ -575,12 +575,12 @@ private struct CloudSignInSheetView: View {
 
     private func submitEmailAction() {
         guard let cfg = store.cloudSupabaseConfig() else {
-            errorMsg = "Primero configura tu proyecto Supabase abajo."
+            errorMsg = uiText("Set up your Supabase project below first.", "Primero configura tu proyecto Supabase abajo.")
             return
         }
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard cleanEmail.contains("@"), cleanEmail.count >= 5 else {
-            errorMsg = "Introduce un correo válido."
+            errorMsg = uiText("Enter a valid email address.", "Introduce un correo válido.")
             return
         }
         errorMsg = nil
@@ -590,24 +590,24 @@ private struct CloudSignInSheetView: View {
                 if useOtpMode && !otpSent {
                     try await CockpitCloudClient.sendEmailOtp(baseUrl: cfg.url, pubKey: cfg.key, email: cleanEmail)
                     otpSent = true
-                    store.showToast("Código enviado a \(cleanEmail)")
+                    store.showToast(uiText("Code sent to \(cleanEmail)", "Código enviado a \(cleanEmail)"))
                 } else if useOtpMode {
                     let cleanCode = code.filter { $0.isLetter || $0.isNumber }
                     guard cleanCode.count >= 6 else {
-                        throw CockpitCloudClient.CloudError.message("Introduce el código de 6 dígitos.")
+                        throw CockpitCloudClient.CloudError.message(uiText("Enter the 6-digit code.", "Introduce el código de 6 dígitos."))
                     }
                     let resp = try await CockpitCloudClient.verifyEmailOtp(baseUrl: cfg.url, pubKey: cfg.key, email: cleanEmail, code: cleanCode)
                     let signedEmail = try CockpitCloudClient.persistAuthJSON(resp, fallbackProvider: "email", into: store.store)
                     store.refreshCloudEmail()
-                    store.showToast("Sesión iniciada: \(signedEmail)")
+                    store.showToast(uiText("Signed in as \(signedEmail)", "Sesión iniciada: \(signedEmail)"))
                 } else {
                     guard password.count >= 6 else {
-                        throw CockpitCloudClient.CloudError.message("Introduce tu contraseña (mín. 6 caracteres).")
+                        throw CockpitCloudClient.CloudError.message(uiText("Enter your password (at least 6 characters).", "Introduce tu contraseña (mín. 6 caracteres)."))
                     }
                     let resp = try await CockpitCloudClient.signInPassword(baseUrl: cfg.url, pubKey: cfg.key, email: cleanEmail, password: password)
                     let signedEmail = try CockpitCloudClient.persistAuthJSON(resp, fallbackProvider: "email", into: store.store)
                     store.refreshCloudEmail()
-                    store.showToast("Sesión iniciada: \(signedEmail)")
+                    store.showToast(uiText("Signed in as \(signedEmail)", "Sesión iniciada: \(signedEmail)"))
                 }
             } catch {
                 errorMsg = error.localizedDescription
@@ -618,12 +618,12 @@ private struct CloudSignInSheetView: View {
 
     private func signUpPassword() {
         guard let cfg = store.cloudSupabaseConfig() else {
-            errorMsg = "Primero configura tu proyecto Supabase abajo."
+            errorMsg = uiText("Set up your Supabase project below first.", "Primero configura tu proyecto Supabase abajo.")
             return
         }
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard cleanEmail.contains("@"), password.count >= 8 else {
-            errorMsg = "Correo válido y contraseña de al menos 8 caracteres."
+            errorMsg = uiText("Enter a valid email address and a password of at least 8 characters.", "Correo válido y contraseña de al menos 8 caracteres.")
             return
         }
         errorMsg = nil
@@ -634,9 +634,9 @@ private struct CloudSignInSheetView: View {
                 if let tok = resp["access_token"] as? String, !tok.isEmpty {
                     let signedEmail = try CockpitCloudClient.persistAuthJSON(resp, fallbackProvider: "email", into: store.store)
                     store.refreshCloudEmail()
-                    store.showToast("Cuenta creada: \(signedEmail)")
+                    store.showToast(uiText("Account created for \(signedEmail)", "Cuenta creada: \(signedEmail)"))
                 } else {
-                    store.showToast("Cuenta creada. Revisa tu correo y confirma.")
+                    store.showToast(uiText("Account created. Check your email to confirm.", "Cuenta creada. Revisa tu correo y confirma."))
                 }
             } catch {
                 errorMsg = error.localizedDescription
@@ -649,13 +649,13 @@ private struct CloudSignInSheetView: View {
         let u = sbUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
         let k = sbKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard u.hasPrefix("https://"), k.count >= 20, !k.hasPrefix("sb_secret_"), !k.contains("service_role") else {
-            errorMsg = "Usa una URL HTTPS y tu Publishable Key pública (nunca service_role)."
+            errorMsg = uiText("Use an HTTPS URL and your public publishable key. Never use service_role.", "Usa una URL HTTPS y tu Publishable Key pública (nunca service_role).")
             return
         }
         store.saveCloudSupabaseConfig(url: u, key: k)
         errorMsg = nil
         showServerCfg = false
-        store.showToast("Servidor Supabase guardado")
+        store.showToast(uiText("Supabase server saved", "Servidor Supabase guardado"))
         loadProviders()
     }
 }
@@ -681,7 +681,7 @@ private struct CloudDevicesSheetView: View {
                     if loading {
                         HStack(spacing: 8) {
                             ProgressView().tint(CockpitTheme.muted)
-                            Text("Sincronizando equipos…")
+                            Text(uiText("Syncing devices…", "Sincronizando equipos…"))
                                 .font(.system(size: 13))
                                 .foregroundColor(CockpitTheme.muted)
                         }
@@ -692,7 +692,7 @@ private struct CloudDevicesSheetView: View {
                             .foregroundColor(CockpitTheme.muted)
                             .padding(.vertical, 6)
                     } else if devices.isEmpty {
-                        Text("Aún no hay PCs anunciadas en esta cuenta. Inicia sesión con el mismo correo en Cockpit Desktop › Equipos.")
+                        Text(uiText("No PCs are available on this account yet. Use the same email to sign in under Devices in Cockpit Desktop.", "Aún no hay PCs anunciadas en esta cuenta. Inicia sesión con el mismo correo en Cockpit Desktop › Equipos."))
                             .font(.system(size: 13))
                             .foregroundColor(CockpitTheme.muted)
                             .padding(.vertical, 8)
@@ -710,7 +710,7 @@ private struct CloudDevicesSheetView: View {
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(CockpitTheme.ink)
                                         .lineLimit(1)
-                                    Text("\(dev.platform) · \(dev.online ? "En línea" : "Offline")")
+                                    Text("\(dev.platform) · \(dev.online ? uiText("Online", "En línea") : uiText("Offline", "Sin conexión"))")
                                         .font(.system(size: 11))
                                         .foregroundColor(CockpitTheme.muted)
                                 }
@@ -733,7 +733,7 @@ private struct CloudDevicesSheetView: View {
                                     Button {
                                         connectDevice(dev, forceRelay: false)
                                     } label: {
-                                        Text("Conectar")
+                                        Text(uiText("Connect", "Conectar"))
                                             .font(.system(size: 12, weight: .bold))
                                             .foregroundColor(CockpitTheme.primaryFg)
                                             .padding(.horizontal, 12)
@@ -742,7 +742,7 @@ private struct CloudDevicesSheetView: View {
                                             .cornerRadius(17)
                                     }
                                 } else {
-                                    Text("Offline")
+                                    Text(uiText("Offline", "Sin conexión"))
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(CockpitTheme.muted)
                                         .padding(.horizontal, 8)
@@ -762,7 +762,7 @@ private struct CloudDevicesSheetView: View {
                         Button {
                             loadDevices()
                         } label: {
-                            Text("Actualizar")
+                            Text(uiText("Refresh", "Actualizar"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(CockpitTheme.ink)
                                 .frame(maxWidth: .infinity)
@@ -776,7 +776,7 @@ private struct CloudDevicesSheetView: View {
                             store.signOutCloud()
                             dismiss()
                         } label: {
-                            Text("Cerrar sesión")
+                            Text(uiText("Sign out", "Cerrar sesión"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(CockpitTheme.dangerRed)
                                 .frame(maxWidth: .infinity)
@@ -791,11 +791,11 @@ private struct CloudDevicesSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Mi sesión Cockpit")
+            .navigationTitle(uiText("My Cockpit account", "Mi sesión Cockpit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
             .onAppear { loadDevices() }
@@ -832,7 +832,7 @@ private struct CloudDevicesSheetView: View {
                     store.setForceRelay(true, for: connected)
                 }
             case .failure(let err):
-                store.errorAlert = ("No se pudo conectar", CockpitTransport.friendlyPairError(err))
+                store.errorAlert = (uiText("Couldn’t connect", "No se pudo conectar"), CockpitTransport.friendlyPairError(err))
             }
         }
     }

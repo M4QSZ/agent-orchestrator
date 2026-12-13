@@ -60,7 +60,7 @@ enum SnapshotParser {
                 let label = rawLabel.isEmpty ? id : rawLabel
                 let prov = ((m["provider"] as? String).flatMap { $0.isEmpty ? nil : $0 })
                     ?? ((m["kind"] as? String).flatMap { $0.isEmpty ? nil : $0 })
-                    ?? "IA"
+                    ?? uiText("AI", "IA")
                 let free = (m["free"] as? Bool) ?? false
                 let rem = (m["remaining_pct"] as? NSNumber)?.intValue
                 return ConnectedModelOpt(id: id, label: label, provider: prov, free: free, remainingPct: rem)
@@ -80,7 +80,7 @@ enum SnapshotParser {
             snap.threads = arr.map { t in
                 let tid = (t["id"] as? String) ?? UUID().uuidString
                 let rawTitle = (t["title"] as? String) ?? ""
-                let title = rawTitle.isEmpty ? "Chat sin título" : rawTitle
+                let title = rawTitle.isEmpty ? uiText("Untitled chat", "Chat sin título") : rawTitle
                 let project = (t["project"] as? String) ?? ""
                 let projectPath = (t["project_path"] as? String) ?? ""
                 let pinned = (t["pinned"] as? Bool) ?? false
@@ -109,7 +109,7 @@ enum SnapshotParser {
                         SubagentInfo(
                             model: (s["model"] as? String) ?? "",
                             title: (s["title"] as? String) ?? "",
-                            status: ((s["status"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? "Listo"
+                            status: ((s["status"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? uiText("Ready", "Listo")
                         )
                     }
                     return ChatTurn(
@@ -158,7 +158,7 @@ enum SnapshotParser {
         return DeviceRequest(
             id: id,
             kind: (first["kind"] as? String) ?? "approve",
-            title: (first["title"] as? String) ?? "Solicitud del agente",
+            title: (first["title"] as? String) ?? uiText("Agent request", "Solicitud del agente"),
             body: (first["body"] as? String) ?? "",
             options: (first["options"] as? [String]) ?? []
         )

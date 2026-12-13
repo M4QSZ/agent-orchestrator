@@ -71,9 +71,9 @@ struct PetHeading: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Acariciar a \(name)")
+        .accessibilityLabel(uiText("Pet \(name)", "Acariciar a \(name)"))
         .accessibilityHint(reduceMotion ? "" : (playingThread == thread.id
-            ? "Toca para detener el juego" : "Toca para jugar por los bordes del chat"))
+            ? uiText("Tap to stop playing", "Toca para detener el juego") : uiText("Tap to play around the edges of the chat", "Toca para jugar por los bordes del chat")))
         .simultaneousGesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(PetPointer.space))
                 .onChanged { if animating { pointer.follow($0.location) } }

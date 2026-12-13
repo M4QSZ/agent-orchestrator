@@ -22,11 +22,11 @@ enum ThemeCategory: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .suite: return "Temas de las apps"
-        case .neutral: return "Negros y grises con acentos discretos"
-        case .classic: return "Azules y violetas sobre fondos oscuros"
-        case .warm: return "Ámbar, rosa y verde sobre fondos oscuros"
-        case .light: return "Fondos claros con acentos de tinta, azul o lavanda"
+        case .suite: return uiText("App themes", "Temas de las apps")
+        case .neutral: return uiText("Black and gray with subtle accents", "Negros y grises con acentos discretos")
+        case .classic: return uiText("Blues and purples on dark backgrounds", "Azules y violetas sobre fondos oscuros")
+        case .warm: return uiText("Amber, pink and green on dark backgrounds", "Ámbar, rosa y verde sobre fondos oscuros")
+        case .light: return uiText("Light backgrounds with ink, blue or lavender accents", "Fondos claros con acentos de tinta, azul o lavanda")
         }
     }
 }
@@ -38,6 +38,24 @@ struct ThemeSpec: Identifiable, Equatable {
     let category: ThemeCategory
     let isDark: Bool
     let tag: String
+    var displayTag: String {
+        switch tag {
+        case "Base B/N": return uiText("B&W base", tag)
+        case "Suave 8h+": return uiText("Soft 8h+", tag)
+        case "Favorito": return uiText("Favorite", tag)
+        case "Cian": return uiText("Cyan", tag)
+        case "Clásico": return uiText("Classic", tag)
+        case "Vibrante": return uiText("Bright", tag)
+        case "Ártico": return uiText("Arctic", tag)
+        case "Elegante": return uiText("Elegant", tag)
+        case "Anti-fatiga": return uiText("Low strain", tag)
+        case "Ámbar": return uiText("Amber", tag)
+        case "Claro base": return uiText("Light", tag)
+        case "Claro técnico": return uiText("Technical light", tag)
+        case "Claro pastel": return uiText("Pastel light", tag)
+        default: return tag
+        }
+    }
     let sidebar: UInt32
     let sidebarBorder: UInt32
     let sidebarAccent: UInt32

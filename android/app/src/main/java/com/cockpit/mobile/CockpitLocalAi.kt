@@ -34,9 +34,9 @@ internal fun CockpitActivity.saveLocalChats(chats: List<JSONObject>) {
 }
 
 internal fun CockpitActivity.currentLocalChatTitle(): String {
-    val id = activeLocalChatId ?: return "Nuevo chat local"
+    val id = activeLocalChatId ?: return uiText("New local chat", "Nuevo chat local")
     val found = loadLocalChats().find { it.optString("id") == id }
-    return found?.optString("title")?.takeIf { it.isNotBlank() } ?: "Nuevo chat local"
+    return found?.optString("title")?.takeIf { it.isNotBlank() } ?: uiText("New local chat", "Nuevo chat local")
 }
 
 internal fun CockpitActivity.exitLocalAiMode() {
@@ -71,7 +71,10 @@ internal fun CockpitActivity.selectLocalChat(chatId: String) {
 }
 
 internal fun CockpitActivity.deleteLocalChat(chatId: String) {
-    val remaining = loadLocalChats().filter { it.optString("id") != chatId }
+    val chats = loadLocalChats()
+    if (chatId.isBlank() || chats.count { it.optString("id") == chatId } != 1) return
+    val remaining = chats.filter { it.optString("id") != chatId }
+    chatDrafts.flush()
     saveLocalChats(remaining)
     if (activeLocalChatId == chatId) {
         val next = remaining.firstOrNull()
@@ -108,12 +111,12 @@ private fun CockpitActivity.persistActiveLocalTurns(firstPromptHint: String? = n
 internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) {
     val existingKey = store.get("phone_ai_key").orEmpty()
     showSheet(
-        "IA en el Teléfono (sin PC)",
-        "Usa tu API key de OpenRouter o Gemini para chatear directo",
+        uiText("AI on your phone (no PC)", "IA en el Teléfono (sin PC)"),
+        uiText("Use your OpenRouter or Gemini API key to chat directly", "Usa tu API key de OpenRouter o Gemini para chatear directo"),
         hasInput = true,
     ) { dialog, body ->
         val keyInput = EditText(this).apply {
-            hint = "Pega tu API key (OpenRouter sk-or-... o Gemini AIza...)"
+            hint = uiText("Paste your API key (OpenRouter sk-or-... or Gemini AIza...)", "Pega tu API key (OpenRouter sk-or-... o Gemini AIza...)")
             if (existingKey.isNotBlank()) setText(existingKey)
             setTextColor(CockpitTheme.ink)
             setHintTextColor(CockpitTheme.muted)
@@ -123,7 +126,7 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
         body.addView(keyInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         body.addView(iconPillButton(
             CockpitIcon.SPARKLES,
-            if (openAfterSave) "Guardar y abrir chat" else "Guardar API key",
+            if (openAfterSave) uiText("Save and open chat", "Guardar y abrir chat") else uiText("Save API key", "Guardar API key"),
             CockpitTheme.primaryFg,
             CockpitTheme.primaryBg,
             CockpitTheme.primaryBg,
@@ -138,7 +141,7 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
                     enterLocalAiView()
                 } else {
                     updateAiPillUi()
-                    this@openLocalAiKeySheet.showNotice("API key guardada")
+                    this@openLocalAiKeySheet.showNotice(uiText("API key saved", "API key guardada"))
                 }
             }
         })
@@ -148,34 +151,34 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
 internal fun CockpitActivity.openLocalAiControlSheet() {
     val key = store.get("phone_ai_key").orEmpty()
     val prov = if (key.startsWith("sk-or-")) "OpenRouter (openrouter/free)" else "Gemini (gemini-2.5-flash)"
-    showSheet("IA local en teléfono", prov) { dialog, body ->
+    showSheet(uiText("Local AI on this phone", "IA local en teléfono"), prov) { dialog, body ->
         body.addView(sheetOptionCard(
-            title = "Nueva conversación local",
-            subtitle = "Empieza un chat separado en el teléfono",
+            title = uiText("New local conversation", "Nueva conversación local"),
+            subtitle = uiText("Start a separate chat on this phone", "Empieza un chat separado en el teléfono"),
             leadingIcon = CockpitIcon.PLUS,
         ) {
             dialog.dismiss()
             startNewLocalChat()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         body.addView(sheetOptionCard(
-            title = "Ver mis chats locales",
-            subtitle = "${loadLocalChats().size} conversación(es) guardada(s)",
+            title = uiText("View my local chats", "Ver mis chats locales"),
+            subtitle = (if (MobileLanguage.english) "Saved conversations: ${loadLocalChats().size}" else "${loadLocalChats().size} conversación(es) guardada(s)"),
             leadingIcon = CockpitIcon.MENU,
         ) {
             dialog.dismiss()
             openChatsDrawer()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         body.addView(sheetOptionCard(
-            title = "Cambiar API key",
-            subtitle = if (key.isNotBlank()) "Configurada (${key.take(6)}…)" else "Sin configurar",
+            title = uiText("Change API key", "Cambiar API key"),
+            subtitle = if (key.isNotBlank()) (if (MobileLanguage.english) "Configured (${key.take(6)}…)" else "Configurada (${key.take(6)}…)") else uiText("Not configured", "Sin configurar"),
             leadingIcon = CockpitIcon.KEYBOARD,
         ) {
             dialog.dismiss()
             openLocalAiKeySheet(openAfterSave = false)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         body.addView(sheetOptionCard(
-            title = if (node != null) "Volver a mi PC" else "Salir de IA local",
-            subtitle = if (node != null) "Regresar al chat de tu PC" else "Volver a la pantalla de inicio",
+            title = if (node != null) uiText("Back to my PC", "Volver a mi PC") else uiText("Exit local AI", "Salir de IA local"),
+            subtitle = if (node != null) uiText("Return to the chat on your PC", "Regresar al chat de tu PC") else uiText("Back to the home screen", "Volver a la pantalla de inicio"),
             leadingIcon = CockpitIcon.ARROW_LEFT,
         ) {
             dialog.dismiss()
@@ -217,8 +220,8 @@ internal fun CockpitActivity.renderLocalAiMessages() {
             iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
             LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
         )
-        empty.addView(text("IA local en el teléfono", 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
-        empty.addView(text("Usa ☰ para crear o cambiar de chat, o ✕ arriba a la derecha para salir.", 13, CockpitTheme.muted).apply {
+        empty.addView(text(uiText("Local AI on your phone", "IA local en el teléfono"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+        empty.addView(text(uiText("Use ☰ to start or switch chats, or ✕ at the top right to exit.", "Usa ☰ para crear o cambiar de chat, o ✕ arriba a la derecha para salir."), 13, CockpitTheme.muted).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -246,7 +249,7 @@ internal fun CockpitActivity.sendLocalAi(text: String) {
     val historySnapshot = localTurns.takeLast(12).toList()
     renderLocalAiMessages()
     input.setText("")
-    statusLine.text = "Pensando en teléfono…"
+    statusLine.text = uiText("Thinking on your phone…", "Pensando en teléfono…")
     worker.execute {
         val reply = runCatching {
             val isOpenRouter = key.startsWith("sk-or-")
@@ -299,13 +302,13 @@ internal fun CockpitActivity.sendLocalAi(text: String) {
                     conn.disconnect()
                 }
             }
-        }.getOrElse { "Error IA teléfono: ${it.message}" }
+        }.getOrElse { (if (MobileLanguage.english) "Phone AI error: ${it.message}" else "Error IA teléfono: ${it.message}") }
         ui.post {
             if (isDestroyed) return@post
             if (activeLocalChatId == targetChatId) {
                 localTurns.add(false to reply)
                 persistActiveLocalTurns()
-                statusLine.text = "IA local · sin PC"
+                statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
                 renderLocalAiMessages()
             } else {
                 // El usuario cambió de chat local mientras respondía: guardar en el chat original.

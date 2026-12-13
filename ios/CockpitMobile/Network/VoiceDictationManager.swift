@@ -33,14 +33,14 @@ final class VoiceDictationManager: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 guard authStatus == .authorized else {
-                    self.errorMessage = "Activa Reconocimiento de Voz en Ajustes para dictar."
+                    self.errorMessage = uiText("Enable Speech Recognition in Settings to dictate.", "Activa Reconocimiento de Voz en Ajustes para dictar.")
                     return
                 }
                 AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         guard granted else {
-                            self.errorMessage = "Activa el permiso de Micrófono en Ajustes para dictar."
+                            self.errorMessage = uiText("Allow microphone access in Settings to dictate.", "Activa el permiso de Micrófono en Ajustes para dictar.")
                             return
                         }
                         self.startSession(onTranscript: onTranscript)
@@ -53,7 +53,7 @@ final class VoiceDictationManager: ObservableObject {
     private func startSession(onTranscript: @escaping (String) -> Void) {
         stopRecording()
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
-            errorMessage = "Dictado de voz no disponible en este dispositivo."
+            errorMessage = uiText("Dictation isn’t available on this device.", "Dictado de voz no disponible en este dispositivo.")
             return
         }
         do {
@@ -103,7 +103,7 @@ final class VoiceDictationManager: ObservableObject {
                 }
             }
         } catch {
-            errorMessage = "No se pudo iniciar el micrófono: \(error.localizedDescription)"
+            errorMessage = uiText("Couldn’t start the microphone: \(error.localizedDescription)", "No se pudo iniciar el micrófono: \(error.localizedDescription)")
             stopRecording()
         }
     }

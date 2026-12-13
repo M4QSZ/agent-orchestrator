@@ -131,7 +131,7 @@ impl AgentCockpitApp {
                         Button::new("rbx-inspect-attach")
                             .xsmall()
                             .outline()
-                            .label("+ Prompt")
+                            .label(crate::i18n::t("+ Prompt", "+ Mensaje"))
                             .tooltip(crate::i18n::t("Insert path, properties, attributes and tags in the prompt", "Insertar ruta, propiedades, atributos y tags en el composer"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.insert_roblox_ref_into_composer(&snippet, window, cx);
@@ -390,7 +390,7 @@ impl AgentCockpitApp {
                             Button::new("rbx-attr-add")
                                 .xsmall()
                                 .outline()
-                                .label("+Attr")
+                                .label(crate::i18n::t("+ Attr", "+ Atrib."))
                                 .loading(edit_busy)
                                 .tooltip(crate::i18n::t("Add or edit an attribute using SetAttribute ($0)", "Agregar/editar atributo via SetAttribute ($0)"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -486,7 +486,7 @@ impl AgentCockpitApp {
                             Button::new("rbx-tag-add")
                                 .xsmall()
                                 .outline()
-                                .label("+Tag")
+                                .label(crate::i18n::t("+ Tag", "+ Etiqueta"))
                                 .loading(edit_busy)
                                 .tooltip(crate::i18n::t("Add a CollectionService tag ($0)", "Agregar tag CollectionService ($0)"))
                                 .on_click(cx.listener(move |this, _, window, cx| {

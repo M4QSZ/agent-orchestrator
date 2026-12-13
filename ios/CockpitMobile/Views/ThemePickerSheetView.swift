@@ -17,9 +17,25 @@ struct ThemePickerSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("\(activeSpec.name) · \(store.themeSyncWithDesktop ? "Sincronizado con PC" : "Manual")")
+                    Text("\(activeSpec.name) · \(store.themeSyncWithDesktop ? uiText("Synced with PC", "Sincronizado con PC") : "Manual")")
                         .font(.system(size: 12))
                         .foregroundColor(CockpitTheme.muted)
+
+                    HStack {
+                        let label = uiText("Language", "Idioma")
+                        Text(label)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .accessibilityHidden(true)
+                        Picker(label, selection: $store.uiLanguage) {
+                            ForEach(MobileLanguage.allCases) { language in
+                                Text(verbatim: language.name).tag(language)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("appearance.language")
+                    }
+                    .padding(.vertical, 6)
 
                     // 1. Toggle: Igualar con Cockpit Desktop
                     Button {
@@ -34,12 +50,12 @@ struct ThemePickerSheetView: View {
                                 .background(CockpitTheme.elevated)
                                 .cornerRadius(8)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Igualar con Cockpit Desktop")
+                                Text(uiText("Match Cockpit Desktop", "Igualar con Cockpit Desktop"))
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(CockpitTheme.ink)
                                 Text(store.themeSyncWithDesktop
-                                     ? "Activo: al cambiar el tema en tu PC, iOS se actualiza solo"
-                                     : "Desactivado: usa tu propio tema independiente en el teléfono")
+                                     ? uiText("On. iOS follows theme changes on your PC", "Activo: al cambiar el tema en tu PC, iOS se actualiza solo")
+                                     : uiText("Off. Choose a separate theme for your phone", "Desactivado: usa tu propio tema independiente en el teléfono"))
                                     .font(.system(size: 11))
                                     .foregroundColor(CockpitTheme.muted)
                                     .multilineTextAlignment(.leading)
@@ -72,16 +88,16 @@ struct ThemePickerSheetView: View {
                                 .background(CockpitTheme.elevated)
                                 .cornerRadius(8)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Acento monocromo")
+                                Text(uiText("Monochrome accent", "Acento monocromo"))
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(CockpitTheme.ink)
-                                Text("Botones y CTA neutros estilo Nadir sobre cualquier paleta")
+                                Text(uiText("Use neutral Nadir-style buttons on any palette", "Botones y CTA neutros estilo Nadir sobre cualquier paleta"))
                                     .font(.system(size: 11))
                                     .foregroundColor(CockpitTheme.muted)
                                     .multilineTextAlignment(.leading)
                             }
                             Spacer()
-                            Text(monoNow ? "ON" : "OFF")
+                            Text(monoNow ? uiText("ON", "SÍ") : uiText("OFF", "NO"))
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(monoNow ? CockpitTheme.accent : CockpitTheme.muted)
                                 .padding(.horizontal, 7)
@@ -96,7 +112,7 @@ struct ThemePickerSheetView: View {
                     }
 
                     // 3. Las 23 paletas agrupadas en las 5 categorías exactas de Desktop
-                    Picker("Colección", selection: Binding(
+                    Picker(uiText("Collection", "Colección"), selection: Binding(
                         get: { collection ?? activeSpec.category },
                         set: { collection = $0 }
                     )) {
@@ -172,7 +188,7 @@ struct ThemePickerSheetView: View {
                                             }
                                         }
                                         Spacer()
-                                        Text(isCur ? "Activo" : spec.tag)
+                                        Text(isCur ? uiText("Active", "Activo") : spec.displayTag)
                                             .font(.system(size: 11, weight: .bold))
                                             .foregroundColor(isCur ? CockpitTheme.accent : CockpitTheme.muted)
                                             .padding(.horizontal, 7)
@@ -187,6 +203,7 @@ struct ThemePickerSheetView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(isCur ? CockpitTheme.accent : CockpitTheme.border, lineWidth: 1))
                                     .cornerRadius(12)
                                 }
+                                .accessibilityAddTraits(isCur ? .isSelected : [])
                             }
                         }
                     }
@@ -194,11 +211,11 @@ struct ThemePickerSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Apariencia")
+            .navigationTitle(uiText("Appearance", "Apariencia"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }

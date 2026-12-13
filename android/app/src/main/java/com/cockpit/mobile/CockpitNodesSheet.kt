@@ -51,12 +51,19 @@ internal fun CockpitActivity.saveNodesList(list: List<Node>) {
 }
 
 internal fun CockpitActivity.removeNode(target: Node) {
+    chatDrafts.flush()
     worker.execute {
         val remaining = runCatching {
-            val kept = nodes().filter { it.url != target.url }
+            val kept = nodes().toMutableList()
+            if (!kept.remove(target)) return@execute
             saveNodesList(kept)
             kept
-        }.getOrDefault(emptyList())
+        }.getOrElse {
+            ui.post {
+                if (!isDestroyed) showNotice(uiText("Couldn’t remove device", "No se pudo quitar el equipo"))
+            }
+            return@execute
+        }
         ui.post {
             if (isDestroyed) return@post
             if (node?.url == target.url) {
@@ -73,7 +80,7 @@ internal fun CockpitActivity.removeNode(target: Node) {
                     updateLayoutForConnection()
                 }
             }
-            this.showNotice("Equipo eliminado")
+            this.showNotice(uiText("Device removed", "Equipo eliminado"))
         }
     }
 }
@@ -98,12 +105,12 @@ internal fun CockpitActivity.switchNode(next: Node) {
 
 internal fun CockpitActivity.showNodes() {
     val items = runCatching { nodes() }.getOrDefault(emptyList())
-    showSheet("Equipos", if (items.isEmpty()) "Sin PCs guardadas" else "${items.size} equipo(s) guardado(s)") { dialog, body ->
+    showSheet(uiText("Devices", "Equipos"), if (items.isEmpty()) uiText("No saved PCs", "Sin PCs guardadas") else (if (MobileLanguage.english) "Saved devices: ${items.size}" else "${items.size} equipo(s) guardado(s)")) { dialog, body ->
         if (localAiMode) {
             body.addView(
                 sheetOptionCard(
-                    title = if (node != null) "Volver a mi PC" else "Salir de IA local",
-                    subtitle = if (node != null) "Regresar al chat de tu PC" else "Volver a la pantalla de inicio",
+                    title = if (node != null) uiText("Back to my PC", "Volver a mi PC") else uiText("Exit local AI", "Salir de IA local"),
+                    subtitle = if (node != null) uiText("Return to the chat on your PC", "Regresar al chat de tu PC") else uiText("Back to the home screen", "Volver a la pantalla de inicio"),
                     leadingIcon = CockpitIcon.ARROW_LEFT,
                 ) {
                     dialog.dismiss()
@@ -113,7 +120,7 @@ internal fun CockpitActivity.showNodes() {
             )
         }
         if (items.isNotEmpty()) {
-            body.addView(sectionHeader("Mis equipos", "${items.size}", CockpitIcon.MONITOR))
+            body.addView(sectionHeader(uiText("My devices", "Mis equipos"), "${items.size}", CockpitIcon.MONITOR))
             for (n in items) {
                 val isCurrent = n.url == node?.url
                 val host = n.host.ifBlank { runCatching { URI(n.url).host }.getOrDefault(n.url) }
@@ -150,7 +157,7 @@ internal fun CockpitActivity.showNodes() {
                 cardRow.addView(info, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
 
                 if (isCurrent) {
-                    cardRow.addView(badgePill("Activo", CockpitTheme.connectedGreen, CockpitTheme.greenTint).apply {
+                    cardRow.addView(badgePill(uiText("Active", "Activo"), CockpitTheme.connectedGreen, CockpitTheme.greenTint).apply {
                         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
                     })
                 }
@@ -159,12 +166,23 @@ internal fun CockpitActivity.showNodes() {
                     setImageDrawable(CockpitIcons.drawable(CockpitIcon.TRASH, dp(14), CockpitTheme.muted))
                     scaleType = ImageView.ScaleType.CENTER
                     background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 9)
+                    contentDescription = uiText("Remove device", "Quitar equipo") + ", " + host
+                    isFocusable = true
                     setOnClickListener {
-                        dialog.dismiss()
-                        removeNode(n)
+                        confirmRemoval(
+                            uiText("Remove device?", "¿Quitar equipo?"),
+                            host + "\n" + uiText(
+                                "You’ll need to pair again to reconnect.",
+                                "Tendrás que volver a emparejarlo para conectarte."
+                            ),
+                            uiText("Remove", "Quitar"),
+                        ) {
+                            dialog.dismiss()
+                            removeNode(n)
+                        }
                     }
                 }
-                cardRow.addView(delBtn, LinearLayout.LayoutParams(dp(30), dp(30)))
+                cardRow.addView(delBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
                 body.addView(cardRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
         }
@@ -172,10 +190,10 @@ internal fun CockpitActivity.showNodes() {
         if (items.size >= 2) {
             body.addView(
                 sheetOptionCard(
-                    title = "Conectar mis PCs entre sí",
-                    subtitle = "Envía solicitud a 2 PCs · si ambas pulsan Aceptar se enlazan solas",
+                    title = uiText("Link my PCs", "Conectar mis PCs entre sí"),
+                    subtitle = uiText("Send a request to two PCs. They’ll link when both accept.", "Envía solicitud a 2 PCs · si ambas pulsan Aceptar se enlazan solas"),
                     leadingIcon = CockpitIcon.SHIELD,
-                    badgeText = "Fácil",
+                    badgeText = uiText("Easy", "Fácil"),
                     badgeFg = CockpitTheme.accent,
                     badgeBg = CockpitTheme.accentTint,
                 ) {
@@ -186,7 +204,7 @@ internal fun CockpitActivity.showNodes() {
             )
         }
 
-        body.addView(sectionHeader("Conectar equipo").apply {
+        body.addView(sectionHeader(uiText("Connect device", "Conectar equipo")).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (items.isNotEmpty()) dp(8) else 0; bottomMargin = dp(4) }
         })
         val cloudEmail = cloudSessionEmail()
@@ -195,8 +213,8 @@ internal fun CockpitActivity.showNodes() {
         }
         addCard.addView(minimalListRow(
             CockpitIcon.SHIELD,
-            if (cloudEmail != null) "Mi sesión Cockpit" else "Sesión Cockpit",
-            cloudEmail ?: "Sin QR",
+            if (cloudEmail != null) uiText("My Cockpit account", "Mi sesión Cockpit") else uiText("Cockpit account", "Sesión Cockpit"),
+            cloudEmail ?: uiText("No QR", "Sin QR"),
         ) {
             dialog.dismiss()
             showCloudAccountSheet()
@@ -204,7 +222,7 @@ internal fun CockpitActivity.showNodes() {
         addCard.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(42) })
         addCard.addView(minimalListRow(
             CockpitIcon.WIFI,
-            "Buscar en Wi-Fi",
+            uiText("Search Wi-Fi", "Buscar en Wi-Fi"),
             null,
         ) {
             dialog.dismiss()
@@ -213,7 +231,7 @@ internal fun CockpitActivity.showNodes() {
         addCard.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(42) })
         addCard.addView(minimalListRow(
             CockpitIcon.QR,
-            "Escanear QR",
+            uiText("Scan QR", "Escanear QR"),
             null,
         ) {
             dialog.dismiss()
@@ -222,7 +240,7 @@ internal fun CockpitActivity.showNodes() {
         addCard.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(42) })
         addCard.addView(minimalListRow(
             CockpitIcon.KEYBOARD,
-            "Código manual",
+            uiText("Manual code", "Código manual"),
             null,
         ) {
             dialog.dismiss()
@@ -236,9 +254,9 @@ internal fun CockpitActivity.showLinkPcsSheet(items: List<Node>) {
     if (items.size < 2) return
     var firstIdx = 0
     var secondIdx = 1
-    showSheet("Conectar PCs entre sí", "Si ambas PCs pulsan Aceptar, quedan enlazadas") { dialog, body ->
+    showSheet(uiText("Link PCs", "Conectar PCs entre sí"), uiText("The PCs will be linked when both accept", "Si ambas PCs pulsan Aceptar, quedan enlazadas")) { dialog, body ->
         val infoBox = text(
-            "Tu teléfono enviará una invitación privada a las dos PCs. Solo tienes que pulsar \"Aceptar y conectar\" en Cockpit Desktop › Equipos en cada PC.",
+            uiText("Your phone will send a private invitation to both PCs. Select \"Accept and connect\" under Devices in Cockpit Desktop on each PC.", "Tu teléfono enviará una invitación privada a las dos PCs. Solo tienes que pulsar \"Aceptar y conectar\" en Cockpit Desktop › Equipos en cada PC."),
             13, CockpitTheme.muted,
         ).apply {
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
@@ -257,7 +275,7 @@ internal fun CockpitActivity.showLinkPcsSheet(items: List<Node>) {
         body.addView(pairSummary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         if (items.size > 2) {
-            body.addView(text("Toca para cambiar qué 2 PCs enlazar:", 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(6)) })
+            body.addView(text(uiText("Tap to choose which two PCs to link", "Toca para cambiar qué 2 PCs enlazar:"), 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(6)) })
             for ((ix, n) in items.withIndex()) {
                 body.addView(
                     sheetOptionCard(hostOf(n), n.url, selectedItem = ix == firstIdx || ix == secondIdx, leadingIcon = CockpitIcon.MONITOR) {
@@ -279,12 +297,12 @@ internal fun CockpitActivity.showLinkPcsSheet(items: List<Node>) {
         body.addView(statusMsg)
 
         lateinit var sendBtnSheet: TextView
-        sendBtnSheet = pillButton("Enviar solicitud a ambas PCs", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
+        sendBtnSheet = pillButton(uiText("Send request to both PCs", "Enviar solicitud a ambas PCs"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {
             val a = items[firstIdx]
             val b = items[secondIdx]
             sendBtnSheet.isEnabled = false
             sendBtnSheet.alpha = 0.5f
-            sendBtnSheet.text = "Enviando solicitudes…"
+            sendBtnSheet.text = uiText("Sending requests…", "Enviando solicitudes…")
             statusMsg.visibility = View.GONE
             worker.execute {
                 val secret = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
@@ -308,11 +326,11 @@ internal fun CockpitActivity.showLinkPcsSheet(items: List<Node>) {
                     if (isDestroyed) return@post
                     if (resA.isSuccess && resB.isSuccess) {
                         dialog.dismiss()
-                        this.showNotice("Solicitud enviada a ${hostOf(a)} y ${hostOf(b)}. Pulsa Aceptar en ambas PCs.")
+                        this.showNotice((if (MobileLanguage.english) "Request sent to ${hostOf(a)} and ${hostOf(b)}. Select Accept on both PCs." else "Solicitud enviada a ${hostOf(a)} y ${hostOf(b)}. Pulsa Aceptar en ambas PCs."))
                     } else {
                         sendBtnSheet.isEnabled = true
                         sendBtnSheet.alpha = 1f
-                        sendBtnSheet.text = "Reintentar"
+                        sendBtnSheet.text = uiText("Try again", "Reintentar")
                         val errA = resA.exceptionOrNull()?.message?.let { "${hostOf(a)}: $it" }
                         val errB = resB.exceptionOrNull()?.message?.let { "${hostOf(b)}: $it" }
                         statusMsg.setTextColor(CockpitTheme.dangerRed)

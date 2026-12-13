@@ -14,16 +14,43 @@ import android.widget.LinearLayout
 internal fun CockpitActivity.openThemePickerSheet() {
     val activeSpec = CockpitTheme.currentSpec
     showSheet(
-        "Apariencia",
-        "${activeSpec.name} · ${if (themeSyncWithDesktop) "Sincronizado con PC" else "Manual"}",
+        uiText("Appearance", "Apariencia"),
+        "${activeSpec.name} · ${if (themeSyncWithDesktop) uiText("Synced with PC", "Sincronizado con PC") else "Manual"}",
     ) { dialog, body ->
+        val languageLabel = uiText("Language", "Idioma")
+        body.addView(sectionHeader(languageLabel))
+        val languages = row()
+        for ((code, name) in listOf("es" to "Español", "en" to "English")) {
+            val selected = (code == "en") == MobileLanguage.english
+            val option = pillButton(
+                name, CockpitTheme.ink,
+                if (selected) CockpitTheme.activeBg else CockpitTheme.card,
+                if (selected) CockpitTheme.accent else CockpitTheme.border,
+                14, bold = selected,
+            ) {
+                if (!selected) {
+                    dialog.dismiss()
+                    changeUiLanguage(code)
+                    openThemePickerSheet()
+                }
+            }.apply {
+                isSelected = selected
+                isFocusable = true
+                contentDescription = "$languageLabel, $name"
+            }
+            languages.addView(option, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (code == "es") rightMargin = dp(8)
+            })
+        }
+        body.addView(languages, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
         // 1. Toggle: Igualar tema de Cockpit Desktop automáticamente
         val syncRow = sheetOptionCard(
-            title = "Igualar con Cockpit Desktop",
+            title = uiText("Match Cockpit Desktop", "Igualar con Cockpit Desktop"),
             subtitle = if (themeSyncWithDesktop) {
-                "Activo: al cambiar el tema en tu PC, Android se actualiza solo"
+                uiText("On. Android follows theme changes on your PC", "Activo: al cambiar el tema en tu PC, Android se actualiza solo")
             } else {
-                "Desactivado: usa tu propio tema independiente en el teléfono"
+                uiText("Off. Choose a separate theme for your phone", "Desactivado: usa tu propio tema independiente en el teléfono")
             },
             selectedItem = themeSyncWithDesktop,
             badgeText = if (themeSyncWithDesktop) "AUTO" else "MANUAL",
@@ -44,17 +71,17 @@ internal fun CockpitActivity.openThemePickerSheet() {
                 }
             }
             dialog.dismiss()
-            this.showNotice(if (themeSyncWithDesktop) "Sincronizando tema con tu PC" else "Tema independiente en el teléfono")
+            this.showNotice(if (themeSyncWithDesktop) uiText("Syncing theme with your PC", "Sincronizando tema con tu PC") else uiText("Using a separate theme on this phone", "Tema independiente en el teléfono"))
         }
         body.addView(syncRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         // 2. Toggle: Acento monocromo (idéntico al modal de Desktop)
         val monoNow = CockpitTheme.monochromeAccent
         val monoRow = sheetOptionCard(
-            title = "Acento monocromo",
-            subtitle = "Botones y CTA neutros estilo Nadir sobre cualquier paleta",
+            title = uiText("Monochrome accent", "Acento monocromo"),
+            subtitle = uiText("Use neutral Nadir-style buttons on any palette", "Botones y CTA neutros estilo Nadir sobre cualquier paleta"),
             selectedItem = monoNow,
-            badgeText = if (monoNow) "ON" else "OFF",
+            badgeText = if (monoNow) uiText("ON", "SÍ") else uiText("OFF", "NO"),
             badgeFg = if (monoNow) CockpitTheme.accent else CockpitTheme.muted,
             badgeBg = if (monoNow) CockpitTheme.accentTint else CockpitTheme.elevated,
             leadingIcon = CockpitIcon.SPARKLES,
@@ -96,6 +123,8 @@ internal fun CockpitActivity.openThemePickerSheet() {
             for (spec in items) {
                 val isCur = spec.id == CockpitTheme.currentId
                 val cardRow = row().apply {
+                    isSelected = isCur
+                    isFocusable = true
                     gravity = Gravity.CENTER_VERTICAL
                     background = cardDrawable(
                         if (isCur) CockpitTheme.activeBg else CockpitTheme.card,
@@ -155,7 +184,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
 
                 cardRow.addView(
                     badgePill(
-                        if (isCur) "Activo" else spec.tag,
+                        if (isCur) uiText("Active", "Activo") else spec.displayTag,
                         if (isCur) CockpitTheme.accent else CockpitTheme.muted,
                         if (isCur) CockpitTheme.accentTint else CockpitTheme.elevated,
                         if (isCur) CockpitTheme.accentBorder else CockpitTheme.border,

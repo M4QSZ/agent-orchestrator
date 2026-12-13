@@ -42,7 +42,7 @@ object MeshCrypto {
         body: JSONObject? = null,
     ): Pair<String, JSONObject> {
         val keyBytes = decodeB64Url(meshKeyB64)
-        if (keyBytes.size != 32) throw IOException("Clave Cockpit Mesh inválida")
+        if (keyBytes.size != 32) throw IOException(uiText("Invalid Cockpit Mesh key", "Clave Cockpit Mesh inválida"))
 
         val ts = System.currentTimeMillis() / 1000L
         val nonce = ByteArray(12).also { rng.nextBytes(it) }
@@ -80,16 +80,16 @@ object MeshCrypto {
         envelope: JSONObject,
     ): MeshResponse {
         val ver = envelope.optInt("v", 0)
-        if (ver != MESH_VERSION) throw IOException("Versión Cockpit Mesh no soportada ($ver)")
+        if (ver != MESH_VERSION) throw IOException((if (MobileLanguage.english) "Unsupported Cockpit Mesh version ($ver)" else "Versión Cockpit Mesh no soportada ($ver)"))
         val ts = envelope.optLong("ts", 0L)
         val nonceB64 = envelope.optString("nonce").trim()
         val ctB64 = envelope.optString("ct").trim()
-        if (nonceB64.isEmpty() || ctB64.isEmpty()) throw IOException("Respuesta E2EE incompleta")
+        if (nonceB64.isEmpty() || ctB64.isEmpty()) throw IOException(uiText("Incomplete E2EE response", "Respuesta E2EE incompleta"))
 
         val keyBytes = decodeB64Url(meshKeyB64)
-        if (keyBytes.size != 32) throw IOException("Clave Cockpit Mesh inválida")
+        if (keyBytes.size != 32) throw IOException(uiText("Invalid Cockpit Mesh key", "Clave Cockpit Mesh inválida"))
         val nonce = decodeB64Url(nonceB64)
-        if (nonce.size != 12) throw IOException("Nonce E2EE inválido")
+        if (nonce.size != 12) throw IOException(uiText("Invalid E2EE nonce", "Nonce E2EE inválido"))
         val ct = decodeB64Url(ctB64)
 
         val aad = "cockpit-mesh-v1:res:$nodeId:$deviceId:$ts:$reqNonce".toByteArray(Charsets.UTF_8)
@@ -99,7 +99,7 @@ object MeshCrypto {
         val pt = try {
             cipher.doFinal(ct)
         } catch (e: Exception) {
-            throw IOException("Fallo de verificación E2EE en respuesta", e)
+            throw IOException(uiText("E2EE response verification failed", "Fallo de verificación E2EE en respuesta"), e)
         }
 
         val inner = JSONObject(String(pt, Charsets.UTF_8))

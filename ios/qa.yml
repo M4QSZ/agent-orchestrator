@@ -1,0 +1,41 @@
+include:
+  - project.yml
+targets:
+  CockpitMobile:
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cockpit.qa.client
+  CockpitStateTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: StateTests
+    dependencies:
+      - target: CockpitMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.cockpit.qa.state
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cockpit.app/Cockpit"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  CockpitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: CockpitMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CockpitMobile
+        PRODUCT_BUNDLE_IDENTIFIER: com.cockpit.qa.mobile
+schemes:
+  MobileQA:
+    build:
+      targets:
+        CockpitMobile: all
+        CockpitStateTests: [test]
+        CockpitUITests: [test]
+    test:
+      targets: [CockpitStateTests, CockpitUITests]

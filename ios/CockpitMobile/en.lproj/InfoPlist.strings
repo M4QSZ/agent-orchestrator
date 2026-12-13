@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Cockpit uses the camera to scan your desktop pairing QR code.";
+"NSMicrophoneUsageDescription" = "Cockpit uses the microphone for voice dictation and Gemini Live Voice sessions.";
+"NSSpeechRecognitionUsageDescription" = "Cockpit transcribes your voice dictation directly into the chat composer.";
+"NSLocalNetworkUsageDescription" = "Cockpit discovers your desktop machines over local Wi-Fi (UDP 47824 / TCP 47823).";

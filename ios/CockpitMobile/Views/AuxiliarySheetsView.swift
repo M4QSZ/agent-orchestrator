@@ -18,7 +18,7 @@ struct UsageSheetView: View {
                             .foregroundColor(CockpitTheme.muted)
                     }
                     if store.snapshot.usageLines.isEmpty {
-                        Text("Sin métricas de uso disponibles todavía.")
+                        Text(uiText("No usage data available yet.", "Sin métricas de uso disponibles todavía."))
                             .font(.system(size: 14))
                             .foregroundColor(CockpitTheme.muted)
                             .padding(.vertical, 12)
@@ -39,11 +39,11 @@ struct UsageSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Uso y recursos")
+            .navigationTitle(uiText("Usage and resources", "Uso y recursos"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }
@@ -62,7 +62,7 @@ struct ModifiedFilesSheetView: View {
                     if store.isLoadingDiff {
                         HStack(spacing: 8) {
                             ProgressView().tint(CockpitTheme.muted)
-                            Text("Consultando /v1/diff en tu PC…")
+                            Text(uiText("Checking /v1/diff on your PC…", "Consultando /v1/diff en tu PC…"))
                                 .font(.system(size: 12))
                                 .foregroundColor(CockpitTheme.muted)
                         }
@@ -70,7 +70,7 @@ struct ModifiedFilesSheetView: View {
                     }
                     if let diff = store.liveDiff, (!diff.files.isEmpty || !diff.hunks.isEmpty) {
                         HStack {
-                            Text("Rama \(diff.branch) → \(diff.baseBranch)")
+                            Text(uiText("Branch \(diff.branch) → \(diff.baseBranch)", "Rama \(diff.branch) → \(diff.baseBranch)"))
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                 .foregroundColor(CockpitTheme.ink)
                             Spacer()
@@ -81,7 +81,7 @@ struct ModifiedFilesSheetView: View {
                         ForEach(diff.files) { df in
                             Button {
                                 UIPasteboard.general.string = df.path
-                                store.showToast("Ruta copiada")
+                                store.showToast(uiText("Path copied", "Ruta copiada"))
                             } label: {
                                 HStack(spacing: 10) {
                                     Text(df.section.prefix(1).uppercased())
@@ -108,7 +108,7 @@ struct ModifiedFilesSheetView: View {
                             }
                         }
                         if !diff.hunks.isEmpty {
-                            Text("Vista previa de hunks")
+                            Text(uiText("Preview changes", "Vista previa de hunks"))
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundColor(CockpitTheme.ink)
                                 .padding(.top, 6)
@@ -134,10 +134,13 @@ struct ModifiedFilesSheetView: View {
                             }
                         }
                         Button {
-                            store.composerText = "Revisa el diff actual en `\(diff.branch)` (+\(diff.totalAdditions)/-\(diff.totalDeletions)) y dime si hay riesgos antes de hacer commit."
+                            store.composerText = uiText(
+                                "Review the current diff on `\(diff.branch)` (+\(diff.totalAdditions)/-\(diff.totalDeletions)) and flag any risks before I commit.",
+                                "Revisa el diff actual en `\(diff.branch)` (+\(diff.totalAdditions)/-\(diff.totalDeletions)) y dime si hay riesgos antes de hacer commit."
+                            )
                             dismiss()
                         } label: {
-                            Text("Pedir revisión en el chat")
+                            Text(uiText("Request review in chat", "Pedir revisión en el chat"))
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(CockpitTheme.primaryFg)
                                 .frame(maxWidth: .infinity)
@@ -147,7 +150,7 @@ struct ModifiedFilesSheetView: View {
                         }
                         .padding(.top, 6)
                     } else if files.isEmpty && !store.isLoadingDiff {
-                        Text("Sin archivos modificados todavía.")
+                        Text(uiText("No modified files yet.", "Sin archivos modificados todavía."))
                             .font(.system(size: 13))
                             .foregroundColor(CockpitTheme.muted)
                             .padding(.vertical, 12)
@@ -155,7 +158,7 @@ struct ModifiedFilesSheetView: View {
                         ForEach(files) { mf in
                             Button {
                                 UIPasteboard.general.string = mf.path
-                                store.showToast("Ruta copiada")
+                                store.showToast(uiText("Path copied", "Ruta copiada"))
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "doc.text.magnifyingglass")
@@ -181,14 +184,14 @@ struct ModifiedFilesSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Diff y archivos (\(store.liveDiff?.files.count ?? files.count))")
+            .navigationTitle(uiText("Diff and files (\(store.liveDiff?.files.count ?? files.count))", "Diff y archivos (\(store.liveDiff?.files.count ?? files.count))"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Actualizar") { store.loadLiveDiff() }.foregroundColor(CockpitTheme.ink)
+                    Button(uiText("Refresh", "Actualizar")) { store.loadLiveDiff() }.foregroundColor(CockpitTheme.ink)
                 }
             }
             .onAppear {
@@ -206,7 +209,7 @@ struct DeviceRequestSheetView: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Solicitud enviada desde \(store.node?.displayHost ?? "tu PC")")
+                Text(uiText("Request from", "Solicitud enviada desde") + " " + (store.node?.displayHost ?? uiText("your PC", "tu PC")))
                     .font(.system(size: 12))
                     .foregroundColor(CockpitTheme.muted)
 
@@ -227,7 +230,7 @@ struct DeviceRequestSheetView: View {
                         store.respondToDeviceRequest(request, approved: true, replyText: clip)
                         dismiss()
                     } label: {
-                        Text("Enviar portapapeles a la PC")
+                        Text(uiText("Send clipboard to PC", "Enviar portapapeles a la PC"))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(CockpitTheme.primaryFg)
                             .frame(maxWidth: .infinity)
@@ -242,7 +245,7 @@ struct DeviceRequestSheetView: View {
                         store.respondToDeviceRequest(request, approved: false, replyText: "Rechazado desde iOS")
                         dismiss()
                     } label: {
-                        Text("Rechazar")
+                        Text(uiText("Reject", "Rechazar"))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(CockpitTheme.dangerRed)
                             .frame(maxWidth: .infinity)
@@ -256,7 +259,7 @@ struct DeviceRequestSheetView: View {
                         store.respondToDeviceRequest(request, approved: true, replyText: "Aprobado desde iOS")
                         dismiss()
                     } label: {
-                        Text("Aprobar")
+                        Text(uiText("Approve", "Aprobar"))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(CockpitTheme.primaryFg)
                             .frame(maxWidth: .infinity)
@@ -284,11 +287,11 @@ struct LocalAiKeySheetView: View {
         let _ = store.themeRevision
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Usa tu API key de OpenRouter o Gemini para chatear sin PC. Se guarda cifrada en el Keychain de iOS.")
+                Text(uiText("Use your OpenRouter or Gemini API key to chat without a PC. Your key is encrypted in the iOS Keychain.", "Usa tu API key de OpenRouter o Gemini para chatear sin PC. Se guarda cifrada en el Keychain de iOS."))
                     .font(.system(size: 13))
                     .foregroundColor(CockpitTheme.muted)
 
-                SecureField("Pega tu API key (sk-or-... o AIza...)", text: $apiKey)
+                SecureField(uiText("Paste your API key (sk-or-... or AIza...)", "Pega tu API key (sk-or-... o AIza...)"), text: $apiKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 14, design: .monospaced))
@@ -304,7 +307,7 @@ struct LocalAiKeySheetView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
-                        Text(store.localAiKeyOpenAfterSave ? "Guardar y abrir chat" : "Guardar API key")
+                        Text(store.localAiKeyOpenAfterSave ? uiText("Save and open chat", "Guardar y abrir chat") : uiText("Save API key", "Guardar API key"))
                             .font(.system(size: 14, weight: .bold))
                     }
                     .foregroundColor(CockpitTheme.primaryFg)
@@ -318,11 +321,11 @@ struct LocalAiKeySheetView: View {
             }
             .padding(18)
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("IA en el Teléfono (sin PC)")
+            .navigationTitle(uiText("AI on your phone (no PC)", "IA en el Teléfono (sin PC)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
             .onAppear {
@@ -350,11 +353,11 @@ struct LocalAiControlSheetView: View {
                         .font(.system(size: 12))
                         .foregroundColor(CockpitTheme.muted)
 
-                    controlCard(icon: "plus", title: "Nueva conversación local", subtitle: "Empieza un chat separado en el teléfono") {
+                    controlCard(icon: "plus", title: uiText("New local conversation", "Nueva conversación local"), subtitle: uiText("Start a separate chat on this phone", "Empieza un chat separado en el teléfono")) {
                         dismiss()
                         store.startNewLocalChat()
                     }
-                    controlCard(icon: "line.3.horizontal", title: "Ver mis chats locales", subtitle: "\(store.localChats.count) conversación(es) guardada(s)") {
+                    controlCard(icon: "line.3.horizontal", title: uiText("View my local chats", "Ver mis chats locales"), subtitle: uiText("Saved conversations: \(store.localChats.count)", "\(store.localChats.count) conversación(es) guardada(s)")) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                             store.showDrawer = true
@@ -362,8 +365,8 @@ struct LocalAiControlSheetView: View {
                     }
                     controlCard(
                         icon: "keyboard",
-                        title: "Cambiar API key",
-                        subtitle: key.isEmpty ? "Sin configurar" : "Configurada (\(String(key.prefix(6)))…)"
+                        title: uiText("Change API key", "Cambiar API key"),
+                        subtitle: key.isEmpty ? uiText("Not configured", "Sin configurar") : uiText("Configured (\(String(key.prefix(6)))…)", "Configurada (\(String(key.prefix(6)))…)")
                     ) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -372,8 +375,8 @@ struct LocalAiControlSheetView: View {
                     }
                     controlCard(
                         icon: "arrow.left",
-                        title: store.node != nil ? "Volver a mi PC" : "Salir de IA local",
-                        subtitle: store.node != nil ? "Regresar al chat de tu PC" : "Volver a la pantalla de inicio"
+                        title: store.node != nil ? uiText("Back to my PC", "Volver a mi PC") : uiText("Exit local AI", "Salir de IA local"),
+                        subtitle: store.node != nil ? uiText("Return to the chat on your PC", "Regresar al chat de tu PC") : uiText("Back to the home screen", "Volver a la pantalla de inicio")
                     ) {
                         dismiss()
                         store.exitLocalAiMode()
@@ -382,11 +385,11 @@ struct LocalAiControlSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("IA local en teléfono")
+            .navigationTitle(uiText("Local AI on this phone", "IA local en teléfono"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }

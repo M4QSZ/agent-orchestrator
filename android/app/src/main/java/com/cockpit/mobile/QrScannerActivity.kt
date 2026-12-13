@@ -81,6 +81,7 @@ class QrScannerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoreUiLanguage(PrivateStore(this))
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -113,7 +114,7 @@ class QrScannerActivity : Activity() {
         topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
 
         val title = TextView(this).apply {
-            text = "Escanear QR"
+            text = uiText("Scan QR", "Escanear QR")
             textSize = 16f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -122,7 +123,7 @@ class QrScannerActivity : Activity() {
         topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
 
         torchBtn = TextView(this).apply {
-            text = "Luz"
+            text = uiText("Flash", "Luz")
             textSize = 12f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -141,7 +142,7 @@ class QrScannerActivity : Activity() {
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         statusLabel = TextView(this).apply {
-            text = "Apunta al código QR en Cockpit Desktop"
+            text = uiText("Point the camera at the QR code in Cockpit Desktop", "Apunta al código QR en Cockpit Desktop")
             textSize = 13f
             setTextColor(0xE6FFFFFF.toInt())
             gravity = Gravity.CENTER
@@ -228,7 +229,7 @@ class QrScannerActivity : Activity() {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 openCamera()
             } else {
-                statusLabel.text = "Permiso de cámara requerido para escanear QR"
+                statusLabel.text = uiText("Allow camera access to scan QR codes", "Permiso de cámara requerido para escanear QR")
             }
         }
     }
@@ -287,11 +288,11 @@ class QrScannerActivity : Activity() {
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     cameraDevice = null
-                    runOnUiThread { statusLabel.text = "No se pudo abrir la cámara (error $error)" }
+                    runOnUiThread { statusLabel.text = (if (MobileLanguage.english) "Couldn’t open the camera (error $error)" else "No se pudo abrir la cámara (error $error)") }
                 }
             }, cameraHandler)
         }.onFailure { err ->
-            runOnUiThread { statusLabel.text = err.message ?: "Error abriendo cámara" }
+            runOnUiThread { statusLabel.text = err.message ?: uiText("Error opening camera", "Error abriendo cámara") }
         }
     }
 
@@ -318,7 +319,7 @@ class QrScannerActivity : Activity() {
                         runCatching { session.setRepeatingRequest(builder.build(), null, cameraHandler) }
                     }
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        runOnUiThread { statusLabel.text = "No se pudo iniciar la vista de cámara" }
+                        runOnUiThread { statusLabel.text = uiText("Couldn’t start the camera preview", "No se pudo iniciar la vista de cámara") }
                     }
                 },
                 cameraHandler,
@@ -336,7 +337,7 @@ class QrScannerActivity : Activity() {
             if (torchEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
         )
         runCatching { session.setRepeatingRequest(builder.build(), null, cameraHandler) }
-        torchBtn.text = if (torchEnabled) "Luz ON" else "Luz"
+        torchBtn.text = if (torchEnabled) uiText("Flash on", "Luz ON") else uiText("Flash", "Luz")
     }
 
     private fun decodeYPlane(image: android.media.Image) {

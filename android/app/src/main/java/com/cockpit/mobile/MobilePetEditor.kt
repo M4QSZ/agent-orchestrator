@@ -25,10 +25,10 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         setBackgroundColor(CockpitTheme.sidebarBg)
         setPadding(dp(16), dp(12), dp(16), dp(12))
     }
-    val message = text("Cargando asistentes", 14, CockpitTheme.ink)
+    val message = text(uiText("Loading assistants", "Cargando asistentes"), 14, CockpitTheme.ink)
     root.addView(message)
-    val save = android.widget.Button(this).apply { text = "Guardar" }
-    val cancel = android.widget.Button(this).apply { text = "Cancelar" }
+    val save = android.widget.Button(this).apply { text = uiText("Save", "Guardar") }
+    val cancel = android.widget.Button(this).apply { text = uiText("Cancel", "Cancelar") }
     val content = column().apply {
         addView(ScrollView(context).apply { addView(root) }, LinearLayout.LayoutParams(-1, -2, 1f))
         addView(row().apply {
@@ -39,7 +39,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         })
     }
     val dialog = AlertDialog.Builder(this)
-        .setTitle(if (thread == null) "Nuevo asistente" else "Editar asistente")
+        .setTitle(if (thread == null) uiText("New assistant", "Nuevo asistente") else uiText("Edit assistant", "Editar asistente"))
         .setView(content)
         .show()
     cancel.setOnClickListener { dialog.dismiss() }
@@ -55,7 +55,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
     }
     request(JSONObject().put("op", "catalog").put("thread", thread)) { data ->
         if (data == null || !data.has("shapes")) {
-            message.text = "No se pudo cargar el editor. Comprueba la conexión."
+            message.text = uiText("Couldn’t load the editor. Check your connection.", "No se pudo cargar el editor. Comprueba la conexión.")
             return@request
         }
         root.removeAllViews()
@@ -65,7 +65,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         var eyes = parts.getOrNull(2)?.toIntOrNull() ?: 0
         var color = data.optString("color", "5984ff")
         val name = EditText(this).apply {
-            hint = "Nombre del asistente"
+            hint = uiText("Assistant name", "Nombre del asistente")
             setSingleLine()
             filters = arrayOf(InputFilter.LengthFilter(40))
             setText(data.optString("name"))
@@ -124,7 +124,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             setPadding(0, 0, dp(8), 0)
             minimumHeight = dp(44)
         }
-        val icon = text("Solo icono", 14, CockpitTheme.ink).apply {
+        val icon = text(uiText("Icon only", "Solo icono"), 14, CockpitTheme.ink).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(12), 0)
         }
@@ -179,7 +179,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             if (key == "pets") {
                 fun expand(open: Boolean) {
                     tiles.visibility = if (open) View.VISIBLE else View.GONE
-                    heading.contentDescription = if (open) "Contraer mascotas pixel" else "Mostrar mascotas pixel"
+                    heading.contentDescription = if (open) uiText("Collapse pixel pets", "Contraer mascotas pixel") else uiText("Show pixel pets", "Mostrar mascotas pixel")
                     val icon = if (open) android.R.drawable.arrow_up_float else android.R.drawable.arrow_down_float
                     val arrow = getDrawable(icon)?.mutate()?.apply {
                         setTint(CockpitTheme.ink)
@@ -198,28 +198,28 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
                 expand(false)
             }
         }
-        tiles("Personalizar Pit", "shapes", { i, _ -> pet.startsWith("simple:") && i == shape }) { i, _ ->
+        tiles(uiText("Customize Pit", "Personalizar Pit"), "shapes", { i, _ -> pet.startsWith("simple:") && i == shape }) { i, _ ->
             shape = i
             pet = "simple:"
         }
-        tiles("Mirada", "eyes", { i, _ -> pet.startsWith("simple:") && eyes == i }) { i, _ ->
+        tiles(uiText("Eyes", "Mirada"), "eyes", { i, _ -> pet.startsWith("simple:") && eyes == i }) { i, _ ->
             eyes = i
             pet = "simple:"
         }
-        tiles("Mascotas pixel", "pets", { _, token -> token == pet }) { _, item ->
+        tiles(uiText("Pixel pets", "Mascotas pixel"), "pets", { _, token -> token == pet }) { _, item ->
             pet = item.getString("id")
             color = item.optString("color", color)
         }
         if (thread != null && data.optBoolean("removable")) {
-            val remove = android.widget.Button(this).apply { text = "Eliminar asistente" }
+            val remove = android.widget.Button(this).apply { text = uiText("Delete assistant", "Eliminar asistente") }
             root.addView(remove)
             remove.setOnClickListener {
                 if (!ready() || !save.isEnabled) return@setOnClickListener
                 AlertDialog.Builder(this)
-                    .setTitle("¿Eliminar a " + data.optString("name") + "?")
-                    .setMessage("Se eliminará de Cockpit y Cluster. Se archivará el chat con su memoria, destacados y borrador.")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Eliminar") { _, _ ->
+                    .setTitle(uiText("Delete ", "¿Eliminar a ") + data.optString("name") + "?")
+                    .setMessage(uiText("This assistant will be removed from Cockpit and Cluster. The chat will be archived with its memory, starred items and draft.", "Se eliminará de Cockpit y Cluster. Se archivará el chat con su memoria, destacados y borrador."))
+                    .setNegativeButton(uiText("Cancel", "Cancelar"), null)
+                    .setPositiveButton(uiText("Delete", "Eliminar")) { _, _ ->
                         if (!ready() || !save.isEnabled) return@setPositiveButton
                         remove.isEnabled = false
                         save.isEnabled = false
@@ -241,7 +241,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
                                 save.isEnabled = true
                                 cancel.isEnabled = true
                                 dialog.setCancelable(true)
-                                showNotice("No se pudo eliminar. Revisa el perfil y espera a que termine el chat.")
+                                showNotice(uiText("Couldn’t delete the assistant. Check the profile and wait for the chat to finish.", "No se pudo eliminar. Revisa el perfil y espera a que termine el chat."))
                             }
                         }
                     }.show()
@@ -253,7 +253,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         save.setOnClickListener {
             val clean = name.text.toString().trim()
             if (clean.isEmpty()) {
-                name.error = "Escribe un nombre"
+                name.error = uiText("Enter a name", "Escribe un nombre")
                 name.requestFocus()
                 return@setOnClickListener
             }
@@ -265,13 +265,13 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
                 name.isEnabled = !active
                 cancel.isEnabled = !active
                 dialog.setCancelable(!active)
-                save.text = if (active) "Guardando…" else "Guardar"
+                save.text = if (active) uiText("Saving…", "Guardando…") else uiText("Save", "Guardar")
             }
             busy(true)
             request(form) { result ->
                 busy(false)
                 if (result?.optString("thread") != id) {
-                    showNotice("No se pudo guardar. Revisa la conexión y el perfil.")
+                    showNotice(uiText("Couldn’t save. Check your connection and profile.", "No se pudo guardar. Revisa la conexión y el perfil."))
                 } else {
                     dialog.dismiss()
                     selected = id

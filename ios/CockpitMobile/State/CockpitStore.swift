@@ -61,6 +61,13 @@ final class CockpitStore: ObservableObject {
     @Published var themeId: String = "suite-cockpit"
     @Published var monochromeAccent: Bool = false
     @Published var themeSyncWithDesktop: Bool = false
+    @Published var uiLanguage = MobileLanguage.current {
+        didSet {
+            MobileLanguage.current = uiLanguage
+            refreshCloudEmail()
+            if !isScanningLan { discoveryHint = nil }
+        }
+    }
     @Published var themeRevision: Int = 0
     @Published var isDarkTheme: Bool = true
 
@@ -256,7 +263,7 @@ final class CockpitStore: ObservableObject {
         let snapHost = snapshot.host.replacingOccurrences(of: "Cockpit · ", with: "").trimmingCharacters(in: .whitespaces)
         if !snapHost.isEmpty { return snapHost }
         if let n = node { return n.displayHost }
-        return "Mi PC"
+        return uiText("My PC", "Mi PC")
     }
 
     var currentLocalChatTitle: String {
@@ -265,25 +272,25 @@ final class CockpitStore: ObservableObject {
            !found.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return found.title
         }
-        return "Nuevo chat local"
+        return uiText("New local chat", "Nuevo chat local")
     }
 
     var headerTitle: String {
         if localAiMode { return currentLocalChatTitle }
         if node == nil { return "Cockpit" }
-        if isPendingNewThread { return "Nuevo chat" }
+        if isPendingNewThread { return uiText("New chat", "Nuevo chat") }
         let title = activeThread?.title ?? ""
         return title.isEmpty ? "Cockpit" : title
     }
 
     var headerStatusLine: String? {
-        if localAiMode { return statusBanner ?? "IA local · sin PC" }
+        if localAiMode { return statusBanner ?? uiText("Local AI · no PC", "IA local · sin PC") }
         if let statusBanner, !statusBanner.isEmpty { return statusBanner }
         guard let t = activeThread else { return nil }
         var parts: [String] = []
         if proMode && !t.project.isEmpty { parts.append(t.project) }
-        if t.running { parts.append("Trabajando…") }
-        if t.queued > 0 { parts.append("\(t.queued) en fila") }
+        if t.running { parts.append(uiText("Working…", "Trabajando…")) }
+        if t.queued > 0 { parts.append(uiText("\(t.queued) queued", "\(t.queued) en fila")) }
         if proMode && !snapshot.resources.isEmpty { parts.append(snapshot.resources) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -323,9 +330,9 @@ final class CockpitStore: ObservableObject {
         let fullModel = (selectedModelLabel ?? selectedModelId ?? "").isEmpty ? activeHint : (selectedModelLabel ?? selectedModelId ?? "")
         if landscape {
             if isAuto {
-                return activeHint.isEmpty ? "Automático" : "Auto · \(activeHint)"
+                return activeHint.isEmpty ? uiText("Automatic", "Automático") : "Auto · \(activeHint)"
             }
-            return fullModel.isEmpty ? "Automático" : fullModel
+            return fullModel.isEmpty ? uiText("Automatic", "Automático") : fullModel
         } else {
             if isAuto {
                 return shortHint.isEmpty ? "Auto" : shortHint
@@ -342,28 +349,28 @@ final class CockpitStore: ObservableObject {
         let paceTag: String
         if proMode {
             switch selectedEffort {
-            case "low": paceTag = "Bajo"
+            case "low": paceTag = uiText("Low", "Bajo")
             case "medium": paceTag = "Med"
-            case "high": paceTag = "Alto"
+            case "high": paceTag = uiText("High", "Alto")
             case "xhigh": paceTag = "XHigh"
-            case "max": paceTag = "Máx"
+            case "max": paceTag = uiText("Max", "Máx")
             default:
                 let alreadyAuto = labelText.caseInsensitiveCompare("Auto") == .orderedSame || labelText.hasPrefix("Auto ·")
                 paceTag = alreadyAuto ? "" : "Auto"
             }
         } else {
             switch simplePaceIndex {
-            case 0: paceTag = "Rápido"
-            case 2: paceTag = "Profundo"
-            default: paceTag = landscape ? "Equilibrado" : "Equil."
+            case 0: paceTag = uiText("Fast", "Rápido")
+            case 2: paceTag = uiText("Deep", "Profundo")
+            default: paceTag = landscape ? uiText("Balanced", "Equilibrado") : uiText("Bal.", "Equil.")
             }
         }
         let permTag: String
         if landscape {
             switch selectedProfile {
-            case "AcceptEdits": permTag = "Editar"
+            case "AcceptEdits": permTag = uiText("Edit", "Editar")
             case "FullAutoBypass": permTag = "Full Auto"
-            default: permTag = "Lectura"
+            default: permTag = uiText("Read", "Lectura")
             }
         } else {
             permTag = ""
@@ -395,7 +402,7 @@ final class CockpitStore: ObservableObject {
         if themeSyncWithDesktop, let remote = snapshot.theme {
             applyTheme(id: remote.id, mono: remote.monochromeAccent, persistManual: false)
         }
-        showToast(themeSyncWithDesktop ? "Sincronizando tema con tu PC" : "Tema independiente en el teléfono")
+        showToast(themeSyncWithDesktop ? uiText("Syncing theme with your PC", "Sincronizando tema con tu PC") : uiText("Using a separate theme on this phone", "Tema independiente en el teléfono"))
     }
 
     // MARK: - Sesión Cockpit (Supabase)
@@ -412,7 +419,8 @@ final class CockpitStore: ObservableObject {
     func refreshCloudEmail() {
         let em = (store.get("cloud_email") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tok = (store.get("cloud_access_token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        cloudEmail = (!em.isEmpty && !tok.isEmpty) ? em : nil
+        let label = em == "Sesión Cockpit" ? uiText("Cockpit account", "Sesión Cockpit") : em
+        cloudEmail = (!em.isEmpty && !tok.isEmpty) ? label : nil
     }
 
     func signOutCloud() {
@@ -422,7 +430,7 @@ final class CockpitStore: ObservableObject {
         store.remove("cloud_provider")
         store.remove("cloud_expires_at")
         cloudEmail = nil
-        showToast("Sesión cerrada")
+        showToast(uiText("Signed out", "Sesión cerrada"))
     }
 
     func handleCloudCallbackUrl(_ url: URL) {
@@ -445,11 +453,11 @@ final class CockpitStore: ObservableObject {
             }
         }
         if let err = qParam("error_description") ?? qParam("error") ?? fragMap["error_description"] ?? fragMap["error"], !err.isEmpty {
-            errorAlert = ("Inicio de sesión cancelado", err)
+            errorAlert = (uiText("Sign-in canceled", "Inicio de sesión cancelado"), err)
             return
         }
         guard let cfg = cloudSupabaseConfig() else {
-            showToast("Configura tu proyecto Supabase primero.")
+            showToast(uiText("Set up your Supabase project first.", "Configura tu proyecto Supabase primero."))
             return
         }
         let code = qParam("code")
@@ -463,7 +471,7 @@ final class CockpitStore: ObservableObject {
                 if let code, !code.isEmpty {
                     let verifier = store.get("cloud_pkce_verifier") ?? ""
                     guard !verifier.isEmpty else {
-                        throw CockpitCloudClient.CloudError.message("Sesión OAuth expirada; intenta de nuevo.")
+                        throw CockpitCloudClient.CloudError.message(uiText("OAuth session expired. Try again.", "Sesión OAuth expirada; intenta de nuevo."))
                     }
                     store.remove("cloud_pkce_verifier")
                     let resp = try await CockpitCloudClient.exchangePkce(baseUrl: cfg.url, pubKey: cfg.key, code: code, verifier: verifier)
@@ -479,13 +487,13 @@ final class CockpitStore: ObservableObject {
                     store.put("cloud_expires_at", value: String(Int64(Date().timeIntervalSince1970) + implicitExp))
                     signedEmail = email
                 } else {
-                    throw CockpitCloudClient.CloudError.message("Callback OAuth sin código ni token.")
+                    throw CockpitCloudClient.CloudError.message(uiText("OAuth callback had no code or token.", "Callback OAuth sin código ni token."))
                 }
                 refreshCloudEmail()
-                showToast("Sesión iniciada: \(signedEmail)")
+                showToast(uiText("Signed in as \(signedEmail)", "Sesión iniciada: \(signedEmail)"))
                 showCloudAccountSheet = true
             } catch {
-                errorAlert = ("No se pudo iniciar sesión", error.localizedDescription)
+                errorAlert = (uiText("Couldn’t sign in", "No se pudo iniciar sesión"), error.localizedDescription)
             }
         }
     }
@@ -512,7 +520,7 @@ final class CockpitStore: ObservableObject {
             activeEndpoint = transport.activeEndpoint
             Task { await refreshNow() }
         }
-        showToast(force ? "Forzando 4G Relay" : "Modo Auto (Wi-Fi / 4G)")
+        showToast(force ? uiText("Using 4G Relay only", "Forzando 4G Relay") : uiText("Auto mode (Wi-Fi / 4G)", "Modo Auto (Wi-Fi / 4G)"))
     }
 
     func startPolling() {
@@ -533,7 +541,7 @@ final class CockpitStore: ObservableObject {
     func toggleProMode() {
         proMode.toggle()
         store.put("mobile_pro_mode", value: proMode ? "1" : "0")
-        showToast(proMode ? "Modo Programador activado" : "Modo Sencillo activado")
+        showToast(proMode ? uiText("Developer mode enabled", "Modo Programador activado") : uiText("Simple mode enabled", "Modo Sencillo activado"))
     }
 
     func showToast(_ message: String) {
@@ -577,7 +585,9 @@ final class CockpitStore: ObservableObject {
     }
 
     func removeNode(_ target: Node) {
-        savedNodes.removeAll { $0.url == target.url }
+        guard let index = savedNodes.firstIndex(of: target) else { return }
+        flushDrafts()
+        savedNodes.remove(at: index)
         store.saveNodes(savedNodes)
         if node?.url == target.url {
             if let fallback = savedNodes.last {
@@ -591,20 +601,20 @@ final class CockpitStore: ObservableObject {
                 statusBanner = nil
             }
         }
-        showToast("Equipo eliminado")
+        showToast(uiText("Device removed", "Equipo eliminado"))
     }
 
     func scanLan() {
         isScanningLan = true
-        discoveryHint = "Buscando PCs con Cockpit en tu Wi-Fi…"
+        discoveryHint = uiText("Looking for PCs running Cockpit on your Wi-Fi network…", "Buscando PCs con Cockpit en tu Wi-Fi…")
         discoveredHosts = []
         Task {
             let found = await LanDiscovery.scan()
             isScanningLan = false
             discoveredHosts = found
             discoveryHint = found.isEmpty
-                ? "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y verifica el firewall (47823/47824)."
-                : "Equipos encontrados en tu Wi-Fi:"
+                ? uiText("No PCs found on Wi-Fi. Open Cockpit on your PC and check firewall ports 47823 and 47824.", "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y verifica el firewall (47823/47824).")
+                : uiText("Devices found on your Wi-Fi network", "Equipos encontrados en tu Wi-Fi:")
         }
     }
 
@@ -615,7 +625,7 @@ final class CockpitStore: ObservableObject {
     }
 
     func pair(address: String, otp: String, expectedHost: String? = nil, relayUrl: String? = nil) async -> Result<Node, Error> {
-        statusBanner = "Emparejando equipo…"
+        statusBanner = uiText("Pairing device…", "Emparejando equipo…")
         do {
             let connected = try await transport.pairNode(
                 address: address,
@@ -671,8 +681,8 @@ final class CockpitStore: ObservableObject {
             }
             if prevRunning && !isRunning {
                 postLocalNotification(
-                    title: "Turno completado",
-                    body: activeThread?.title ?? "Tu agente en la PC terminó."
+                    title: uiText("Turn complete", "Turno completado"),
+                    body: activeThread?.title ?? uiText("The agent on your PC has finished.", "Tu agente en la PC terminó.")
                 )
             }
             prevRunning = isRunning
@@ -692,7 +702,7 @@ final class CockpitStore: ObservableObject {
                 pendingDeviceRequest = req
                 postLocalNotification(
                     title: req.title,
-                    body: req.body.isEmpty ? "Un agente en tu PC espera confirmación." : req.body
+                    body: req.body.isEmpty ? uiText("An agent on your PC needs confirmation.", "Un agente en tu PC espera confirmación.") : req.body
                 )
             }
         } catch {
@@ -723,7 +733,7 @@ final class CockpitStore: ObservableObject {
         }
         guard let target = node else { return }
         if text.utf8.count > 24_000 {
-            statusBanner = "El mensaje supera el tamaño permitido."
+            statusBanner = uiText("The message is too long.", "El mensaje supera el tamaño permitido.")
             return
         }
         let submitted = draftOwner
@@ -741,12 +751,12 @@ final class CockpitStore: ObservableObject {
         queue.append(item)
         store.saveOutbox(queue, for: target.url)
         guard store.loadOutbox(for: target.url).contains(where: { $0.id == item.id }) else {
-            statusBanner = "No se pudo guardar el mensaje."
+            statusBanner = uiText("Couldn’t save the message.", "No se pudo guardar el mensaje.")
             return
         }
         finishDraft(submitted)
         selectedThreadId = thread
-        statusBanner = "Enviando mensaje…"
+        statusBanner = uiText("Sending message…", "Enviando mensaje…")
         Task { await refreshNow() }
     }
 
@@ -786,7 +796,7 @@ final class CockpitStore: ObservableObject {
         var queue = store.loadOutbox(for: target.url)
         queue.append(item)
         store.saveOutbox(queue, for: target.url)
-        statusBanner = "Enviando desde Voz en Vivo…"
+        statusBanner = uiText("Sending from Live Voice…", "Enviando desde Voz en Vivo…")
         Task { await refreshNow() }
         return [
             "ok": true,
@@ -880,10 +890,10 @@ final class CockpitStore: ObservableObject {
         Task {
             do {
                 _ = try await transport.callNode(target: target, path: "/v1/stop", body: ["thread": thread])
-                statusBanner = "Parada solicitada"
+                statusBanner = uiText("Stop requested", "Parada solicitada")
                 await refreshNow()
             } catch {
-                statusBanner = "El equipo no recibió la solicitud"
+                statusBanner = uiText("The device didn’t receive the request", "El equipo no recibió la solicitud")
             }
         }
     }
@@ -892,7 +902,7 @@ final class CockpitStore: ObservableObject {
         guard let target = node, let thread = activeThread?.id ?? selectedThreadId else { return }
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            showToast("Escribe primero la guía en la caja de texto")
+            showToast(uiText("Type your instructions in the message field first", "Escribe primero la guía en la caja de texto"))
             return
         }
         let submitted = draftOwner
@@ -900,9 +910,9 @@ final class CockpitStore: ObservableObject {
             do {
                 _ = try await transport.callNode(target: target, path: "/v1/steer", body: ["thread": thread, "text": text])
                 finishDraft(submitted)
-                statusBanner = "Guía enviada en vivo al agente"
+                statusBanner = uiText("Instructions sent to the running agent", "Guía enviada en vivo al agente")
             } catch {
-                statusBanner = "Error al guiar: \(error.localizedDescription)"
+                statusBanner = uiText("Couldn’t guide the agent: \(error.localizedDescription)", "Error al guiar: \(error.localizedDescription)")
             }
         }
     }
@@ -963,7 +973,10 @@ final class CockpitStore: ObservableObject {
     }
 
     func deleteLocalChat(_ chatId: String) {
-        let remaining = loadLocalChats().filter { $0.id != chatId }
+        let chats = loadLocalChats()
+        guard !chatId.isEmpty, chats.filter({ $0.id == chatId }).count == 1 else { return }
+        let remaining = chats.filter { $0.id != chatId }
+        flushDrafts()
         saveLocalChats(remaining)
         if activeLocalChatId == chatId {
             if let next = remaining.first {
@@ -1008,7 +1021,7 @@ final class CockpitStore: ObservableObject {
         if shouldOpen {
             enterLocalAiView()
         } else {
-            showToast("API key guardada")
+            showToast(uiText("API key saved", "API key guardada"))
         }
     }
 
@@ -1062,13 +1075,13 @@ final class CockpitStore: ObservableObject {
         persistActiveLocalTurns(firstPromptHint: text)
         let historySnapshot = Array(localTurns.suffix(12))
         finishDraft(submitted)
-        statusBanner = "Pensando en teléfono…"
+        statusBanner = uiText("Thinking on your phone…", "Pensando en teléfono…")
         Task {
             let reply = await CockpitLocalAi.send(history: historySnapshot, apiKey: key)
             if activeLocalChatId == targetChatId {
                 localTurns.append(LocalAiTurn(isUser: false, text: reply))
                 persistActiveLocalTurns()
-                statusBanner = "IA local · sin PC"
+                statusBanner = uiText("Local AI · no PC", "IA local · sin PC")
             } else {
                 // El usuario cambió de chat local mientras respondía: guardar en el chat original.
                 var chats = loadLocalChats()

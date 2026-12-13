@@ -41,12 +41,20 @@ internal data class ConnectedModelOpt(
 /** Excepción interna cuando el nodo remoto aún no expone `/v1/mesh`. */
 internal class MeshNotSupportedException : IOException("Host sin /v1/mesh")
 
-internal enum class ThemeCategory(val title: String, val subtitle: String) {
-    SUITE("Suite", "Temas de las apps"),
-    NEUTRAL("Eclipse", "Negros y grises con acentos discretos"),
-    CLASSIC("Órbita", "Azules y violetas sobre fondos oscuros"),
-    WARM("Solsticio", "Ámbar, rosa y verde sobre fondos oscuros"),
-    LIGHT("Alba", "Fondos claros con acentos de tinta, azul o lavanda"),
+internal enum class ThemeCategory(val title: String) {
+    SUITE("Suite"),
+    NEUTRAL("Eclipse"),
+    CLASSIC("Órbita"),
+    WARM("Solsticio"),
+    LIGHT("Alba");
+
+    val subtitle: String get() = when (this) {
+        SUITE -> uiText("App themes", "Temas de las apps")
+        NEUTRAL -> uiText("Black and gray with subtle accents", "Negros y grises con acentos discretos")
+        CLASSIC -> uiText("Blues and purples on dark backgrounds", "Azules y violetas sobre fondos oscuros")
+        WARM -> uiText("Amber, pink and green on dark backgrounds", "Ámbar, rosa y verde sobre fondos oscuros")
+        LIGHT -> uiText("Light backgrounds with ink, blue or lavender accents", "Fondos claros con acentos de tinta, azul o lavanda")
+    }
 }
 
 internal data class ThemeSpec(
@@ -71,7 +79,24 @@ internal data class ThemeSpec(
     val warn: Int,
     val err: Int,
     val sel: Int,
-)
+) {
+    val displayTag: String get() = when (tag) {
+        "Base B/N" -> uiText("B&W base", tag)
+        "Suave 8h+" -> uiText("Soft 8h+", tag)
+        "Favorito" -> uiText("Favorite", tag)
+        "Cian" -> uiText("Cyan", tag)
+        "Clásico" -> uiText("Classic", tag)
+        "Vibrante" -> uiText("Bright", tag)
+        "Ártico" -> uiText("Arctic", tag)
+        "Elegante" -> uiText("Elegant", tag)
+        "Anti-fatiga" -> uiText("Low strain", tag)
+        "Ámbar" -> uiText("Amber", tag)
+        "Claro base" -> uiText("Light", tag)
+        "Claro técnico" -> uiText("Technical light", tag)
+        "Claro pastel" -> uiText("Pastel light", tag)
+        else -> tag
+    }
+}
 
 /** Paleta activa compartida por todas las vistas de Cockpit Android (18 presets + acento monocromo). */
 internal object CockpitTheme {

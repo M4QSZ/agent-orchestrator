@@ -10,6 +10,7 @@ struct CockpitMobileApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .environment(\.locale, Locale(identifier: store.uiLanguage.rawValue))
                 .symbolRenderingMode(.hierarchical)
                 .preferredColorScheme(store.isDarkTheme ? .dark : .light)
                 .onOpenURL { url in

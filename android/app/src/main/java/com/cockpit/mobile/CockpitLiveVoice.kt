@@ -34,9 +34,14 @@ internal enum class LiveVoiceState {
     ERROR,
 }
 
-internal enum class LiveVoiceMode(val id: String, val label: String) {
-    CONTINUOUS("continuous", "Continuo"),
-    PUSH_TO_TALK("push_to_talk", "Push-to-Talk");
+internal enum class LiveVoiceMode(val id: String) {
+    CONTINUOUS("continuous"),
+    PUSH_TO_TALK("push_to_talk");
+
+    val label: String get() = when (this) {
+        CONTINUOUS -> uiText("Continuous", "Continuo")
+        PUSH_TO_TALK -> uiText("Push-to-Talk", "Pulsar para hablar")
+    }
 
     companion object {
         fun fromId(raw: String?): LiveVoiceMode =
@@ -209,7 +214,7 @@ internal class CockpitLiveVoiceManager(
         stop(clearBanner = true)
         val key = LiveVoiceDefaults.resolveApiKey(store)
         if (key.isBlank()) {
-            emit(snapshot.copy(state = LiveVoiceState.ERROR, error = "Configura tu GEMINI_API_KEY para usar Voz en Vivo."))
+            emit(snapshot.copy(state = LiveVoiceState.ERROR, error = uiText("Set up your GEMINI_API_KEY to use Live Voice.", "Configura tu GEMINI_API_KEY para usar Voz en Vivo.")))
             return
         }
         activeKey = key
@@ -252,14 +257,14 @@ internal class CockpitLiveVoiceManager(
             onMessage = { raw -> handleServerMessage(raw) },
             onClosed = { code, reason ->
                 if (running.get()) {
-                    val msg = if (code == 1000) null else "Sesión cerrada ($code${if (reason.isNotBlank()) ": $reason" else ""})"
+                    val msg = if (code == 1000) null else uiText("Session closed", "Sesión cerrada") + " ($code${if (reason.isNotBlank()) ": $reason" else ""})"
                     stopInternal(errorMsg = msg?.let { LiveVoiceDefaults.redactKey(it, activeKey) })
                 }
             },
             onFailure = { err ->
                 IncidentReports.record(IncidentReports.Code.voice)
                 if (running.get()) {
-                    val clean = LiveVoiceDefaults.redactKey(err.message ?: "Error de conexión WebSocket", activeKey)
+                    val clean = LiveVoiceDefaults.redactKey(err.message ?: uiText("WebSocket connection error", "Error de conexión WebSocket"), activeKey)
                     stopInternal(errorMsg = clean)
                 }
             },
@@ -454,7 +459,7 @@ internal class CockpitLiveVoiceManager(
                         } else {
                             val res = onDispatchPrompt(prompt, model, newChat)
                             if (res.optBoolean("ok", false)) {
-                                emit(snapshot.copy(notice = "Enviado a Cockpit: ${prompt.take(64)}"))
+                                emit(snapshot.copy(notice = (if (MobileLanguage.english) "Sent to Cockpit: ${prompt.take(64)}" else "Enviado a Cockpit: ${prompt.take(64)}")))
                             }
                             res
                         }
@@ -573,7 +578,7 @@ internal class CockpitLiveVoiceManager(
                 )
                 if (rec.state != AudioRecord.STATE_INITIALIZED) {
                     rec.release()
-                    stopInternal(errorMsg = "No se pudo inicializar el micrófono.")
+                    stopInternal(errorMsg = uiText("Couldn’t initialize the microphone.", "No se pudo inicializar el micrófono."))
                     return@Thread
                 }
                 audioRecord = rec
@@ -619,9 +624,9 @@ internal class CockpitLiveVoiceManager(
                     ws?.sendText(frame.toString())
                 }
             } catch (sec: SecurityException) {
-                if (running.get()) stopInternal(errorMsg = "Activa el permiso de Micrófono para Voz en Vivo.")
+                if (running.get()) stopInternal(errorMsg = uiText("Allow microphone access to use Live Voice.", "Activa el permiso de Micrófono para Voz en Vivo."))
             } catch (e: Throwable) {
-                if (running.get()) stopInternal(errorMsg = e.message ?: "Error de captura de audio.")
+                if (running.get()) stopInternal(errorMsg = e.message ?: uiText("Audio capture error.", "Error de captura de audio."))
             }
         }, "cockpit-live-mic")
         t.isDaemon = true
@@ -706,11 +711,11 @@ internal class CockpitInlineDictation(
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 val msg = when (error) {
-                    SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono"
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permiso de micrófono requerido"
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sin red para dictado"
+                    SpeechRecognizer.ERROR_AUDIO -> uiText("Microphone error", "Error de micrófono")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> uiText("Microphone permission required", "Permiso de micrófono requerido")
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> uiText("No network for dictation", "Sin red para dictado")
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ""
-                    else -> "Dictado interrumpido"
+                    else -> uiText("Dictation interrupted", "Dictado interrumpido")
                 }
                 stop()
                 if (msg.isNotEmpty()) onError(msg)

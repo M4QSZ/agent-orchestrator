@@ -61,6 +61,7 @@ internal fun CockpitActivity.cloudSupabaseConfig(): Pair<String, String>? {
 
 internal fun CockpitActivity.cloudSessionEmail(): String? =
     store.get("cloud_email")?.takeIf { it.isNotBlank() && !store.get("cloud_access_token").isNullOrBlank() }
+        ?.let { if (it == "Sesión Cockpit") uiText("Cockpit account", "Sesión Cockpit") else it }
 
 internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
     val data = intent?.data ?: return
@@ -69,7 +70,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
     }
     val err = data.getQueryParameter("error_description") ?: data.getQueryParameter("error")
     if (!err.isNullOrBlank()) {
-        this.showNotice("Inicio de sesión cancelado: $err")
+        this.showNotice((if (MobileLanguage.english) "Sign-in canceled: $err" else "Inicio de sesión cancelado: $err"))
         return
     }
     val code = data.getQueryParameter("code")?.takeIf { it.isNotBlank() }
@@ -79,7 +80,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
     val implicitExp = (data.getQueryParameter("expires_in") ?: fragParams["expires_in"])?.toLongOrNull() ?: 3600L
 
     val cfg = cloudSupabaseConfig() ?: run {
-        this.showNotice("Configura tu proyecto Supabase primero.")
+        this.showNotice(uiText("Set up your Supabase project first.", "Configura tu proyecto Supabase primero."))
         return
     }
 
@@ -87,7 +88,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
         val result = runCatching {
             if (code != null) {
                 val verifier = store.get("cloud_pkce_verifier").orEmpty()
-                if (verifier.isBlank()) throw IOException("Sesión OAuth expirada; intenta de nuevo.")
+                if (verifier.isBlank()) throw IOException(uiText("OAuth session expired. Try again.", "Sesión OAuth expirada; intenta de nuevo."))
                 store.remove("cloud_pkce_verifier")
                 val resp = supabaseJson(
                     cfg.first, cfg.second, "POST", "/auth/v1/token?grant_type=pkce", null,
@@ -105,16 +106,16 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
                 store.put("cloud_expires_at", ((System.currentTimeMillis() / 1000L) + implicitExp).toString())
                 email
             } else {
-                throw IOException("Callback OAuth sin código ni token.")
+                throw IOException(uiText("OAuth callback had no code or token.", "Callback OAuth sin código ni token."))
             }
         }
         ui.post {
             if (isDestroyed) return@post
             result.onSuccess { email ->
-                this.showNotice("Sesión iniciada: $email")
+                this.showNotice((if (MobileLanguage.english) "Signed in as $email" else "Sesión iniciada: $email"))
                 showCloudAccountSheet()
             }.onFailure { e ->
-                showErrorDialog("No se pudo iniciar sesión", e.message ?: "Error OAuth")
+                showErrorDialog(uiText("Couldn’t sign in", "No se pudo iniciar sesión"), e.message ?: uiText("OAuth error", "Error OAuth"), IncidentReports.Code.auth)
             }
         }
     }
@@ -131,14 +132,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
     var showServerCfg = cloudSupabaseConfig() == null
 
     showSheet(
-        "Sesión Cockpit",
-        "Conecta tus PCs sin escanear QR",
+        uiText("Cockpit account", "Sesión Cockpit"),
+        uiText("Connect your PCs without scanning a QR code", "Conecta tus PCs sin escanear QR"),
         hasInput = true,
     ) { dialog, body ->
         body.addView(IncidentReports.toggle(this@showCloudAccountSheet))
         // Contenedor dinámico de proveedores OAuth (solo muestra los habilitados en Supabase)
         val oauthBox = column().apply { visibility = View.GONE }
-        val oauthNote = text("Cargando métodos de acceso…", 11, CockpitTheme.dim).apply {
+        val oauthNote = text(uiText("Loading sign-in options…", "Cargando métodos de acceso…"), 11, CockpitTheme.dim).apply {
             setPadding(dp(2), 0, dp(2), dp(10))
         }
         body.addView(oauthBox, LinearLayout.LayoutParams(-1, -2))
@@ -147,14 +148,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
         fun renderEnabledProviders(enabled: Set<String>) {
             oauthBox.removeAllViews()
             val ordered = listOf(
-                "google" to "Continuar con Google",
-                "github" to "Continuar con GitHub",
-                "discord" to "Continuar con Discord",
-                "apple" to "Continuar con Apple",
+                "google" to uiText("Continue with Google", "Continuar con Google"),
+                "github" to uiText("Continue with GitHub", "Continuar con GitHub"),
+                "discord" to uiText("Continue with Discord", "Continuar con Discord"),
+                "apple" to uiText("Continue with Apple", "Continuar con Apple"),
             ).filter { enabled.contains(it.first) }
             if (ordered.isEmpty()) {
                 oauthBox.visibility = View.GONE
-                oauthNote.text = "Acceso por correo activo (sin contraseña con código de 6 dígitos)."
+                oauthNote.text = uiText("Sign in by email with a 6-digit code and no password.", "Acceso por correo activo (sin contraseña con código de 6 dígitos).")
                 oauthNote.visibility = View.VISIBLE
                 return
             }
@@ -198,7 +199,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                         if (enabled != null) {
                             renderEnabledProviders(enabled)
                         } else {
-                            oauthNote.text = "Accede con tu correo electrónico."
+                            oauthNote.text = uiText("Sign in with your email address.", "Accede con tu correo electrónico.")
                             oauthNote.visibility = View.VISIBLE
                         }
                     }
@@ -208,14 +209,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
             oauthNote.visibility = View.GONE
         }
 
-        val emailField = field("tu-correo@ejemplo.com", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val emailField = field(uiText("you@example.com", "tu-correo@ejemplo.com"), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         body.addView(emailField, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val codeField = field("Código de 6 dígitos", InputType.TYPE_CLASS_NUMBER).apply {
+        val codeField = field(uiText("6-digit code", "Código de 6 dígitos"), InputType.TYPE_CLASS_NUMBER).apply {
             typeface = Typeface.MONOSPACE
             visibility = View.GONE
         }
-        val passField = field("Contraseña (mín. 8 caracteres)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+        val passField = field(uiText("Password (at least 8 characters)", "Contraseña (mín. 8 caracteres)"), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             visibility = View.GONE
         }
         body.addView(codeField, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
@@ -228,15 +229,15 @@ internal fun CockpitActivity.showCloudAccountSheet() {
         }
         body.addView(errView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val primaryEmailBtn = pillButton("Enviar código al correo", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {}.apply {
+        val primaryEmailBtn = pillButton(uiText("Email me a code", "Enviar código al correo"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) {}.apply {
             minHeight = dp(48)
             background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12)
         }
-        val secondaryBtn = pillButton("Usar contraseña", CockpitTheme.ink, CockpitTheme.card, CockpitTheme.border, 13, bold = false) {}.apply {
+        val secondaryBtn = pillButton(uiText("Use password", "Usar contraseña"), CockpitTheme.ink, CockpitTheme.card, CockpitTheme.border, 13, bold = false) {}.apply {
             minHeight = dp(44)
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
         }
-        val signUpBtn = pillButton("Crear cuenta nueva", CockpitTheme.muted, CockpitTheme.elevated, CockpitTheme.border, 13, bold = false) {}.apply {
+        val signUpBtn = pillButton(uiText("Create a new account", "Crear cuenta nueva"), CockpitTheme.muted, CockpitTheme.elevated, CockpitTheme.border, 13, bold = false) {}.apply {
             minHeight = dp(44)
             visibility = View.GONE
         }
@@ -246,14 +247,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                 passField.visibility = View.GONE
                 signUpBtn.visibility = View.GONE
                 codeField.visibility = if (otpSent) View.VISIBLE else View.GONE
-                primaryEmailBtn.text = if (otpSent) "Verificar código" else "Enviar código al correo"
-                secondaryBtn.text = "Usar contraseña"
+                primaryEmailBtn.text = if (otpSent) uiText("Verify code", "Verificar código") else uiText("Email me a code", "Enviar código al correo")
+                secondaryBtn.text = uiText("Use password", "Usar contraseña")
             } else {
                 codeField.visibility = View.GONE
                 passField.visibility = View.VISIBLE
                 signUpBtn.visibility = View.VISIBLE
-                primaryEmailBtn.text = "Iniciar sesión"
-                secondaryBtn.text = "Usar código al correo"
+                primaryEmailBtn.text = uiText("Sign in", "Iniciar sesión")
+                secondaryBtn.text = uiText("Use an email code", "Usar código al correo")
             }
         }
 
@@ -266,13 +267,13 @@ internal fun CockpitActivity.showCloudAccountSheet() {
         primaryEmailBtn.setOnClickListener {
             val cfg = cloudSupabaseConfig()
             if (cfg == null) {
-                errView.text = "Primero configura la URL y Publishable Key de Supabase abajo."
+                errView.text = uiText("Set up your Supabase URL and publishable key below first.", "Primero configura la URL y Publishable Key de Supabase abajo.")
                 errView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
             val email = emailField.text.toString().trim().lowercase()
             if (!email.contains("@") || email.length < 5) {
-                errView.text = "Introduce un correo válido."
+                errView.text = uiText("Enter a valid email address.", "Introduce un correo válido.")
                 errView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
@@ -288,14 +289,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                         "OTP_SENT"
                     } else if (useOtpMode) {
                         val code = codeField.text.toString().filter { it.isLetterOrDigit() }
-                        if (code.length < 6) throw IOException("Introduce el código de 6 dígitos.")
+                        if (code.length < 6) throw IOException(uiText("Enter the 6-digit code.", "Introduce el código de 6 dígitos."))
                         val resp = supabaseJson(cfg.first, cfg.second, "POST", "/auth/v1/verify", null,
                             JSONObject().put("email", email).put("token", code).put("type", "email"))
                         persistCloudAuthJson(resp, "email")
                         "SIGNED_IN"
                     } else {
                         val pass = passField.text.toString()
-                        if (pass.length < 6) throw IOException("Introduce tu contraseña (mín. 6 caracteres).")
+                        if (pass.length < 6) throw IOException(uiText("Enter your password (at least 6 characters).", "Introduce tu contraseña (mín. 6 caracteres)."))
                         val resp = supabaseJson(cfg.first, cfg.second, "POST", "/auth/v1/token?grant_type=password", null,
                             JSONObject().put("email", email).put("password", pass))
                         persistCloudAuthJson(resp, "email")
@@ -309,13 +310,13 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                         if (status == "OTP_SENT") {
                             otpSent = true
                             syncFormLabels()
-                            this@showCloudAccountSheet.showNotice("Código enviado a $email")
+                            this@showCloudAccountSheet.showNotice((if (MobileLanguage.english) "Code sent to $email" else "Código enviado a $email"))
                         } else {
                             dialog.dismiss()
                             showCloudAccountSheet()
                         }
                     }.onFailure { e ->
-                        errView.text = e.message ?: "Error de autenticación"
+                        errView.text = e.message ?: uiText("Authentication error", "Error de autenticación")
                         errView.visibility = View.VISIBLE
                     }
                 }
@@ -325,14 +326,14 @@ internal fun CockpitActivity.showCloudAccountSheet() {
         signUpBtn.setOnClickListener {
             val cfg = cloudSupabaseConfig()
             if (cfg == null) {
-                errView.text = "Primero configura la URL y Publishable Key de Supabase abajo."
+                errView.text = uiText("Set up your Supabase URL and publishable key below first.", "Primero configura la URL y Publishable Key de Supabase abajo.")
                 errView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
             val email = emailField.text.toString().trim().lowercase()
             val pass = passField.text.toString()
             if (!email.contains("@") || pass.length < 8) {
-                errView.text = "Correo válido y contraseña de al menos 8 caracteres."
+                errView.text = uiText("Enter a valid email address and a password of at least 8 characters.", "Correo válido y contraseña de al menos 8 caracteres.")
                 errView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
@@ -356,10 +357,10 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                             dialog.dismiss()
                             showCloudAccountSheet()
                         } else {
-                            this@showCloudAccountSheet.showNotice("Cuenta creada. Revisa tu correo y confirma.")
+                            this@showCloudAccountSheet.showNotice(uiText("Account created. Check your email to confirm.", "Cuenta creada. Revisa tu correo y confirma."))
                         }
                     }.onFailure { e ->
-                        errView.text = e.message ?: "No se pudo crear la cuenta"
+                        errView.text = e.message ?: uiText("Couldn’t create account", "No se pudo crear la cuenta")
                         errView.visibility = View.VISIBLE
                     }
                 }
@@ -376,22 +377,22 @@ internal fun CockpitActivity.showCloudAccountSheet() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = if (showServerCfg) View.VISIBLE else View.GONE
         }
-        sbWrap.addView(text("Servidor Supabase personalizado", 11, CockpitTheme.muted).apply {
+        sbWrap.addView(text(uiText("Custom Supabase server", "Servidor Supabase personalizado"), 11, CockpitTheme.muted).apply {
             setPadding(0, 0, 0, dp(6))
         })
-        val sbUrlField = field("https://tu-proyecto.supabase.co", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
+        val sbUrlField = field(uiText("https://your-project.supabase.co", "https://tu-proyecto.supabase.co"), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
             setText(store.get("cloud_sb_url").orEmpty())
         }
-        val sbKeyField = field("Publishable Key (sb_publishable_...)", InputType.TYPE_CLASS_TEXT).apply {
+        val sbKeyField = field(uiText("Publishable Key (sb_publishable_...)", "Clave pública (sb_publishable_...)"), InputType.TYPE_CLASS_TEXT).apply {
             setText(store.get("cloud_sb_key").orEmpty())
         }
         sbWrap.addView(sbUrlField, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         sbWrap.addView(sbKeyField, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        sbWrap.addView(pillButton("Guardar servidor", CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 13, bold = true) {
+        sbWrap.addView(pillButton(uiText("Save server", "Guardar servidor"), CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 13, bold = true) {
             val u = sbUrlField.text.toString().trim().trimEnd('/')
             val k = sbKeyField.text.toString().trim()
             if (!u.startsWith("https://") || k.length < 20 || k.startsWith("sb_secret_") || k.contains("service_role")) {
-                errView.text = "Usa una URL HTTPS y tu Publishable Key pública (nunca service_role)."
+                errView.text = uiText("Use an HTTPS URL and your public publishable key. Never use service_role.", "Usa una URL HTTPS y tu Publishable Key pública (nunca service_role).")
                 errView.visibility = View.VISIBLE
                 return@pillButton
             }
@@ -399,11 +400,11 @@ internal fun CockpitActivity.showCloudAccountSheet() {
             store.put("cloud_sb_key", k)
             errView.visibility = View.GONE
             sbWrap.visibility = View.GONE
-            this@showCloudAccountSheet.showNotice("Servidor Supabase guardado")
+            this@showCloudAccountSheet.showNotice(uiText("Supabase server saved", "Servidor Supabase guardado"))
         }, LinearLayout.LayoutParams(-1, -2))
 
         val cfgToggle = text(
-            if (showServerCfg) "Ocultar servidor personalizado" else "Servidor personalizado",
+            if (showServerCfg) uiText("Hide custom server", "Ocultar servidor personalizado") else uiText("Custom server", "Servidor personalizado"),
             12, CockpitTheme.dim,
         ).apply {
             gravity = Gravity.CENTER
@@ -411,7 +412,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
             setOnClickListener {
                 showServerCfg = !showServerCfg
                 sbWrap.visibility = if (showServerCfg) View.VISIBLE else View.GONE
-                text = if (showServerCfg) "Ocultar servidor personalizado" else "Servidor personalizado"
+                text = if (showServerCfg) uiText("Hide custom server", "Ocultar servidor personalizado") else uiText("Custom server", "Servidor personalizado")
             }
         }
         body.addView(cfgToggle, LinearLayout.LayoutParams(-1, -2))
@@ -420,17 +421,17 @@ internal fun CockpitActivity.showCloudAccountSheet() {
 }
 
 private fun CockpitActivity.showCloudDevicesSheet(email: String) {
-    showSheet("Mi sesión Cockpit", email) { dialog, body ->
+    showSheet(uiText("My Cockpit account", "Mi sesión Cockpit"), email) { dialog, body ->
         body.addView(IncidentReports.toggle(this@showCloudDevicesSheet))
         val listBox = column()
-        val statusMsg = text("Buscando tus PCs conectadas…", 13, CockpitTheme.muted).apply {
+        val statusMsg = text(uiText("Looking for your connected PCs…", "Buscando tus PCs conectadas…"), 13, CockpitTheme.muted).apply {
             setPadding(dp(2), dp(6), dp(2), dp(10))
         }
         body.addView(statusMsg)
         body.addView(listBox)
 
         fun loadDevices() {
-            statusMsg.text = "Sincronizando equipos…"
+            statusMsg.text = uiText("Syncing devices…", "Sincronizando equipos…")
             statusMsg.visibility = View.VISIBLE
             listBox.removeAllViews()
             worker.execute {
@@ -440,7 +441,7 @@ private fun CockpitActivity.showCloudDevicesSheet(email: String) {
                     res.onSuccess { devices ->
                         listBox.removeAllViews()
                         if (devices.isEmpty()) {
-                            statusMsg.text = "Aún no hay PCs anunciadas en esta cuenta. Inicia sesión con la misma cuenta en Cockpit Desktop."
+                            statusMsg.text = uiText("No PCs are available on this account yet. Sign in to Cockpit Desktop with the same account.", "Aún no hay PCs anunciadas en esta cuenta. Inicia sesión con la misma cuenta en Cockpit Desktop.")
                             statusMsg.visibility = View.VISIBLE
                         } else {
                             statusMsg.visibility = View.GONE
@@ -467,14 +468,14 @@ private fun CockpitActivity.showCloudDevicesSheet(email: String) {
                                     ellipsize = TextUtils.TruncateAt.END
                                 })
                                 info.addView(text(
-                                    "${dev.platform} · ${if (dev.online) "En línea" else "Offline"}",
+                                    "${dev.platform} · ${if (dev.online) uiText("Online", "En línea") else uiText("Offline", "Sin conexión")}",
                                     11, CockpitTheme.muted,
                                 ))
                                 rowCard.addView(info, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
 
                                 if (canAutoPair) {
                                     rowCard.addView(
-                                        pillButton("Conectar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12, bold = true) {
+                                        pillButton(uiText("Connect", "Conectar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12, bold = true) {
                                             dialog.dismiss()
                                             connectNode(
                                                 address = targetUrl,
@@ -483,20 +484,20 @@ private fun CockpitActivity.showCloudDevicesSheet(email: String) {
                                                 relayUrl = dev.relayOrigin.ifBlank { null },
                                             ) { pairRes ->
                                                 pairRes.onSuccess(::switchNode).onFailure { err ->
-                                                    showErrorDialog("No se pudo conectar", friendlyPairError(err))
+                                                    showErrorDialog(uiText("Couldn’t connect", "No se pudo conectar"), friendlyPairError(err))
                                                 }
                                             }
                                         },
                                         LinearLayout.LayoutParams(-2, dp(34)),
                                     )
                                 } else {
-                                    rowCard.addView(badgePill("Offline", CockpitTheme.muted, CockpitTheme.elevated))
+                                    rowCard.addView(badgePill(uiText("Offline", "Sin conexión"), CockpitTheme.muted, CockpitTheme.elevated))
                                 }
                                 listBox.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                             }
                         }
                     }.onFailure { e ->
-                        statusMsg.text = e.message ?: "Error cargando equipos"
+                        statusMsg.text = e.message ?: uiText("Couldn’t load devices", "Error cargando equipos")
                         statusMsg.visibility = View.VISIBLE
                     }
                 }
@@ -506,20 +507,20 @@ private fun CockpitActivity.showCloudDevicesSheet(email: String) {
         loadDevices()
 
         val actionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val refreshBtn = pillButton("Actualizar", CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 13, bold = false) {
+        val refreshBtn = pillButton(uiText("Refresh", "Actualizar"), CockpitTheme.ink, CockpitTheme.elevated, CockpitTheme.border, 13, bold = false) {
             loadDevices()
         }.apply {
             minHeight = dp(42)
             background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 12)
         }
-        val logoutBtn = pillButton("Cerrar sesión", CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 13, bold = false) {
+        val logoutBtn = pillButton(uiText("Sign out", "Cerrar sesión"), CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 13, bold = false) {
             store.remove("cloud_access_token")
             store.remove("cloud_refresh_token")
             store.remove("cloud_email")
             store.remove("cloud_provider")
             store.remove("cloud_expires_at")
             dialog.dismiss()
-            this@showCloudDevicesSheet.showNotice("Sesión cerrada")
+            this@showCloudDevicesSheet.showNotice(uiText("Signed out", "Sesión cerrada"))
         }.apply {
             minHeight = dp(42)
             background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 12)
@@ -543,7 +544,7 @@ private fun fetchEnabledOAuthProviders(baseUrl: String, pubKey: String): Set<Str
 private fun CockpitActivity.startAndroidOAuth(provider: String, onError: (String) -> Unit) {
     val cfg = cloudSupabaseConfig()
     if (cfg == null) {
-        onError("Primero configura tu proyecto Supabase abajo.")
+        onError(uiText("Set up your Supabase project below first.", "Primero configura tu proyecto Supabase abajo."))
         return
     }
     val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -565,13 +566,13 @@ private fun CockpitActivity.startAndroidOAuth(provider: String, onError: (String
         }
         startActivity(intent)
     }.onFailure {
-        onError("No se encontró navegador para abrir $provider.")
+        onError((if (MobileLanguage.english) "No browser found to open $provider." else "No se encontró navegador para abrir $provider."))
     }
 }
 
 private fun CockpitActivity.persistCloudAuthJson(resp: JSONObject, fallbackProvider: String): String {
     val token = resp.optString("access_token").trim()
-    if (token.isBlank()) throw IOException("Respuesta sin access_token")
+    if (token.isBlank()) throw IOException(uiText("No access token in the response", "Respuesta sin access_token"))
     val refresh = resp.optString("refresh_token").trim()
     val now = System.currentTimeMillis() / 1000L
     val exp = resp.optLong("expires_at", 0L).takeIf { it > 0L }
@@ -593,7 +594,7 @@ private fun CockpitActivity.ensureFreshCloudToken(baseUrl: String, pubKey: Strin
     val now = System.currentTimeMillis() / 1000L
     if (token.isNotBlank() && exp > now + 90) return token
     val refresh = store.get("cloud_refresh_token").orEmpty()
-    if (refresh.isBlank()) throw IOException("Sesión expirada. Vuelve a iniciar sesión.")
+    if (refresh.isBlank()) throw IOException(uiText("Your session expired. Sign in again.", "Sesión expirada. Vuelve a iniciar sesión."))
     val resp = supabaseJson(baseUrl, pubKey, "POST", "/auth/v1/token?grant_type=refresh_token", null,
         JSONObject().put("refresh_token", refresh))
     persistCloudAuthJson(resp, store.get("cloud_provider") ?: "email")
@@ -601,7 +602,7 @@ private fun CockpitActivity.ensureFreshCloudToken(baseUrl: String, pubKey: Strin
 }
 
 private fun CockpitActivity.fetchCloudDevicesBlocking(): List<CloudDeviceItem> {
-    val cfg = cloudSupabaseConfig() ?: throw IOException("Supabase no configurado.")
+    val cfg = cloudSupabaseConfig() ?: throw IOException(uiText("Supabase is not configured.", "Supabase no configurado."))
     val token = ensureFreshCloudToken(cfg.first, cfg.second)
     val raw = supabaseRaw(
         cfg.first, cfg.second, "GET",
@@ -686,7 +687,7 @@ private fun supabaseRaw(
                 val j = JSONObject(text)
                 j.optString("msg").ifBlank { j.optString("error_description").ifBlank { j.optString("message").ifBlank { j.optString("error") } } }
             }.getOrNull().orEmpty()
-            throw IOException(msg.ifBlank { "Error Supabase HTTP $code" })
+            throw IOException(msg.ifBlank { (if (MobileLanguage.english) "Supabase HTTP error $code" else "Error Supabase HTTP $code") })
         }
         return text
     } finally {

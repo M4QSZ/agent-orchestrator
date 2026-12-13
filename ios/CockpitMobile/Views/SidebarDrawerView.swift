@@ -8,6 +8,7 @@ import UIKit
 struct SidebarDrawerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
+    @State private var pendingChatDeletion: LocalAiChat?
     @State private var draftsOpen = false
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
@@ -72,6 +73,7 @@ struct SidebarDrawerView: View {
                         .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
                         .clipShape(Circle())
                 }
+                .accessibilityLabel(expandedFull ? uiText("Narrow sidebar", "Reducir barra lateral") : uiText("Expand sidebar", "Ampliar barra lateral"))
                 if expandedFull {
                     Button {
                         store.showDrawer = false
@@ -84,6 +86,7 @@ struct SidebarDrawerView: View {
                             .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
                             .clipShape(Circle())
                     }
+                    .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
                 }
                 Button {
                     if store.localAiMode {
@@ -94,7 +97,7 @@ struct SidebarDrawerView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                        Text("Nuevo").font(.system(size: 12, weight: .bold))
+                        Text(uiText("New", "Nuevo")).font(.system(size: 12, weight: .bold))
                     }
                     .foregroundColor(CockpitTheme.primaryFg)
                     .padding(.horizontal, 12)
@@ -106,7 +109,7 @@ struct SidebarDrawerView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim).frame(width: 18, height: 18)
-                TextField("Buscar chats…", text: $query)
+                TextField(uiText("Search chats…", "Buscar chats…"), text: $query)
                     .font(.system(size: 14))
                     .foregroundColor(CockpitTheme.ink)
             }
@@ -123,7 +126,7 @@ struct SidebarDrawerView: View {
                     } label: {
                         HStack(spacing: 9) {
                             Image(systemName: "pencil")
-                            Text("Borradores")
+                            Text(uiText("Drafts", "Borradores"))
                             Spacer()
                             Text("\(store.visibleDrafts.count)").monospacedDigit()
                             Image(systemName: draftsOpen ? "chevron.down" : "chevron.right")
@@ -133,13 +136,13 @@ struct SidebarDrawerView: View {
                     }
                     if draftsOpen {
                         if store.visibleDrafts.isEmpty {
-                            Text("No tienes borradores").font(.caption).foregroundColor(CockpitTheme.muted).padding(10)
+                            Text(uiText("No drafts", "No tienes borradores")).font(.caption).foregroundColor(CockpitTheme.muted).padding(10)
                         }
                         ForEach(store.visibleDrafts) { draft in
                             Button { store.resumeDraft(draft) } label: {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(draft.server == nil ? (store.localChats.first { $0.id == draft.thread }?.title ?? "Chat local")
-                                         : (store.snapshot.threads.first { $0.id == draft.thread }?.title ?? draft.project ?? "Chat nuevo"))
+                                    Text(draft.server == nil ? (store.localChats.first { $0.id == draft.thread }?.title ?? uiText("Local chat", "Chat local"))
+                                         : (store.snapshot.threads.first { $0.id == draft.thread }?.title ?? draft.project ?? uiText("New chat", "Chat nuevo")))
                                         .font(.subheadline).foregroundColor(CockpitTheme.ink).lineLimit(1)
                                     Text(draft.text).font(.caption).foregroundColor(CockpitTheme.muted).lineLimit(2)
                                 }
@@ -174,11 +177,11 @@ struct SidebarDrawerView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Apariencia · \(themeSpec.shortName)")
+                        Text(uiText("Appearance · \(themeSpec.shortName)", "Apariencia · \(themeSpec.shortName)"))
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(CockpitTheme.ink)
                             .lineLimit(1)
-                        Text(store.themeSyncWithDesktop ? "\(CockpitTheme.presets.count) paletas · Igualada con PC" : "\(CockpitTheme.presets.count) paletas · Manual")
+                        Text(store.themeSyncWithDesktop ? uiText("\(CockpitTheme.presets.count) palettes · Synced with PC", "\(CockpitTheme.presets.count) paletas · Igualada con PC") : uiText("\(CockpitTheme.presets.count) palettes · Manual", "\(CockpitTheme.presets.count) paletas · Manual"))
                             .font(.system(size: 11))
                             .foregroundColor(CockpitTheme.muted)
                     }
@@ -200,10 +203,10 @@ struct SidebarDrawerView: View {
             } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(store.proMode ? "Programador" : "Sencillo")
+                        Text(store.proMode ? uiText("Developer", "Programador") : uiText("Simple", "Sencillo"))
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(CockpitTheme.ink)
-                        Text(store.proMode ? "Controles técnicos" : "Interfaz limpia")
+                        Text(store.proMode ? uiText("Technical controls", "Controles técnicos") : uiText("Simple interface", "Interfaz limpia"))
                             .font(.system(size: 11))
                             .foregroundColor(CockpitTheme.muted)
                     }
@@ -228,6 +231,18 @@ struct SidebarDrawerView: View {
         .frame(width: expandedFull ? UIScreen.main.bounds.width : min(UIScreen.main.bounds.width * 0.76, 320))
         .frame(maxHeight: .infinity)
         .background(CockpitTheme.sidebarBg.ignoresSafeArea())
+        .alert(item: $pendingChatDeletion) { chat in
+            let name = chat.title.isEmpty ? uiText("Local chat", "Chat local") : chat.title
+            return Alert(
+                title: Text(uiText("Delete local chat?", "¿Eliminar chat local?")),
+                message: Text(verbatim: name + "\n" + uiText(
+                    "This deletes the conversation on this phone. Your draft will be kept.",
+                    "Se borrará la conversación de este teléfono. Se conservará el borrador."
+                )),
+                primaryButton: .destructive(Text(uiText("Delete", "Eliminar"))) { store.deleteLocalChat(chat.id) },
+                secondaryButton: .cancel(Text(uiText("Cancel", "Cancelar")))
+            )
+        }
         .sheet(item: $editor) { target in
             MobilePetEditor(target: target).environmentObject(store)
         }
@@ -258,7 +273,7 @@ struct SidebarDrawerView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink).frame(width: 18, height: 18)
-                Text(store.node != nil ? "Volver a mi PC" : "Salir de IA local")
+                Text(store.node != nil ? uiText("Back to my PC", "Volver a mi PC") : uiText("Exit local AI", "Salir de IA local"))
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
                 Spacer()
@@ -272,9 +287,9 @@ struct SidebarDrawerView: View {
 
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let matching = store.localChats.filter { q.isEmpty || $0.title.lowercased().contains(q) }
-        sectionHeader("Chats en teléfono", badge: "\(matching.count)")
+        sectionHeader(uiText("Chats on this phone", "Chats en teléfono"), badge: "\(matching.count)")
         if matching.isEmpty {
-            Text("Pulsa + Nuevo o escribe para empezar un chat.")
+            Text(uiText("Tap + New or type to start a chat.", "Pulsa + Nuevo o escribe para empezar un chat."))
                 .font(.system(size: 12))
                 .foregroundColor(CockpitTheme.muted)
                 .padding(.horizontal, 8)
@@ -282,12 +297,13 @@ struct SidebarDrawerView: View {
         } else {
             ForEach(matching) { lc in
                 let isCur = lc.id == store.activeLocalChatId
+                let name = lc.title.isEmpty ? uiText("Local chat", "Chat local") : lc.title
                 HStack(spacing: 6) {
                     Button {
                         store.selectLocalChat(lc.id)
                     } label: {
                         HStack(spacing: 6) {
-                            Text(lc.title.isEmpty ? "Chat local" : lc.title)
+                            Text(name)
                                 .font(.system(size: 14, weight: isCur ? .bold : .regular))
                                 .foregroundColor(CockpitTheme.ink)
                                 .lineLimit(1)
@@ -300,15 +316,17 @@ struct SidebarDrawerView: View {
                         }
                     }
                     Button {
-                        store.deleteLocalChat(lc.id)
+                        pendingChatDeletion = lc
                     } label: {
                         CockpitDuotoneIcon(
                             glyph: .trash,
                             size: 14,
                             color: CockpitIconStyle.color(for: .trash, active: false)
                         )
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(uiText("Delete local chat", "Eliminar chat local") + ", " + name)
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 6)
@@ -319,7 +337,7 @@ struct SidebarDrawerView: View {
             }
         }
 
-        sectionHeader("Opciones")
+        sectionHeader(uiText("Options", "Opciones"))
             .padding(.top, 8)
 
         Button {
@@ -330,7 +348,7 @@ struct SidebarDrawerView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "keyboard").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
-                Text("Cambiar API key").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                Text(uiText("Change API key", "Cambiar API key")).font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -346,7 +364,7 @@ struct SidebarDrawerView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
-                    Text("Conectar una PC").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                    Text(uiText("Connect a PC", "Conectar una PC")).font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
                     Spacer()
                 }
                 .padding(.horizontal, 10)
@@ -396,7 +414,7 @@ struct SidebarDrawerView: View {
                     if assistants.count == 1 {
                         Button { editor = AssistantEditorTarget(thread: first.id) } label: {
                             Image(systemName: "pencil").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Editar asistente")
+                        }.accessibilityLabel(uiText("Edit assistant", "Editar asistente"))
                     } else {
                         Menu {
                             ForEach(assistants) { chat in
@@ -404,11 +422,11 @@ struct SidebarDrawerView: View {
                             }
                         } label: {
                             Image(systemName: "pencil").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Elegir asistente para editar")
+                        }.accessibilityLabel(uiText("Choose an assistant to edit", "Elegir asistente para editar"))
                     }
                     Button { editor = AssistantEditorTarget(thread: nil) } label: {
                         Image(systemName: "plus").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Añadir asistente")
+                    }.accessibilityLabel(uiText("Add assistant", "Añadir asistente"))
                 }
             }
             .foregroundColor(CockpitTheme.ink)
@@ -417,7 +435,7 @@ struct SidebarDrawerView: View {
             .overlay(Capsule().strokeBorder(CockpitTheme.border, lineWidth: 1).allowsHitTesting(false))
         } else if editable && query.isEmpty {
             Button { editor = AssistantEditorTarget(thread: nil) } label: {
-                Label("Añadir asistente", systemImage: "plus")
+                Label(uiText("Add assistant", "Añadir asistente"), systemImage: "plus")
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Capsule())
@@ -430,12 +448,12 @@ struct SidebarDrawerView: View {
         let outsideFolders = visible.filter { $0.assistant == nil && !expanded.contains($0.project.lowercased()) }
         let pinned = outsideFolders.filter { $0.pinned }
         if !pinned.isEmpty {
-            sectionHeader("Fijados", badge: "\(pinned.count)")
+            sectionHeader(uiText("Pinned", "Fijados"), badge: "\(pinned.count)")
             ForEach(pinned) { t in threadRow(t, showProject: false) }
         }
 
         if !projectCounts.isEmpty {
-            sectionHeader("Carpetas")
+            sectionHeader(uiText("Folders", "Carpetas"))
                 .padding(.top, 6)
             ForEach(projectCounts, id: \.name) { item in
                 let isExpanded = expandedProjects.contains(item.name)
@@ -482,7 +500,7 @@ struct SidebarDrawerView: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "plus").font(.system(size: 12)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
-                                Text("Nuevo chat en \(item.name)")
+                                Text(uiText("New chat in \(item.name)", "Nuevo chat en \(item.name)"))
                                     .font(.system(size: 13))
                                     .foregroundColor(CockpitTheme.muted)
                                     .lineLimit(1)
@@ -496,7 +514,7 @@ struct SidebarDrawerView: View {
                             $0.assistant == nil && $0.project.caseInsensitiveCompare(item.name) == .orderedSame
                         }
                         if projThreads.isEmpty {
-                            Text("Sin chats en esta carpeta.")
+                            Text(uiText("No chats in this folder.", "Sin chats en esta carpeta."))
                                 .font(.system(size: 12))
                                 .foregroundColor(CockpitTheme.dim)
                                 .padding(.horizontal, 10)
@@ -534,11 +552,11 @@ struct SidebarDrawerView: View {
 
         let recents = outsideFolders.filter { !$0.pinned }
         if !recents.isEmpty {
-            sectionHeader("Recientes", badge: "\(recents.count)")
+            sectionHeader(uiText("Recent", "Recientes"), badge: "\(recents.count)")
                 .padding(.top, 6)
             ForEach(recents.prefix(24)) { t in threadRow(t, showProject: true) }
         } else if visible.isEmpty {
-            Text("Sin chats todavía.")
+            Text(uiText("No chats yet.", "Sin chats todavía."))
                 .font(.system(size: 13))
                 .foregroundColor(CockpitTheme.muted)
                 .padding(.horizontal, 10)
@@ -546,7 +564,7 @@ struct SidebarDrawerView: View {
         }
 
         if store.proMode || store.savedNodes.count >= 2 {
-            sectionHeader("Equipos")
+            sectionHeader(uiText("Devices", "Equipos"))
                 .padding(.top, 8)
             ForEach(store.savedNodes) { n in
                 let isCur = n.url == store.node?.url && !store.localAiMode
@@ -582,7 +600,7 @@ struct SidebarDrawerView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkles").font(.system(size: 13)).foregroundColor(CockpitTheme.accent).frame(width: 18, height: 18)
-                    Text("IA en Teléfono (sin PC)")
+                    Text(uiText("AI on your phone (no PC)", "IA en Teléfono (sin PC)"))
                         .font(.system(size: 13))
                         .foregroundColor(CockpitTheme.ink)
                     Spacer()
@@ -610,8 +628,8 @@ struct SidebarDrawerView: View {
     private func threadRow(_ t: ChatThread, showProject: Bool) -> some View {
         let isCur = t.id == store.activeThread?.id && !store.localAiMode
         let meta: String = {
-            if t.running { return "En curso" }
-            if t.queued > 0 { return "\(t.queued) cola" }
+            if t.running { return uiText("In progress", "En curso") }
+            if t.queued > 0 { return uiText("\(t.queued) queued", "\(t.queued) cola") }
             if showProject && !t.project.isEmpty { return String(t.project.prefix(12)) }
             return ""
         }()

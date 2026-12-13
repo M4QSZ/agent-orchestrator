@@ -40,7 +40,7 @@ struct DictationStripView: View {
                 .frame(width: 8, height: 8)
                 .opacity(0.55 + 0.45 * Double(voice.audioLevel))
 
-            Text("Escuchando dictado…")
+            Text(uiText("Listening for dictation…", "Escuchando dictado…"))
                 .font(.system(size: 12, weight: .bold))
                 .foregroundColor(CockpitTheme.ink)
                 .lineLimit(1)
@@ -61,7 +61,7 @@ struct DictationStripView: View {
             Button {
                 voice.stopRecording()
             } label: {
-                Text("Listo")
+                Text(uiText("Ready", "Listo"))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(CockpitTheme.dangerRed)
                     .padding(.horizontal, 10)
@@ -102,14 +102,14 @@ struct LiveVoiceHudView: View {
                 return liveVoice.outputTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if !liveVoice.inputTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "Tú: \(liveVoice.inputTranscript.trimmingCharacters(in: .whitespacesAndNewlines))"
+                return uiText("You: \(liveVoice.inputTranscript.trimmingCharacters(in: .whitespacesAndNewlines))", "Tú: \(liveVoice.inputTranscript.trimmingCharacters(in: .whitespacesAndNewlines))")
             }
         }
         switch liveVoice.state {
-        case .connecting: return "· Conectando…"
-        case .listening: return liveVoice.micActive ? "" : "· Silenciado"
-        case .speaking: return "· Hablando…"
-        case .executingTool: return "· Enviando…"
+        case .connecting: return uiText("· Connecting…", "· Conectando…")
+        case .listening: return liveVoice.micActive ? "" : uiText("· Muted", "· Silenciado")
+        case .speaking: return uiText("· Speaking…", "· Hablando…")
+        case .executingTool: return uiText("· Sending…", "· Enviando…")
         case .error: return "· Error"
         case .disconnected: return ""
         }
@@ -184,6 +184,7 @@ struct LiveVoiceHudView: View {
                                 )
                                 .clipShape(Circle())
                         }
+                        .accessibilityLabel(liveVoice.micActive ? uiText("Mute microphone", "Silenciar micrófono") : uiText("Unmute microphone", "Activar micrófono"))
 
                         Button {
                             liveVoice.toggleSpeakerMuted()
@@ -201,6 +202,7 @@ struct LiveVoiceHudView: View {
                                 )
                                 .clipShape(Circle())
                         }
+                        .accessibilityLabel(liveVoice.speakerMuted ? uiText("Unmute speaker", "Activar altavoz") : uiText("Mute speaker", "Silenciar altavoz"))
                     }
 
                     Button {
@@ -214,6 +216,7 @@ struct LiveVoiceHudView: View {
                             .background(CockpitTheme.elevated)
                             .clipShape(Circle())
                     }
+                    .accessibilityLabel(uiText("Live Voice settings", "Ajustes de Voz en Vivo"))
 
                     Button {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.82)) {
@@ -225,6 +228,7 @@ struct LiveVoiceHudView: View {
                             .foregroundColor(CockpitTheme.muted)
                             .frame(width: 26, height: 26)
                     }
+                    .accessibilityLabel(liveVoice.collapsed ? uiText("Expand transcript", "Mostrar transcripción") : uiText("Collapse transcript", "Ocultar transcripción"))
 
                     Button {
                         if active {
@@ -236,7 +240,7 @@ struct LiveVoiceHudView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
-                            Text(active ? "Fin" : "Cerrar")
+                            Text(active ? uiText("End", "Fin") : uiText("Close", "Cerrar"))
                                 .font(.system(size: 11, weight: .bold))
                         }
                         .foregroundColor(endFg)
@@ -280,7 +284,7 @@ struct LiveVoiceHudView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: liveVoice.micActive ? "mic.fill" : "mic")
                                     .font(.system(size: 13, weight: .semibold))
-                                Text(liveVoice.micActive ? "Hablando… toca para pausar" : "Toca para hablar (Push-to-Talk)")
+                                Text(liveVoice.micActive ? uiText("Speaking… tap to pause", "Hablando… toca para pausar") : uiText("Tap to speak (push to talk)", "Toca para hablar (Push-to-Talk)"))
                                     .font(.system(size: 12, weight: .bold))
                             }
                             .foregroundColor(liveVoice.micActive ? CockpitTheme.connectedGreen : CockpitTheme.ink)
@@ -332,7 +336,7 @@ struct LiveVoiceHudView: View {
                 }
             }
             if !inTxt.isEmpty {
-                Text("Tú: \(inTxt)")
+                Text(uiText("You: \(inTxt)", "Tú: \(inTxt)"))
                     .font(.system(size: outTxt.isEmpty ? 13 : 11.5))
                     .foregroundColor(CockpitTheme.muted)
             }
@@ -343,11 +347,11 @@ struct LiveVoiceHudView: View {
             }
             if outTxt.isEmpty && inTxt.isEmpty && notice.isEmpty {
                 let placeholder: String = {
-                    if liveVoice.state == .connecting { return "Conectando con Gemini Live…" }
+                    if liveVoice.state == .connecting { return uiText("Connecting to Gemini Live…", "Conectando con Gemini Live…") }
                     if liveVoice.mode == .pushToTalk && !liveVoice.micActive {
-                        return "Toca el botón de micrófono para hablar…"
+                        return uiText("Tap the microphone to speak…", "Toca el botón de micrófono para hablar…")
                     }
-                    return "Escuchando… habla con naturalidad"
+                    return uiText("Listening… speak naturally", "Escuchando… habla con naturalidad")
                 }()
                 Text(placeholder)
                     .font(.system(size: 13))
@@ -387,6 +391,7 @@ struct LiveVoiceSettingsSheetView: View {
     @ObservedObject var liveVoice: LiveVoiceManager
     @Environment(\.dismiss) private var dismiss
 
+    @State private var confirmKeyRemoval = false
     @State private var apiKeyInput: String = ""
     @State private var selectedVoice: String = "Aoede"
     @State private var selectedMode: LiveVoiceMode = .continuous
@@ -400,7 +405,7 @@ struct LiveVoiceSettingsSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Usa tu propia GEMINI_API_KEY de Google AI Studio (Free Tier o pago por uso). El audio solo se transmite mientras la sesión en vivo está activa.")
+                    Text(uiText("Use your own GEMINI_API_KEY from Google AI Studio (free tier or pay as you go). Audio is sent only while the live session is active.", "Usa tu propia GEMINI_API_KEY de Google AI Studio (Free Tier o pago por uso). El audio solo se transmite mientras la sesión en vivo está activa."))
                         .font(.system(size: 12))
                         .foregroundColor(CockpitTheme.muted)
 
@@ -419,8 +424,8 @@ struct LiveVoiceSettingsSheetView: View {
 
                         SecureField(
                             !resolvedKey.isEmpty && existingDedicated.isEmpty
-                                ? "Usando clave Gemini de IA local (\(LiveVoiceManager.maskKey(resolvedKey)))"
-                                : "Pega tu GEMINI_API_KEY (AIza…)",
+                                ? uiText("Using the local AI Gemini key (\(LiveVoiceManager.maskKey(resolvedKey)))", "Usando clave Gemini de IA local (\(LiveVoiceManager.maskKey(resolvedKey)))")
+                                : uiText("Paste your GEMINI_API_KEY (AIza…)", "Pega tu GEMINI_API_KEY (AIza…)"),
                             text: $apiKeyInput
                         )
                         .textInputAutocapitalization(.never)
@@ -438,7 +443,7 @@ struct LiveVoiceSettingsSheetView: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: "arrow.up.right.square")
                                             .font(.system(size: 12))
-                                        Text("Obtener clave en AI Studio")
+                                        Text(uiText("Get a key in AI Studio", "Obtener clave en AI Studio"))
                                             .font(.system(size: 12, weight: .semibold))
                                     }
                                     .foregroundColor(CockpitTheme.ink)
@@ -451,11 +456,9 @@ struct LiveVoiceSettingsSheetView: View {
                             }
                             if !existingDedicated.isEmpty {
                                 Button {
-                                    apiKeyInput = ""
-                                    liveVoice.saveSettings(apiKey: "", voice: selectedVoice, mode: selectedMode, echoGuard: echoGuard)
-                                    store.showToast("Clave eliminada")
+                                    confirmKeyRemoval = true
                                 } label: {
-                                    Text("Borrar")
+                                    Text(uiText("Delete", "Borrar"))
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundColor(CockpitTheme.dangerRed)
                                         .padding(.horizontal, 14)
@@ -469,7 +472,7 @@ struct LiveVoiceSettingsSheetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("MODO DE MICRÓFONO")
+                        Text(uiText("MICROPHONE MODE", "MODO DE MICRÓFONO"))
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(CockpitTheme.muted)
                         HStack(spacing: 8) {
@@ -492,7 +495,7 @@ struct LiveVoiceSettingsSheetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("VOZ DEL ASISTENTE")
+                        Text(uiText("ASSISTANT VOICE", "VOZ DEL ASISTENTE"))
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(CockpitTheme.muted)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -518,10 +521,10 @@ struct LiveVoiceSettingsSheetView: View {
 
                     Toggle(isOn: $echoGuard) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Protección contra eco")
+                            Text(uiText("Echo protection", "Protección contra eco"))
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(CockpitTheme.ink)
-                            Text(echoGuard ? "Pausa envío de mic mientras habla la IA" : "Permite interrupción continua")
+                            Text(echoGuard ? uiText("Pause microphone input while the AI speaks", "Pausa envío de mic mientras habla la IA") : uiText("Allow interruptions at any time", "Permite interrupción continua"))
                                 .font(.system(size: 12))
                                 .foregroundColor(CockpitTheme.muted)
                         }
@@ -546,15 +549,15 @@ struct LiveVoiceSettingsSheetView: View {
                             if liveVoice.hasApiKey() {
                                 liveVoice.start()
                             } else {
-                                store.showToast("Ingresa tu GEMINI_API_KEY primero")
+                                store.showToast(uiText("Enter your GEMINI_API_KEY first", "Ingresa tu GEMINI_API_KEY primero"))
                             }
                         } else {
-                            store.showToast("Ajustes de Voz en Vivo guardados")
+                            store.showToast(uiText("Live Voice settings saved", "Ajustes de Voz en Vivo guardados"))
                         }
                     } label: {
                         HStack(spacing: 8) {
                             LiveVoiceWaveformView(color: CockpitTheme.primaryFg, active: false, level: 0)
-                            Text(store.liveVoiceAutoStartAfterSave || !liveVoice.isActive ? "Guardar e iniciar Voz en Vivo" : "Guardar ajustes")
+                            Text(store.liveVoiceAutoStartAfterSave || !liveVoice.isActive ? uiText("Save and start Live Voice", "Guardar e iniciar Voz en Vivo") : uiText("Save settings", "Guardar ajustes"))
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(CockpitTheme.primaryFg)
                         }
@@ -567,11 +570,21 @@ struct LiveVoiceSettingsSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Voz en Vivo")
+            .alert(uiText("Delete Live Voice key?", "¿Borrar la clave de Voz en Vivo?"), isPresented: $confirmKeyRemoval) {
+                Button(uiText("Delete", "Borrar"), role: .destructive) {
+                    liveVoice.removeDedicatedKey()
+                    apiKeyInput = ""
+                }
+                Button(uiText("Cancel", "Cancelar"), role: .cancel) {}
+            } message: {
+                Text(uiText("Only the dedicated voice key on this phone will be removed.",
+                            "Solo se borrará la clave de voz guardada en este teléfono."))
+            }
+            .navigationTitle(uiText("Live Voice", "Voz en Vivo"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }
+                    Button(uiText("Close", "Cerrar")) { dismiss() }
                         .foregroundColor(CockpitTheme.muted)
                 }
             }

@@ -27,14 +27,14 @@ internal fun CockpitActivity.scanPairing() {
     runCatching {
         startActivityForResult(Intent(this, QrScannerActivity::class.java), REQUEST_QR_SCAN)
     }.onFailure { err ->
-        showErrorDialog("Escáner QR no disponible", err.message ?: "No se pudo abrir la cámara.")
+        showErrorDialog(uiText("QR scanner unavailable", "Escáner QR no disponible"), err.message ?: uiText("Couldn’t open the camera.", "No se pudo abrir la cámara."), IncidentReports.Code.pairing)
     }
 }
 
 internal fun CockpitActivity.handleQrScanResult(raw: String) {
     val payload = parsePairing(raw)
     if (payload == null) {
-        showErrorDialog("QR no reconocido", "El código escaneado no es un QR de emparejamiento de Cockpit.")
+        showErrorDialog(uiText("Unrecognized QR code", "QR no reconocido"), uiText("This isn’t a Cockpit pairing QR code.", "El código escaneado no es un QR de emparejamiento de Cockpit."), IncidentReports.Code.pairing)
         return
     }
     showQrVerificationDialog(payload)
@@ -47,19 +47,19 @@ internal fun CockpitActivity.showQrVerificationDialog(payload: PairingPayload) {
         ?: uri?.let { if (it.port > 0) "${it.host}:${it.port}" else it.host }
         ?: payload.url
 
-    showSheet("Confirmar emparejamiento", "Verifica que el código coincida en tu PC") { dialog, body ->
+    showSheet(uiText("Confirm pairing", "Confirmar emparejamiento"), uiText("Check that the code matches the one on your PC", "Verifica que el código coincida en tu PC")) { dialog, body ->
         val hostCard = column().apply {
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        hostCard.addView(text("Equipo detectado", 11, CockpitTheme.muted))
+        hostCard.addView(text(uiText("Device detected", "Equipo detectado"), 11, CockpitTheme.muted))
         hostCard.addView(text(hostLabel, 15, CockpitTheme.ink).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(2), 0, 0)
         })
         body.addView(hostCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        body.addView(text("Código de verificación", 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(6)) })
+        body.addView(text(uiText("Verification code", "Código de verificación"), 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(6)) })
         val codeBox = text(formatOtp(payload.otp), 26, CockpitTheme.ink).apply {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
@@ -67,17 +67,17 @@ internal fun CockpitActivity.showQrVerificationDialog(payload: PairingPayload) {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         body.addView(codeBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-        body.addView(text("Si los 8 dígitos coinciden con los de Cockpit en tu PC, pulsa Emparejar.", 12, CockpitTheme.muted).apply {
+        body.addView(text(uiText("If the 8 digits match the code in Cockpit on your PC, tap Pair.", "Si los 8 dígitos coinciden con los de Cockpit en tu PC, pulsa Emparejar."), 12, CockpitTheme.muted).apply {
             setPadding(dp(2), 0, dp(2), dp(14))
         })
 
-        val pairBtn = pillButton("Emparejar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 15, bold = true) {
+        val pairBtn = pillButton(uiText("Pair", "Emparejar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 15, bold = true) {
             dialog.dismiss()
             connectNode(payload.url, payload.otp, expectedHost = payload.host, relayUrl = payload.relayUrl) { result ->
                 result.onSuccess(::switchNode).onFailure { err ->
                     val msg = friendlyPairError(err)
                     statusLine.text = msg
-                    showErrorDialog("No se pudo emparejar", msg)
+                    showErrorDialog(uiText("Couldn’t pair", "No se pudo emparejar"), msg, IncidentReports.Code.pairing)
                 }
             }
         }.apply {
@@ -115,21 +115,24 @@ internal fun formatOtp(otp: String): String {
 }
 
 internal fun CockpitActivity.showPairing(prefillUrl: String = "", prefillHost: String = "") {
-    val title = if (prefillHost.isNotBlank()) "Conectar $prefillHost" else "Emparejar equipo"
-    showSheet(title, "Ingresa la dirección IP local y el código de 8 dígitos", hasInput = true) { dialog, body ->
-        body.addView(text("Dirección del equipo", 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(5)) })
+    val title = if (prefillHost.isNotBlank()) (if (MobileLanguage.english) "Connect to $prefillHost" else "Conectar $prefillHost") else uiText("Pair device", "Emparejar equipo")
+    showSheet(title, uiText("Enter the Wi-Fi address or 4G link and the 8-digit code", "Ingresa la dirección Wi-Fi o enlace 4G y el código de 8 dígitos"), hasInput = true) { dialog, body ->
+        body.addView(text(uiText("Device address", "Dirección del equipo"), 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(5)) })
         val url = field("http://192.168.1.10:47823", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
+            contentDescription = uiText("Device address", "Dirección del equipo")
             if (prefillUrl.isNotBlank()) setText(prefillUrl)
         }
         body.addView(url, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        body.addView(text("Código de 8 dígitos", 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(5)) })
+        body.addView(text(uiText("8-digit code", "Código de 8 dígitos"), 12, CockpitTheme.muted).apply { setPadding(dp(2), 0, 0, dp(5)) })
         val code = field("1234 5678", InputType.TYPE_CLASS_NUMBER).apply {
+            contentDescription = uiText("8-digit code", "Código de 8 dígitos")
             typeface = Typeface.MONOSPACE
         }
         body.addView(code, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        val errView = text("", 12, CockpitTheme.dangerRed).apply {
+        val errView = text("", 12, CockpitTheme.ink).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 10)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             visibility = View.GONE
@@ -137,23 +140,23 @@ internal fun CockpitActivity.showPairing(prefillUrl: String = "", prefillHost: S
         body.addView(errView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         lateinit var submitBtn: TextView
-        submitBtn = pillButton("Emparejar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 15, bold = true) {
+        submitBtn = pillButton(uiText("Pair", "Emparejar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 15, bold = true) {
             errView.visibility = View.GONE
             val address = validNode(url.text.toString())
             val otp = normalizeOtp(code.text.toString())
             if (address == null) {
-                errView.text = "Usa una dirección IP local válida (ej. 192.168.1.10:47823)"
+                errView.text = uiText("Enter a local IP address (e.g. 192.168.1.10:47823) or a valid HTTPS 4G Relay link.", "Usa una dirección IP local (ej. 192.168.1.10:47823) o enlace Relay 4G HTTPS válido.")
                 errView.visibility = View.VISIBLE
                 return@pillButton
             }
             if (otp == null) {
-                errView.text = "Introduce los 8 dígitos del código"
+                errView.text = uiText("Enter all 8 digits of the code", "Introduce los 8 dígitos del código")
                 errView.visibility = View.VISIBLE
                 return@pillButton
             }
             submitBtn.isEnabled = false
             submitBtn.alpha = 0.5f
-            submitBtn.text = "Emparejando…"
+            submitBtn.text = uiText("Pairing…", "Emparejando…")
             connectNode(address, otp, expectedHost = prefillHost.ifBlank { null }) { next ->
                 next.onSuccess {
                     dialog.dismiss()
@@ -163,7 +166,7 @@ internal fun CockpitActivity.showPairing(prefillUrl: String = "", prefillHost: S
                     errView.visibility = View.VISIBLE
                     submitBtn.isEnabled = true
                     submitBtn.alpha = 1f
-                    submitBtn.text = "Emparejar"
+                    submitBtn.text = uiText("Pair", "Emparejar")
                 }
             }
         }.apply {
@@ -185,10 +188,10 @@ internal fun CockpitActivity.connectNode(
     relayUrl: String? = null,
     done: (Result<Node>) -> Unit,
 ) {
-    statusLine.text = "Emparejando equipo…"
+    statusLine.text = uiText("Pairing device…", "Emparejando equipo…")
     worker.execute {
         val next = runCatching {
-            val cleanOtp = normalizeOtp(otp) ?: throw IOException("El código debe tener 8 dígitos.")
+            val cleanOtp = normalizeOtp(otp) ?: throw IOException(uiText("The code must have 8 digits.", "El código debe tener 8 dígitos."))
             val payload = JSONObject().put("otp", cleanOtp).put("label", android.os.Build.MODEL)
             var finalUrl = address
             val lanTimeout = if (!relayUrl.isNullOrBlank() && address.startsWith("http://")) 2_200 else 4_500
@@ -254,17 +257,17 @@ internal fun CockpitActivity.connectNode(
 
 internal fun CockpitActivity.discoverLanInline() {
     discoveryHint.visibility = View.VISIBLE
-    discoveryHint.text = "Buscando PCs con Cockpit en tu Wi-Fi…"
+    discoveryHint.text = uiText("Looking for PCs running Cockpit on your Wi-Fi network…", "Buscando PCs con Cockpit en tu Wi-Fi…")
     discoveryContainer.removeAllViews()
     worker.execute {
         val found = LanDiscovery.scan()
         ui.post {
             if (isDestroyed) return@post
             if (found.isEmpty()) {
-                discoveryHint.text = "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y verifica el firewall (47823/47824)."
+                discoveryHint.text = uiText("No PCs found on Wi-Fi. Open Cockpit on your PC and check firewall ports 47823 and 47824.", "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y verifica el firewall (47823/47824).")
                 return@post
             }
-            discoveryHint.text = "Equipos encontrados en tu Wi-Fi:"
+            discoveryHint.text = uiText("Devices found on your Wi-Fi network", "Equipos encontrados en tu Wi-Fi:")
             for (item in found) {
                 val rowCard = row().apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -278,7 +281,7 @@ internal fun CockpitActivity.discoverLanInline() {
                 info.addView(text(item.host, 14, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
                 info.addView(text(item.url, 11, CockpitTheme.muted))
                 rowCard.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-                val connectTag = text("Conectar", 12, CockpitTheme.accent).apply {
+                val connectTag = text(uiText("Connect", "Conectar"), 12, CockpitTheme.accent).apply {
                     typeface = Typeface.DEFAULT_BOLD
                     setPadding(dp(8), dp(6), dp(4), dp(6))
                 }
@@ -290,21 +293,21 @@ internal fun CockpitActivity.discoverLanInline() {
 }
 
 internal fun CockpitActivity.discoverLanDialog() {
-    statusLine.text = "Buscando PCs con Cockpit en tu Wi-Fi…"
+    statusLine.text = uiText("Looking for PCs running Cockpit on your Wi-Fi network…", "Buscando PCs con Cockpit en tu Wi-Fi…")
     worker.execute {
         val found = LanDiscovery.scan()
         ui.post {
             if (isDestroyed) return@post
             if (found.isEmpty()) {
-                showErrorDialog("Sin equipos en Wi-Fi", "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y revisa que el firewall permita TCP 47823 y UDP 47824.")
+                showErrorDialog(uiText("No devices found on Wi-Fi", "Sin equipos en Wi-Fi"), uiText("No PCs found on Wi-Fi. Open Cockpit on your PC and check that the firewall allows TCP 47823 and UDP 47824.", "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y revisa que el firewall permita TCP 47823 y UDP 47824."))
                 return@post
             }
-            showSheet("Equipos en Wi-Fi", "${found.size} equipo(s) detectado(s)") { dialog, body ->
+            showSheet(uiText("Devices on Wi-Fi", "Equipos en Wi-Fi"), (if (MobileLanguage.english) "Devices found: ${found.size}" else "${found.size} equipo(s) detectado(s)")) { dialog, body ->
                 for (item in found) {
                     val rowCard = sheetOptionCard(
                         title = item.host,
                         subtitle = item.url,
-                        badgeText = "Conectar",
+                        badgeText = uiText("Connect", "Conectar"),
                         badgeFg = CockpitTheme.accent,
                         badgeBg = CockpitTheme.accentTint,
                         dotColor = CockpitTheme.connectedGreen,

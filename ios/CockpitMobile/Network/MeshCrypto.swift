@@ -31,10 +31,10 @@ enum MeshCrypto {
 
         var errorDescription: String? {
             switch self {
-            case .invalidKey: return "Clave Cockpit Mesh inválida (se esperaban 32 bytes)."
-            case .invalidEnvelope: return "Sobre E2EE Cockpit Mesh inválido."
-            case .invalidTimestamp: return "Timestamp de respuesta E2EE fuera de ventana (±300 s)."
-            case .authenticationFailed: return "Falló la autenticación AES-256-GCM de Cockpit Mesh."
+            case .invalidKey: return uiText("Invalid Cockpit Mesh key (expected 32 bytes).", "Clave Cockpit Mesh inválida (se esperaban 32 bytes).")
+            case .invalidEnvelope: return uiText("Invalid Cockpit Mesh E2EE envelope.", "Sobre E2EE Cockpit Mesh inválido.")
+            case .invalidTimestamp: return uiText("E2EE response timestamp outside the allowed range (±300 s).", "Timestamp de respuesta E2EE fuera de ventana (±300 s).")
+            case .authenticationFailed: return uiText("Cockpit Mesh AES-256-GCM authentication failed.", "Falló la autenticación AES-256-GCM de Cockpit Mesh.")
             }
         }
     }

@@ -9,17 +9,17 @@ struct AiControlsSheetView: View {
     @State private var searchQuery = ""
 
     private let simpleStops: [(title: String, desc: String)] = [
-        ("Rápido", "Respuestas directas y veloces para preguntas simples"),
-        ("Equilibrado", "El mejor balance entre velocidad y calidad"),
-        ("Profundo", "Piensa a fondo y coordina subagentes para tareas difíciles"),
+        (uiText("Fast", "Rápido"), uiText("Fast, direct answers to simple questions", "Respuestas directas y veloces para preguntas simples")),
+        (uiText("Balanced", "Equilibrado"), uiText("A balance of speed and quality", "El mejor balance entre velocidad y calidad")),
+        (uiText("Deep", "Profundo"), uiText("Thinks deeply and coordinates subagents for complex tasks", "Piensa a fondo y coordina subagentes para tareas difíciles")),
     ]
 
     private let proStops: [(title: String, desc: String, key: String)] = [
-        ("Auto", "Nivel recomendado según el prompt", "auto"),
-        ("Bajo", "Respuestas rápidas y ligeras", "low"),
-        ("Med", "Equilibrio velocidad y profundidad", "medium"),
-        ("Alto", "Análisis profundo y depuración", "high"),
-        ("Máx", "Máximo esfuerzo de razonamiento", "max"),
+        ("Auto", uiText("Recommended effort for your prompt", "Nivel recomendado según el prompt"), "auto"),
+        (uiText("Low", "Bajo"), uiText("Quick, lightweight answers", "Respuestas rápidas y ligeras"), "low"),
+        ("Med", uiText("A balance of speed and depth", "Equilibrio velocidad y profundidad"), "medium"),
+        (uiText("High", "Alto"), uiText("In-depth analysis and debugging", "Análisis profundo y depuración"), "high"),
+        (uiText("Max", "Máx"), uiText("Maximum reasoning effort", "Máximo esfuerzo de razonamiento"), "max"),
     ]
 
     var body: some View {
@@ -41,11 +41,11 @@ struct AiControlsSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle(store.proMode ? "Modelo y control Pro" : "Tu IA y ritmo")
+            .navigationTitle(store.proMode ? uiText("Model and pro controls", "Modelo y control Pro") : uiText("Your AI and pace", "Tu IA y ritmo"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }
@@ -53,7 +53,7 @@ struct AiControlsSheetView: View {
 
     private var simplePaceSection: some View {
         PillSliderView(
-            headerTitle: "RITMO",
+            headerTitle: uiText("PACE", "RITMO"),
             stops: simpleStops,
             selectedIndex: Binding(
                 get: { store.simplePaceIndex },
@@ -71,7 +71,7 @@ struct AiControlsSheetView: View {
     private var proEffortSection: some View {
         let idx = proStops.firstIndex(where: { $0.key == store.selectedEffort }) ?? 0
         return PillSliderView(
-            headerTitle: "ESFUERZO",
+            headerTitle: uiText("EFFORT", "ESFUERZO"),
             stops: proStops.map { ($0.title, $0.desc) },
             selectedIndex: Binding(
                 get: { idx },
@@ -86,19 +86,19 @@ struct AiControlsSheetView: View {
 
     private var permissionsSection: some View {
         let opts: [(value: String, title: String, desc: String, icon: String)] = [
-            ("SafeReadOnly", "Solo lectura", "Consulta y análisis sin modificar archivos", "lock"),
-            ("AcceptEdits", "Editar archivos", "Permite cambios en el repositorio", "pencil"),
-            ("FullAutoBypass", "Full Auto", "Acceso completo (requiere equipo de confianza)", "shield.lefthalf.filled"),
+            ("SafeReadOnly", uiText("Read only", "Solo lectura"), uiText("Inspect and analyze files without changing them", "Consulta y análisis sin modificar archivos"), "lock"),
+            ("AcceptEdits", uiText("Edit files", "Editar archivos"), uiText("Allow changes in the repository", "Permite cambios en el repositorio"), "pencil"),
+            ("FullAutoBypass", "Full Auto", uiText("Full access (requires a trusted device)", "Acceso completo (requiere equipo de confianza)"), "shield.lefthalf.filled"),
         ]
         let note: String = {
             switch store.isTrustedDevice {
-            case true: return "Dispositivo de confianza: Editar y Full Auto activos"
-            case false: return "Solo lectura · Pulsa 'Confiar' en Cockpit Desktop › Equipos para Editar/Full Auto"
-            default: return "Requiere 'Confiar' en Cockpit Desktop › Equipos para Editar/Full Auto"
+            case true: return uiText("Trusted device. Edit and Full Auto are available", "Dispositivo de confianza: Editar y Full Auto activos")
+            case false: return uiText("Read only. Select Trust in Cockpit Desktop under Devices to enable Edit and Full Auto", "Solo lectura · Pulsa 'Confiar' en Cockpit Desktop › Equipos para Editar/Full Auto")
+            default: return uiText("Select Trust in Cockpit Desktop under Devices to enable Edit and Full Auto", "Requiere 'Confiar' en Cockpit Desktop › Equipos para Editar/Full Auto")
             }
         }()
         return VStack(alignment: .leading, spacing: 8) {
-            Text("PERMISOS")
+            Text(uiText("PERMISSIONS", "PERMISOS"))
                 .font(.system(size: 11, weight: .bold))
                 .tracking(0.6)
                 .foregroundColor(CockpitTheme.muted)
@@ -135,7 +135,7 @@ struct AiControlsSheetView: View {
     private var liveQuotasSection: some View {
         if !store.snapshot.quotas.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("CUOTAS EN VIVO")
+                Text(uiText("LIVE QUOTAS", "CUOTAS EN VIVO"))
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.6)
                     .foregroundColor(CockpitTheme.muted)
@@ -182,12 +182,12 @@ struct AiControlsSheetView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("TUS IAS DISPONIBLES")
+                Text(uiText("AVAILABLE AI MODELS", "TUS IAS DISPONIBLES"))
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.6)
                     .foregroundColor(CockpitTheme.muted)
                 Spacer()
-                Text("\(models.count) activas")
+                Text(uiText("\(models.count) active", "\(models.count) activas"))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(CockpitTheme.muted)
                     .padding(.horizontal, 7)
@@ -199,7 +199,7 @@ struct AiControlsSheetView: View {
             if models.count > 6 {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundColor(CockpitTheme.dim)
-                    TextField("Buscar modelo…", text: $searchQuery)
+                    TextField(uiText("Search models…", "Buscar modelo…"), text: $searchQuery)
                         .font(.system(size: 14))
                         .foregroundColor(CockpitTheme.ink)
                 }
@@ -223,8 +223,8 @@ struct AiControlsSheetView: View {
                         .background(CockpitTheme.elevated)
                         .cornerRadius(8)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Automático").font(.system(size: 14, weight: .bold)).foregroundColor(CockpitTheme.ink)
-                        Text("Elige tu mejor IA y subagentes según cuota y tarea").font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
+                        Text(uiText("Automatic", "Automático")).font(.system(size: 14, weight: .bold)).foregroundColor(CockpitTheme.ink)
+                        Text(uiText("Choose the best AI and subagents for your quota and task", "Elige tu mejor IA y subagentes según cuota y tarea")).font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
                     }
                     Spacer()
                     if isAuto { Image(systemName: "checkmark").foregroundColor(CockpitTheme.accent) }
@@ -236,7 +236,7 @@ struct AiControlsSheetView: View {
             }
 
             if providers.isEmpty {
-                Text("Conecta tus cuentas en Cockpit Desktop o usa Automático.")
+                Text(uiText("Connect your accounts in Cockpit Desktop or use Automatic.", "Conecta tus cuentas en Cockpit Desktop o usa Automático."))
                     .font(.system(size: 12))
                     .foregroundColor(CockpitTheme.muted)
                     .padding(.vertical, 8)
@@ -261,7 +261,7 @@ struct AiControlsSheetView: View {
                                     .lineLimit(1)
                                 Spacer()
                                 if m.free {
-                                    Text("Gratis")
+                                    Text(uiText("Free", "Gratis"))
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(CockpitTheme.connectedGreen)
                                         .padding(.horizontal, 7)
@@ -345,6 +345,17 @@ private struct PillSliderView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(headerTitle)
+                .accessibilityValue(stops[safeIdx].title)
+                .accessibilityHint(stops[safeIdx].desc)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: selectedIndex = min(safeIdx + 1, stops.count - 1)
+                    case .decrement: selectedIndex = max(safeIdx - 1, 0)
+                    @unknown default: break
+                    }
+                }
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in

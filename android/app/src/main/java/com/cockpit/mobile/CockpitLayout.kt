@@ -79,9 +79,9 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         setOnClickListener { if (localAiMode) exitLocalAiMode() else showNodes() }
     }
     topRow.addView(devicePill, LinearLayout.LayoutParams(dp(48), dp(48)))
-    menuBtn.contentDescription = "Abrir menú"
-    headerDiffBtn.contentDescription = "Archivos modificados"
-    devicePill.contentDescription = "Conexión y equipos"
+    menuBtn.contentDescription = uiText("Open menu", "Abrir menú")
+    headerDiffBtn.contentDescription = uiText("Modified files", "Archivos modificados")
+    devicePill.contentDescription = uiText("Connection and devices", "Conexión y equipos")
     topBar.addView(topRow)
     return topBar
 }
@@ -114,7 +114,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
         letterSpacing = -0.025f
         gravity = Gravity.CENTER
     })
-    brandBox.addView(text("Conecta tu PC o empieza aquí", 13, CockpitTheme.muted).apply {
+    brandBox.addView(text(uiText("Connect your PC or start here", "Conecta tu PC o empieza aquí"), 13, CockpitTheme.muted).apply {
         gravity = Gravity.CENTER
         setPadding(0, dp(5), 0, 0)
     })
@@ -135,7 +135,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
     // Zona inferior al alcance del pulgar: acciones limpias directo sobre el fondo
     val lanBtn = iconPillButton(
         CockpitIcon.WIFI,
-        "Buscar PC en Wi-Fi",
+        uiText("Find PC on Wi-Fi", "Buscar PC en Wi-Fi"),
         CockpitTheme.primaryFg,
         CockpitTheme.primaryBg,
         CockpitTheme.primaryBg,
@@ -150,7 +150,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
     val altRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
     val primaryQrBtn = iconPillButton(
         CockpitIcon.QR,
-        "Escanear QR",
+        uiText("Scan QR", "Escanear QR"),
         CockpitTheme.ink,
         CockpitTheme.elevated,
         Color.TRANSPARENT,
@@ -162,7 +162,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
     }
     val manualBtn = iconPillButton(
         CockpitIcon.KEYBOARD,
-        "Código",
+        uiText("Code", "Código"),
         CockpitTheme.ink,
         CockpitTheme.elevated,
         Color.TRANSPARENT,
@@ -180,19 +180,19 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
     pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(4) })
     pairingWrap.addView(minimalListRow(
         CockpitIcon.SHIELD,
-        "Sesión Cockpit",
-        cloudSessionEmail() ?: "Sin QR",
+        uiText("Cockpit account", "Sesión Cockpit"),
+        cloudSessionEmail() ?: uiText("No QR", "Sin QR"),
     ) { showCloudAccountSheet() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
     pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(32) })
     pairingWrap.addView(minimalListRow(
         CockpitIcon.SPARKLES,
-        "Usar sin PC",
-        "IA local",
+        uiText("Use without a PC", "Usar sin PC"),
+        uiText("Local AI", "IA local"),
     ) { openLocalAiChat() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
     pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(32) })
     pairingWrap.addView(minimalListRow(
         CockpitIcon.LAYERS,
-        "Apariencia",
+        uiText("Appearance", "Apariencia"),
         CockpitTheme.currentSpec.shortName,
     ) { openThemePickerSheet() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
 
@@ -218,7 +218,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         setPadding(dp(14), dp(8), dp(10), dp(8))
     }
     input = EditText(this).apply {
-        hint = "Escribe un mensaje…"
+        hint = uiText("Type a message…", "Escribe un mensaje…")
         setTextColor(CockpitTheme.ink)
         setHintTextColor(CockpitTheme.dim)
         textSize = 15f
@@ -271,7 +271,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     actionRow.addView(voiceBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(4) })
 
     steerChipIcon = iconView(CockpitIcon.COMPASS, 16, CockpitTheme.ink)
-    steerChipLabel = text("Guiar", 12, CockpitTheme.ink, bold = true).apply {
+    steerChipLabel = text(uiText("Guide", "Guiar"), 12, CockpitTheme.ink, bold = true).apply {
         maxLines = 1
         visibility = View.GONE
     }
@@ -279,6 +279,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         gravity = Gravity.CENTER
         background = cardDrawable(CockpitTheme.elevated, CockpitTheme.hairlineStrong, 18)
         visibility = View.GONE
+        contentDescription = uiText("Guide", "Guiar")
         addView(steerChipIcon, LinearLayout.LayoutParams(dp(16), dp(16)))
         addView(steerChipLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         setOnClickListener { steerNow() }

@@ -35,7 +35,7 @@ internal object IncidentReports {
 
     @Suppress("DEPRECATION")
     fun toggle(context: Context) = Switch(context).apply {
-        text = "Enviar errores a Cockpit\nSolo app, plataforma, versión, hora y tipo de fallo."
+        text = uiText("Send error reports to Cockpit\nOnly the app, platform, version, time and error type are included.", "Enviar errores a Cockpit\nSolo app, plataforma, versión, hora y tipo de fallo.")
         textSize = 13f
         setTextColor(CockpitTheme.ink)
         isChecked = enabled

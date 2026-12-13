@@ -3,6 +3,7 @@ import SwiftUI
 /// Hojas de administración de equipos (`Node`), salida rápida de IA local, conmutador 4G
 /// y enlace directo PC-a-PC (`/v1/peer-link/propose`), en paridad 1:1 con `CockpitNodesSheet.kt`.
 struct NodesSheetView: View {
+    @State private var pendingRemoval: Node?
     @EnvironmentObject var store: CockpitStore
     @Environment(\.dismiss) private var dismiss
 
@@ -14,8 +15,8 @@ struct NodesSheetView: View {
                     if store.localAiMode {
                         optionRow(
                             icon: "arrow.left",
-                            title: store.node != nil ? "Volver a mi PC" : "Salir de IA local",
-                            subtitle: store.node != nil ? "Regresar al chat de tu PC" : "Volver a la pantalla de inicio"
+                            title: store.node != nil ? uiText("Back to my PC", "Volver a mi PC") : uiText("Exit local AI", "Salir de IA local"),
+                            subtitle: store.node != nil ? uiText("Return to the chat on your PC", "Regresar al chat de tu PC") : uiText("Back to the home screen", "Volver a la pantalla de inicio")
                         ) {
                             dismiss()
                             store.exitLocalAiMode()
@@ -23,7 +24,7 @@ struct NodesSheetView: View {
                     }
 
                     if !store.savedNodes.isEmpty {
-                        sheetSectionTitle("MIS EQUIPOS", badge: "\(store.savedNodes.count)")
+                        sheetSectionTitle(uiText("MY DEVICES", "MIS EQUIPOS"), badge: "\(store.savedNodes.count)")
                         ForEach(store.savedNodes) { n in
                             let isCur = n.url == store.node?.url && !store.localAiMode
                             let cleanUrl = n.url
@@ -55,7 +56,7 @@ struct NodesSheetView: View {
                                         Button {
                                             store.setForceRelay(!forced4g, for: n)
                                         } label: {
-                                            Text(forced4g ? "4G fijo" : "Auto")
+                                            Text(forced4g ? uiText("4G only", "4G fijo") : "Auto")
                                                 .font(.system(size: 11, weight: .bold))
                                                 .foregroundColor(forced4g ? CockpitTheme.primaryFg : CockpitTheme.muted)
                                                 .padding(.horizontal, 8)
@@ -66,7 +67,7 @@ struct NodesSheetView: View {
                                         }
                                     }
                                     if isCur {
-                                        Text("Activo")
+                                        Text(uiText("Active", "Activo"))
                                             .font(.system(size: 11, weight: .bold))
                                             .foregroundColor(CockpitTheme.connectedGreen)
                                             .padding(.horizontal, 7)
@@ -75,7 +76,7 @@ struct NodesSheetView: View {
                                             .cornerRadius(8)
                                     }
                                     Button {
-                                        store.removeNode(n)
+                                        pendingRemoval = n
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 13))
@@ -84,7 +85,10 @@ struct NodesSheetView: View {
                                             .background(CockpitTheme.elevated)
                                             .overlay(RoundedRectangle(cornerRadius: 9).stroke(CockpitTheme.border, lineWidth: 1))
                                             .cornerRadius(9)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
                                     }
+                                    .accessibilityLabel(uiText("Remove device", "Quitar equipo") + ", " + n.displayHost)
                                 }
                             }
                             .padding(.horizontal, 12)
@@ -98,9 +102,9 @@ struct NodesSheetView: View {
                     if store.savedNodes.count >= 2 {
                         optionRow(
                             icon: "shield.lefthalf.filled",
-                            title: "Conectar mis PCs entre sí",
-                            subtitle: "Envía solicitud a 2 PCs · si ambas pulsan Aceptar se enlazan solas",
-                            badge: "Fácil"
+                            title: uiText("Link my PCs", "Conectar mis PCs entre sí"),
+                            subtitle: uiText("Send a request to two PCs. They’ll link when both accept.", "Envía solicitud a 2 PCs · si ambas pulsan Aceptar se enlazan solas"),
+                            badge: uiText("Easy", "Fácil")
                         ) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -109,14 +113,14 @@ struct NodesSheetView: View {
                         }
                     }
 
-                    sheetSectionTitle("CONECTAR EQUIPO")
+                    sheetSectionTitle(uiText("CONNECT DEVICE", "CONECTAR EQUIPO"))
                         .padding(.top, 6)
 
                     VStack(spacing: 0) {
                         flatRow(
                             icon: "shield",
-                            title: store.cloudEmail != nil ? "Mi sesión Cockpit" : "Sesión Cockpit",
-                            trailing: store.cloudEmail ?? "Sin QR"
+                            title: store.cloudEmail != nil ? uiText("My Cockpit account", "Mi sesión Cockpit") : uiText("Cockpit account", "Sesión Cockpit"),
+                            trailing: store.cloudEmail ?? uiText("No QR", "Sin QR")
                         ) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -124,22 +128,22 @@ struct NodesSheetView: View {
                             }
                         }
                         Rectangle().fill(CockpitTheme.border).frame(height: 1).padding(.leading, 42)
-                        flatRow(icon: "wifi", title: "Buscar en Wi-Fi", trailing: nil) {
+                        flatRow(icon: "wifi", title: uiText("Search Wi-Fi", "Buscar en Wi-Fi"), trailing: nil) {
                             dismiss()
                             store.scanLan()
                             if store.node != nil {
-                                store.showToast("Escaneando Wi-Fi local…")
+                                store.showToast(uiText("Scanning local Wi-Fi…", "Escaneando Wi-Fi local…"))
                             }
                         }
                         Rectangle().fill(CockpitTheme.border).frame(height: 1).padding(.leading, 42)
-                        flatRow(icon: "qrcode.viewfinder", title: "Escanear QR", trailing: nil) {
+                        flatRow(icon: "qrcode.viewfinder", title: uiText("Scan QR", "Escanear QR"), trailing: nil) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 store.showQrScanner = true
                             }
                         }
                         Rectangle().fill(CockpitTheme.border).frame(height: 1).padding(.leading, 42)
-                        flatRow(icon: "keyboard", title: "Código manual", trailing: nil) {
+                        flatRow(icon: "keyboard", title: uiText("Manual code", "Código manual"), trailing: nil) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 store.openManualPairing()
@@ -153,11 +157,22 @@ struct NodesSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Equipos")
+            .alert(item: $pendingRemoval) { device in
+                Alert(
+                    title: Text(uiText("Remove device?", "¿Quitar equipo?")),
+                    message: Text(verbatim: device.displayHost + "\n" + uiText(
+                        "You’ll need to pair again to reconnect.",
+                        "Tendrás que volver a emparejarlo para conectarte."
+                    )),
+                    primaryButton: .destructive(Text(uiText("Remove", "Quitar"))) { store.removeNode(device) },
+                    secondaryButton: .cancel(Text(uiText("Cancel", "Cancelar")))
+                )
+            }
+            .navigationTitle(uiText("Devices", "Equipos"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }
@@ -262,7 +277,7 @@ struct LinkPcsSheetView: View {
                     if items.count >= 2 {
                         let safeA = min(firstIdx, items.count - 1)
                         let safeB = min(secondIdx, items.count - 1)
-                        Text("Tu teléfono enviará una invitación privada a las dos PCs. Solo tienes que pulsar \"Aceptar y conectar\" en Cockpit Desktop › Equipos en cada PC.")
+                        Text(uiText("Your phone will send a private invitation to both PCs. Select \"Accept and connect\" under Devices in Cockpit Desktop on each PC.", "Tu teléfono enviará una invitación privada a las dos PCs. Solo tienes que pulsar \"Aceptar y conectar\" en Cockpit Desktop › Equipos en cada PC."))
                             .font(.system(size: 13))
                             .foregroundColor(CockpitTheme.muted)
                             .padding(12)
@@ -280,7 +295,7 @@ struct LinkPcsSheetView: View {
                             .cornerRadius(12)
 
                         if items.count > 2 {
-                            Text("Toca para cambiar qué 2 PCs enlazar:")
+                            Text(uiText("Tap to choose which two PCs to link", "Toca para cambiar qué 2 PCs enlazar:"))
                                 .font(.system(size: 12))
                                 .foregroundColor(CockpitTheme.muted)
                             ForEach(Array(items.enumerated()), id: \.element.url) { idx, item in
@@ -315,7 +330,7 @@ struct LinkPcsSheetView: View {
                         Button {
                             sendProposal(items[safeA], items[safeB])
                         } label: {
-                            Text(isSending ? "Enviando solicitudes…" : "Enviar solicitud a ambas PCs")
+                            Text(isSending ? uiText("Sending requests…", "Enviando solicitudes…") : uiText("Send request to both PCs", "Enviar solicitud a ambas PCs"))
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(CockpitTheme.primaryFg)
                                 .frame(maxWidth: .infinity)
@@ -329,11 +344,11 @@ struct LinkPcsSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
-            .navigationTitle("Conectar PCs entre sí")
+            .navigationTitle(uiText("Link PCs", "Conectar PCs entre sí"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cerrar") { dismiss() }.foregroundColor(CockpitTheme.muted)
+                    Button(uiText("Close", "Cerrar")) { dismiss() }.foregroundColor(CockpitTheme.muted)
                 }
             }
         }
@@ -347,7 +362,7 @@ struct LinkPcsSheetView: View {
                 try await store.transport.proposePeerLink(first: a, second: b)
                 isSending = false
                 dismiss()
-                store.showToast("Solicitud enviada a \(a.displayHost) y \(b.displayHost)")
+                store.showToast(uiText("Request sent to \(a.displayHost) and \(b.displayHost)", "Solicitud enviada a \(a.displayHost) y \(b.displayHost)"))
             } catch {
                 isSending = false
                 errorMsg = error.localizedDescription

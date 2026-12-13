@@ -6,11 +6,11 @@ enum CockpitLocalAi {
     static func send(history: [LocalAiTurn], apiKey: String) async -> String {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
-            return "Configura tu API key de OpenRouter o Gemini para usar el modo directo."
+            return uiText("Set up your OpenRouter or Gemini API key to chat directly.", "Configura tu API key de OpenRouter o Gemini para usar el modo directo.")
         }
         let window = Array(history.suffix(12))
         guard !window.isEmpty else {
-            return "Escribe un mensaje para comenzar."
+            return uiText("Type a message to start.", "Escribe un mensaje para comenzar.")
         }
         do {
             if key.hasPrefix("sk-or-") {
@@ -19,7 +19,7 @@ enum CockpitLocalAi {
                 return try await callGemini(history: window, apiKey: key)
             }
         } catch {
-            return "Error IA teléfono: \(error.localizedDescription)"
+            return uiText("Phone AI error: \(error.localizedDescription)", "Error IA teléfono: \(error.localizedDescription)")
         }
     }
 
@@ -47,9 +47,9 @@ enum CockpitLocalAi {
             return content
         }
         if let err = (json?["error"] as? [String: Any])?["message"] as? String {
-            return "Error OpenRouter: \(err)"
+            return uiText("OpenRouter error: \(err)", "Error OpenRouter: \(err)")
         }
-        return "Sin respuesta de OpenRouter."
+        return uiText("No response from OpenRouter.", "Sin respuesta de OpenRouter.")
     }
 
     private static func callGemini(history: [LocalAiTurn], apiKey: String) async throws -> String {
@@ -74,8 +74,8 @@ enum CockpitLocalAi {
             return text
         }
         if let err = (json?["error"] as? [String: Any])?["message"] as? String {
-            return "Error Gemini: \(err)"
+            return uiText("Gemini error: \(err)", "Error Gemini: \(err)")
         }
-        return "Sin respuesta de Gemini."
+        return uiText("No response from Gemini.", "Sin respuesta de Gemini.")
     }
 }

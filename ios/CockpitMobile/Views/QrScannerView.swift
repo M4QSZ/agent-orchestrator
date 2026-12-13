@@ -17,7 +17,7 @@ struct QrScannerSheetView: View {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.system(size: 40))
                         .foregroundColor(CockpitTheme.muted)
-                    Text("Escáner QR no disponible")
+                    Text(uiText("QR scanner unavailable", "Escáner QR no disponible"))
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(CockpitTheme.ink)
                     Text(err)
@@ -30,7 +30,7 @@ struct QrScannerSheetView: View {
                         dismiss()
                         store.scanLan()
                     } label: {
-                        Text("Buscar en Wi-Fi")
+                        Text(uiText("Search Wi-Fi", "Buscar en Wi-Fi"))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(CockpitTheme.primaryFg)
                             .frame(maxWidth: .infinity)
@@ -44,7 +44,7 @@ struct QrScannerSheetView: View {
                         dismiss()
                         store.openManualPairing()
                     } label: {
-                        Text("Usar código manual")
+                        Text(uiText("Enter code manually", "Usar código manual"))
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
@@ -83,7 +83,7 @@ struct QrScannerSheetView: View {
                         .stroke(CockpitTheme.accent, lineWidth: 2.5)
                         .frame(width: 240, height: 240)
                     Spacer()
-                    Text("Apunta al QR de Cockpit Desktop › Equipos")
+                    Text(uiText("Point the camera at the QR code under Devices in Cockpit Desktop", "Apunta al QR de Cockpit Desktop › Equipos"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(CockpitTheme.ink)
                         .padding(.horizontal, 16)
@@ -101,7 +101,7 @@ struct QrScannerSheetView: View {
         if let payload = PairingHelpers.parsePairing(raw) {
             store.pendingQrPayload = payload
         } else {
-            store.errorAlert = ("QR no reconocido", "El código escaneado no es un QR de emparejamiento de Cockpit.")
+            store.errorAlert = (uiText("Unrecognized QR code", "QR no reconocido"), uiText("This isn’t a Cockpit pairing QR code.", "El código escaneado no es un QR de emparejamiento de Cockpit."))
         }
     }
 }
@@ -133,13 +133,13 @@ private final class QrScannerController: UIViewController, AVCaptureMetadataOutp
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
-            onFailure?("No se pudo acceder a la cámara en este dispositivo.")
+            onFailure?(uiText("Couldn’t access the camera on this device.", "No se pudo acceder a la cámara en este dispositivo."))
             return
         }
         session.addInput(input)
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else {
-            onFailure?("El lector de códigos QR no está disponible.")
+            onFailure?(uiText("The QR scanner isn’t available.", "El lector de códigos QR no está disponible."))
             return
         }
         session.addOutput(output)

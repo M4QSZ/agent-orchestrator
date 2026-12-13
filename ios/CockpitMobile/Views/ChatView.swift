@@ -80,10 +80,10 @@ struct ChatView: View {
                     .fill(CockpitTheme.ink)
                     .frame(width: 34, height: 34)
                     .padding(.bottom, 6)
-                Text("IA local en el teléfono")
+                Text(uiText("Local AI on your phone", "IA local en el teléfono"))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
-                Text("Usa ☰ para crear o cambiar de chat, o ✕ arriba a la derecha para salir.")
+                Text(uiText("Use ☰ to start or switch chats, or ✕ at the top right to exit.", "Usa ☰ para crear o cambiar de chat, o ✕ arriba a la derecha para salir."))
                     .font(.system(size: 13))
                     .foregroundColor(CockpitTheme.muted)
                     .multilineTextAlignment(.center)
@@ -124,10 +124,10 @@ struct ChatView: View {
         let turns = store.activeThread?.turns ?? []
         if turns.isEmpty {
             VStack(spacing: 6) {
-                Text(store.isPendingNewThread ? "¿En qué te ayudo?" : "Listo para empezar")
+                Text(store.isPendingNewThread ? uiText("How can I help?", "¿En qué te ayudo?") : uiText("Ready to start", "Listo para empezar"))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
-                Text("Escribe abajo o abre ☰ para ver tus chats y proyectos.")
+                Text(uiText("Type below or open ☰ to see your chats and projects.", "Escribe abajo o abre ☰ para ver tus chats y proyectos."))
                     .font(.system(size: 13))
                     .foregroundColor(CockpitTheme.muted)
                     .multilineTextAlignment(.center)
@@ -200,7 +200,7 @@ private struct AssistantTurnCard: View {
                 Text(warning).font(.caption).foregroundColor(CockpitTheme.muted)
             }
             if proMode && !turn.activity.isEmpty {
-                DisclosureGroup("Actividad reciente") {
+                DisclosureGroup(uiText("Recent activity", "Actividad reciente")) {
                     Text(turn.activity.joined(separator: "\n"))
                         .font(.system(.caption, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,7 +265,7 @@ private struct AssistantTurnCard: View {
                     case .code(_, let lang, let code):
                         CodeBlockCard(lang: lang, code: code) {
                             UIPasteboard.general.string = code
-                            store.showToast("Código copiado")
+                            store.showToast(uiText("Code copied", "Código copiado"))
                         }
                     }
                 }
@@ -284,7 +284,7 @@ private struct AssistantTurnCard: View {
                     if !choices.after.isEmpty { MarkdownProseText(raw: choices.after) }
                 }
             } else if thinkingOrStatus == nil && turn.error == nil {
-                Text("Pensando…").font(.system(size: 14)).foregroundColor(CockpitTheme.muted)
+                Text(uiText("Thinking…", "Pensando…")).font(.system(size: 14)).foregroundColor(CockpitTheme.muted)
             }
 
             if !turn.subagents.isEmpty {
@@ -311,7 +311,7 @@ private struct AssistantTurnCard: View {
     }
 
     private var thinkingSummary: String {
-        var parts: [String] = [turn.steps > 0 ? "\(turn.steps) pasos" : "Pensamiento"]
+        var parts: [String] = [turn.steps > 0 ? uiText("\(turn.steps) steps", "\(turn.steps) pasos") : uiText("Thinking", "Pensamiento")]
         if turn.tokens > 0 { parts.append(PairingHelpers.formatCompactTokens(turn.tokens)) }
         return parts.joined(separator: " · ")
     }
@@ -320,7 +320,7 @@ private struct AssistantTurnCard: View {
         VStack(alignment: .leading, spacing: 6) {
             let label = turn.subagents.count == 1
                 ? "\(turn.subagents[0].model.isEmpty ? "1 subagente" : turn.subagents[0].model) · \(turn.subagents[0].status)"
-                : "\(turn.subagents.count) subagentes · Listo"
+                : uiText("\(turn.subagents.count) subagents · Ready", "\(turn.subagents.count) subagentes · Listo")
             Button {
                 showSubagents.toggle()
             } label: {
@@ -361,7 +361,7 @@ private struct AssistantTurnCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
-                Text("Archivos modificados · \(turn.modifiedFiles.count)")
+                Text(uiText("Modified files · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
             }
@@ -415,14 +415,14 @@ private struct CodeBlockCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? "código" : lang)
+                Text(lang.isEmpty ? uiText("code", "código") : lang)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(CockpitTheme.dim)
                 Spacer()
                 Button(action: onCopy) {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.doc").font(.system(size: 11))
-                        Text("Copiar").font(.system(size: 11, weight: .medium))
+                        Text(uiText("Copy", "Copiar")).font(.system(size: 11, weight: .medium))
                     }
                     .foregroundColor(CockpitTheme.accent)
                 }

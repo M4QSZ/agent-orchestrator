@@ -56,7 +56,7 @@ internal class ChatDrafts(private val host: CockpitActivity) {
         if (!dirty) return
         runCatching { host.store.put(key, data.toString()) }
             .onSuccess { dirty = false }
-            .onFailure { host.showNotice("No se pudo guardar el borrador") }
+            .onFailure { host.showNotice(uiText("Couldn’t save draft", "No se pudo guardar el borrador")) }
     }
 
     // An async send can finish after another chat was opened or further text typed.

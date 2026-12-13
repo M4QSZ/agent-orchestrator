@@ -18,8 +18,8 @@ enum LiveVoiceMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .continuous: return "Continuo"
-        case .pushToTalk: return "Push-to-Talk"
+        case .continuous: return uiText("Continuous", "Continuo")
+        case .pushToTalk: return uiText("Push-to-Talk", "Pulsar para hablar")
         }
     }
 }
@@ -142,6 +142,11 @@ final class LiveVoiceManager: ObservableObject {
         return s
     }
 
+    func removeDedicatedKey() {
+        objectWillChange.send()
+        store.remove(Self.keyApi)
+    }
+
     func saveSettings(apiKey: String?, voice: String, mode: LiveVoiceMode, echoGuard: Bool) {
         if let apiKey {
             let clean = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -166,7 +171,7 @@ final class LiveVoiceManager: ObservableObject {
         let key = resolvedApiKey()
         guard !key.isEmpty else {
             state = .error
-            errorMessage = "Configura tu GEMINI_API_KEY para iniciar Voz en Vivo."
+            errorMessage = uiText("Set up your GEMINI_API_KEY to start Live Voice.", "Configura tu GEMINI_API_KEY para iniciar Voz en Vivo.")
             return
         }
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
@@ -174,7 +179,7 @@ final class LiveVoiceManager: ObservableObject {
                 guard let self else { return }
                 guard granted else {
                     self.state = .error
-                    self.errorMessage = "Activa el permiso de Micrófono en Ajustes para Voz en Vivo."
+                    self.errorMessage = uiText("Allow microphone access in Settings to use Live Voice.", "Activa el permiso de Micrófono en Ajustes para Voz en Vivo.")
                     return
                 }
                 self.beginSession(apiKey: key)
@@ -206,7 +211,7 @@ final class LiveVoiceManager: ObservableObject {
         guard let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "\(Self.wsEndpoint)?key=\(encodedKey)") else {
             state = .error
-            errorMessage = "URL de Gemini Live inválida."
+            errorMessage = uiText("Invalid Gemini Live URL.", "URL de Gemini Live inválida.")
             return
         }
 
@@ -322,7 +327,7 @@ final class LiveVoiceManager: ObservableObject {
                 try startAudioEngine()
                 state = .listening
             } catch {
-                stopInternal(errorMsg: "No se pudo iniciar audio: \(error.localizedDescription)")
+                stopInternal(errorMsg: uiText("Couldn’t start audio: \(error.localizedDescription)", "No se pudo iniciar audio: \(error.localizedDescription)"))
                 return
             }
         }
@@ -401,7 +406,7 @@ final class LiveVoiceManager: ObservableObject {
             } else {
                 let res = onDispatchPrompt?(prompt, model, newChat) ?? ["ok": false, "error": "Dispatch handler missing"]
                 if (res["ok"] as? Bool) == true {
-                    notice = "Enviado a Cockpit: \(String(prompt.prefix(64)))"
+                    notice = uiText("Sent to Cockpit: \(String(prompt.prefix(64)))", "Enviado a Cockpit: \(String(prompt.prefix(64)))")
                 }
                 result = res
             }
