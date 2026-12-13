@@ -421,3 +421,128 @@ fn reported_incidents_keep_their_cause_and_scope() {
     d.arguments = Some(r#"{"url":"https://example.org/missing"}"#.into());
     assert_ne!(humanize_entry(&d).tag, "Roblox · Documentación");
 }
+
+#[test]
+fn connector_failures_keep_evidence_and_offer_scoped_recovery() {
+    let mut entry = sample_entry();
+    for (tool, message, args, hint) in [
+        (
+            "canva/edit-design",
+            "MCP error -32602: Invalid discriminator value",
+            r#"{"operations":[{"type":"set_speaker_notes","notes":"…"#,
+            "replace_speaker_notes",
+        ),
+        (
+            "canva/edit_design",
+            "page_index is required when applying edit operations.",
+            "{}",
+            "page_index",
+        ),
+        (
+            "canva/edit-design",
+            "MCP error -32602 at operations[0].locator_id",
+            "{}",
+            "locator_id",
+        ),
+        (
+            "canva/edit-design",
+            "MCP error -32602 at operations[1].page_id",
+            "{}",
+            "page_id",
+        ),
+        (
+            "canva/edit-design",
+            "Nothing to do: provide operations",
+            "{}",
+            "read-design",
+        ),
+        (
+            "canva/move-item-to-folder",
+            "Not allowed to access this folder",
+            "{}",
+            "escritura",
+        ),
+        (
+            "chrome_devtools/take_snapshot",
+            "Error: No page selected",
+            "{}",
+            "list_pages",
+        ),
+        (
+            "chrome-devtools/take_snapshot",
+            "The selected page has been closed.",
+            "{}",
+            "select_page",
+        ),
+        (
+            "chrome_devtools/upload_file",
+            "Clicking it did not trigger a file chooser.",
+            "{}",
+            "uid",
+        ),
+        (
+            "Roblox_Studio/http_get",
+            "HTTP GET request failed with status 404",
+            r#"{"url":"https://create.roblox.com/docs/parts/assemblies.md"}"#,
+            "physics/assemblies.md",
+        ),
+        (
+            "cua_repl/js",
+            "js execution timed out; kernel reset, rerun your request",
+            "{}",
+            "sesión",
+        ),
+        (
+            "cua_repl/js",
+            "ScreenCaptureKit.SCStreamErrorDomain Code=-3811",
+            "{}",
+            "accesibilidad",
+        ),
+        (
+            "cua_repl/js",
+            "ScreenCaptureKit.SCStreamErrorDomain Code=-3812",
+            "{}",
+            "accesibilidad",
+        ),
+        (
+            "cua_repl/js",
+            r#"Computer Use server error -10005: keyNotFound("Shift")"#,
+            "{}",
+            "Shift",
+        ),
+        (
+            "cua_repl/js",
+            "Ambiguous app identifier",
+            "{}",
+            "instancias",
+        ),
+        (
+            "cua_repl/js",
+            "cannotClickOffscreenElement",
+            "{}",
+            "accesibilidad",
+        ),
+    ] {
+        entry.tool = Some(tool.to_string());
+        entry.arguments = Some(args.to_string());
+        entry.message = message.to_string();
+        entry.category = reclassify(&entry).unwrap();
+        let summary = humanize_entry(&entry);
+        assert!(summary.hint.contains(hint), "{message}: {summary:?}");
+        let code = recovery::for_entry(&entry).unwrap();
+        assert_eq!(code.summary(), summary);
+        let report = format_compact_report(std::slice::from_ref(&entry));
+        assert!(
+            report.contains(message) && report.contains(hint),
+            "{report}"
+        );
+    }
+    entry.tool = Some("canva/move-item-to-folder".into());
+    entry.message = "Not allowed to access this folder".into();
+    entry.category = reclassify(&entry).unwrap();
+    assert_eq!(entry.category, Category::Permission);
+    assert_eq!(humanize_entry(&entry).tag, "Canva · Permisos");
+    entry.message = "Blocked by approval policy".into();
+    assert_eq!(humanize_entry(&entry).tag, "Permisos");
+    assert!(recovery::for_entry(&entry).is_none());
+}

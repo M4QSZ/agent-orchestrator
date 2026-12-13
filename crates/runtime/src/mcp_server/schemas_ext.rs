@@ -145,13 +145,14 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "cockpit_canva_studio",
-            "description": "Canva Editable Template & Design Upgrade Studio ($0 / 0-GPU, pure Rust + Chrome/Edge HQ Google Fonts render, Win/Mac/Linux, Canva Free & Pro): `presets` (20 parametric archetypes, safe-zones, Free/Pro fonts, Canva MCP live-edit status), `extract_style` (clone palette/mood/fonts from screenshot), `compose_pack` (PREFERRED for new packs: 20 archetypes + `slots` + optional `fill_photos:true`), `import_pptx` (parse existing Canva/PowerPoint `.pptx` -> `DesignPack` preserving her real photos/logos + `$0` audit), `polish_pack` (deterministic auto-fix WCAG contrast, safe-zones, Canva fonts, text overflow, alignment + automatic `before_after.png`), `remove_bg` (transparent PNG cutout: Rust perceptual + auto-upgrade `rembg` if installed), `vectorize_svg` (logo/icon PNG/JPG -> `<=5` flat-color Canva-recolorable `.svg`), `before_after` (side-by-side ANTES vs DESPUÉS PNG), `scaffold_pack`, `calibration_pack`, `build_pptx`, `audit`, `verify_parity`, `contact_sheet`, `resize_pack` (Magic Resize $0), `rebrand`, `svg_pack`, `generate_background`, `fetch_photo`, `sales_kit`, `upload_plan`, `stage_ephemeral_url`, `open_for_drag`.",
+            "description": "Use validate_edit with edit to check known edit-design fields locally without writing. Canva Editable Template & Design Upgrade Studio ($0 / 0-GPU, pure Rust + Chrome/Edge HQ Google Fonts render, Win/Mac/Linux, Canva Free & Pro): `presets` (20 parametric archetypes, safe-zones, Free/Pro fonts, Canva MCP live-edit status), `extract_style` (clone palette/mood/fonts from screenshot), `compose_pack` (PREFERRED for new packs: 20 archetypes + `slots` + optional `fill_photos:true`), `import_pptx` (parse existing Canva/PowerPoint `.pptx` -> `DesignPack` preserving her real photos/logos + `$0` audit), `polish_pack` (deterministic auto-fix WCAG contrast, safe-zones, Canva fonts, text overflow, alignment + automatic `before_after.png`), `remove_bg` (transparent PNG cutout: Rust perceptual + auto-upgrade `rembg` if installed), `vectorize_svg` (logo/icon PNG/JPG -> `<=5` flat-color Canva-recolorable `.svg`), `before_after` (side-by-side ANTES vs DESPUÉS PNG), `scaffold_pack`, `calibration_pack`, `build_pptx`, `audit`, `verify_parity`, `contact_sheet`, `resize_pack` (Magic Resize $0), `rebrand`, `svg_pack`, `generate_background`, `fetch_photo`, `sales_kit`, `upload_plan`, `stage_ephemeral_url`, `open_for_drag`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
                         "enum": [
+                            "validate_edit",
                             "presets",
                             "extract_style",
                             "compose_pack",
@@ -178,6 +179,7 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
                         ],
                         "description": "Default 'presets'."
                     },
+                    "edit": { "type": "object", "description": "For validate_edit, pass the proposed edit-design arguments. Does not check server state, permissions or ID freshness." },
                     "working_dir": { "type": "string" },
                     "output_dir": { "type": "string", "description": "Output folder for generated pack/SVG/sales files." },
                     "output_path": { "type": "string", "description": "Optional explicit file output path (.pptx, .png, .json)." },

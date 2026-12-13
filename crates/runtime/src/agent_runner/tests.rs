@@ -757,7 +757,28 @@ fn resumed_codex_chats_keep_tool_recovery_guidance() {
     spec.lean_mcp = true;
     spec.permission_profile = PermissionProfile::FullAutoBypass;
     let args = build_headless_invocation(&spec).unwrap().1.join(" ");
-    for text in ["list_roblox_studios", "cloud-services/data-stores.md", "typeof", "input_required"] {
+    for text in ["list_roblox_studios", "cloud-services/data-stores.md", "physics/assemblies.md",
+        "typeof", "input_required", "Shift alone", "AX only"]
+    {
         assert!(args.contains(text), "{text}");
     }
+}
+
+#[test]
+fn resumed_bridge_guidance_uses_active_connectors_and_permissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "continúa", dir.path().to_path_buf());
+    spec.resume_id = Some("demo".into());
+    spec.permission_profile = PermissionProfile::AcceptEdits;
+    spec.allowed_bridges = Some(vec!["cockpit".into(), "canva".into(), "chrome-devtools".into()]);
+    let prompt = |spec: &AgentLaunchSpec| build_headless_invocation(spec).unwrap().1.pop().unwrap();
+    let text = prompt(&spec);
+    for token in ["validate_edit", "page_index", "locator_id", "replace_speaker_notes", "list_pages", "select_page", "upload_file"] {
+        assert!(text.contains(token), "{token}");
+    }
+    spec.permission_profile = PermissionProfile::SafeReadOnly;
+    assert!(!prompt(&spec).contains("validate_edit"));
+    spec.allowed_bridges = Some(vec!["cockpit".into()]);
+    let text = prompt(&spec);
+    assert!(!text.contains("[Canva]") && !text.contains("[Chrome DevTools]"));
 }

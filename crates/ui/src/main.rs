@@ -105,6 +105,9 @@ fn install_panic_logger() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 2 && args[1] == "--mcp-guard" {
+        std::process::exit(orchestrator_runtime::diagnostics::run_mcp_guard());
+    }
     if let Some(pos) = args.iter().position(|a| a == "--exec-hidden") {
         std::process::exit(orchestrator_runtime::bridges::run_exec_hidden(
             &args[pos + 1..],

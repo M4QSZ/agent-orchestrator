@@ -189,7 +189,7 @@ pub fn build_canva_template_prompt(target: &str) -> String {
          Pedido: {clean}\n\n\
          Sigue la skill `canva-template` (`cockpit_use_skill(name:\"canva-template\")`) usando `cockpit_canva_studio` ($0) + Canva MCP oficial:\n\
          1. **Si quiere mejorar un diseño existente:**\n\
-            - Si es un diseño vivo en su Canva y el puente `canva` está activo: usa `search-designs`/`get-design-thumbnail` y edita en vivo con `start-editing-transaction` -> `perform-editing-operations` -> `commit-editing-transaction` (+ enlace `edit_design_url`), o exporta a `.pptx` para rediseño profundo.\n\
+            - En Canva, comprueba el esquema activo. Abre con `read-design(design_id, open_transaction:true)`, valida con `cockpit_canva_studio(action:'validate_edit', edit:{{...}})` y aplica `edit-design` con `transaction_id`, `page_index` y operaciones. Muestra las miniaturas del borrador con `read-design(design_id, transaction_id)`. Finaliza aparte con `edit-design` y `finalize:'commit'` solo tras aprobación explícita o `finalize:'cancel'` para descartar. Verifica lo guardado y entrega el enlace de edición. Para un rediseño profundo puedes exportar a `.pptx`.\n\
             - Si adjunta `.pptx`: ejecuta `import_pptx` (conserva sus fotos/logos) -> `polish_pack` (genera `before_after.png` automática) + mejoras creativas.\n\
             - Si adjunta captura/foto/logo: usa `extract_style`, `remove_bg` (PNG transparente) o `vectorize_svg` (<=5 colores Canva) según convenga.\n\
          2. **Si crea pack nuevo:** usa SIEMPRE `compose_pack` eligiendo variedad de los **20 arquetipos paramétricos** + `slots` (NUNCA inventes x/y libres), con `fill_photos:true` si aplica o `copy_mode:'sell_template'` si es para vender.\n\

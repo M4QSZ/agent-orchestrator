@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## Unreleased (2026-12-13)
+
+- Give icon buttons and composer actions accessible names, mark disabled controls, and improve keyboard navigation in the header and sidebar.
+- Check known Canva edit fields locally with `validate_edit`. Review drafts with the current Canva tools and distinguish destination folder access from local permissions.
+- Keep distinct recovery tips for concurrent MCP failures. Recover Chrome page selection, handle macOS capture and session errors, and point to the updated Roblox Assemblies guide. See the [optional Codex hooks](docs/mcp-guard.md).
+
 ## [0.2.99] - 2026-12-12
 
 - Deliver a recovery tip on the next Cockpit tool response in the affected run. Preserve the original error and never replay desktop input.

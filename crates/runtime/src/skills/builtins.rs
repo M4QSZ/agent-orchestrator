@@ -58,10 +58,10 @@ Usa este flujo siempre que el usuario pida crear, mejorar, editar en vivo, clona
 ## Principios técnicos 2026 (NO romper)
 1. **Edición EN VIVO de diseños en su cuenta Canva (Canva MCP 2026):**
    - Si el puente `canva` (`https://mcp.canva.com/mcp`) está activo (o actívalo con `cockpit_toggle_bridge(id:'canva', enabled:true)`):
-   - Busca o abre su diseño: `search-designs` / `get-design` / `get-design-pages` / `get-design-thumbnail`.
-   - Edita en vivo con transacciones seguras: **`start-editing-transaction`** -> **`perform-editing-operations`** (texto, formato/fuente/color/tamaño, mover/redimensionar, cambiar rellenos/fotos tras `upload-asset-from-url`) -> **`get-design-thumbnail`** (verifica visualmente) -> **`commit-editing-transaction`** (o `cancel-editing-transaction`).
-   - **Design Edit Handoff obligatorio:** entrega siempre el enlace directo **`edit_design_url`** para que abra su diseño mejorado en Canva en 1 clic.
-   - Si tiene Canva Pro, aprovecha también `remove-background`, `separate-image-layers` y `create-design-resize-job`.
+   - Comprueba el esquema activo. Localiza el diseño con `search-designs` si hace falta y abre `read-design(design_id, open_transaction:true)` para obtener `transaction_id` e identificadores vigentes.
+   - Valida con `cockpit_canva_studio(action:'validate_edit', edit:{...})` antes de aplicar `edit-design` con `transaction_id`, `page_index` desde 1 y `operations` no vacías. Usa `locator_id` para reemplazar o formatear texto y `page_id` para añadirlo. Para fotos nuevas usa `upload-asset-from-url`.
+   - Muestra el borrador con `read-design(design_id, transaction_id)` y `thumbnails` en `filter.fields` para las páginas editadas. Finaliza en otra llamada a `edit-design` con `transaction_id` sin operaciones. Usa `finalize:'commit'` solo tras aprobación explícita o `finalize:'cancel'` para descartar. Verifica lo guardado con `read-design` sin transacción y entrega el enlace de edición real.
+   - Si están disponibles, aprovecha `remove-background`, `separate-image-layers` y `resize-design`.
 2. **Mejorar un diseño propio en `.pptx` o captura (`$0` local, Free y Pro):**
    - **Desde `.pptx` (descargado de Canva o exportado vía `export-design`):** llama **`import_pptx`** (conserva **SUS fotos y logo intactos** en `imported_assets/` + corre `audit` WCAG/safe-zone/fuentes). Luego corre **`polish_pack`** (auto-corrige contraste, safe-zones, overflow `+15%`, alineación y fuentes Canva + genera comparativa visual **`before_after.png`** automática!) y aplica mejoras creativas de copy/jerarquía/color antes de re-exportar `.pptx`.
    - **Desde captura PNG/JPG:** analiza visualmente los fallos, usa `extract_style` + `remove_bg` / `vectorize_svg` si hay que rescatar su logo o producto limpio, reconstruye mejorado con `compose_pack` y muestra `before_after`.
@@ -75,7 +75,7 @@ Usa este flujo siempre que el usuario pida crear, mejorar, editar en vivo, clona
 
 ## 5 Flujos Rápidos
 1. **Mejorar un diseño existente (suyo de Canva, `.pptx` o captura):**
-   - Si da nombre/link de Canva y el puente `canva` está activo: diagnostica con `get-design-thumbnail` y mejora directo con `start-editing-transaction` -> `perform-editing-operations` -> `commit-editing-transaction` + enlace `edit_design_url` (o `export-design(pptx)` -> `import_pptx` -> `polish_pack` si pide rediseño estructural profundo).
+   - Si da nombre o enlace y el puente `canva` está activo, sigue el flujo de edición en vivo del punto 1 (o `export-design(pptx)` -> `import_pptx` -> `polish_pack` si pide rediseño estructural profundo).
    - Si adjunta `.pptx`: `import_pptx` -> `polish_pack` -> mejoras creativas -> `before_after.png` -> `open_for_drag` / `import-design-from-url`.
    - Si adjunta captura PNG/JPG: crítica clara (3 mejoras clave) -> `extract_style` -> `compose_pack` -> `before_after.png`.
 2. **Crear pack nuevo:**
@@ -958,4 +958,31 @@ pub(super) fn auto_detect_builtin_skills(prompt: &str) -> Vec<&'static str> {
     }
 
     matched
+}
+
+#[test]
+fn canva_entry_points_preview_drafts_before_saving() {
+    let preset = crate::presets::builtin_presets()
+        .into_iter()
+        .find(|p| p.id == "canva-studio")
+        .unwrap();
+    let slash = crate::slash::build_canva_template_prompt("editar");
+    for prompt in [
+        builtin_skill_body("canva-template").unwrap(),
+        preset.system_instructions.as_str(),
+        slash.as_str(),
+    ] {
+        for required in [
+            "open_transaction:true",
+            "validate_edit",
+            "edit-design",
+            "page_index",
+            "read-design(design_id, transaction_id)",
+            "aprobación explícita",
+            "finalize:'commit'",
+            "finalize:'cancel'",
+        ] {
+            assert!(prompt.contains(required), "Falta {required}");
+        }
+    }
 }

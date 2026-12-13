@@ -3,7 +3,10 @@
 //! Persiste fallos técnicos exactos junto al contexto del turno en `diagnostics.jsonl`
 //! para que sobrevivan reinicios sin consumir tokens ni invocar modelos de IA.
 
+pub(crate) mod canva;
 mod classify;
+mod guard;
+pub use guard::run_mcp_guard;
 mod recovery;
 mod redact;
 pub use recovery::{clear_recovery, queue_recovery};

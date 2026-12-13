@@ -22,11 +22,7 @@ impl AgentCockpitApp {
         let accent = if count > 0 || active { cx.theme().primary } else { cx.theme().muted_foreground };
         let tip = format!("{label} ({count})");
         let side = crate::theme::controls::PILL_H;
-        sidebar_pill(active)
-            .id("sidebar-drafts")
-            .aria_label(tip.clone())
-            .role(gpui::Role::Button)
-            .tab_stop(true)
+        cockpit_button::keyboard_button(sidebar_pill(active).id("sidebar-drafts"), tip.clone())
             .cursor_pointer()
             .flex_shrink_0()
             .gap_1()
@@ -392,11 +388,10 @@ impl AgentCockpitApp {
                             .pb(px(PILL_GAP))
                             .items_center()
                             .child(
-                                sidebar_pill(false)
-                                    .id("new-chat-btn")
-                                    .role(gpui::Role::Button)
-                                    .tab_stop(true)
-                                    .aria_label(crate::i18n::tr(lang, "New chat", "Chat nuevo"))
+                                cockpit_button::keyboard_button(
+                                    sidebar_pill(false).id("new-chat-btn"),
+                                    crate::i18n::tr(lang, "New chat", "Chat nuevo"),
+                                )
                                     .child(crate::pet_surfaces::edge("new-chat-btn"))
                                     .flex_1()
                                     .pl(px(PILL_ICON_PAD)).pr_3()
@@ -470,6 +465,7 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .rounded_full()
                                             .role(gpui::Role::Button)
+                                            .focusable()
                                             .tab_stop(true)
                                             .focus_visible(move |s| s.bg(pal.pill_active_bg))
                                             .items_center()

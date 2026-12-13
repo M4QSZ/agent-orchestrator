@@ -343,8 +343,10 @@ impl AgentCockpitApp {
                                 )
                             };
                             row.child(
-                                h_flex()
-                                    .id("header-errors-btn")
+                                cockpit_button::keyboard_button(
+                                    h_flex().id("header-errors-btn"),
+                                    tip.lines().next().unwrap_or(&tip).to_owned(),
+                                )
                                     .flex_shrink_0()
                                     .h(px(HEADER_CTRL_SIZE))
                                     .px_1p5()
@@ -413,15 +415,15 @@ impl AgentCockpitApp {
                                 let tip = if t_total == 0 {
                                     crate::i18n::tr(
                                         lang,
-                                        "Chat tasks — add subtasks to track progress",
-                                        "Tareas del chat — añade subtareas para llevar control",
+                                        "Chat tasks. Add subtasks to track progress",
+                                        "Tareas del chat. Añade subtareas para seguir el progreso",
                                     )
                                     .to_string()
                                 } else if all_done {
                                     crate::i18n::tr(
                                         lang,
-                                        "All subtasks completed — click to toggle tasks or complete chat",
-                                        "Todas las subtareas listas — clic para ver tareas o completar el chat",
+                                        "All subtasks completed. Review tasks or finish the chat",
+                                        "Todas las subtareas listas. Revisa las tareas o completa el chat",
                                     )
                                     .to_string()
                                 } else if lang == crate::i18n::UiLanguage::En {
@@ -430,8 +432,11 @@ impl AgentCockpitApp {
                                     format!("Tareas del chat ({t_done}/{t_total} listas)")
                                 };
                                 row.child(
-                                    h_flex()
-                                        .id("header-chat-tasks-btn")
+                                    cockpit_button::keyboard_button(
+                                        h_flex().id("header-chat-tasks-btn"),
+                                        tip.clone(),
+                                    )
+                                        .aria_expanded(bar_open)
                                         .flex_shrink_0()
                                         .h(px(HEADER_CTRL_SIZE))
                                         .px_2()
@@ -524,6 +529,7 @@ impl AgentCockpitApp {
                                 )
                                     .trigger(
                                         Button::new("header-right-panels-btn")
+                                            .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))
                                             .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
                                             .ghost()
                                             .tooltip(crate::i18n::t(

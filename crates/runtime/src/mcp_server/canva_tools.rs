@@ -197,6 +197,21 @@ pub(super) fn handle_canva_studio(args: &Value) -> Value {
         .to_ascii_lowercase();
 
     match action.as_str() {
+        "validate_edit" => {
+            // A rejected draft is a successful validation result, not a failed MCP call.
+            let result = match crate::diagnostics::canva::validate(&args["edit"]) {
+                Ok(()) => json!({
+                    "ok": true,
+                    "scope": "known_fields_only",
+                    "hint": "Check the live operation schema, transaction and IDs. No edit was sent."
+                }),
+                Err(issue) => {
+                    let summary = issue.summary();
+                    json!({"ok": false, "issue": issue, "reason": summary.title, "hint": summary.hint})
+                }
+            };
+            ok_text(result.to_string())
+        }
         "presets" => {
             let formats: Vec<Value> = FormatPreset::all_presets()
                 .iter()
@@ -228,7 +243,7 @@ pub(super) fn handle_canva_studio(args: &Value) -> Value {
                     "rembg_detected": canva_studio::find_rembg_executable().is_some(),
                     "canva_mcp_live_editing": {
                         "enabled": crate::bridges::load_state().get("canva").is_some_and(|b| b.enabled),
-                        "protocol": "start-editing-transaction -> perform-editing-operations -> get-design-thumbnail -> commit-editing-transaction (+ edit_design_url handoff)"
+                        "protocol": "read-design(open_transaction:true) -> validate_edit -> edit-design -> read-design(transaction_id, thumbnails) -> explicit approval -> edit-design(finalize:'commit')"
                     },
                 }))
                 .unwrap_or_default(),
@@ -1149,7 +1164,7 @@ pub(super) fn handle_canva_studio(args: &Value) -> Value {
             }
         }
         _ => err_text(format!(
-            "Acción `{action}` no reconocida en `cockpit_canva_studio`. Usa: presets, extract_style, compose_pack, scaffold_pack, calibration_pack, import_pptx, polish_pack, build_pptx, audit, verify_parity, contact_sheet, before_after, resize_pack, rebrand, svg_pack, vectorize_svg, remove_bg, generate_background, fetch_photo, sales_kit, upload_plan, stage_ephemeral_url, open_for_drag."
+            "Acción `{action}` no reconocida en `cockpit_canva_studio`. Usa: validate_edit, presets, extract_style, compose_pack, scaffold_pack, calibration_pack, import_pptx, polish_pack, build_pptx, audit, verify_parity, contact_sheet, before_after, resize_pack, rebrand, svg_pack, vectorize_svg, remove_bg, generate_background, fetch_photo, sales_kit, upload_plan, stage_ephemeral_url, open_for_drag."
         )),
     }
 }

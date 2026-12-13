@@ -54,23 +54,58 @@ fn custom_buttons_support_focus_click_and_state_in_both_languages() {
     }
 }
 
+enum ButtonTooltip {
+    Text(SharedString),
+    View(Box<dyn Fn(&mut Window, &mut App) -> AnyView>),
+}
+
+#[derive(Default)]
+struct ButtonExtras {
+    tooltip: Option<ButtonTooltip>,
+    has_icon: bool,
+    has_label_or_content: bool,
+}
+
 /// Drop-in replacement for `gpui_kit::component::button::Button` whose `.tooltip(...)`
 /// renders Cockpit's sleek rounded hover tooltip (`make_wrapped_tooltip`) instead of the
 /// legacy flat `Tooltip::new` box.
 #[derive(IntoElement)]
-pub(crate) struct Button(KitButton, Option<Box<dyn Fn(&mut Window, &mut App) -> AnyView>>);
+pub(crate) struct Button(KitButton, ButtonExtras);
 
 #[allow(dead_code)]
 impl Button {
     pub(crate) fn new(id: impl Into<ElementId>) -> Self {
-        Self(KitButton::new(id).rounded(ButtonRounded::Size(gpui::px(999.))), None)
+        Self(KitButton::new(id).rounded(ButtonRounded::Size(gpui::px(999.))), ButtonExtras::default())
+    }
+
+    // Resolve after all builders. Announce the localized action only, never
+    // the details below it, the clipboard value or the contents of a hover card.
+    fn fallback_name(&self) -> Option<String> {
+        if !self.1.has_icon || self.1.has_label_or_content {
+            return None;
+        }
+        let ButtonTooltip::Text(tip) = self.1.tooltip.as_ref()? else {
+            return None;
+        };
+        let title = tip.lines().map(str::trim).find(|line| !line.is_empty())?;
+        Some(orchestrator_runtime::diagnostics::redact_secrets(title))
     }
 
     // The popover sets open() after the trigger was built. A hover card on
     // that same trigger would cover the menu the user has just opened.
     fn into_button(mut self) -> KitButton {
-        if !self.0.is_open() && let Some(build) = self.1 {
-            self.0.interactivity().tooltip(build);
+        if let Some(name) = self.fallback_name() {
+            self.0 = self.0.accessibility_label(name);
+        }
+        if !self.0.is_open() && let Some(tooltip) = self.1.tooltip {
+            match tooltip {
+                ButtonTooltip::Text(tip) => {
+                    self.0.interactivity().tooltip(move |w, cx| make_wrapped_tooltip(tip.to_string(), w, cx));
+                }
+                ButtonTooltip::View(build) => {
+                    self.0.interactivity().tooltip(build);
+                }
+            }
         }
         self.0
     }
@@ -86,11 +121,13 @@ impl Button {
     }
 
     pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.1.has_label_or_content = true;
         self.0 = self.0.label(label);
         self
     }
 
     pub(crate) fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.1.has_icon = true;
         self.0 = self.0.icon(icon.into());
         self
     }
@@ -121,6 +158,7 @@ impl Button {
     }
 
     pub(crate) fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.1.has_label_or_content = true;
         self.0 = self.0.accessibility_label(label);
         self
     }
@@ -143,9 +181,9 @@ impl Button {
 
     /// Unified sleek Cockpit tooltip matching the rounded floating card style.
     pub(crate) fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        let tip = tooltip.into().to_string();
+        let tip = tooltip.into();
         if !tip.trim().is_empty() {
-            self.1 = Some(Box::new(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)));
+            self.1.tooltip = Some(ButtonTooltip::Text(tip));
         }
         self
     }
@@ -155,8 +193,28 @@ impl Button {
         mut self,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.1 = Some(Box::new(build));
+        self.1.tooltip = Some(ButtonTooltip::View(Box::new(build)));
         self
+    }
+}
+
+#[test]
+fn icon_button_name_respects_explicit_labels_in_either_order() {
+    let icon = || Button::new("copy").icon(LucideIconName::Copy);
+    let tip = "\n   Copiar  \nDetalle privado";
+    assert_eq!(icon().tooltip(tip).fallback_name().as_deref(), Some("Copiar"));
+    assert_eq!(Button::new("copy").tooltip("Copy").icon(LucideIconName::Copy)
+        .fallback_name().as_deref(), Some("Copy"));
+    for button in [
+        icon().label("Guardar").tooltip(tip),
+        icon().tooltip(tip).label("Guardar"),
+        icon().accessibility_label("Save").tooltip(tip),
+        icon().tooltip(tip).accessibility_label("Save"),
+        icon().tooltip("  "),
+        icon().tooltip(tip).tooltip_view(|_, _| unreachable!()),
+        Button::new("other").tooltip(tip),
+    ] {
+        assert!(button.fallback_name().is_none());
     }
 }
 
@@ -214,7 +272,16 @@ impl Styled for Button {
 
 impl ParentElement for Button {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.0.extend(elements);
+        // Some sidebar controls pass their custom SVG as .child(Icon::empty()...).
+        let extras = &mut self.1;
+        self.0.extend(elements.into_iter().map(|mut child| {
+            if child.downcast_mut::<<Icon as IntoElement>::Element>().is_some() {
+                extras.has_icon = true;
+            } else {
+                extras.has_label_or_content = true;
+            }
+            child
+        }));
     }
 }
 

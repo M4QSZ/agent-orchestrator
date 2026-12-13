@@ -88,6 +88,9 @@ pub fn humanize_entry(entry: &Entry) -> HumanSummary {
             hint: "Respeta el bloqueo de la app. Cambiar los permisos de Cockpit no habilita ese acceso.",
         };
     }
+    if let Some(code) = super::recovery::for_entry(entry) {
+        return code.summary();
+    }
     match entry.category {
         Category::Delegation => {
             if msg_low.contains("requires approval") || msg_low.contains("approval policy") {
@@ -169,9 +172,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
-    if let Some(code) = super::recovery::Recovery::detect(&tool, &entry.message, entry.arguments.as_deref()) {
-        return code.summary();
-    }
     if tool == "github/list_releases" && msg_low.contains("404")
         && (msg_low.contains("/releases") || msg_low.contains("not found"))
     {
@@ -189,19 +189,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             tag: "macOS · Permisos",
             title: "macOS bloqueó el acceso a la ventana".into(),
             hint: "Revisa Privacidad y seguridad en Ajustes del Sistema. El código -25211 indica Accesibilidad y -1743 indica Automatización de System Events.",
-        };
-    }
-    if matches!(tool.as_str(), "canva/edit-design" | "canva/edit_design")
-        && (msg_low.contains("invalid discriminator") || msg_low.contains("-32602"))
-        && (msg_low.contains("set_sheet_range")
-            || entry.arguments.as_deref().is_some_and(|args| {
-                args.split_whitespace().collect::<String>().contains(r#""type":"set_sheet_range""#)
-            }))
-    {
-        return HumanSummary {
-            tag: "Canva · Celdas",
-            title: "edit-design no admite set_sheet_range".into(),
-            hint: "Comprueba las operaciones de la hoja. Usa una operación admitida o la interfaz autorizada y verifica las celdas antes de repetir la edición.",
         };
     }
     if tool == "cua_repl/js" {
@@ -231,20 +218,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
                 tag: "Computer Use · API",
                 title: "El puente no ofrece cua.computer.launch_app".into(),
                 hint: "Usa cua.getApp para localizar la app y consulta las operaciones disponibles en la sesión.",
-            };
-        }
-        if msg_low.contains("js execution timed out; kernel reset") {
-            return HumanSummary {
-                tag: "Computer Use · Sesión",
-                title: "Se agotó el tiempo y se reinició el entorno JavaScript".into(),
-                hint: "Vuelve a conectar con la app y consulta su estado antes de repetir una acción. Las variables anteriores ya no existen.",
-            };
-        }
-        if msg_low.contains("screencapturekit.scstreamerrordomain code=-3811") {
-            return HumanSummary {
-                tag: "Computer Use · Captura",
-                title: "macOS no pudo iniciar la captura de pantalla".into(),
-                hint: "Continúa solo con el árbol de accesibilidad. Evita solicitar otra captura durante esta operación.",
             };
         }
         if msg_low.contains("nsosstatuserrordomain code=-600 ")
@@ -519,7 +492,10 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
             "\n- [{}{}] [{}] {} / {} ({} · {})\n  Error: {}\n",
             count_prefix, d.timestamp, g.tag, d.engine, d.model, exit, d.mode, g.clean_msg
         ));
-        if g.tag.starts_with("Computer Use ·") || matches!(g.tag, "Canva · Celdas" | "GitHub · Versiones" | "Roblox · Documentación" | "Roblox · Sesión") {
+        if g.tag.starts_with("Computer Use ·") || g.tag.starts_with("Canva ·")
+            || matches!(g.tag, "Navegador · Pestaña" | "Navegador · Archivos"
+                | "GitHub · Versiones" | "Roblox · Documentación" | "Roblox · Sesión")
+        {
             buf.push_str(&format!("  {}\n", g.hint));
         }
         if let Some(tool) = &d.tool {

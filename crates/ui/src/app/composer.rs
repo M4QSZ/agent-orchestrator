@@ -2,6 +2,38 @@
 
 use super::*;
 
+/// Keep the accessible name in sync with the current action, without reading
+/// the hover instructions. Disabled actions have no keyboard focus or listener.
+fn composer_action(id: &'static str, tip: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
+    let name = tip.lines().next().unwrap_or(tip).to_owned();
+    let button = div().id(id);
+    if disabled {
+        button.role(gpui::Role::Button).aria_label(name).aria_disabled(true)
+    } else {
+        cockpit_button::keyboard_button(button, name)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn composer_actions_announce_their_current_name_and_availability() {
+    use gpui::{Element, accesskit::{Action, Node}};
+
+    for name in ["Enviar por chat", "Send to chat", "Encolar mensaje", "Queue message"] {
+        for disabled in [false, true] {
+            let button = composer_action("comp-action-send", &format!("{name}\nDetails"), disabled)
+                .when(!disabled, |b| b.on_click(|_, _, _| {}));
+            let mut node = Node::new(button.a11y_role().unwrap());
+            button.write_a11y_info(&mut node);
+            assert_eq!(node.role(), gpui::Role::Button);
+            assert_eq!(node.label(), Some(name));
+            assert_eq!(node.is_disabled(), disabled);
+            assert_eq!(node.supports_action(Action::Focus), !disabled);
+            assert_eq!(node.supports_action(Action::Click), !disabled);
+        }
+    }
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_composer_card(
         &self,
@@ -695,8 +727,7 @@ impl AgentCockpitApp {
                                     )
                                     .into()
                                 };
-                                div()
-                                    .id("comp-attach-btn")
+                                composer_action("comp-attach-btn", &attach_tip, false)
                                     .flex_shrink_0()
                                     .size(px(26.))
                                     .rounded_full()
@@ -715,7 +746,9 @@ impl AgentCockpitApp {
                             .child({
                                 let row_hover = pal.row_hover;
                                 let fg = cx.theme().foreground;
-                                let voice_tip: String = if recording {
+                                let voice_tip: String = if self.voice_busy {
+                                    crate::i18n::t("Transcribing voice note", "Transcribiendo nota de voz").into()
+                                } else if recording {
                                     crate::i18n::t(
                                         "Stop dictation\nClick to transcribe your voice note with Whisper",
                                         "Detener dictado\nClic para transcribir tu nota de voz con Whisper",
@@ -744,14 +777,15 @@ impl AgentCockpitApp {
                                         } else {
                                             crate::i18n::t("Stop", "Parar")
                                         })
+                                        .accessibility_label(voice_tip.lines().next().unwrap_or(&voice_tip).to_owned())
+                                        .disabled(self.voice_busy)
                                         .tooltip(voice_tip)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.toggle_voice_recording(window, cx);
                                         }))
                                         .into_any_element()
                                 } else {
-                                    div()
-                                        .id("comp-voice-btn")
+                                    composer_action("comp-voice-btn", &voice_tip, false)
                                         .flex_shrink_0()
                                         .size(px(26.))
                                         .rounded_full()
@@ -822,8 +856,7 @@ impl AgentCockpitApp {
                                         "Detener respuesta actual\nCancela el turno activo de forma segura",
                                     )
                                     .into();
-                                    div()
-                                        .id("comp-action-stop")
+                                    composer_action("comp-action-stop", &stop_tip, interrupting)
                                         .flex_shrink_0()
                                         .size(px(26.))
                                         .rounded_full()
@@ -868,8 +901,7 @@ impl AgentCockpitApp {
                                         "Ejecutar siguiente en fila\nEnvía ahora el primer mensaje pendiente",
                                     )
                                     .into();
-                                    div()
-                                        .id("comp-action-run-queue")
+                                    composer_action("comp-action-run-queue", &run_q_tip, interrupting)
                                         .flex_shrink_0()
                                         .size(px(26.))
                                         .rounded_full()
@@ -914,8 +946,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .gap_1p5()
                                         .child(
-                                            div()
-                                                .id("comp-action-steer")
+                                            composer_action("comp-action-steer", &steer_tip, preparing_attachments)
                                                 .flex_shrink_0()
                                                 .size(px(26.))
                                                 .rounded_full()
@@ -942,8 +973,7 @@ impl AgentCockpitApp {
                                                 ),
                                         )
                                         .child(
-                                            div()
-                                                .id("comp-action-send")
+                                            composer_action("comp-action-send", &queue_tip, preparing_attachments)
                                                 .flex_shrink_0()
                                                 .size(px(26.))
                                                 .rounded_full()
@@ -985,8 +1015,7 @@ impl AgentCockpitApp {
                                             ),
                                         )
                                     };
-                                    div()
-                                        .id("comp-action-send")
+                                    composer_action("comp-action-send", &send_tip, preparing_attachments)
                                         .flex_shrink_0()
                                         .size(px(26.))
                                         .rounded_full()

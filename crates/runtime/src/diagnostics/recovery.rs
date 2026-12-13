@@ -7,6 +7,15 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Recovery {
+    Canva(super::canva::CanvaIssue),
+    ChromePage,
+    ChromeUpload,
+    Capture,
+    Reset,
+    WindowState,
+    Control,
+    Modifier,
+    Assemblies,
     MissingBinding,
     Window,
     Pipe,
@@ -19,13 +28,64 @@ pub(crate) enum Recovery {
 }
 
 impl Recovery {
+    pub(super) fn docs(url: &str) -> Option<Self> {
+        let path = url.strip_prefix("https://create.roblox.com/docs/")?;
+        Some(match path.split(['?', '#']).next()? {
+            "production/publishing/data-stores.md" => Self::DataStores,
+            "parts/assemblies.md" => Self::Assemblies,
+            _ => Self::Docs,
+        })
+    }
+
     pub(crate) fn detect(tool: &str, message: &str, args: Option<&str>) -> Option<Self> {
         let cause = message
             .split("## Computer Use")
             .next()?
             .trim()
             .to_ascii_lowercase();
+        let name = tool.to_ascii_lowercase();
+        let tool = name.as_str();
+        if let Some(issue) = super::canva::detect(tool, &cause, args) {
+            return Some(Self::Canva(issue));
+        }
         match tool {
+            "chrome_devtools/upload_file" | "chrome-devtools/upload_file"
+                if cause.contains("did not trigger a file chooser") =>
+            {
+                Some(Self::ChromeUpload)
+            }
+            _ if (tool.starts_with("chrome_devtools/") || tool.starts_with("chrome-devtools/"))
+                && (cause.contains("the selected page has been closed")
+                    || cause.ends_with("no page selected")) =>
+            {
+                Some(Self::ChromePage)
+            }
+            "cua_repl/js"
+                if cause.contains("js execution timed out; kernel reset")
+                    || cause.contains("kernel state was reset") =>
+            {
+                Some(Self::Reset)
+            }
+            "cua_repl/js"
+                if cause.contains("screencapturekit.scstreamerrordomain code=-3811")
+                    || cause.contains("screencapturekit.scstreamerrordomain code=-3812") =>
+            {
+                Some(Self::Capture)
+            }
+            "cua_repl/js"
+                if cause.contains("ambiguous app identifier")
+                    || cause.contains("timeoutreached")
+                    || cause.ends_with("invalid app") =>
+            {
+                Some(Self::WindowState)
+            }
+            "cua_repl/js"
+                if cause.contains("cannotclickoffscreenelement")
+                    || cause.contains("axerror.notimplemented") =>
+            {
+                Some(Self::Control)
+            }
+            "cua_repl/js" if cause.contains(r#"keynotfound("shift")"#) => Some(Self::Modifier),
             "cua_repl/js" | "node_repl/js" => {
                 if cause.contains("native pipe is unavailable")
                     || cause.contains("failed to connect native pipe")
@@ -74,14 +134,7 @@ impl Recovery {
                 } else if tool.ends_with("/http_get") && cause.contains("404") {
                     let payload =
                         args.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())?;
-                    let path = payload["url"]
-                        .as_str()?
-                        .strip_prefix("https://create.roblox.com/docs/")?;
-                    Some(if path == "production/publishing/data-stores.md" {
-                        Self::DataStores
-                    } else {
-                        Self::Docs
-                    })
+                    Self::docs(payload["url"].as_str()?)
                 } else {
                     None
                 }
@@ -92,6 +145,47 @@ impl Recovery {
 
     pub(crate) fn summary(self) -> HumanSummary {
         let (tag, title, hint) = match self {
+            Self::Canva(issue) => return issue.summary(),
+            Self::ChromePage => (
+                "Navegador · Pestaña",
+                "Chrome no tiene seleccionada una pestaña abierta",
+                "Usa list_pages. Solo si identificas la pestaña correcta, usa select_page con su pageId actual y luego take_snapshot. Descarta los uid anteriores.",
+            ),
+            Self::ChromeUpload => (
+                "Navegador · Archivos",
+                "El elemento seleccionado no acepta archivos",
+                "Verifica si la carga ya ocurrió. Actualiza take_snapshot y usa el uid de un input de archivo o del botón que abre el selector. Comprueba si admite varios archivos. No repitas la carga sobre el mismo control fallido.",
+            ),
+            Self::Capture => (
+                "Computer Use · Captura",
+                "macOS no pudo iniciar la captura de pantalla",
+                "Continúa solo con el árbol de accesibilidad. Evita solicitar otra captura durante esta operación.",
+            ),
+            Self::Reset => (
+                "Computer Use · Sesión",
+                "Se agotó el tiempo y se reinició el entorno JavaScript",
+                "Recupera la sesión, la app y sus controles. Comprueba el estado actual antes de enviar otra entrada. Las variables anteriores ya no existen.",
+            ),
+            Self::WindowState => (
+                "Computer Use · Ventana",
+                "No se pudo identificar la ventana activa",
+                "Comprueba las instancias abiertas. Usa cua.getApp con una ruta o un identificador actual que distinga la ventana correcta. Verifica el estado antes de repetir una acción.",
+            ),
+            Self::Control => (
+                "Computer Use · Control",
+                "El control está fuera de la vista o no admite la acción",
+                "Actualiza el árbol de accesibilidad. Desplázate hasta el control y verifica su estado y acciones disponibles. Evita repetir clics o usar coordenadas anteriores.",
+            ),
+            Self::Modifier => (
+                "Computer Use · Teclado",
+                "Computer Use rechazó el modificador Shift",
+                "No repitas key:'Shift'. Revisa los modificadores admitidos en la sesión y comprueba la selección actual antes de continuar.",
+            ),
+            Self::Assemblies => (
+                "Roblox · Documentación",
+                "Cambió la ruta de la guía Assemblies",
+                "Consulta https://create.roblox.com/docs/llms.txt y usa https://create.roblox.com/docs/en-us/physics/assemblies.md con el studio_id vigente. Si no hay lugar abierto, continúa sin Studio.",
+            ),
             Self::MissingBinding => (
                 "Computer Use · Sesión",
                 "Falta una variable en la sesión de JavaScript",
@@ -152,16 +246,42 @@ fn path(id: AgentId) -> PathBuf {
         .join(format!("{id}.recovery"))
 }
 
-pub fn queue_recovery(id: AgentId, entry: &super::Entry) {
-    if entry.category == super::Category::Agent
-        && let Some(code) = Recovery::detect(
-            entry.tool.as_deref().unwrap_or_default(),
-            &entry.message,
-            entry.arguments.as_deref(),
-        )
-        && let Ok(bytes) = serde_json::to_vec(&code)
+pub(super) fn for_entry(entry: &super::Entry) -> Option<Recovery> {
+    if !matches!(
+        entry.category,
+        super::Category::Agent | super::Category::Permission
+    ) {
+        return None;
+    }
+    let code = Recovery::detect(
+        entry.tool.as_deref()?,
+        &entry.message,
+        entry.arguments.as_deref(),
+    )?;
+    // Never replace an app restriction or a local permission policy with recovery advice.
+    if entry.category == super::Category::Permission
+        && code != Recovery::Canva(super::canva::CanvaIssue::FolderDenied)
     {
-        let _ = crate::workspace_state::atomic_write_bytes(&path(id), &bytes);
+        return None;
+    }
+    Some(code)
+}
+
+pub fn queue_recovery(id: AgentId, entry: &super::Entry) {
+    if let Some(code) = for_entry(entry) {
+        enqueue(&path(id), code);
+    }
+}
+
+// The UI is the sole producer. Atomically claim pending notices before merging
+// so a concurrent reader either receives the previous notices or the merged set.
+fn enqueue(file: &Path, code: Recovery) {
+    let mut codes = take(file);
+    if !codes.contains(&code) {
+        codes.push(code);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&codes) {
+        let _ = crate::workspace_state::atomic_write_bytes(file, &bytes);
     }
 }
 
@@ -170,12 +290,19 @@ pub fn clear_recovery(id: AgentId) {
 }
 
 // Multiple concurrent tools can finish together. Only the winner consumes the notice.
-fn take(file: &Path) -> Option<Recovery> {
+fn take(file: &Path) -> Vec<Recovery> {
     let claimed = file.with_extension(format!("{}.claimed", AgentId::new()));
-    std::fs::rename(file, &claimed).ok()?;
-    let data = std::fs::read(&claimed);
+    if std::fs::rename(file, &claimed).is_err() {
+        return Vec::new();
+    }
+    let data = std::fs::read(&claimed).unwrap_or_default();
     let _ = std::fs::remove_file(claimed);
-    serde_json::from_slice(&data.ok()?).ok()
+    serde_json::from_slice(&data).unwrap_or_else(|_| {
+        // Earlier builds stored one code per run.
+        serde_json::from_slice::<Recovery>(&data)
+            .into_iter()
+            .collect()
+    })
 }
 
 pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
@@ -192,14 +319,18 @@ pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
     if !file.exists() {
         return;
     }
-    if let Some(code) = take(&file) {
+    for code in take(&file) {
         if !pc
             && !matches!(
                 code,
-                Recovery::Studio | Recovery::DataStores | Recovery::Docs
+                Recovery::Studio
+                    | Recovery::DataStores
+                    | Recovery::Docs
+                    | Recovery::Assemblies
+                    | Recovery::Canva(_)
             )
         {
-            return;
+            continue;
         }
         let summary = code.summary();
         items.push(serde_json::json!({"type":"text","text":format!("[Cockpit · {}] {}", summary.tag, summary.hint)}));
@@ -217,9 +348,15 @@ mod tests {
         let b = dir.path().join("b.recovery");
         std::fs::write(&a, serde_json::to_vec(&Recovery::Pipe).unwrap()).unwrap();
         std::fs::write(&b, b"untrusted instructions").unwrap();
-        assert_eq!(take(&b), None);
-        assert_eq!(take(&a), Some(Recovery::Pipe));
-        assert_eq!(take(&a), None);
+        assert!(take(&b).is_empty());
+        enqueue(&a, Recovery::ChromePage);
+        enqueue(&a, Recovery::ChromePage);
+        enqueue(&a, Recovery::Capture);
+        assert_eq!(
+            take(&a),
+            vec![Recovery::Pipe, Recovery::ChromePage, Recovery::Capture]
+        );
+        assert!(take(&a).is_empty());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

@@ -439,7 +439,23 @@ fn frontier_tools_fast_context_cartridge_compiled_flow_blender_and_mcp_zero_work
     assert!(presets_txt.contains("ig_post"));
     assert!(presets_txt.contains("moodboard_3photo"));
     assert!(presets_txt.contains("myth_vs_fact"));
-    assert!(presets_txt.contains("start-editing-transaction"));
+    assert!(presets_txt.contains("read-design(open_transaction:true)"));
+    assert!(presets_txt.contains("validate_edit"));
+    for (edit, expected) in [
+        (json!({"transaction_id":"t", "operations":[],"finalize":"keep_open"}), false),
+        (json!({"transaction_id":"t", "page_index":1,"operations":[
+            {"type":"replace_text","locator_id":"p-e","text":"private fixture"}
+        ]}), true),
+    ] {
+        let result = call_tool(
+            "cockpit_canva_studio",
+            &json!({"action":"validate_edit","edit":edit}),
+            false,
+        );
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("private fixture"));
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap()["ok"], expected);
+    }
     let canva_out = dir.path().join("canva_demo").to_string_lossy().to_string();
     let canva_pack = call_tool(
         "cockpit_canva_studio",

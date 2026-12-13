@@ -165,7 +165,7 @@ fn prepare_expanded_prompt(
             }
             if spec.kind == AgentKind::CodexCli && !is_subagent {
                 expanded_prompt.push_str(
-                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. Use one input per call. After input_required, read state before continuing. If a helper is undefined, check typeof and recreate missing bindings from current state. Never retry a failed native pipe via node_repl. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Verify effects before retrying clicks or writes.",
+                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. Use one input per call. After input_required, read state before continuing. If a helper is undefined, check typeof and recreate missing bindings from current state. Never retry a failed native pipe via node_repl. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Never send Shift alone or use key:'Shift'. Use documented modifiers. Verify effects before retrying clicks or writes.",
                 );
             }
             expanded_prompt.push_str(&format!(
@@ -188,7 +188,7 @@ fn prepare_expanded_prompt(
         && (has_bridge_filter || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
             || hint_request(&spec.prompt).to_ascii_lowercase().contains("roblox"))
     {
-        expanded_prompt.push_str("\n\n[Studio] Call list_roblox_studios first, including on resume. Only use a current nonempty studio_id matching the intended place. If none, stay offline. Do not call skills or best practices with an empty ID. For Data Stores use https://create.roblox.com/docs/cloud-services/data-stores.md. On 404 consult https://create.roblox.com/docs/llms.txt instead of repeating the URL.");
+        expanded_prompt.push_str("\n\n[Studio] Call list_roblox_studios first, including on resume. Ignore Unavailable or closed places. Only use a current nonempty studio_id matching the intended place. If none, stay offline. Do not call skills or best practices with an empty ID. For Data Stores use https://create.roblox.com/docs/cloud-services/data-stores.md. For Assemblies use https://create.roblox.com/docs/en-us/physics/assemblies.md. On 404 consult https://create.roblox.com/docs/llms.txt instead of repeating the URL.");
     }
     if strip_offline_roblox && crate::roblox_loop::is_roblox_project(&spec.working_dir) {
         expanded_prompt.push_str(
@@ -257,9 +257,21 @@ fn prepare_expanded_prompt(
     // Only infer optional command suggestions from the new request. The full
     // transcript, skill instructions and persistent rules still reach the model.
     let request = hint_request(&spec.prompt);
-    if bridge_allows("canva") && request.to_ascii_lowercase().contains("canva") {
+    let active = |id: &str| has_bridge_filter || bridge_state.get(id).is_some_and(|s| s.enabled);
+    if bridge_allows("canva") && (active("canva") || request.to_ascii_lowercase().contains("canva")) {
         expanded_prompt.push_str(
-            "\n\n[Canva] Check the live operations before editing. Never pass set_sheet_range to edit-design. For cells use a supported sheet operation or the authorized UI. Verify before retrying writes.",
+            "\n\n[Canva] For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview and get approval before commit. On folder denial stop moves and check account, destination and write access.",
+        );
+        if bridge_allows("cockpit")
+            && spec.permission_profile != orchestrator_core::PermissionProfile::SafeReadOnly
+            && !spec.env.iter().any(|(k, v)| k == "COCKPIT_REMOTE_RUN" && v == "1")
+        {
+            expanded_prompt.push_str(" Before sending, check the live schema and use cockpit_canva_studio(action:'validate_edit',edit:{...}) when available. Fix rejected fields locally.");
+        }
+    }
+    if bridge_allows("chrome-devtools") && active("chrome-devtools") {
+        expanded_prompt.push_str(
+            "\n\n[Chrome DevTools] If a tab closed or none is selected, list_pages, select_page with the verified pageId, then take_snapshot. For upload_file use a fresh uid of the file input or chooser trigger. Check selection and uploaded files before retrying.",
         );
     }
     if bridge_allows("cockpit")
