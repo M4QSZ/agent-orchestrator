@@ -11,9 +11,9 @@ use std::{
 pub(super) fn definition() -> Value {
     json!({
         "name":"cluster",
-        "description":"Cluster. Lists return rows, next offset. Tasks [id,title,stage,due,project], chats/projects [id,name], messages [id,author,text]. Use id for task/chat, project for create/filter. Restore needs folder.",
+        "description":"Cluster. Lists return rows, next offset. Tasks [id,title,stage,due,project], chats/projects [id,name], messages (chat id) or comments (task id) [id,author,text]. Comments include task stage. Use project for create/filter. Restore needs folder.",
         "inputSchema":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["projects","tasks","chats","task","messages","members","create","edit","priority","stage","star","unstar","archive","trash","restore","new_project"]},
+            "action":{"type":"string","enum":["projects","tasks","chats","task","messages","comments","members","create","edit","priority","stage","star","unstar","archive","trash","restore","new_project"]},
             "id":{"type":"integer"},"project":{"type":"integer"},"title":{"type":"string"},"notes":{"type":"string"},
             "due":{"type":"string","description":"YYYY-MM-DD"},"assignees":{"type":"array","items":{"type":"string"}},
             "priority":{"type":"string","enum":["none","low","medium","high"]},
@@ -27,7 +27,7 @@ pub(super) fn definition() -> Value {
 pub(super) fn read_only(args: &Value) -> bool {
     matches!(
         args["action"].as_str(),
-        Some("tasks" | "projects" | "chats" | "task" | "messages" | "members")
+        Some("tasks" | "projects" | "chats" | "task" | "messages" | "comments" | "members")
     )
 }
 
@@ -81,7 +81,9 @@ mod tests {
     use super::*;
     #[test]
     fn only_queries_in_read_mode() {
-        for a in ["tasks", "task", "messages", "projects", "chats", "members"] {
+        let actions = definition()["inputSchema"]["properties"]["action"]["enum"].clone();
+        for a in ["tasks", "task", "messages", "comments", "projects", "chats", "members"] {
+            assert!(actions.as_array().unwrap().contains(&json!(a)));
             assert!(super::super::dispatch::is_readonly_allowed_tool(
                 "cluster",
                 &json!({"action":a})

@@ -4,6 +4,8 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- The Cluster connector can read a task’s comments and status by task ID, separately from channel messages.
+
 - Forked chats keep the project and selected history. Each has separate private rules and a fresh provider session.
 - Updating a subtask keeps it under its parent. Unknown task IDs no longer add empty rows.
 - Moving a chat or project to Trash pauses queued work. A timer for a removed conversation cannot run in the active chat.
@@ -19,6 +21,8 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Ask for notification access only from the bell button. Isolate runtime test data so a simulated logout cannot overwrite paired devices or append events to the real audit log.
 
 ### Español (2026-12-13)
+
+- El conector de Cluster permite consultar el estado y los comentarios de una tarea por su identificador, por separado de los mensajes de canal.
 
 - Las ramas conservan el proyecto y el historial elegido. Cada chat tiene sus propias reglas privadas y una sesión nueva.
 - Las subtareas conservan su posición al actualizarlas. Los identificadores inexistentes ya no crean filas vacías.
