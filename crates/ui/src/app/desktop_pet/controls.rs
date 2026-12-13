@@ -1,6 +1,34 @@
 //! Pet gestures, popover and keyboard actions.
 use super::*;
 
+// Activity belongs to the session, independently of walking, playing or pausing.
+fn activity(action: &str, pending: bool) -> Option<(I, &'static str)> {
+    if pending || action == "permission" {
+        return Some((I::Shield, t("Review needed", "Revisión pendiente")));
+    }
+    match action {
+        "thinking" => Some((I::Sparkles, t("Thinking", "Pensando"))),
+        "error" => Some((I::TriangleAlert, t("Error", "Error"))),
+        "done" => Some((I::Check, t("Completed", "Completado"))),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::{I, activity};
+
+    #[test]
+    fn activity_follows_the_session_even_when_the_bubble_is_closed() {
+        assert!(activity("idle", false).is_none());
+        assert!(matches!(activity("thinking", false), Some((I::Sparkles, _))));
+        assert!(matches!(activity("thinking", true), Some((I::Shield, _))));
+        assert!(matches!(activity("permission", false), Some((I::Shield, _))));
+        assert!(matches!(activity("error", false), Some((I::TriangleAlert, _))));
+        assert!(matches!(activity("done", false), Some((I::Check, _))));
+    }
+}
+
 impl DesktopPet {
     fn layout(&mut self, open: bool, large: bool, w: &mut Window, cx: &mut Context<Self>) {
         let rect = self.stage.layout(w.bounds(), work_area(w, cx), open, large);
@@ -87,6 +115,11 @@ impl DesktopPet {
             }
             _ => {}
         }
+        if matches!(act, "pin" | "walk" | "climb" | "jump")
+            && let Err(error) = self.preference.remember(self.stage.perched)
+        {
+            self.notice = Some(error.to_string());
+        }
         cx.notify();
     }
     pub(in super::super) fn render_stage(
@@ -139,6 +172,7 @@ impl DesktopPet {
                 if ev.pressed_button == Some(MouseButton::Left)
                     && ((ev.position.x - p.x).abs() + (ev.position.y - p.y).abs()) > px(4.)
                 {
+                    if this.stage.perched { let _ = this.preference.remember(false); }
                     this.stage.begin_drag(p);
                     cx.notify();
                     if native::drag_pointer(w).is_none() {
@@ -154,6 +188,7 @@ impl DesktopPet {
                         && native::drag_pointer(w).is_some()
                     {
                         // A complete flick can fit between two clock ticks.
+                        if this.stage.perched { let _ = this.preference.remember(false); }
                         this.stage.begin_drag(p);
                         cx.notify();
                     }
@@ -183,6 +218,21 @@ impl DesktopPet {
                     let square = super::sprite_bounds(bounds, side);
                     let _ = w.paint_image(bounds, square, Default::default(), 0., pic, frame, false);
                 }).size(side))
+            })
+            .when_some(activity(action, pending), |el, (icon, label)| {
+                // A separate, non-interactive layer keeps the badge readable even
+                // with reduced motion, a monochrome theme, or a pale custom pet.
+                el.child(div().id("pet-activity")
+                    .role(accesskit::Role::Status)
+                    .aria_live(accesskit::Live::Polite)
+                    .aria_label(format!("{} · {label}", self.name))
+                    .absolute().top(px(2.)).right(px(2.))
+                    .flex().items_center().justify_center()
+                    .size(px(24.)).rounded_full()
+                    .border_1().border_color(cx.theme().foreground)
+                    .bg(cx.theme().background)
+                    .child(gpui_kit::component::Icon::new(icon)
+                        .size(px(14.)).text_color(cx.theme().foreground)))
             });
         if !s.open {
             return div().size_full().overflow_hidden()
@@ -312,7 +362,14 @@ impl DesktopPet {
                     )
                     .child(
                         btn("close", I::Close, t("Close companion", "Cerrar mascota"))
-                            .on_click(|_, w, _| w.remove_window()),
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                if let Err(error) = this.preference.forget() {
+                                    this.notice = Some(error.to_string());
+                                    cx.notify();
+                                } else {
+                                    w.remove_window();
+                                }
+                            })),
                     ),
             )
             .child(

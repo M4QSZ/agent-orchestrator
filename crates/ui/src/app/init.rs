@@ -1333,6 +1333,7 @@ impl AgentCockpitApp {
             colab_guide_open: false,
         };
         app.restore_bot_threads();
+        app.restore_companions(window, cx);
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {
             if !has_saved_ws {

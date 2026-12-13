@@ -219,6 +219,9 @@ pub(super) struct Stage {
     position: Option<(DisplayId, Bounds<Pixels>)>,
 }
 impl Stage {
+    pub(super) fn restored(perched: bool) -> Self {
+        Self { perched, ..Self::new() }
+    }
     pub(super) fn new() -> Self {
         Self {
             joy: 70,

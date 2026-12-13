@@ -44,6 +44,13 @@ impl AgentCockpitApp {
             .child(
                 v_flex().w_full().gap_1()
                     .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                        .child(tr(lang, "Companions and queued commands · Dec 13, 2026", "Mascotas y comandos en cola · 13 dic 2026")))
+                    .child(div().text_xs().whitespace_normal().text_color(muted)
+                        .child(tr(lang,
+                            "Companions remember open and pinned windows and show activity with chat closed. Interrupted commands keep their logs.",
+                            "Las mascotas recuerdan si estaban abiertas o ancladas y muestran su actividad con el chat cerrado. Los comandos interrumpidos conservan su registro.",
+                        )))
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
                         .child(tr(lang, "Chat keyboard shortcuts · Dec 13, 2026", "Atajos de chat · 13 dic 2026")))
                     .child(div().text_xs().whitespace_normal().text_color(muted)
                         .child(tr(lang,

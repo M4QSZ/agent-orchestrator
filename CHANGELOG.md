@@ -4,6 +4,7 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- See companion activity even with the chat bubble closed. Releasing the command queue lock explicitly lets Cockpit recover interrupted jobs while another process starts. A closing MCP bridge leaves later jobs for the next client or the desktop worker.
 - Tab now reaches the assistant presets, pet colors, links and coordinator switch.
 - Tab to a chat title and press Delete or Backspace to review the Trash confirmation. Cancelling an exchange deletion returns keyboard focus to the timeline.
 - If a project folder is offline, its chats, drafts and queued files stay with that project. Reconnect the folder or choose a new one before sending.

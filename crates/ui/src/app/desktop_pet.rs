@@ -8,6 +8,7 @@ mod art;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod embedded;
 mod native;
+mod placement;
 mod stage;
 pub(super) use art::{has_art, icon, picker, simple, tracking};
 use art::{ART, META, clip, decode};
@@ -183,6 +184,8 @@ pub(super) struct DesktopPet {
     input: Entity<InputState>,
     notice: Option<String>,
     reviewing: Option<PendingApproval>,
+    _slot: Option<placement::Slot>,
+    preference: placement::Preference,
     stage: stage::Stage,
 }
 
@@ -200,7 +203,25 @@ impl AgentCockpitApp {
         Some(embedded::overlay(player, ids, self.theme_monochrome_accent).into_any_element())
     }
 
+    pub(super) fn restore_companions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = orchestrator_runtime::skills::app_data_dir();
+        let ids: Vec<_> = self.threads.iter()
+            .filter(|th| th.is_assistant_bot && !th.archived && !th.is_trashed())
+            .filter_map(|th| self.bot_for_thread(th.id).filter(|bot| bot.enabled)
+                .map(|bot| (bot.profile_id, th.id)))
+            .collect();
+        for (profile, tid) in ids {
+            if placement::Preference::new(Some(&data), "cockpit", profile).saved().is_some() {
+                self.open_companion(profile, Some(tid), window, cx);
+            }
+        }
+    }
+
     pub(super) fn show_saved_pet(&mut self, profile: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_companion(profile, None, window, cx);
+    }
+
+    fn open_companion(&mut self, profile: u64, restored: Option<ThreadId>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(config) = self.assistant_bots.iter().find(|bot| bot.profile_id == profile && bot.enabled)
             else { return };
         let pet = config.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", config.accent_rgb_u32()));
@@ -218,7 +239,8 @@ impl AgentCockpitApp {
             cx.notify();
             return;
         }
-        let Some(thread) = self.ensure_bot_thread(profile) else { return };
+        // A restart must never unarchive a conversation or create a new one.
+        let Some(thread) = restored.or_else(|| self.ensure_bot_thread(profile)) else { return };
         self.desktop_pets
             .retain(|_, binding| binding.view.upgrade().is_some());
         if let Some(binding) = self.desktop_pets.get(&thread) {
@@ -236,8 +258,12 @@ impl AgentCockpitApp {
             let app = owner.read(cx);
             if !app.bot_for_thread(thread).is_some_and(|bot| bot.profile_id == profile && bot.enabled)
                 || !app.threads.iter().any(|item| item.id == thread && !item.is_trashed()) { return; }
-            app.save_workspace_snapshot();
-            let slot = (0..).find(|i| !pets.values().any(|binding| binding.slot == *i)).unwrap_or_default();
+            if restored.is_none() { app.save_workspace_snapshot(); }
+            let fallback = (0..).find(|i| !pets.values().any(|binding| binding.slot == *i)).unwrap_or_default();
+            let data = orchestrator_runtime::skills::app_data_dir();
+            let (slot, lease) = placement::reserve(Some(&data), fallback);
+            let preference = placement::Preference::new(Some(&data), "cockpit", profile);
+            let pinned = preference.saved().unwrap_or(false);
             let options = stage::options(window, cx, slot);
             let mut view = None;
             let result = cx.open_window(options, |window, cx| {
@@ -275,7 +301,9 @@ impl AgentCockpitApp {
                         input,
                         notice: None,
                         reviewing: None,
-                        stage: stage::Stage::new(),
+                        _slot: lease,
+                        preference,
+                        stage: stage::Stage::restored(pinned),
                     }
                 });
                 view = Some(panel.downgrade());
@@ -294,11 +322,14 @@ impl AgentCockpitApp {
                                 slot,
                             },
                         );
-                        app.active_modal = None;
+                        if restored.is_none() { app.active_modal = None; }
+                        if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).remember(pinned) {
+                            app.bot_notice = Some(error.to_string());
+                        }
                     }
                     (Err(error), _) => {
                         orchestrator_runtime::incident_inbox::pet_window_failed();
-                        app.open_bot_editor(Some(profile), window, cx);
+                        if restored.is_none() { app.open_bot_editor(Some(profile), window, cx); }
                         app.bot_notice = Some(error.to_string());
                     }
                     _ => {}

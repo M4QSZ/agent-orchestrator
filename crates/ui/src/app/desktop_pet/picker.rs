@@ -3,7 +3,7 @@ use super::{
     clip,
     simple::{COLORS, EYES, SHAPES, Simple},
 };
-use gpui::{prelude::FluentBuilder as _, *};
+use gpui::*;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 
 pub(crate) fn picker<V: 'static>(
@@ -25,6 +25,21 @@ pub(crate) fn picker<V: 'static>(
     let tile = |group: &'static str, i: usize, name: &'static str, design: Simple, on: bool| {
         let swatch = group == "pet-color";
         let size = if swatch && !cfg!(any(target_os = "ios", target_os = "android")) { 32. } else { 44. };
+        let sample = if swatch {
+            div()
+                .size(px(22.))
+                .rounded_full()
+                .bg(rgb(design.color))
+                .into_any_element()
+        } else if group == "pet-eyes" {
+            // Keep the whole contour and enough space for the selection ring.
+            let sample = Simple { shape: 3, ..design };
+            let pic = clip(&sample.id(), "paused", false, false).unwrap();
+            img(pic).size(px(40.)).into_any_element()
+        } else {
+            let pic = clip(&design.id(), "paused", false, false).unwrap();
+            img(pic).size(px(38.)).into_any_element()
+        };
         div()
             .id((group, i))
             .role(Role::Button)
@@ -48,27 +63,12 @@ pub(crate) fn picker<V: 'static>(
                 apply(view, update, design.color, cx);
                 cx.notify();
             }))
-            .child(if swatch {
-                div()
-                    .size(px(22.))
-                    .rounded_full()
-                    .bg(rgb(design.color))
-                    .into_any_element()
-            } else if group == "pet-eyes" {
-                // Keep the whole contour and enough space for the selection ring.
-                let sample = Simple { shape: 3, ..design };
-                let pic = clip(&sample.id(), "paused", false, false).unwrap();
-                img(pic).size(px(40.)).into_any_element()
+            // Animate only the drawing. Wrapping the button in an animation
+            // when selected replaces its GPUI focus handle during keyboard use.
+            .child(if on {
+                crate::theme::motion::selection(div().child(sample), ("pet-preview", i)).into_any_element()
             } else {
-                let pic = clip(&design.id(), "paused", false, false).unwrap();
-                img(pic).size(px(38.)).into_any_element()
-            })
-            .map(|tile| {
-                if on {
-                    crate::theme::motion::selection(tile, (group, i)).into_any_element()
-                } else {
-                    tile.into_any_element()
-                }
+                sample
             })
     };
     let section = |title: &'static str| {

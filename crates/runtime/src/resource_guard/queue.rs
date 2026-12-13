@@ -250,7 +250,13 @@ pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, 
         cancel: false,
         timeout_secs: timeout.clamp(5, 3600),
     };
-    write_job(&job)?;
+    if let Some(submitted) = STDIO_JOBS.as_ref() {
+        let mut local = submitted.lock().unwrap_or_else(|e| e.into_inner());
+        write_job(&job)?;
+        local.insert(job.id.clone());
+    } else {
+        write_job(&job)?;
+    }
     start();
     Ok(job)
 }
@@ -270,6 +276,13 @@ pub fn cancel(id: &str) -> Result<(), String> {
 /// Permiso exclusivo a nivel de máquina para operaciones pesadas (mantiene bloqueo de archivo SO).
 pub struct HeavyPermit {
     _lock: std::fs::File,
+}
+
+impl Drop for HeavyPermit {
+    fn drop(&mut self) {
+        // Do not leave the lock held by a concurrently forked process until exec.
+        let _ = self._lock.unlock();
+    }
 }
 
 /// Motivo por el cual no se pudo adquirir `heavy-work.lock`.
@@ -399,8 +412,36 @@ fn prepare_job_path(cmd: &mut Command, inherited: Option<&std::ffi::OsStr>) {
     }
 }
 
+// A short-lived stdio bridge exits with its client. It may advance the FIFO
+// while waiting for its own requests, but must not pick up the next client's
+// work after reporting its last result. The desktop worker is long-lived.
+static STDIO_JOBS: std::sync::LazyLock<Option<std::sync::Mutex<HashSet<String>>>> =
+    std::sync::LazyLock::new(|| {
+        std::env::args_os()
+            .any(|a| a == "--mcp-bridge")
+            .then(Default::default)
+    });
+
+fn next_pending(
+    local: Option<&std::sync::Mutex<HashSet<String>>>,
+    read: impl FnOnce() -> Vec<QueuedCommand>,
+) -> Option<QueuedCommand> {
+    let mut owned = local.map(|ids| ids.lock().unwrap_or_else(|e| e.into_inner()));
+    if owned.as_ref().is_some_and(|ids| ids.is_empty()) {
+        return None;
+    }
+    let queue = read();
+    if let Some(ids) = owned.as_mut() {
+        ids.retain(|id| queue.iter().any(|j| j.id == *id && j.state == "En espera"));
+        if ids.is_empty() {
+            return None;
+        }
+    }
+    queue.into_iter().find(|j| j.state == "En espera")
+}
+
 pub(super) fn run_next() -> Result<bool, String> {
-    let Some(mut job) = jobs().into_iter().find(|j| j.state == "En espera") else {
+    let Some(mut job) = next_pending(STDIO_JOBS.as_ref(), jobs) else {
         return Ok(false);
     };
     let Some(_permit) = try_permit(&job.cwd) else {
@@ -776,6 +817,24 @@ impl Drop for ActiveAgentPgidGuard {
 #[cfg(test)]
 mod output_tests {
     #[test]
+    fn stdio_worker_stops_before_claiming_the_next_clients_job() {
+        let job = |id: &str, state: &str| super::QueuedCommand {
+            id: id.into(), command: String::new(), cwd: Default::default(),
+            submitted_at: 0, started_at: None, pid: None, state: state.into(),
+            output: String::new(), exit_code: None, cancel: false, timeout_secs: 60,
+        };
+        let owned = std::sync::Mutex::new(super::HashSet::from(["mine".to_owned()]));
+        let first = super::next_pending(Some(&owned), || {
+            vec![job("older", "En espera"), job("mine", "En espera")]
+        });
+        assert_eq!(first.unwrap().id, "older");
+        let queue = || vec![job("mine", "Listo"), job("later", "En espera")];
+        assert!(super::next_pending(Some(&owned), queue).is_none());
+        assert!(super::next_pending(Some(&owned), || panic!("empty scope")).is_none());
+        assert_eq!(super::next_pending(None, queue).unwrap().id, "later");
+    }
+
+    #[test]
     fn interrupted_jobs_keep_logs_and_never_replace_a_live_result() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("command_queue");
@@ -795,6 +854,9 @@ mod output_tests {
         std::fs::write(path.with_extension("out"), format!("{}started", "x".repeat(24_000))).unwrap();
         std::fs::write(path.with_extension("err"), "diagnostic").unwrap();
         let permit = super::try_lock_heavy_in(root.path()).unwrap();
+        // A concurrent fork can retain the same open file description until exec.
+        #[cfg(unix)]
+        let _inherited = permit._lock.try_clone().unwrap();
         assert_eq!(read().state, "Ejecutando");
         drop(permit);
         job.pid = Some(std::process::id());
