@@ -1138,6 +1138,7 @@ impl AgentCockpitApp {
             modal_anim_seq: 0,
             modal_standalone: false,
             compact_modal_menu_open: false,
+            modal_rail_collapsed: false,
             prev_view_key: (None, None),
             view_anim_seq: 0,
             view_anim_at: None,

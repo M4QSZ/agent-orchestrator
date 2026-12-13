@@ -4,6 +4,15 @@ use super::*;
 
 // Reserve enough space for a settings page alongside the 268px rail.
 pub(super) const HUB_INLINE_WIDTH: f32 = 720.;
+const HUB_RAIL_WIDTH: f32 = 268.;
+
+fn inline_rail_width(enabled: bool, viewport: f32, collapsed: bool) -> f32 {
+    if enabled && viewport >= HUB_INLINE_WIDTH && !collapsed {
+        HUB_RAIL_WIDTH
+    } else {
+        0.
+    }
+}
 
 /// Returns `true` for all submenu/settings/workspace windows that display the persistent
 /// left profile menu sidebar so users can jump between any menu option in one click
@@ -49,27 +58,31 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let theme = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let row_hover = pal.row_hover;
 
         v_flex()
-            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.w_full())
-            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(px(268.)))
+            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.flex_1().min_w_0())
+            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(px(HUB_RAIL_WIDTH - 8.)))
             .flex_shrink_0()
-            .h_full()
+            .my_2()
+            .ml_2()
+            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.mr_2())
             .min_h_0()
-            .bg(modal_surface_bg(is_dark))
-            .border_r_1()
-            .border_color(pal.hairline)
+            .rounded(crate::theme::radius::panel_inner())
+            .rounded_smoothing_ios()
+            .overflow_hidden()
+            .bg(theme.glass_sidebar_bg())
+            .border_1()
+            .border_color(theme.glass_panel_border())
             .child(self.render_account_menu_contents(is_fullscreen, Some(active_modal), cx))
             .child(
                 h_flex()
                     .w_full()
                     .px_3()
                     .py_2()
-                    .border_t_1()
-                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -281,6 +294,7 @@ impl AgentCockpitApp {
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
         let compact_hub = show_hub_sidebar && self.last_viewport_w < HUB_INLINE_WIDTH;
         let menu_visible = compact_hub && self.compact_modal_menu_open;
+        let rail = inline_rail_width(show_hub_sidebar, self.last_viewport_w, self.modal_rail_collapsed);
         let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules {
             let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
             (540.0, 218.0 + rows * 52.0)
@@ -338,7 +352,8 @@ impl AgentCockpitApp {
                 cx.notify();
             }))
             .child(
-                v_flex()
+                h_flex()
+                    .items_stretch()
                     .id("floating-modal-card")
                     .occlude()
                     .w_full()
@@ -356,267 +371,280 @@ impl AgentCockpitApp {
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .when(rail > 0., |card| {
+                        card.child(self.render_modal_hub_sidebar(modal, is_fullscreen, cx))
+                    })
                     .child(
-                        h_flex()
-                            .w_full()
-                            .h(px(50.))
-                            .flex_shrink_0()
-                            .rounded_tl(crate::theme::radius::panel_inner())
-                            .rounded_tr(crate::theme::radius::panel_inner())
-                            .px_5()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .border_b_1()
-                            .border_color(pal.hairline)
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .when(compact_hub, |row| {
-                                        let label = if menu_visible {
-                                            crate::i18n::tr(lang, "Back", "Volver")
-                                        } else {
-                                            crate::i18n::tr(lang, "Settings menu", "Menú de ajustes")
-                                        };
-                                        row.child(
-                                            div().id("compact-menu-control").flex_shrink_0().child(
-                                                Button::new("toggle-compact-menu")
-                                                    .small()
-                                                    .ghost()
-                                                    .icon(if menu_visible {
-                                                        LucideIconName::ChevronLeft
-                                                    } else {
-                                                        LucideIconName::List
-                                                    })
-                                                    .tooltip(label)
-                                                    .accessibility_label(label)
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.compact_modal_menu_open = !this.compact_modal_menu_open;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                        )
-                                    })
-                                    .when(!compact_hub, |row| row.child(
-                                        div()
-                                            .size(px(26.))
-                                            .rounded_full()
-                                            .bg(pal.pill_bg)
-                                            .border_1()
-                                            .border_color(pal.hairline)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .flex_shrink_0()
-                                            .child({
-                                                let theme_pal = crate::theme::current_palette();
-                                                if modal == ActiveModal::AssistantBot {
-                                                    desktop_pet::icon(
-                                                        self.bot_draft.pet_id.as_deref(),
-                                                        self.bot_draft.accent_rgb_u32(),
-                                                        crate::theme::controls::NAV_ICON,
-                                                    )
-                                                } else if modal == ActiveModal::StarredOutputs {
-                                                    let star_col = crate::duotone_icons::theme_icon_color(
-                                                        &theme_pal,
-                                                        crate::duotone_icons::IconRole::Star,
-                                                        true,
-                                                        fg,
-                                                        muted,
-                                                    );
-                                                    Icon::empty()
-                                                        .data(sidebar_rows::STAR_FILLED_ICON_SVG)
-                                                        .size(px(13.))
-                                                        .text_color(star_col)
-                                                        .into_any_element()
-                                                } else if modal == ActiveModal::TodoList {
-                                                    let todo_col = crate::duotone_icons::theme_icon_color(
-                                                        &theme_pal,
-                                                        crate::duotone_icons::IconRole::Todo,
-                                                        true,
-                                                        fg,
-                                                        muted,
-                                                    );
-                                                    Icon::empty()
-                                                        .data(todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG)
-                                                        .size(px(13.))
-                                                        .text_color(todo_col)
-                                                        .into_any_element()
-                                                } else if modal == ActiveModal::Trash {
-                                                    let trash_col = crate::duotone_icons::theme_icon_color(
-                                                        &theme_pal,
-                                                        crate::duotone_icons::IconRole::Trash,
-                                                        true,
-                                                        fg,
-                                                        muted,
-                                                    );
-                                                    Icon::empty()
-                                                        .data(todo_trash_modals::TRASH_FILLED_ICON_SVG)
-                                                        .size(px(13.))
-                                                        .text_color(trash_col)
-                                                        .into_any_element()
-                                                } else {
-                                                    Icon::new(icon)
-                                                        .size(px(13.))
-                                                        .text_color(muted)
-                                                        .into_any_element()
-                                                }
-                                            }),
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(if menu_visible {
-                                                crate::i18n::tr(lang, "Settings", "Ajustes").to_owned()
-                                            } else {
-                                                title
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("close-modal-btn")
-                                    .role(gpui::Role::Button)
-                                    .aria_label(crate::i18n::tr(lang, "Close", "Cerrar"))
-                                    .tab_stop(true)
-                                    .size(px(26.))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover))
-                                    .focus_visible(move |s| s.bg(row_hover))
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(lang, "Close", "Cerrar").into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.active_modal == Some(ActiveModal::WhatsNew) {
-                                            orchestrator_runtime::updater::mark_current_version_seen();
-                                        }
-                                        this.active_modal = None;
-                                        cx.notify();
-                                    }))
-                                    .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
+                        v_flex()
                             .flex_1()
-                            .w_full()
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(show_hub_sidebar && !compact_hub, |row| {
-                                row.child(self.render_modal_hub_sidebar(modal, is_fullscreen, cx))
-                            })
-                            .child(if menu_visible {
-                                self.render_modal_hub_sidebar(modal, is_fullscreen, cx).into_any_element()
-                            } else if modal == ActiveModal::AssistantBot {
-                                self.render_assistant_bot_modal(cx).into_any_element()
-                            } else if modal == ActiveModal::Drafts {
-                                self.render_drafts(cx).into_any_element()
-                            } else if modal == ActiveModal::Profile {
-                                div()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .pt_3()
+                                    .pb_1()
+                                    .pl_4()
+                                    .pr_3()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .when(show_hub_sidebar, |row| {
+                                                let label = if rail > 0. {
+                                                    crate::i18n::tr(lang, "Hide settings menu", "Ocultar menú de ajustes")
+                                                } else if menu_visible {
+                                                    crate::i18n::tr(lang, "Back", "Volver")
+                                                } else {
+                                                    crate::i18n::tr(lang, "Settings menu", "Menú de ajustes")
+                                                };
+                                                row.child(
+                                                    div().id("compact-menu-control").flex_shrink_0().child(
+                                                        Button::new("toggle-compact-menu")
+                                                            .small()
+                                                            .ghost()
+                                                            .icon(if menu_visible || rail > 0. {
+                                                                LucideIconName::ChevronLeft
+                                                            } else {
+                                                                LucideIconName::List
+                                                            })
+                                                            .tooltip(label)
+                                                            .accessibility_label(label)
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                if compact_hub {
+                                                                    this.compact_modal_menu_open = !this.compact_modal_menu_open;
+                                                                } else {
+                                                                    this.modal_rail_collapsed = !this.modal_rail_collapsed;
+                                                                }
+                                                                cx.notify();
+                                                            })),
+                                                    ),
+                                                )
+                                            })
+                                            .when(!show_hub_sidebar, |row| row.child(
+                                                div()
+                                                    .size(px(26.))
+                                                    .rounded_full()
+                                                    .bg(pal.pill_bg)
+                                                    .border_1()
+                                                    .border_color(pal.hairline)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .flex_shrink_0()
+                                                    .child({
+                                                        let theme_pal = crate::theme::current_palette();
+                                                        if modal == ActiveModal::AssistantBot {
+                                                            desktop_pet::icon(
+                                                                self.bot_draft.pet_id.as_deref(),
+                                                                self.bot_draft.accent_rgb_u32(),
+                                                                crate::theme::controls::NAV_ICON,
+                                                            )
+                                                        } else if modal == ActiveModal::StarredOutputs {
+                                                            let star_col = crate::duotone_icons::theme_icon_color(
+                                                                &theme_pal,
+                                                                crate::duotone_icons::IconRole::Star,
+                                                                true,
+                                                                fg,
+                                                                muted,
+                                                            );
+                                                            Icon::empty()
+                                                                .data(sidebar_rows::STAR_FILLED_ICON_SVG)
+                                                                .size(px(13.))
+                                                                .text_color(star_col)
+                                                                .into_any_element()
+                                                        } else if modal == ActiveModal::TodoList {
+                                                            let todo_col = crate::duotone_icons::theme_icon_color(
+                                                                &theme_pal,
+                                                                crate::duotone_icons::IconRole::Todo,
+                                                                true,
+                                                                fg,
+                                                                muted,
+                                                            );
+                                                            Icon::empty()
+                                                                .data(todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG)
+                                                                .size(px(13.))
+                                                                .text_color(todo_col)
+                                                                .into_any_element()
+                                                        } else if modal == ActiveModal::Trash {
+                                                            let trash_col = crate::duotone_icons::theme_icon_color(
+                                                                &theme_pal,
+                                                                crate::duotone_icons::IconRole::Trash,
+                                                                true,
+                                                                fg,
+                                                                muted,
+                                                            );
+                                                            Icon::empty()
+                                                                .data(todo_trash_modals::TRASH_FILLED_ICON_SVG)
+                                                                .size(px(13.))
+                                                                .text_color(trash_col)
+                                                                .into_any_element()
+                                                        } else {
+                                                            Icon::new(icon)
+                                                                .size(px(13.))
+                                                                .text_color(muted)
+                                                                .into_any_element()
+                                                        }
+                                                    }),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(if menu_visible {
+                                                        crate::i18n::tr(lang, "Settings", "Ajustes").to_owned()
+                                                    } else {
+                                                        title
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("close-modal-btn")
+                                            .role(gpui::Role::Button)
+                                            .aria_label(crate::i18n::tr(lang, "Close", "Cerrar"))
+                                            .tab_stop(true)
+                                            .size(px(30.))
+                                            .flex_shrink_0()
+                                            .bg(pal.pill_bg)
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(row_hover))
+                                            .focus_visible(move |s| s.bg(row_hover))
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(
+                                                    crate::i18n::tr(lang, "Close", "Cerrar").into(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if this.active_modal == Some(ActiveModal::WhatsNew) {
+                                                    orchestrator_runtime::updater::mark_current_version_seen();
+                                                }
+                                                this.active_modal = None;
+                                                cx.notify();
+                                            }))
+                                            .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
                                     .flex_1()
-                                    .h_full()
+                                    .w_full()
                                     .min_w_0()
                                     .min_h_0()
+                                    .items_stretch()
                                     .overflow_hidden()
-                                    .child(self.render_profile_modal(cx))
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .id(("modal-scroll-body", modal as usize))
-                                    .flex_1()
-                                    .h_full()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .overflow_x_hidden()
-                                    .px_5()
-                                    .py_4()
-                                    .child(match modal {
-                                        ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
-                                        ActiveModal::Skills => self.render_skills_modal(cx).into_any_element(),
-                                        ActiveModal::Models => self.render_models_modal(cx).into_any_element(),
-                                        ActiveModal::Changes => self.render_changes_modal(cx).into_any_element(),
-                                        ActiveModal::Accounts => self.render_accounts_modal(cx).into_any_element(),
-                                        ActiveModal::Usage => self.render_usage_modal(cx).into_any_element(),
-                                        ActiveModal::Benchmarks => self.render_benchmarks_modal(cx).into_any_element(),
-                                        ActiveModal::Commands => self.render_commands(cx).into_any_element(),
-                                        ActiveModal::RemotePairing => self.render_equipos(cx).into_any_element(),
-                                        ActiveModal::ImportHistory => {
-                                            self.render_import_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::BugReport => {
-                                            self.render_bug_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::QuickSearch => {
-                                            self.render_quick_search_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::CommandPalette => {
-                                            self.render_command_palette_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::Onboarding => {
-                                            self.render_onboarding_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::Appearance => {
-                                            let rail = if show_hub_sidebar && !compact_hub { 268. } else { 0. };
-                                            let width = (self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.;
-                                            self.render_appearance_modal(width, cx).into_any_element()
-                                        }
-                                        ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),
-                                        ActiveModal::GitPublish => {
-                                            self.render_git_publish_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::TriageInbox => {
-                                            self.render_triage_inbox_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::Presets => {
-                                            self.render_presets_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::BlindCompare => {
-                                            self.render_blind_compare_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::LiveVoice => {
-                                            self.render_live_voice_settings_body(cx).into_any_element()
-                                        }
-                                        ActiveModal::Projects => {
-                                            self.render_projects_modal(true, cx).into_any_element()
-                                        }
-                                        ActiveModal::ChatRules => self.render_chat_rules(cx).into_any_element(),
-                                        ActiveModal::ProjectSettings => {
-                                            self.render_projects_modal(false, cx).into_any_element()
-                                        }
-                                        ActiveModal::WhatsNew => {
-                                            self.render_whats_new_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::Drafts => unreachable!("dedicated draft list"),
-                                        ActiveModal::StarredOutputs => {
-                                            self.render_starred_outputs_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::TodoList => {
-                                            self.render_todo_list_modal(cx).into_any_element()
-                                        }
-                                        ActiveModal::Trash => {
-                                            self.render_trash_modal(cx).into_any_element()
-                                        }
-                                    })
-                                    .into_any_element()
-                            }),
+                                    .child(if menu_visible {
+                                        self.render_modal_hub_sidebar(modal, is_fullscreen, cx).into_any_element()
+                                    } else if modal == ActiveModal::AssistantBot {
+                                        self.render_assistant_bot_modal(cx).into_any_element()
+                                    } else if modal == ActiveModal::Drafts {
+                                        self.render_drafts(cx).into_any_element()
+                                    } else if modal == ActiveModal::Profile {
+                                        div()
+                                            .flex_1()
+                                            .h_full()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .overflow_hidden()
+                                            .child(self.render_profile_modal(cx))
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .id(("modal-scroll-body", modal as usize))
+                                            .flex_1()
+                                            .h_full()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .overflow_x_hidden()
+                                            .px_5()
+                                            .py_4()
+                                            .child(match modal {
+                                                ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
+                                                ActiveModal::Skills => self.render_skills_modal(cx).into_any_element(),
+                                                ActiveModal::Models => self.render_models_modal(cx).into_any_element(),
+                                                ActiveModal::Changes => self.render_changes_modal(cx).into_any_element(),
+                                                ActiveModal::Accounts => self.render_accounts_modal(cx).into_any_element(),
+                                                ActiveModal::Usage => self.render_usage_modal(cx).into_any_element(),
+                                                ActiveModal::Benchmarks => self.render_benchmarks_modal(cx).into_any_element(),
+                                                ActiveModal::Commands => self.render_commands(cx).into_any_element(),
+                                                ActiveModal::RemotePairing => self.render_equipos(cx).into_any_element(),
+                                                ActiveModal::ImportHistory => {
+                                                    self.render_import_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::BugReport => {
+                                                    self.render_bug_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::QuickSearch => {
+                                                    self.render_quick_search_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::CommandPalette => {
+                                                    self.render_command_palette_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Onboarding => {
+                                                    self.render_onboarding_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Appearance => {
+                                                    let width = (self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.;
+                                                    self.render_appearance_modal(width, cx).into_any_element()
+                                                }
+                                                ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),
+                                                ActiveModal::GitPublish => {
+                                                    self.render_git_publish_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::TriageInbox => {
+                                                    self.render_triage_inbox_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Presets => {
+                                                    self.render_presets_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::BlindCompare => {
+                                                    self.render_blind_compare_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::LiveVoice => {
+                                                    self.render_live_voice_settings_body(cx).into_any_element()
+                                                }
+                                                ActiveModal::Projects => {
+                                                    self.render_projects_modal(true, cx).into_any_element()
+                                                }
+                                                ActiveModal::ChatRules => self.render_chat_rules(cx).into_any_element(),
+                                                ActiveModal::ProjectSettings => {
+                                                    self.render_projects_modal(false, cx).into_any_element()
+                                                }
+                                                ActiveModal::WhatsNew => {
+                                                    self.render_whats_new_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Drafts => unreachable!("dedicated draft list"),
+                                                ActiveModal::StarredOutputs => {
+                                                    self.render_starred_outputs_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::TodoList => {
+                                                    self.render_todo_list_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Trash => {
+                                                    self.render_trash_modal(cx).into_any_element()
+                                                }
+                                            })
+                                            .into_any_element()
+                                    }),
+                            )
                     )
                     // Translate without changing the card's measured height. The
                     // backdrop fades its entire subtree, including the card, once.
@@ -986,6 +1014,19 @@ impl AgentCockpitApp {
 #[cfg(test)]
 mod modal_hub_tests {
     use super::*;
+
+    #[test]
+    fn rail_respects_the_drawer_breakpoint_and_explicit_collapse() {
+        for w in [320., 600., HUB_INLINE_WIDTH - 0.5, HUB_INLINE_WIDTH, 1080.] {
+            assert_eq!(inline_rail_width(false, w, false), 0.);
+            assert_eq!(inline_rail_width(true, w, true), 0.);
+            let width = inline_rail_width(true, w, false);
+            assert_eq!(width > 0., w >= HUB_INLINE_WIDTH);
+            if width > 0. {
+                assert!(w - 32. - width >= 420.);
+            }
+        }
+    }
 
     #[test]
     fn menu_hub_sidebar_applies_to_all_submenu_windows_and_skips_spotlight_popups() {

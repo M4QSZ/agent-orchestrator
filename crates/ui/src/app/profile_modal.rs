@@ -328,8 +328,6 @@ impl AgentCockpitApp {
                             .id("profile-avatar-drop-row")
                             .w_full()
                             .pb_4()
-                            .border_b_1()
-                            .border_color(pal.hairline)
                             .items_center()
                             .justify_between()
                             .gap_4()
@@ -787,8 +785,6 @@ impl AgentCockpitApp {
                     .px_5()
                     .pt_3p5()
                     .pb_2p5()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .w_full()
@@ -894,8 +890,6 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .w_full()
                                     .pb_3()
-                                    .border_b_1()
-                                    .border_color(pal.hairline)
                                     .gap_0p5()
                                     .child(
                                         div()

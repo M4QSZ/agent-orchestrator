@@ -42,7 +42,6 @@ impl AgentCockpitApp {
         let dark_now = cx.theme().is_dark();
         let pal = floating_palette(dark_now);
         let row_hover = pal.row_hover;
-        let sep_col = pal.hairline;
 
         let (
             simple_mode_now,
@@ -149,6 +148,11 @@ impl AgentCockpitApp {
             let close_modal_on_action = in_modal && dismiss_after && target_modal.is_none();
             div()
                 .id((id, id_scope))
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .aria_selected(is_active_row)
+                .tab_stop(true)
+                .focus_visible(move |s| s.bg(row_hover))
                 .w_full()
                 .px_2p5()
                 .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
@@ -166,6 +170,12 @@ impl AgentCockpitApp {
                 .cursor_pointer()
                 .on_click(move |_, window, cx| {
                     on_pick(window, cx);
+                    if in_modal && dismiss_after && target_modal.is_some() {
+                        v_close.update(cx, |this, cx| {
+                            this.compact_modal_menu_open = false;
+                            cx.notify();
+                        });
+                    }
                     if !in_modal && dismiss_after {
                         v_close.update(cx, |this, cx| {
                             this.sidebar_menu_open = false;
@@ -191,9 +201,12 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap(px(MENU_GAP))
                                 .child(
-                                    Icon::new(icon)
+                                    match target_modal {
+                                        Some(ActiveModal::Trash) => Icon::empty().data(todo_trash_modals::TRASH_FILLED_ICON_SVG),
+                                        Some(ActiveModal::StarredOutputs) => Icon::empty().data(sidebar_rows::STAR_FILLED_ICON_SVG),
+                                        _ => Icon::new(icon),
+                                    }
                                         .size(px(MENU_ICON)).flex_shrink_0()
-                                        .flex_shrink_0()
                                         .text_color(if is_active_row { pfg } else { pm }),
                                 )
                                 .child(
@@ -231,6 +244,11 @@ impl AgentCockpitApp {
             let v_grp = view.clone();
             div()
                 .id((id, id_scope))
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .aria_expanded(is_open)
+                .tab_stop(true)
+                .focus_visible(move |s| s.bg(row_hover))
                 .w_full()
                 .px_2p5()
                 .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
@@ -354,7 +372,6 @@ impl AgentCockpitApp {
         let v_news = view.clone();
         let v_help = view.clone();
         let v_clr = view.clone();
-        let _ = sep_col;
 
         let gm_peer_name = peer_name_now.clone();
         let lang_code = if ui_language == crate::i18n::UiLanguage::En {
@@ -660,23 +677,6 @@ impl AgentCockpitApp {
                                         }),
                                     ))
                                     .child(menu_item(
-                                        "opt-usage",
-                                        Some(ActiveModal::Usage),
-                                        LucideIconName::Zap,
-                                        crate::i18n::tr(ui_language, "Usage", "Uso").into(),
-                                        "".into(),
-                                        true,
-                                        std::rc::Rc::new(move |_, cx| {
-                                            v_use.update(cx, |this, cx| {
-                                                this.modal_standalone = false;
-                                                this.active_modal = Some(ActiveModal::Usage);
-                                                this.refresh_all_accounts_telemetry(cx);
-                                                this.refresh_colab_status_async(cx);
-                                                cx.notify();
-                                            });
-                                        }),
-                                    ))
-                                    .child(menu_item(
                                         "opt-remote-qr",
                                         Some(ActiveModal::RemotePairing),
                                         LucideIconName::Monitor,
@@ -692,7 +692,7 @@ impl AgentCockpitApp {
                                     ))
                                     // ── AI & TOOLS ─────────────────────────────────────────────
                                     .child(section_hdr(
-                                        crate::i18n::tr(ui_language, "AI & TOOLS", "IA Y HERRAMIENTAS"),
+                                        crate::i18n::tr(ui_language, "AI & ENGINES", "IA Y MOTORES"),
                                         false,
                                     ))
                                     .child(menu_item(
@@ -825,6 +825,41 @@ impl AgentCockpitApp {
                                             });
                                         }),
                                     ))
+                                    .when(!simple_mode_now, |col| {
+                                        let git = view.clone();
+                                        col.child(menu_item(
+                                            "opt-git", Some(ActiveModal::GitPublish), LucideIconName::GitCompare,
+                                            crate::i18n::tr(ui_language, "Git & branches", "Git y ramas").into(),
+                                            String::new(), true, std::rc::Rc::new(move |window, cx| {
+                                                git.update(cx, |this, cx| {
+                                                    this.modal_standalone = false;
+                                                    this.open_git_publish_modal(window, cx);
+                                                });
+                                            }),
+                                        ))
+                                    })
+                                    // The main sidebar already exposes these shortcuts.
+                                    .when(in_modal, |col| {
+                                        let entries = [
+                                            ("opt-triage", ActiveModal::TriageInbox, LucideIconName::List, "Triage", "Clasificación"),
+                                            ("opt-starred", ActiveModal::StarredOutputs, LucideIconName::Sparkles, "Starred", "Favoritos"),
+                                            ("opt-drafts", ActiveModal::Drafts, LucideIconName::Pencil, "Drafts", "Borradores"),
+                                            ("opt-trash", ActiveModal::Trash, LucideIconName::Close, "Trash", "Papelera"),
+                                        ];
+                                        col.children(entries.into_iter().map(|(id, modal, icon, en, es)| {
+                                            let workspace = view.clone();
+                                            menu_item(
+                                                id, Some(modal), icon, crate::i18n::tr(ui_language, en, es).into(),
+                                                String::new(), true, std::rc::Rc::new(move |_, cx| {
+                                                    workspace.update(cx, |this, cx| {
+                                                        this.modal_standalone = modal == ActiveModal::Drafts;
+                                                        this.active_modal = Some(modal);
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                            )
+                                        }))
+                                    })
                                     .child(menu_item(
                                         "opt-import-chats",
                                         Some(ActiveModal::ImportHistory),
@@ -853,8 +888,25 @@ impl AgentCockpitApp {
                                     })
                                     // ── PREFERENCES ────────────────────────────────────────────
                                     .child(section_hdr(
-                                        crate::i18n::tr(ui_language, "PREFERENCES", "PREFERENCIAS"),
+                                        crate::i18n::tr(ui_language, "SYSTEM", "SISTEMA"),
                                         false,
+                                    ))
+                                    .child(menu_item(
+                                        "opt-usage",
+                                        Some(ActiveModal::Usage),
+                                        LucideIconName::Zap,
+                                        crate::i18n::tr(ui_language, "Usage & local costs", "Uso y costos locales").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_use.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
+                                                this.active_modal = Some(ActiveModal::Usage);
+                                                this.refresh_all_accounts_telemetry(cx);
+                                                this.refresh_colab_status_async(cx);
+                                                cx.notify();
+                                            });
+                                        }),
                                     ))
                                     .child(group_header(
                                         "grp-toggles-hdr",
