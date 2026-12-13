@@ -400,6 +400,8 @@ impl AgentCockpitApp {
             self.delegation_logged.remove(&run_id);
         }
         self.composers.quotes.forget(thread_id);
+        self.composers.edits.forget(thread_id);
+        self.schedule_draft_write(true, cx);
         let removed = self.threads.remove(pos);
         let _ = orchestrator_runtime::long_run::stop_run(&removed.working_dir, &thread_id.to_string());
         orchestrator_runtime::pinned_rules::remove_thread_rules(&thread_id.to_string());

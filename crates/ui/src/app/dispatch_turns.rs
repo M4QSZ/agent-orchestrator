@@ -114,7 +114,7 @@ impl AgentCockpitApp {
             th.auto_resume_at = None;
             th.auto_resume_prompt = None;
             th.queue_paused = true;
-            th.queued_prompts.insert(0, QueuedPrompt {
+            self.composers.edits.prepend(th, QueuedPrompt {
                 text: user_prompt, attachments: staged_attachments, model_kind: kind,
                 model_id: model.id, model_label: model.label, effort: effort_override,
                 routing_reason: status_hint,

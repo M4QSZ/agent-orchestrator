@@ -4,6 +4,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Quick actions leave draft attachments alone. Editing a queued message keeps the original draft separate, even when another message moves to the front. Save or cancel to return to the draft.
+- Reopen a chat to continue a queue edit. Cockpit saves file references and checks quoted lines against their source before sending.
+
 - Keep code quotes, pending attachments and project drafts in the chat or project where they started. An undo that finishes after you switch chats leaves the current draft intact.
 - Chat shortcuts skip Trash. If a queued message disappears while you edit it, the composer keeps your text and files.
 
@@ -24,6 +27,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Ask for notification access only from the bell button. Isolate runtime test data so a simulated logout cannot overwrite paired devices or append events to the real audit log.
 
 ### Español (2026-12-13)
+
+- Las acciones rápidas dejan los adjuntos en el borrador. Puedes editar un mensaje en cola aunque otro pase al primer lugar. Al guardar o cancelar recuperas tu borrador.
+- Al reabrir el chat puedes continuar la edición en cola. Cockpit guarda las referencias a los archivos y verifica el código citado antes de enviarlo.
 
 - Las citas de código, los adjuntos en curso y los borradores se quedan en su chat o proyecto. Si cambias de chat mientras se deshace un cambio, se conserva el borrador actual.
 - Los atajos de chat omiten la papelera. Si un mensaje en cola desaparece mientras lo editas, se conservan el texto y los archivos.

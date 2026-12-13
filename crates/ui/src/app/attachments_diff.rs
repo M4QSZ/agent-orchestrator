@@ -5,6 +5,8 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn attach_files_dialog(&mut self, cx: &mut Context<Self>) {
         let owner = self.composers.owner.clone();
+        self.pending_attachments += 1;
+        cx.notify();
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -12,11 +14,14 @@ impl AgentCockpitApp {
             prompt: Some("Adjuntar imágenes o archivos".into()),
         });
         cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = weak.update(cx, |this, cx| {
+            let selection = rx.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.pending_attachments -= 1;
+                if let Ok(Ok(Some(paths))) = selection {
                     this.stage_for_owner(owner, paths.into_iter().map(AttachmentSource::Path).collect(), cx);
-                });
-            }
+                }
+                cx.notify();
+            });
         }).detach();
     }
 
@@ -92,6 +97,7 @@ impl AgentCockpitApp {
                         }
                     }
                 }
+                this.schedule_draft_write(false, cx);
                 cx.notify();
             });
         }).detach();
@@ -118,6 +124,7 @@ impl AgentCockpitApp {
                             &this.composers.owner, &mut this.attachments, &mut this.threads, &mut this.composers.files,
                         ) && let Some(item) = files.iter_mut().find(|item| item.path == original) {
                             *item = copy;
+                            this.schedule_draft_write(false, cx);
                         }
                     }
                     _ if owner != this.composers.owner => {}

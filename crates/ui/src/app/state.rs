@@ -165,7 +165,6 @@ pub struct AgentCockpitApp {
     pub(in crate::app) worktree_status_msg: Option<String>,
     pub(in crate::app) attachments: Vec<AttachmentItem>,
     pub(in crate::app) code_quotes: Vec<attachments::CodeQuote>,
-    pub(in crate::app) editing_queue_item: Option<(ThreadId, usize)>,
     pub(in crate::app) handoff_preview_open: bool,
     pub(in crate::app) handoff_disabled_sections: HashSet<String>,
     pub(in crate::app) diff_viewed_files: HashSet<String>,

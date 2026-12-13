@@ -776,6 +776,7 @@ impl AgentCockpitApp {
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     if ix < this.attachments.len() {
                                                         this.attachments.remove(ix);
+                                                        this.schedule_draft_write(false, cx);
                                                         cx.notify();
                                                     }
                                                 }))

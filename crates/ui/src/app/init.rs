@@ -659,6 +659,9 @@ impl AgentCockpitApp {
                     this.inline_ghost_suggestion = None;
                     cx.notify();
                     consumed = true;
+                } else if key_low == "escape" && this.editing_queue_item().is_some() {
+                    this.finish_queue_edit(true, window, cx);
+                    consumed = true;
                 }
             });
             if consumed {
@@ -731,9 +734,10 @@ impl AgentCockpitApp {
             cx,
         );
 
-        let composers = drafts::Composers::load(
+        let mut composers = drafts::Composers::load(
             &mut restored_threads, restored_active_thread, &working_dir, new_chat_draft,
         );
+        let restored_materials = composers.take_initial_materials(&mut restored_threads);
         let restored_input_text = composers.text(&restored_threads).to_owned();
         if !restored_input_text.is_empty() {
             prompt_input.update(cx, |input, cx| {
@@ -978,9 +982,8 @@ impl AgentCockpitApp {
             worktree_diff_open: false,
             worktree_diff_summary: None,
             worktree_status_msg: None,
-            attachments: Vec::new(),
-            code_quotes: Vec::new(),
-            editing_queue_item: None,
+            attachments: restored_materials.files,
+            code_quotes: restored_materials.quotes,
             handoff_preview_open: false,
             handoff_disabled_sections: HashSet::new(),
             diff_viewed_files: HashSet::new(),

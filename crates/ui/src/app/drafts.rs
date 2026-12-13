@@ -44,8 +44,92 @@ impl Owner {
     }
 }
 
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Materials {
+    pub(super) files: Vec<AttachmentItem>,
+    pub(super) quotes: Vec<attachments::CodeQuote>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct QueueEdit {
+    pub(super) index: usize,
+    signature: String,
+    pub(super) original_text: String,
+    original: Materials,
+}
+
+impl QueueEdit {
+    fn signature(item: &QueuedPrompt) -> String {
+        // Keep a small drift check across restarts, not another copy of the queued prompt.
+        attachments::fnv1a_hex(&format!("{:?}", item))
+    }
+
+    fn begin(index: usize, item: &QueuedPrompt, text: String,
+             files: &mut Vec<AttachmentItem>, quotes: &mut Vec<attachments::CodeQuote>) -> Self {
+        Self {
+            index,
+            signature: Self::signature(item),
+            original_text: text,
+            original: Materials {
+                files: std::mem::replace(files, item.attachments.clone()),
+                quotes: std::mem::take(quotes),
+            },
+        }
+    }
+
+    pub(super) fn matches(&self, queue: &[QueuedPrompt]) -> bool {
+        queue.get(self.index).is_some_and(|item| Self::signature(item) == self.signature)
+    }
+}
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct QueueEdits(HashMap<ThreadId, QueueEdit>);
+
+impl QueueEdits {
+    pub(super) fn get(&self, id: ThreadId) -> Option<&QueueEdit> {
+        self.0.get(&id)
+    }
+
+    pub(super) fn forget(&mut self, id: ThreadId) {
+        self.0.remove(&id);
+    }
+
+    pub(super) fn originals(&self) -> impl Iterator<Item = &AttachmentItem> {
+        self.0.values().flat_map(|edit| edit.original.files.iter())
+    }
+
+    pub(super) fn prepend(&mut self, thread: &mut ChatThread, item: QueuedPrompt) {
+        if let Some(edit) = self.0.get_mut(&thread.id) {
+            edit.index += 1;
+        }
+        thread.queued_prompts.insert(0, item);
+    }
+
+    pub(super) fn remove_row(&mut self, thread: &mut ChatThread, index: usize) -> bool {
+        if index >= thread.queued_prompts.len() {
+            return false;
+        }
+        if let Some(edit) = self.0.get_mut(&thread.id) {
+            if edit.index == index {
+                return false;
+            }
+            if index < edit.index {
+                edit.index -= 1;
+            }
+        }
+        thread.queued_prompts.remove(index);
+        true
+    }
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Index {
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    chat_materials: HashMap<ThreadId, Materials>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    project_materials: HashMap<PathBuf, Materials>,
+    #[serde(default)]
+    edits: QueueEdits,
     chats: BTreeMap<String, String>,
     projects: BTreeMap<PathBuf, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -68,6 +152,49 @@ impl Index {
                 } else {
                     self.projects.insert(dir.clone(), text);
                 }
+            }
+        }
+    }
+
+    fn set_materials(&mut self, owner: &Owner, files: &[AttachmentItem], quotes: &[attachments::CodeQuote]) {
+        let value = || Materials { files: files.to_vec(), quotes: quotes.to_vec() };
+        let empty = files.is_empty() && quotes.is_empty();
+        match owner {
+            Owner::Chat(id) => {
+                if empty { self.chat_materials.remove(id); } else { self.chat_materials.insert(*id, value()); }
+            }
+            Owner::New(path) => {
+                if empty { self.project_materials.remove(path); } else { self.project_materials.insert(path.clone(), value()); }
+            }
+        }
+    }
+
+    fn restore_materials(&mut self, threads: &mut [ChatThread], composers: &mut Composers) {
+        for thread in threads {
+            let id = thread.id;
+            if let Some(edit) = self.edits.0.remove(&id) {
+                if edit.matches(&thread.queued_prompts) {
+                    composers.edits.0.insert(id, edit);
+                } else {
+                    // An older draft file can outlive the corresponding queued row.
+                    // Never apply that editing buffer to a different message.
+                    self.chats.insert(id.to_string(), edit.original_text);
+                    self.chat_materials.insert(id, edit.original);
+                }
+            }
+            if let Some(chips) = self.chat_materials.remove(&id) {
+                thread.draft_attachments = chips.files;
+                if !chips.quotes.is_empty() {
+                    composers.quotes.0.insert(Owner::Chat(id), chips.quotes);
+                }
+            }
+        }
+        for (path, chips) in self.project_materials.drain() {
+            if !chips.files.is_empty() {
+                composers.files.insert(path.clone(), chips.files);
+            }
+            if !chips.quotes.is_empty() {
+                composers.quotes.0.insert(Owner::New(path), chips.quotes);
             }
         }
     }
@@ -118,13 +245,28 @@ pub(super) struct Composers {
     pub(super) projects: BTreeMap<PathBuf, String>,
     pub(super) pending_rules: BTreeMap<PathBuf, Vec<String>>,
     pub(super) files: HashMap<PathBuf, Vec<AttachmentItem>>,
-    // Keep excerpts in memory only, just like the active code chips.
+    pub(super) edits: QueueEdits,
+    // Only quote locations and fingerprints are durable.
     pub(super) quotes: QuoteDrafts,
     written: Arc<Mutex<u64>>,
     revision: u64,
 }
 
 impl Composers {
+    fn empty(owner: Owner) -> Self {
+        Self {
+            owner,
+            reload: None,
+            projects: BTreeMap::new(),
+            pending_rules: BTreeMap::new(),
+            files: HashMap::new(),
+            edits: QueueEdits::default(),
+            quotes: QuoteDrafts::default(),
+            written: Default::default(),
+            revision: 0,
+        }
+    }
+
     pub(super) fn load(
         threads: &mut [ChatThread],
         active: Option<ThreadId>,
@@ -132,12 +274,13 @@ impl Composers {
         pending: String,
     ) -> Self {
         let owner = Owner::at(active, dir);
-        let mut pending_rules = BTreeMap::new();
-        let projects = if let Some(mut index) = std::fs::read(Index::path())
+        let mut composers = Self::empty(owner.clone());
+        composers.projects = if let Some(mut index) = std::fs::read(Index::path())
             .ok()
             .and_then(|data| serde_json::from_slice::<Index>(&data).ok())
         {
-            pending_rules = std::mem::take(&mut index.pending_rules);
+            composers.pending_rules = std::mem::take(&mut index.pending_rules);
+            index.restore_materials(threads, &mut composers);
             index.restore(threads)
         } else {
             let mut projects = BTreeMap::new();
@@ -167,17 +310,18 @@ impl Composers {
             }
             projects
         };
-        Self {
-            owner,
-            reload: None,
-            projects,
-            pending_rules,
-            files: HashMap::new(),
-            quotes: QuoteDrafts::default(),
-            written: Default::default(),
-            revision: 0,
-        }
+        composers
     }
+
+    pub(super) fn take_initial_materials(&mut self, threads: &mut [ChatThread]) -> Materials {
+        let files = match &self.owner {
+            Owner::Chat(id) => threads.iter_mut().find(|t| t.id == *id)
+                .map(|t| std::mem::take(&mut t.draft_attachments)).unwrap_or_default(),
+            Owner::New(path) => self.files.remove(path).unwrap_or_default(),
+        };
+        Materials { files, quotes: self.quotes.0.remove(&self.owner).unwrap_or_default() }
+    }
+
     pub(super) fn text<'a>(&'a self, threads: &'a [ChatThread]) -> &'a str {
         match &self.owner {
             Owner::Chat(id) => threads
@@ -197,8 +341,67 @@ impl AgentCockpitApp {
             && self.composers.owner.can_submit(self.active_thread, &self.working_dir, &self.threads)
     }
 
+    pub(super) fn editing_queue_item(&self) -> Option<(ThreadId, usize)> {
+        let Owner::Chat(id) = self.composers.owner else { return None; };
+        Some((id, self.composers.edits.get(id)?.index))
+    }
+
+    pub(super) fn edit_queue_row(&mut self, id: ThreadId, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit_draft() || self.active_thread != Some(id) || self.pending_attachments != 0 {
+            return;
+        }
+        if let Some((_, current)) = self.editing_queue_item() {
+            if current != index {
+                self.attach_notice = Some(crate::i18n::t("Save or cancel the current edit first.", "Guarda o cancela la edición actual primero.").into());
+            }
+            self.prompt_input.update(cx, |i, cx| i.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        let Some(item) = self.threads.iter().find(|t| t.id == id).and_then(|t| t.queued_prompts.get(index)) else { return; };
+        let text = item.text.strip_prefix("[Corrección en vivo del usuario]")
+            .map(|s| s.trim().to_owned()).unwrap_or_else(|| item.text.clone());
+        let edit = QueueEdit::begin(index, item, self.prompt_input.read(cx).value().to_string(),
+            &mut self.attachments, &mut self.code_quotes);
+        self.composers.edits.0.insert(id, edit);
+        self.show_queue_buffer(text, window, cx);
+    }
+
+    fn show_queue_buffer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft_was_empty = text.trim().is_empty();
+        self.autocomplete = None;
+        self.inline_ghost_suggestion = None;
+        self.attach_notice = None;
+        self.update_draft_text(text.clone(), cx);
+        self.prompt_input.update(cx, |i, cx| {
+            i.set_value(text, window, cx);
+            i.focus(window, cx);
+        });
+        self.schedule_draft_write(true, cx);
+        cx.notify();
+    }
+
+    pub(super) fn finish_queue_edit(&mut self, cancelled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, _)) = self.editing_queue_item() else { return; };
+        if self.pending_attachments != 0 {
+            self.attach_notice = Some(crate::i18n::t("Wait until the files are ready.", "Espera a que se preparen los archivos.").into());
+            cx.notify();
+            return;
+        }
+        let Some(edit) = self.composers.edits.0.remove(&id) else { return; };
+        if cancelled && let Some(t) = self.threads.iter_mut().find(|t| t.id == id)
+            && !t.is_running() && !t.queued_prompts.is_empty()
+        {
+            t.queue_paused = true;
+        }
+        self.attachments = edit.original.files;
+        self.code_quotes = edit.original.quotes;
+        self.show_queue_buffer(edit.original_text, window, cx);
+        self.save_workspace_snapshot();
+    }
+
     fn draft_index(&self) -> Index {
-        Index {
+        let mut index = Index {
             chats: self
                 .threads
                 .iter()
@@ -206,7 +409,26 @@ impl AgentCockpitApp {
                 .collect(),
             projects: self.composers.projects.clone(),
             pending_rules: self.composers.pending_rules.clone(),
+            edits: self.composers.edits.clone(),
+            ..Default::default()
+        };
+        for thread in &self.threads {
+            let owner = Owner::Chat(thread.id);
+            let quotes = self.composers.quotes.0.get(&owner).map(Vec::as_slice).unwrap_or_default();
+            index.set_materials(&owner, &thread.draft_attachments, quotes);
         }
+        for (path, files) in &self.composers.files {
+            index.set_materials(&Owner::New(path.clone()), files, &[]);
+        }
+        for (owner, quotes) in &self.composers.quotes.0 {
+            if let Owner::New(path) = owner {
+                index.project_materials.entry(path.clone()).or_default().quotes = quotes.clone();
+            }
+        }
+        if !matches!(self.composers.owner, Owner::Chat(id) if !index.chats.contains_key(&id.to_string())) {
+            index.set_materials(&self.composers.owner, &self.attachments, &self.code_quotes);
+        }
+        index
     }
     // A pin is an explicit save, so wait for the same revision barrier as a close.
     pub(super) fn set_draft_rules(&mut self, dir: &Path, rules: Vec<String>) -> Result<(), String> {
@@ -305,33 +527,48 @@ impl AgentCockpitApp {
         }));
     }
 
-    fn new_chat_drafts(&self) -> impl Iterator<Item = (&PathBuf, &String)> {
-        let pending = &self.composers.pending_rules;
-        let projects = &self.composers.projects;
-        projects
-            .iter()
-            .chain(pending.iter().filter_map(move |(dir, rules)| {
-                if projects.contains_key(dir) {
-                    return None;
-                }
-                Some((dir, rules.first()?))
-            }))
+    fn chat_draft_preview<'a>(&self, thread: &'a ChatThread) -> Option<&'a str> {
+        if thread.is_trashed() { return None; }
+        if !thread.draft_text.trim().is_empty() { return Some(&thread.draft_text); }
+        let owner = Owner::Chat(thread.id);
+        let live = self.composers.owner == owner;
+        if self.composers.edits.get(thread.id).is_some() {
+            Some(crate::i18n::t("Editing a queued message", "Editando un mensaje en cola"))
+        } else if !thread.draft_attachments.is_empty()
+            || self.composers.quotes.0.contains_key(&owner)
+            || (live && (!self.attachments.is_empty() || !self.code_quotes.is_empty()))
+        {
+            Some(crate::i18n::t("Files or code quotes", "Archivos o citas de código"))
+        } else { None }
+    }
+
+    fn new_chat_drafts(&self) -> impl Iterator<Item = (&PathBuf, &str)> {
+        let mut entries: BTreeMap<_, _> = self.composers.projects.iter()
+            .map(|(dir, text)| (dir, text.as_str())).collect();
+        for (dir, rules) in &self.composers.pending_rules {
+            if let Some(rule) = rules.first() {
+                entries.entry(dir).or_insert(rule);
+            }
+        }
+        let preview = crate::i18n::t("Files or code quotes", "Archivos o citas de código");
+        for (dir, files) in &self.composers.files {
+            if !files.is_empty() { entries.entry(dir).or_insert(preview); }
+        }
+        for owner in self.composers.quotes.0.keys() {
+            if let Owner::New(dir) = owner { entries.entry(dir).or_insert(preview); }
+        }
+        if let Owner::New(dir) = &self.composers.owner
+            && (!self.attachments.is_empty() || !self.code_quotes.is_empty())
+        {
+            entries.entry(dir).or_insert(preview);
+        }
+        entries.into_iter().filter(|(dir, _)| !self.trashed_projects.iter()
+            .any(|p| Path::new(&p.path) == dir.as_path()))
     }
 
     pub(super) fn draft_count(&self) -> usize {
-        self.threads
-            .iter()
-            .filter(|t| !t.is_trashed() && !t.draft_text.trim().is_empty())
-            .count()
-            + self
-                .new_chat_drafts()
-                .filter(|(p, _)| {
-                    !self
-                        .trashed_projects
-                        .iter()
-                        .any(|t| Path::new(&t.path) == p.as_path())
-                })
-                .count()
+        self.threads.iter().filter_map(|t| self.chat_draft_preview(t)).count()
+            + self.new_chat_drafts().count()
     }
 
     pub(super) fn render_drafts(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -340,23 +577,14 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let mut rows = Vec::new();
         for th in &self.threads {
-            if th.is_trashed() || th.draft_text.trim().is_empty() {
-                continue;
-            }
+            let Some(preview) = self.chat_draft_preview(th) else { continue; };
             let mut title = sidebar_rows::clean_sidebar_thread_title(&th.title, &th.working_dir);
             if th.archived {
                 title.push_str(crate::i18n::t(" · Archived", " · Archivado"));
             }
-            rows.push((Owner::Chat(th.id), title, &th.working_dir, &th.draft_text));
+            rows.push((Owner::Chat(th.id), title, &th.working_dir, preview));
         }
         for (dir, text) in self.new_chat_drafts() {
-            if self
-                .trashed_projects
-                .iter()
-                .any(|t| Path::new(&t.path) == dir)
-            {
-                continue;
-            }
             rows.push((
                 Owner::New(dir.clone()),
                 crate::i18n::t("New chat", "Chat nuevo").to_string(),
@@ -464,6 +692,97 @@ impl AgentCockpitApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draft_queue_prepend_and_remove_keep_the_same_target() {
+        let id = ThreadId::new();
+        let mut thread = ChatThread::blank(id, "test".into(), "A".into(), AgentKind::CodexCli, String::new());
+        let mut edits = QueueEdits::default();
+        thread.queued_prompts.push(queued("original"));
+        let mut files = vec![file("draft")];
+        let mut quotes = vec![quote()];
+        let edit = QueueEdit::begin(0, &thread.queued_prompts[0], "draft".into(), &mut files, &mut quotes);
+        edits.0.insert(id, edit);
+        assert_eq!(files, [file("original")]);
+        assert!(quotes.is_empty());
+        edits.prepend(&mut thread, queued("steer"));
+        let edit = edits.get(id).unwrap();
+        assert!(edit.matches(&thread.queued_prompts));
+        assert_eq!(edit.index, 1);
+        assert!(thread.update_queued_draft(edit.index, "corrected".into(), &mut files));
+        assert_eq!(thread.queued_prompts[0].text, "steer");
+        assert_eq!(thread.queued_prompts[1].text, "corrected");
+        assert_eq!(thread.queued_prompts[1].attachments, [file("original")]);
+        assert!(!edit.matches(&thread.queued_prompts));
+        assert!(!edits.remove_row(&mut thread, 1));
+        assert!(edits.remove_row(&mut thread, 0));
+        assert_eq!(edits.get(id).unwrap().index, 0);
+        let saved = edits.0.remove(&id).unwrap();
+        assert_eq!(saved.original_text, "draft");
+        assert_eq!(saved.original.files, [file("draft")]);
+        assert_eq!(saved.original.quotes, [quote()]);
+    }
+
+    fn file(name: &str) -> AttachmentItem {
+        AttachmentItem {
+            path: name.into(), name: name.into(), is_image: false, size_bytes: 10, compressed: false,
+        }
+    }
+
+    fn queued(name: &str) -> QueuedPrompt {
+        QueuedPrompt {
+            text: name.into(), attachments: vec![file(name)], model_kind: AgentKind::CodexCli,
+            model_id: "model".into(), model_label: "test".into(), effort: None, routing_reason: None,
+        }
+    }
+
+    fn quote() -> attachments::CodeQuote {
+        attachments::CodeQuote {
+            path: "sample.rs".into(), display_path: "sample.rs".into(), start_line: 1, end_line: 1,
+            content: "private source".into(), hash: "test".into(), stale: false,
+        }
+    }
+
+    #[test]
+    fn draft_reopen_restores_editor_and_original_or_rejects_replaced_row() {
+        let id = ThreadId::new();
+        let owner = Owner::Chat(id);
+        let project = Owner::New("project".into());
+        let mut index = Index::default();
+        let edit = QueueEdit::begin(0, &queued("queued"), "original".into(),
+            &mut vec![file("original")], &mut vec![quote()]);
+        index.edits.0.insert(id, edit);
+        index.set(&owner, "in progress".into());
+        index.set_materials(&owner, &[file("edited")], &[]);
+        index.set_materials(&project, &[file("project")], &[quote()]);
+        let encoded = serde_json::to_string(&index).unwrap();
+        assert!(!encoded.contains("private source"));
+        for (target, expected, attached) in [
+            ("queued", "in progress", "edited"), ("changed", "original", "original"),
+        ] {
+            let mut data: Index = serde_json::from_str(&encoded).unwrap();
+            let mut composers = Composers::empty(owner.clone());
+            let mut threads = [ChatThread::blank(id, "test".into(), "A".into(), AgentKind::CodexCli, String::new())];
+            threads[0].queued_prompts.push(queued(target));
+            threads[0].queue_paused = true;
+            data.restore_materials(&mut threads, &mut composers);
+            composers.projects = data.restore(&mut threads);
+            assert!(threads[0].queue_paused);
+            assert_eq!(composers.text(&threads), expected);
+            assert_eq!(composers.take_initial_materials(&mut threads).files, [file(attached)]);
+            assert_eq!(composers.edits.get(id).is_some(), target == "queued");
+            if let Some(edit) = composers.edits.get(id) {
+                assert_eq!(edit.original_text, "original");
+                assert_eq!(edit.original.files, [file("original")]);
+                assert_eq!(edit.original.quotes[0].display_path, "sample.rs");
+            }
+            composers.owner = project.clone();
+            let chips = composers.take_initial_materials(&mut threads);
+            assert_eq!(chips.files, [file("project")]);
+            assert_eq!(chips.quotes[0].hash, "test");
+            assert!(chips.quotes[0].content.is_empty());
+        }
+    }
+
     #[test]
     fn drafts_survive_restart_without_crossing_projects_or_resurrecting_sent_text() {
         let mut threads: Vec<_> = ["A", "B"]

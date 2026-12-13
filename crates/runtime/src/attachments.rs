@@ -16,7 +16,7 @@ pub const DEFAULT_IMAGE_RETENTION_SECS: u64 = 48 * 3600;
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentItem {
     pub path: PathBuf,
     pub name: String,
@@ -414,14 +414,17 @@ fn recover_legacy_screenshots_in(summary: &str, dir: &Path) -> Vec<AttachmentIte
     }).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CodeQuote {
     pub path: PathBuf,
     pub display_path: String,
     pub start_line: usize,
     pub end_line: usize,
+    // Drafts keep the source reference and fingerprint, never a second copy of the code.
+    #[serde(skip)]
     pub content: String,
     pub hash: String,
+    #[serde(skip)]
     pub stale: bool,
 }
 

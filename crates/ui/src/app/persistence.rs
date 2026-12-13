@@ -10,7 +10,9 @@ impl AgentCockpitApp {
         if let drafts::Owner::Chat(tid) = self.composers.owner {
             let tid_s = tid.to_string();
             if let Some(t) = snap.threads.iter_mut().find(|t| t.id == tid_s) {
-                t.draft_text = live_draft;
+                if self.composers.edits.get(tid).is_none() {
+                    t.draft_text = live_draft;
+                }
             }
         } else {
             snap.new_chat_draft = live_draft;
@@ -176,7 +178,8 @@ impl AgentCockpitApp {
                 cli_epoch_start: t.cli_epoch_start,
                 cli_epoch_lean: t.cli_epoch_lean,
                 compact_pending: t.compact_pending,
-                draft_text: t.draft_text.clone(),
+                draft_text: self.composers.edits.get(t.id)
+                    .map(|edit| &edit.original_text).unwrap_or(&t.draft_text).clone(),
                 queue_paused: t.queue_paused,
                 auto_resume_at: t.auto_resume_at,
                 auto_resume_prompt: t.auto_resume_prompt.clone(),
@@ -423,7 +426,6 @@ impl AgentCockpitApp {
     pub(in crate::app) fn restore_draft_into_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.rule_owner();
         if self.composers.owner != owner {
-            self.editing_queue_item = None;
             self.attach_notice = None;
         }
         self.composers.quotes.switch(&self.composers.owner, &owner, &mut self.code_quotes);

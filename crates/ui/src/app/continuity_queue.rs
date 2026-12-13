@@ -27,7 +27,7 @@ impl AgentCockpitApp {
             let q_len = active_queue.len();
             let q_tid_clr = queue_tid;
             let editing_ix = self
-                .editing_queue_item
+                .editing_queue_item()
                 .filter(|(t, _)| Some(*t) == queue_tid)
                 .map(|(_, ix)| ix);
             let card_bg = pal.pill_bg;
@@ -156,19 +156,7 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .label(crate::i18n::t("Cancel", "Cancelar"))
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            if let Some((tid, _)) = this.editing_queue_item.take()
-                                                && let Some(t) = this.threads.iter_mut().find(|x| x.id == tid)
-                                                && !t.is_running()
-                                                && !t.queued_prompts.is_empty()
-                                            {
-                                                t.queue_paused = true;
-                                            }
-                                            this.draft_was_empty = true;
-                                            this.prompt_input
-                                                .update(cx, |i, cx| i.set_value("", window, cx));
-                                            this.attachments.clear();
-                                            this.attach_notice = None;
-                                            cx.notify();
+                                            this.finish_queue_edit(true, window, cx);
                                         })),
                                 )
                             })
@@ -180,13 +168,13 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Clear", "Vaciar"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(tid) = q_tid_clr
+                                                && this.composers.edits.get(tid).is_none()
                                                 && let Some(t) =
                                                     this.threads.iter_mut().find(|x| x.id == tid)
                                             {
                                                 t.queued_prompts.clear();
                                                 t.queue_paused = false;
                                             }
-                                            this.editing_queue_item = None;
                                             this.save_workspace_snapshot();
                                             cx.notify();
                                         })),
@@ -272,30 +260,8 @@ impl AgentCockpitApp {
                                         )
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(tid) = tid_edit
-                                            && let Some(t) =
-                                                this.threads.iter().find(|x| x.id == tid)
-                                            && let Some(item) = t.queued_prompts.get(q_ix).cloned()
-                                        {
-                                            let editable = item
-                                                .text
-                                                .strip_prefix("[Corrección en vivo del usuario]\n")
-                                                .or_else(|| {
-                                                    item.text.strip_prefix(
-                                                        "[Corrección en vivo del usuario]",
-                                                    )
-                                                })
-                                                .map(|s| s.trim().to_string())
-                                                .unwrap_or(item.text);
-                                            this.editing_queue_item = Some((tid, q_ix));
-                                            this.draft_was_empty = editable.trim().is_empty();
-                                            this.attach_notice = None;
-                                            this.prompt_input.update(cx, |i, cx| {
-                                                i.set_value(editable, window, cx);
-                                                i.focus(window, cx);
-                                            });
-                                            this.attachments = item.attachments;
-                                            cx.notify();
+                                        if let Some(tid) = tid_edit {
+                                            this.edit_queue_row(tid, q_ix, window, cx);
                                         }
                                     }))
                                     .child(
@@ -459,16 +425,15 @@ impl AgentCockpitApp {
                                                     && !t.interrupting
                                                     && q_ix < t.queued_prompts.len()
                                                 {
-                                                    t.queued_prompts.remove(q_ix);
-                                                    if let Some((e_tid, e_ix)) = this.editing_queue_item
-                                                        && e_tid == tid
-                                                    {
-                                                        if e_ix == q_ix {
-                                                            this.editing_queue_item = None;
-                                                        } else if q_ix < e_ix {
-                                                            this.editing_queue_item = Some((e_tid, e_ix - 1));
-                                                        }
+                                                    if !this.composers.edits.remove_row(t, q_ix) {
+                                                        this.attach_notice = Some(crate::i18n::t(
+                                                            "Save or cancel the current edit first.",
+                                                            "Guarda o cancela la edición actual primero.",
+                                                        ).into());
+                                                        cx.notify();
+                                                        return;
                                                     }
+                                                    this.schedule_draft_write(true, cx);
                                                     this.save_workspace_snapshot();
                                                     cx.notify();
                                                 }

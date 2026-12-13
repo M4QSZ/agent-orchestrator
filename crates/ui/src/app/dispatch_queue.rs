@@ -2,6 +2,33 @@
 
 use super::*;
 
+fn shortcut_message(
+    prompt: &str,
+    model: &ActiveModel,
+    effort: Option<&'static str>,
+    routing_reason: Option<String>,
+) -> QueuedPrompt {
+    QueuedPrompt {
+        text: prompt.to_owned(),
+        attachments: Vec::new(),
+        model_kind: model.kind,
+        model_id: model.id.clone(),
+        model_label: model.label.to_string(),
+        effort,
+        routing_reason,
+    }
+}
+
+#[test]
+fn draft_shortcuts_use_a_standalone_text_message() {
+    let model = unavailable_model(AgentKind::CodexCli, "test", "Test");
+    let message = shortcut_message("Continue", &model, Some("high"), None);
+    assert_eq!(message.text, "Continue");
+    assert!(message.attachments.is_empty());
+    assert_eq!(message.model_id, "test");
+    assert_eq!(message.effort, Some("high"));
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn launch_message(
         &mut self,
@@ -28,6 +55,7 @@ impl AgentCockpitApp {
             input.focus(window, cx);
         });
         let staged = std::mem::take(&mut self.attachments);
+        self.schedule_draft_write(true, cx);
         self.attach_notice = None;
         if let Some(thread) = self.active_thread_mut() {
             thread.draft_text.clear();
@@ -72,22 +100,16 @@ impl AgentCockpitApp {
         if !self.can_submit_draft() || self.pending_attachments != 0 {
             return;
         }
-        let has_imgs = self.attachments.iter().any(|a| a.is_image);
-        let (model, eff_override, auto_dec) = self.resolve_model_for_send(prompt, has_imgs);
+        // A shortcut sends its own instructions. The composer can contain a separate
+        // draft or an unfinished queue edit, including private documents.
+        let (model, eff_override, auto_dec) = self.resolve_model_for_send(prompt, false);
         let auto_reason = auto_dec.map(|d| format!("Auto → {}", d.reason));
         let kind = model.kind;
+        let message = shortcut_message(prompt, &model, eff_override, auto_reason);
         if let Some(thread) = self.active_thread_mut() {
             if thread.should_enqueue_message() {
                 let thread_id = thread.id;
-                thread.queued_prompts.push(QueuedPrompt {
-                    text: prompt.to_string(),
-                    attachments: Vec::new(),
-                    model_kind: kind,
-                    model_id: model.id.clone(),
-                    model_label: model.label.to_string(),
-                    effort: eff_override,
-                    routing_reason: auto_reason,
-                });
+                thread.queued_prompts.push(message);
                 self.promote_thread_to_top(thread_id);
                 self.save_workspace_snapshot();
                 cx.notify();
@@ -95,24 +117,33 @@ impl AgentCockpitApp {
             }
             thread.queue_paused = false;
         }
-        let staged: Vec<AttachmentItem> = self.attachments.drain(..).collect();
-        self.attach_notice = None;
+        // If the first-turn rule transfer fails, dispatch restores the attempted
+        // prompt. A shortcut must restore the independent new-chat buffer instead.
+        let backup = self.active_thread.is_none().then(|| (
+            self.prompt_input.read(cx).value().to_string(), self.attachments.clone(),
+        ));
         self.dispatch_turn_with(
-            prompt.to_string(),
+            message.text,
             model,
             kind,
             kind_slot(kind),
-            staged,
-            eff_override,
-            auto_reason,
+            message.attachments,
+            message.effort,
+            message.routing_reason,
             cx,
         );
+        if self.active_thread.is_none() && let Some((text, files)) = backup {
+            self.composers.reload = None;
+            self.attachments = files;
+            self.update_draft_text(text, cx);
+            self.schedule_draft_write(true, cx);
+        }
         self.prompt_input.update(cx, |i, cx| i.focus(window, cx));
     }
 
     pub(in crate::app) fn send_queued_now(&mut self, thread_id: ThreadId, queue_index: usize, cx: &mut Context<Self>) {
         // Never dispatch a queued message while the user is actively editing it.
-        if self.editing_queue_item.is_some_and(|(tid, _)| tid == thread_id) {
+        if self.composers.edits.get(thread_id).is_some() {
             return;
         }
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {
@@ -136,6 +167,13 @@ impl AgentCockpitApp {
     /// Promotes a pending mid-run `Guiar` chat bubble to send immediately (Claude-style "Enviar de una vez"),
     /// interrupting the active turn and draining the pending steer queue without duplicating the bubble.
     pub(in crate::app) fn send_pending_steer_now(&mut self, thread_id: ThreadId, turn_id: usize, cx: &mut Context<Self>) {
+        if self.composers.edits.get(thread_id).is_some() {
+            self.attach_notice = Some(crate::i18n::t(
+                "Save or cancel the current edit first.", "Guarda o cancela la edición actual primero.",
+            ).into());
+            cx.notify();
+            return;
+        }
         let tid_str = thread_id.to_string();
         let pending = orchestrator_runtime::coordination::read_peer_messages(&tid_str, false);
         let steers: Vec<_> = pending
@@ -198,8 +236,8 @@ impl AgentCockpitApp {
         if body.trim().is_empty() && steer_atts.is_empty() {
             return;
         }
-        th.queued_prompts.insert(
-            0,
+        self.composers.edits.prepend(
+            th,
             QueuedPrompt {
                 text: format!("[Corrección en vivo del usuario]\n{body}"),
                 attachments: steer_atts,
@@ -218,7 +256,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn pop_and_run_next_queued(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         // Hold auto-dispatch while the user is editing a queued item in this thread.
-        if self.editing_queue_item.is_some_and(|(tid, _)| tid == thread_id) {
+        if self.composers.edits.get(thread_id).is_some() {
             return;
         }
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {

@@ -237,6 +237,9 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn steer_active_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit_draft() || self.pending_attachments != 0 || self.editing_queue_item().is_some() {
+            return;
+        }
         let Some(tid) = self.active_thread else {
             return;
         };
@@ -268,6 +271,7 @@ impl AgentCockpitApp {
         ) {
             Ok(_) => {
                 let taken_atts = std::mem::take(&mut self.attachments);
+                self.schedule_draft_write(true, cx);
                 let bubble_atts = taken_atts.clone();
                 if !taken_atts.is_empty() {
                     self.pending_steer_attachments

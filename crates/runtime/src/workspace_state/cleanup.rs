@@ -165,6 +165,31 @@ fn prune_orphaned_tmp_files(dir: &Path, min_age_secs: u64) -> usize {
     removed
 }
 
+// Pending files live in the separate draft index, including the original
+// composer parked underneath an active queue edit. Skip pruning if unreadable.
+fn draft_attachment_names(app_dir: &Path) -> Option<std::collections::HashSet<String>> {
+    let mut names = std::collections::HashSet::new();
+    let bytes = match std::fs::read(app_dir.join("chat_drafts.json")) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(names),
+        Err(_) => return None,
+    };
+    let drafts: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    for section in ["chat_materials", "project_materials", "edits"] {
+        let Some(entries) = drafts.get(section) else { continue; };
+        for value in entries.as_object()?.values() {
+            let chips = if section == "edits" { value.get("original")? } else { value };
+            for file in chips.get("files")?.as_array()? {
+                let path = Path::new(file.get("path")?.as_str()?);
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    names.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    Some(names)
+}
+
 /// Elimina imágenes en `attachments/` más antiguas que `max_age_secs` (48h por defecto)
 /// para evitar acumulación de miles de capturas en conversaciones largas.
 /// Protege siempre: (1) imágenes marcadas como favoritas (`favorite_images.json`) y
@@ -180,7 +205,7 @@ pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize 
         return 0;
     };
     let favorites = crate::attachments::load_favorite_images_in(app_dir);
-    let mut queued = std::collections::HashSet::<String>::new();
+    let Some(mut queued) = draft_attachment_names(app_dir) else { return 0; };
     if let Some(state) = load_workspace_state_in(app_dir) {
         for thread in &state.threads {
             for q in &thread.queued_prompts {
@@ -230,7 +255,7 @@ fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
     else {
         return 0;
     };
-    let mut referenced = std::collections::HashSet::<String>::new();
+    let Some(mut referenced) = draft_attachment_names(app_dir) else { return 0; };
     if let Some(state) = load_workspace_state_in(app_dir) {
         for thread in &state.threads {
             for turn in &thread.turns {
@@ -291,6 +316,33 @@ pub(super) fn cap_log_file(path: &Path, max_bytes: u64, keep_tail_bytes: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_files_survive_both_cleanup_passes_and_unreadable_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let attach = dir.path().join("attachments");
+        std::fs::create_dir(&attach).unwrap();
+        for name in ["draft.png", "project.pdf", "parked.png", "unclaimed.txt"] {
+            std::fs::write(attach.join(name), "test").unwrap();
+        }
+        let index = dir.path().join("chat_drafts.json");
+        let data = serde_json::json!({
+            "chat_materials": {"a": {"files": [{"path": attach.join("draft.png")}]}},
+            "project_materials": {"p": {"files": [{"path": attach.join("project.pdf")}]}},
+            "edits": {"a": {"original": {"files": [{"path": attach.join("parked.png")}]}}}
+        });
+        std::fs::write(&index, "{").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert_eq!(prune_expired_chat_images_in(dir.path(), 0), 0);
+        assert_eq!(prune_unreferenced_attachments(dir.path(), 0), 0);
+        std::fs::write(&index, data.to_string()).unwrap();
+        assert_eq!(prune_expired_chat_images_in(dir.path(), 0), 0);
+        assert_eq!(prune_unreferenced_attachments(dir.path(), 0), 1);
+        assert!(!attach.join("unclaimed.txt").exists());
+        assert!(attach.join("draft.png").exists());
+        assert!(attach.join("project.pdf").exists());
+        assert!(attach.join("parked.png").exists());
+    }
 
     #[test]
     fn prune_expired_chat_images_protects_favorites_and_non_images() {

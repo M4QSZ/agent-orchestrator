@@ -231,6 +231,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if ix < this.attachments.len() {
                                                 this.attachments.remove(ix);
+                                                this.schedule_draft_write(false, cx);
                                                 if this.attachments.is_empty()
                                                     && this.attach_notice.as_deref().is_some_and(|n| !is_attach_notice_error(n))
                                                 {
@@ -306,6 +307,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if q_ix < this.code_quotes.len() {
                                                 this.code_quotes.remove(q_ix);
+                                                this.schedule_draft_write(false, cx);
                                                 cx.notify();
                                             }
                                         }))

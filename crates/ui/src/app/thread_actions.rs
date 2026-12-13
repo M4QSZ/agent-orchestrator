@@ -2,6 +2,36 @@
 
 use super::*;
 
+fn restore_quote_content(quote: &mut attachments::CodeQuote) -> bool {
+    let Ok(fresh) = attachments::quote_file_range(
+        Path::new(""), &quote.path.to_string_lossy(), quote.start_line, quote.end_line,
+    ) else { return false; };
+    if fresh.start_line != quote.start_line || fresh.end_line != quote.end_line || fresh.hash != quote.hash {
+        return false;
+    }
+    quote.content = fresh.content;
+    quote.stale = false;
+    true
+}
+
+#[test]
+fn draft_quote_reload_requires_exact_unchanged_source() {
+    let root = std::env::temp_dir();
+    let name = format!("quote-{}.rs", ThreadId::new());
+    let path = root.join(&name);
+    std::fs::write(&path, "first\nprivate sample").unwrap();
+    let saved = attachments::quote_file_range(&root, &name, 2, 2).unwrap();
+    let data = serde_json::to_string(&saved).unwrap();
+    assert!(!data.contains("private sample"));
+    let mut restored: attachments::CodeQuote = serde_json::from_str(&data).unwrap();
+    assert!(restore_quote_content(&mut restored));
+    assert_eq!(restored, saved);
+    std::fs::write(&path, "first\nchanged").unwrap();
+    assert!(!restore_quote_content(&mut restored));
+    std::fs::remove_file(path).unwrap();
+    assert!(!restore_quote_content(&mut restored));
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn add_code_quote(&mut self, spec: &str, cx: &mut Context<Self>) {
         let Some((file, start, end)) = attachments::parse_quote_spec(spec) else {
@@ -28,6 +58,7 @@ impl AgentCockpitApp {
                         quote.hash
                     ));
                     self.code_quotes.push(quote);
+                    self.schedule_draft_write(false, cx);
                 } else {
                     self.attach_notice = Some(crate::i18n::format_text!("Quote already attached · {}", "Cita ya adjunta: {}", quote.label()));
                 }
@@ -55,6 +86,7 @@ impl AgentCockpitApp {
         ) {
             Ok(fresh) => {
                 self.code_quotes[index] = fresh;
+                self.schedule_draft_write(false, cx);
                 self.attach_notice = Some(crate::i18n::format_text!("Quote updated · {}", "Cita actualizada: {}", old.label()));
             }
             Err(err) => {
@@ -65,7 +97,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn rollback_and_edit_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_submit_draft() || self.pending_attachments != 0 {
+        if !self.can_submit_draft() || self.pending_attachments != 0 || self.editing_queue_item().is_some() {
             return;
         }
         let Some(thread) = self.active_thread_ref() else {
@@ -129,6 +161,7 @@ impl AgentCockpitApp {
                                 // The checkpoint operation already finished. Never truncate a
                                 // changed conversation or replace a different live draft.
                                 if !this.can_submit_draft()
+                                    || this.editing_queue_item().is_some()
                                     || !this.active_thread_ref().is_some_and(|t| t.matches_undo_target(tid, &dir, &turn_ids))
                                     || this.pending_attachments != 0
                                     || this.prompt_input.read(cx).value().as_ref() != draft.as_str()
@@ -286,7 +319,6 @@ impl AgentCockpitApp {
         self.media_view = None;
         self.media_visible_limit = media_panel::MEDIA_PAGE_SIZE;
         self.media_favorites_only = false;
-        self.editing_queue_item = None;
         self.handoff_preview_open = false;
         self.handoff_disabled_sections.clear();
         if let Some(th) = self.threads.iter_mut().find(|x| x.id == tid) {
@@ -422,6 +454,53 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    fn with_draft_quotes(&mut self, mut final_text: String, cx: &mut Context<Self>) -> Option<String> {
+        // Verify exact code quote hashes before sending to catch drifted lines.
+        if !self.code_quotes.is_empty() {
+            let mut newly_stale: Vec<String> = Vec::new();
+            for quote in &mut self.code_quotes {
+                if quote.content.is_empty() {
+                    // A restored chip carries no code. Only load the exact original range.
+                    if !restore_quote_content(quote) {
+                        quote.stale = true;
+                        self.attach_notice = Some(crate::i18n::t(
+                            "The saved quote changed or is missing. Refresh or remove it before sending.",
+                            "La cita guardada cambió o falta. Actualízala o quítala antes de enviar.",
+                        ).into());
+                        cx.notify();
+                        return None;
+                    }
+                }
+                if !quote.stale {
+                    match attachments::verify_quote_freshness(quote) {
+                        Ok(true) => {}
+                        Ok(false) | Err(_) => {
+                            quote.stale = true;
+                            newly_stale.push(quote.label());
+                        }
+                    }
+                }
+            }
+            if !newly_stale.is_empty() {
+                self.attach_notice = Some(crate::i18n::format_text!(
+                    "⚠ {} changed on disk. Click Refresh on the chip or send again to confirm.",
+                    "⚠ {} cambió en disco. Pulsa Actualizar en el chip o reenvía para confirmar.",
+                    newly_stale.join(", ")
+                ));
+                cx.notify();
+                return None;
+            }
+            let quotes_block = self
+                .code_quotes
+                .iter()
+                .map(attachments::format_quote_for_prompt)
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            final_text = format!("{quotes_block}\n\n{final_text}");
+        }
+        Some(final_text)
+    }
+
     pub(in crate::app) fn submit_prompt(&mut self, interrupt: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_submit_draft() || self.pending_attachments != 0
             || (interrupt && self.active_thread_ref().is_some_and(|thread| thread.interrupting))
@@ -430,24 +509,25 @@ impl AgentCockpitApp {
         }
         let text = self.prompt_input.read(cx).value().to_string();
         let trimmed = text.trim().to_string();
-        if let Some((q_tid, q_ix)) = self.editing_queue_item {
+        if let Some((q_tid, q_ix)) = self.editing_queue_item() {
             if self.active_thread != Some(q_tid) || trimmed.is_empty() {
                 return;
             }
-            if !self.threads.iter_mut().find(|x| x.id == q_tid)
-                .is_some_and(|t| t.update_queued_draft(q_ix, trimmed, &mut self.attachments))
-            {
-                self.editing_queue_item = None;
+            let Some(text) = self.with_draft_quotes(trimmed, cx) else { return; };
+            let edit = self.composers.edits.get(q_tid);
+            let saved = self.threads.iter_mut().find(|t| t.id == q_tid).is_some_and(|thread| {
+                edit.is_some_and(|edit| edit.matches(&thread.queued_prompts))
+                    && thread.update_queued_draft(q_ix, text, &mut self.attachments)
+            });
+            if !saved {
+                self.attach_notice = Some(crate::i18n::t(
+                    "The queued message changed. Copy your edits before cancelling.",
+                    "El mensaje en cola cambió. Copia tus cambios antes de cancelar.",
+                ).into());
                 cx.notify();
                 return;
             }
-            self.editing_queue_item = None;
-            self.draft_was_empty = true;
-            self.attach_notice = None;
-            self.prompt_input.update(cx, |input, cx| {
-                input.set_value("", window, cx);
-                input.focus(window, cx);
-            });
+            self.finish_queue_edit(false, window, cx);
             // If the active turn finished while the user was editing, send the updated
             // queued message right away now that editing is complete.
             let ready_to_resume = self.threads.iter().find(|x| x.id == q_tid).is_some_and(|t| {
@@ -467,7 +547,7 @@ impl AgentCockpitApp {
         if trimmed.is_empty() && self.attachments.is_empty() && self.code_quotes.is_empty() {
             return;
         }
-        let mut final_text = if trimmed.is_empty() {
+        let final_text = if trimmed.is_empty() {
             if !self.code_quotes.is_empty() {
                 "Revisa las citas de código adjuntas.".to_string()
             } else {
@@ -549,37 +629,7 @@ impl AgentCockpitApp {
             .detach();
             return;
         }
-        // Verify exact code quote hashes before sending to catch drifted lines.
-        if !self.code_quotes.is_empty() {
-            let mut newly_stale: Vec<String> = Vec::new();
-            for quote in &mut self.code_quotes {
-                if !quote.stale {
-                    match attachments::verify_quote_freshness(quote) {
-                        Ok(true) => {}
-                        Ok(false) | Err(_) => {
-                            quote.stale = true;
-                            newly_stale.push(quote.label());
-                        }
-                    }
-                }
-            }
-            if !newly_stale.is_empty() {
-                self.attach_notice = Some(crate::i18n::format_text!(
-                    "⚠ {} changed on disk. Click Refresh on the chip or send again to confirm.",
-                    "⚠ {} cambió en disco. Pulsa Actualizar en el chip o reenvía para confirmar.",
-                    newly_stale.join(", ")
-                ));
-                cx.notify();
-                return;
-            }
-            let quotes_block = self
-                .code_quotes
-                .iter()
-                .map(attachments::format_quote_for_prompt)
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            final_text = format!("{quotes_block}\n\n{final_text}");
-        }
+        let Some(final_text) = self.with_draft_quotes(final_text, cx) else { return; };
         let folder = self.active_thread_ref().map(|thread| thread.working_dir.as_path()).unwrap_or(&self.working_dir);
         if !usable_working_dir(folder) {
             if self.simple_mode {

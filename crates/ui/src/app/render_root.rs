@@ -1350,19 +1350,10 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.editing_queue_item.is_some() {
-                    if let Some((tid, _)) = this.editing_queue_item.take()
-                        && let Some(t) = this.threads.iter_mut().find(|x| x.id == tid)
-                        && !t.is_running()
-                        && !t.queued_prompts.is_empty()
-                    {
-                        t.queue_paused = true;
-                    }
-                    this.draft_was_empty = true;
-                    this.prompt_input.update(cx, |i, cx| i.set_value("", window, cx));
-                    this.attachments.clear();
-                    this.attach_notice = None;
-                    cx.notify();
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.editing_queue_item().is_some()
+                    && this.active_modal.is_none()
+                {
+                    this.finish_queue_edit(true, window, cx);
                     cx.stop_propagation();
                     return;
                 }

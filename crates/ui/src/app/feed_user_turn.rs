@@ -269,6 +269,7 @@ impl AgentCockpitApp {
                                                                                         } else {
                                                                                             if !this.attachments.iter().any(|item| item.path == attachment.path) {
                                                                                                 this.attachments.push(attachment.clone());
+                                                                                                this.schedule_draft_write(false, cx);
                                                                                             }
                                                                                             this.attach_notice = None;
                                                                                             this.prompt_input.update(cx, |input, cx| input.focus(window, cx));

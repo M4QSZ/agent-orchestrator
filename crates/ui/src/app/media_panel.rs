@@ -56,6 +56,7 @@ impl AgentCockpitApp {
     fn release_gallery_files(&self, files: impl IntoIterator<Item = PathBuf>) {
         let pending = self.attachments.iter()
             .chain(self.composers.files.values().flatten())
+            .chain(self.composers.edits.originals())
             .chain(self.pending_steer_attachments.values().flatten());
         for path in unreferenced_media(&attachments::attachments_dir(), files, &self.favorite_images, &self.threads, pending) {
             if path.is_file() {

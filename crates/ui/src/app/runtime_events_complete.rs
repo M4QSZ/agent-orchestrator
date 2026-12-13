@@ -558,8 +558,8 @@ impl AgentCockpitApp {
                                             .as_deref()
                                             .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
                                 });
-                                th.queued_prompts.insert(
-                                    0,
+                                self.composers.edits.prepend(
+                                    th,
                                     QueuedPrompt {
                                         text: format!("[Corrección en vivo del usuario]\n{combined}"),
                                         attachments: steer_atts,
@@ -678,9 +678,7 @@ impl AgentCockpitApp {
                         .find(|t| t.id == t_id)
                         .map(|th| (th.queue_paused, !th.queued_prompts.is_empty()))
                         .unwrap_or((true, false));
-                    let editing_queue = self
-                        .editing_queue_item
-                        .is_some_and(|(tid, _)| tid == t_id);
+                    let editing_queue = self.composers.edits.get(t_id).is_some();
                     if should_advance_queue_on_complete(
                         interrupted,
                         manually_stopped,

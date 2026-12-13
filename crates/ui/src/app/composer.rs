@@ -829,7 +829,7 @@ impl AgentCockpitApp {
                                     "Enter"
                                 };
                                 // Single adaptive action button: Save queued edit | Stop (running & empty) | Run next queued | Steer(compass) + Enqueue | Send (chat) | Live Voice (when input empty)
-                                if self.editing_queue_item.is_some() {
+                                if self.editing_queue_item().is_some() {
                                     Button::new("comp-action-save-edit")
                                         .xsmall()
                                         .rounded_full()
