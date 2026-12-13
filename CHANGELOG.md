@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.101 (2026-12-13)
+
+- Open /cli to find local AI programs, pin up to four and switch between project sessions.
+- Preserve MCP settings and PC control permissions. Report oversized batches before running any steps.
+- Check OAuth expiry and Google setup. Add the ElevenLabs remote MCP and a read-only adapter for current gws.
+
 ## 0.2.100 (2026-12-13)
 
 - See companion activity even with the chat bubble closed. Releasing the command queue lock explicitly lets Cockpit recover interrupted jobs while another process starts. A closing MCP bridge leaves later jobs for the next client or the desktop worker.

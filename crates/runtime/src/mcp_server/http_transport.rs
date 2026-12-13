@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::protocol::handle_request;
-use super::protocol_modern::discovery_document;
+
+const MAX_BATCH_RPCS: usize = 24;
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -188,10 +189,11 @@ pub fn dispatch_mcp_http(
     allow_pc_control: bool,
 ) -> McpHttpReply {
     if method.eq_ignore_ascii_case("GET") && path == "/.well-known/mcp.json" {
+        let mut reply = http_discovery(Value::Null, &Value::Null, endpoint_url, allow_pc_control);
         return McpHttpReply {
             status: 200,
             session_id: None,
-            body: Some(discovery_document(endpoint_url)),
+            body: Some(reply["result"].take()),
         };
     }
     if method.eq_ignore_ascii_case("DELETE") && path == "/mcp" {
@@ -219,6 +221,22 @@ pub fn dispatch_mcp_http(
             })),
         };
     };
+    if let Some(batch) = payload.as_array()
+        && batch.len() > MAX_BATCH_RPCS
+    {
+        return McpHttpReply {
+            status: 400,
+            session_id: None,
+            body: Some(json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": -32600,
+                    "message": format!("Batch exceeds the limit of {MAX_BATCH_RPCS} RPCs. No requests executed.")
+                }
+            })),
+        };
+    }
     let sid = session_id_hdr
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -227,8 +245,8 @@ pub fn dispatch_mcp_http(
 
     if let Some(batch) = payload.as_array() {
         let mut responses = Vec::new();
-        for item in batch.iter().take(24) {
-            if let Some(resp) = dispatch_single_rpc(item, allow_pc_control) {
+        for item in batch {
+            if let Some(resp) = dispatch_single_rpc(item, endpoint_url, allow_pc_control) {
                 responses.push(resp);
             }
         }
@@ -247,7 +265,7 @@ pub fn dispatch_mcp_http(
         };
     }
 
-    match dispatch_single_rpc(&payload, allow_pc_control) {
+    match dispatch_single_rpc(&payload, endpoint_url, allow_pc_control) {
         Some(resp) => McpHttpReply {
             status: 200,
             session_id: Some(sid),
@@ -261,11 +279,24 @@ pub fn dispatch_mcp_http(
     }
 }
 
-fn dispatch_single_rpc(req: &Value, allow_pc_control: bool) -> Option<Value> {
+fn http_discovery(id: Value, params: &Value, endpoint_url: &str, allow_pc_control: bool) -> Value {
+    // Conservar el filtrado de capacidades por sesión y cambiar solo el endpoint del transporte.
+    let mut reply = handle_request(id, "server/discover", params, allow_pc_control);
+    if let Some(endpoint) = reply.pointer_mut("/result/transports/httpJsonRpc/endpoint") {
+        *endpoint = Value::from(endpoint_url);
+    }
+    reply
+}
+
+fn dispatch_single_rpc(req: &Value, endpoint_url: &str, allow_pc_control: bool) -> Option<Value> {
     let id = req.get("id").cloned()?;
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(Value::Null);
-    Some(handle_request(id, method, &params, allow_pc_control))
+    let params = req.get("params").unwrap_or(&Value::Null);
+    Some(if method == "server/discover" {
+        http_discovery(id, params, endpoint_url, allow_pc_control)
+    } else {
+        handle_request(id, method, params, allow_pc_control)
+    })
 }
 
 /// Convierte un [`McpHttpReply`] a una respuesta `hyper::Response<Full<Bytes>>`.
@@ -301,6 +332,8 @@ pub async fn run_streamable_http(port: u16, allow_pc_control: bool) -> Result<()
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|e| format!("No se pudo abrir MCP Streamable HTTP en {addr}: {e}"))?;
+    // El puerto solicitado puede ser 0, en cuyo caso lo asigna el sistema operativo.
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
     let (token, from_env) = load_or_generate_http_token();
     let token = Arc::new(token);
@@ -386,6 +419,72 @@ pub async fn run_streamable_http(port: u16, allow_pc_control: bool) -> Result<()
 mod tests {
     use super::*;
     use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue, ORIGIN};
+
+    const CUSTOM_ENDPOINT: &str = "http://127.0.0.1:51999/mcp";
+
+    fn post(payload: &Value) -> McpHttpReply {
+        let body = serde_json::to_vec(payload).unwrap();
+        dispatch_mcp_http("POST", "/mcp", Some("session"), &body, CUSTOM_ENDPOINT, false)
+    }
+
+    #[test]
+    fn discovery_uses_default_or_bound_endpoint_and_preserves_permissions() {
+        let default = handle_request(json!(1), "server/discover", &Value::Null, false);
+        assert_eq!(
+            default["result"]["transports"]["httpJsonRpc"]["endpoint"],
+            "http://127.0.0.1:48622/mcp"
+        );
+
+        let discover = json!({"jsonrpc":"2.0","id":"discover","method":"server/discover"});
+        let check = || {
+            let get = dispatch_mcp_http("GET", "/.well-known/mcp.json", None, &[], CUSTOM_ENDPOINT, false);
+            let doc = get.body.unwrap();
+            assert_eq!(doc["transports"]["httpJsonRpc"]["endpoint"], CUSTOM_ENDPOINT);
+            let single = post(&discover).body.unwrap();
+            assert_eq!(single["id"], "discover");
+            assert_eq!(single["result"], doc);
+            let batch = post(&json!([{"method":"notifications/initialized"}, discover])).body.unwrap();
+            assert_eq!(batch, json!([single]));
+            doc
+        };
+        super::super::with_permission_profile_for_test(
+            orchestrator_core::PermissionProfile::SafeReadOnly,
+            || assert!(check()["capabilities"]["tasks"].get("cancel").is_none()),
+        );
+        super::super::with_remote_run_for_test(true, || {
+            assert_eq!(check()["capabilities"], json!({"tools":{"listChanged":false}}));
+        });
+    }
+
+    #[test]
+    fn http_batch_accepts_twenty_four_and_rejects_twenty_five_before_dispatch() {
+        let mut requests: Vec<_> = (1..=24)
+            .map(|id| json!({"jsonrpc":"2.0","id":id,"method":"ping"}))
+            .collect();
+        let accepted = post(&json!(requests));
+        assert_eq!(accepted.status, 200);
+        assert_eq!(accepted.session_id.as_deref(), Some("session"));
+        let replies = accepted.body.unwrap();
+        assert_eq!(replies.as_array().unwrap().len(), 24);
+        assert_eq!(replies[23]["id"], 24);
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("unexpected.txt");
+        requests.insert(0, json!({
+            "jsonrpc": "2.0", "id": 0, "method": "tools/call",
+            "params": {
+                "name": "fs_patch",
+                "arguments": { "path": marker, "target": "", "replacement": "unexpected" }
+            }
+        }));
+        let rejected = post(&json!(requests));
+        assert_eq!(rejected.status, 400);
+        let error = rejected.body.unwrap();
+        assert_eq!(error["id"], Value::Null);
+        assert_eq!(error["error"]["code"], -32600);
+        assert!(error["error"]["message"].as_str().unwrap().contains("24"));
+        assert!(!marker.exists());
+    }
 
     fn base_headers(host: &str, token: &str) -> HeaderMap {
         let mut h = HeaderMap::new();

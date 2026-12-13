@@ -44,6 +44,9 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 if allow_pc_control { "on" } else { "off" },
                 to_toon_table("bridges", &["id", "cat", "st", "live", "cfg", "missing"], &bridge_rows),
             );
+            let mut picker = crate::cli_catalog::Picker::default();
+            picker.refresh();
+            out.push_str(&format!("cli_installed: {}\ncli_pinned: {}\n", picker.installed.join(","), picker.pins.join(",")));
             if !custom_rows.is_empty() {
                 out.push('\n');
                 out.push_str(&to_toon_table("custom", &["name", "st", "transport"], &custom_rows));

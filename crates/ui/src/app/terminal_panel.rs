@@ -58,6 +58,7 @@ impl AgentCockpitApp {
         self.right_panel_terminal_open = true;
         self.right_panel_open = true;
         let dir = preferred_dir.unwrap_or_else(|| self.terminal_project_dir());
+        self.cli_picker.refresh();
         self.ensure_embedded_terminal_started(dir);
         self.start_terminal_poll(cx);
         self.refresh_terminal_processes_now(cx);
@@ -162,24 +163,130 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| self.terminal_project_dir())
     }
 
-    fn ensure_embedded_terminal_started(&mut self, target_dir: PathBuf) {
-        let needs_spawn = self
-            .embedded_terminal
-            .as_ref()
-            .is_none_or(|t| !t.snapshot(5).running || t.working_dir() != target_dir.as_path());
-        if needs_spawn {
-            self.terminal_poll_task = None;
-            match orchestrator_runtime::embedded_terminal::EmbeddedTerminal::spawn(&target_dir) {
-                Ok(term) => {
-                    self.embedded_terminal = Some(std::sync::Arc::new(term));
-                    self.terminal_notice = None;
-                }
-                Err(e) => {
-                    self.embedded_terminal = None;
-                    self.terminal_notice = Some(e);
-                }
-            }
+    pub(in crate::app) fn show_cli(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        use orchestrator_runtime::cli_catalog::by_id;
+        if id.is_empty() {
+            self.focus_terminal_panel(None, cx);
+            self.cli_picker.expanded = true;
+            cx.notify();
+            return;
         }
+        let target = if id == "shell" { None } else if let Some(cli) = by_id(id) {
+            Some(cli.id)
+        } else {
+            self.command_result(crate::i18n::t("Unknown CLI. Open /cli for the list.", "CLI desconocida. Abre /cli para ver la lista.").into(), cx);
+            return;
+        };
+        let dir = self.terminal_project_dir();
+        if !self.terminal_input.read(cx).value().is_empty() && (self.cli_active != target || dir != self.terminal_dir()) {
+            self.command_result(crate::i18n::t("Finish the current terminal draft before switching.", "Termina el borrador de la terminal antes de cambiar.").into(), cx);
+            return;
+        }
+        self.switch_session(dir.clone(), target);
+        self.cli_picker.expanded = self.terminal_notice.is_some();
+        if self.terminal_notice.is_some() && self.embedded_terminal.is_none() {
+            let error = self.terminal_notice.take().unwrap_or_default();
+            self.command_result(error, cx);
+            return;
+        }
+        if self.terminal_notice.is_none() {
+            self.process_log = None;
+            self.process_log_task = None;
+            self.focus_terminal_panel(Some(dir), cx);
+        }
+        cx.notify();
+    }
+
+    fn switch_session(&mut self, dir: PathBuf, active: Option<&'static str>) {
+        use orchestrator_runtime::embedded_terminal::EmbeddedTerminal;
+        if self.cli_active == active && self.embedded_terminal.as_ref()
+            .is_some_and(|term| term.working_dir() == dir && term.snapshot(1).running) {
+            self.terminal_notice = None;
+            return;
+        }
+        self.terminal_sessions.retain(|_, term| term.snapshot(1).running);
+        let next = self.terminal_sessions.remove(&(dir.clone(), active)).map(Ok)
+            .unwrap_or_else(|| match active {
+                None => EmbeddedTerminal::spawn(&dir),
+                Some(id) => EmbeddedTerminal::spawn_cli(&dir, id),
+            }.map(std::sync::Arc::new));
+        match next {
+            Ok(next) => {
+                self.terminal_poll_task = None;
+                if let Some(old) = self.embedded_terminal.replace(next) {
+                    if old.snapshot(1).running {
+                        self.terminal_sessions.insert((old.working_dir().to_owned(), self.cli_active), old);
+                    }
+                }
+                self.cli_active = active;
+                self.terminal_history.clear();
+                self.terminal_history_idx = None;
+                self.terminal_notice = None;
+            }
+            Err(e) => self.terminal_notice = Some(e),
+        }
+    }
+
+    fn ensure_embedded_terminal_started(&mut self, target_dir: PathBuf) {
+        let same_dir = self.embedded_terminal.as_ref().is_some_and(|term| term.working_dir() == target_dir);
+        self.switch_session(target_dir, if same_dir { self.cli_active } else { None });
+    }
+
+    fn cli_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use orchestrator_runtime::cli_catalog::{by_id, CATALOG};
+        use crate::i18n::t;
+        let open = self.cli_picker.expanded;
+        let active = self.cli_active;
+        let muted = cx.theme().muted_foreground;
+        v_flex().w_full().min_w_0().gap_1().px_2().py_1()
+            .child(h_flex().w_full().flex_wrap().gap_1().items_center()
+                .child(Button::new("cli-toggle").xsmall().ghost()
+                    .icon(if open {LucideIconName::ChevronDown} else {LucideIconName::ChevronRight})
+                    .label(format!("CLI · {}/4", self.cli_picker.pins.len()))
+                    .tooltip(t("Local AI CLIs", "CLI de IA locales"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cli_picker.refresh();
+                        this.cli_picker.expanded = !this.cli_picker.expanded;
+                        cx.notify();
+                    })))
+                .when(active.is_some(), |r| r.child(Button::new("cli-shell").xsmall().ghost()
+                    .label("Shell").on_click(cx.listener(|this,_,window,cx| this.show_cli("shell",window,cx)))))
+                .children(self.cli_picker.pins.iter().filter_map(|id| by_id(id)).enumerate().map(|(i,cli)| {
+                    Button::new(("cli-fav",i)).xsmall().ghost().label(cli.name)
+                        .on_click(cx.listener(move |this,_,window,cx| this.show_cli(cli.id,window,cx)))
+                })))
+            .when_some(active, |col,id| col.child(h_flex().flex_wrap().gap_1().items_center()
+                .child(div().text_xs().text_color(cx.theme().primary).child(id))
+                .children([("↑","\x1b[A"),("↓","\x1b[B"),("Tab","\t"),("Esc","\x1b")].into_iter().enumerate().map(|(i,(label,key))| {
+                    Button::new(("cli-key",i)).xsmall().ghost().label(label)
+                        .on_click(cx.listener(move |this,_,_,cx| {
+                            if let Some(t) = &this.embedded_terminal {
+                                this.terminal_notice = t.write_input(key).err();
+                            }
+                            cx.notify();
+                        }))
+                }))))
+            .when(open, |col| col.child(v_flex().id("cli-picker").w_full().max_h(px(174.)).overflow_y_scroll()
+                .child(div().text_xs().text_color(muted).child(t("Start locally in this project · /cli <id>", "Iniciar en este proyecto · /cli <id>")))
+                .children(CATALOG.iter().enumerate().map(|(i,cli)| {
+                    let pinned = self.cli_picker.pins.iter().any(|id| id == cli.id);
+                    let installed = self.cli_picker.installed.contains(&cli.id);
+                    h_flex().items_center().w_full().gap_1()
+                        .child(Button::new(("cli-pin",i)).xsmall().ghost()
+                            .label(if pinned { t("Unpin","Soltar") } else {t("Pin","Fijar")})
+                            .on_click(cx.listener(move |this,_,_,cx| {
+                                this.terminal_notice = this.cli_picker.toggle(cli.id).err().map(|e| if e=="4/4" {
+                                    t("Unpin a CLI first (4/4)", "Suelta una CLI primero (4/4)").to_string()
+                                } else {e});
+                                cx.notify();
+                            })))
+                        .child(Button::new(("cli-run",i)).xsmall().ghost()
+                            .label(cli.name).tooltip(format!("/cli {}",cli.id))
+                            .disabled(!installed)
+                            .on_click(cx.listener(move |this,_,window,cx| this.show_cli(cli.id,window,cx))))
+                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted)
+                            .child(if installed {cli.id} else {t("Missing","Sin instalar")}))
+                }))))
     }
 
     pub(in crate::app) fn send_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,7 +310,7 @@ impl AgentCockpitApp {
             return;
         }
         self.terminal_notice = None;
-        if !cmd.trim().is_empty() && self.terminal_history.last().map(String::as_str) != Some(cmd.as_str()) {
+        if self.cli_active.is_none() && !cmd.trim().is_empty() && self.terminal_history.last().map(String::as_str) != Some(cmd.as_str()) {
             self.terminal_history.push(cmd.clone());
             if self.terminal_history.len() > 100 {
                 let drop_n = self.terminal_history.len() - 100;
@@ -361,6 +468,7 @@ impl AgentCockpitApp {
                 .tooltip(crate::i18n::t("Close and release PTY", "Cerrar y liberar PTY"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.embedded_terminal = None;
+                    this.cli_active = None;
                     this.terminal_poll_task = None;
                     this.process_log_task = None;
                     this.process_log = None;
@@ -503,6 +611,7 @@ impl AgentCockpitApp {
                             .map(Self::drawer_actions),
                     ),
             )
+            .child(self.cli_bar(cx))
             .when_some(self.active_thread_ref()
                 .filter(|_| !self.simple_mode && self.process_log.is_none())
                 .and_then(|t| t.turns.iter().rev().find(|turn| !turn.is_user))

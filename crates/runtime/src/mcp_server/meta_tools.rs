@@ -76,6 +76,13 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
     if steps.is_empty() {
         return err_text("`steps` cannot be empty".into());
     }
+    const MAX_BATCH_STEPS: usize = 12;
+    if steps.len() > MAX_BATCH_STEPS {
+        return err_text(format!(
+            "Batch exceeds the limit of {MAX_BATCH_STEPS} steps (received {}). No steps executed.",
+            steps.len()
+        ));
+    }
     let stop_on_error = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
     const MAX_TOTAL_CHARS: usize = 8_192;
 
@@ -97,7 +104,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
     }
 
     let mut parsed: Vec<BatchStepIn> = Vec::new();
-    for (idx, step) in steps.iter().take(12).enumerate() {
+    for (idx, step) in steps.iter().enumerate() {
         let tool = step.get("tool").and_then(Value::as_str).unwrap_or("");
         if tool.is_empty() || tool == "cockpit_batch" {
             return err_text(format!("Invalid batch step tool `{tool}`"));
@@ -332,12 +339,57 @@ pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value
 }
 
 #[cfg(test)]
+#[test]
+fn batch_accepts_twelve_steps_and_rejects_thirteen_before_dispatch() {
+    let step = json!({"tool":"cockpit_tool_search","args":{"query":"fs_tree"},"max_chars":32});
+    let mut steps = vec![step; 12];
+    let accepted = handle_batch(&json!({"steps": steps}), false, 0);
+    assert!(accepted.get("isError").is_none());
+    assert!(accepted["content"][0]["text"].as_str().unwrap().contains("#12 cockpit_tool_search"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("unexpected.txt");
+    steps.insert(0, json!({
+        "tool": "fs_patch",
+        "args": { "path": marker, "target": "", "replacement": "unexpected" }
+    }));
+    let rejected = handle_batch(&json!({"steps": steps, "stop_on_error": false}), false, 0);
+    assert_eq!(rejected["isError"], true);
+    assert!(rejected["content"][0]["text"].as_str().unwrap().contains("12"));
+    assert!(!marker.exists());
+}
+
+#[cfg(test)]
 mod discovery_tests {
     use super::*;
 
     fn search(query: &str, pc: bool, depth: u32) -> Vec<Value> {
         let result = handle_tool_search(&json!({"query":query}), pc, depth);
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn document_discovery_tracks_read_only_profile_and_cache() {
+        let editable = search("cockpit_doc", false, 0);
+        let props = &editable[0]["inputSchema"]["properties"];
+        assert_eq!(props["action"]["enum"], json!(["index", "read_range", "export_xlsx"]));
+        assert!(props["rows"].is_object());
+
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            let full = tool_definitions_for_depth_full(false, 0);
+            let doc = full.iter().find(|t| t["name"] == "cockpit_doc").unwrap();
+            let cached = search("cockpit_doc", false, 0);
+            for schema in [doc, &cached[0]] {
+                let props = &schema["inputSchema"]["properties"];
+                assert_eq!(props["action"]["enum"], json!(["index", "read_range"]));
+                assert_eq!(schema["annotations"]["readOnlyHint"], true);
+                assert!(!schema.to_string().contains("export_xlsx"));
+                for key in ["sheet", "headers", "rows"] {
+                    assert!(props.get(key).is_none());
+                }
+            }
+        });
+        assert_eq!(search("cockpit_doc", false, 0), editable);
     }
 
     #[test]

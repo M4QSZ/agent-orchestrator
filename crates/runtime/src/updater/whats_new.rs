@@ -282,6 +282,23 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.101",
+        date: "2026-12-13",
+        headline_es: "Tus CLI y conexiones",
+        headline_en: "Your CLIs and connections",
+        items: &[ReleaseHighlight {
+            badge_es: "Terminal", badge_en: "Terminal",
+            title_es: "Fija hasta cuatro CLI", title_en: "Pin up to four CLIs",
+            detail_es: "Abre /cli para ver los programas instalados y alternar entre sesiones del proyecto sin cerrar la consola.",
+            detail_en: "Use /cli to see installed programs and switch between project sessions while keeping your shell open.",
+        }, ReleaseHighlight {
+            badge_es: "MCP", badge_en: "MCP",
+            title_es: "Permisos y estado de las conexiones", title_en: "Permissions and connection status",
+            detail_es: "Revisa los accesos de Google y ElevenLabs. Cockpit conserva los permisos al guardar conexiones y avisa si un lote supera el límite.",
+            detail_en: "Check Google and ElevenLabs access. Cockpit preserves permissions when saving connections and reports oversized batches.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.100",
         date: "2026-12-13",
         headline_es: "Protege tus borradores y retoma el trabajo",

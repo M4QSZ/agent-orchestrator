@@ -2,6 +2,36 @@
 
 use super::*;
 
+fn document_schema() -> Value {
+    let mut doc = json!({
+        "name": "cockpit_doc",
+        "description": "Document Engine: `index` lists headings or sheets in PDF/DOCX/XLSX/MD/CSV, `read_range` reads selected lines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["index", "read_range"], "description": "Default 'index'." },
+                "path": { "type": "string", "description": "Document path for index/read_range." },
+                "start_line": { "type": "integer", "description": "For read_range (default 1)." },
+                "end_line": { "type": "integer", "description": "For read_range (default 120)." }
+            },
+            "required": ["path"]
+        }
+    });
+    if current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly {
+        doc["annotations"] = json!({ "readOnlyHint": true });
+        return doc;
+    }
+
+    doc["description"] = json!("Document Engine ($0 / 0-GPU): `index` (headings/sheets index of PDF/DOCX/XLSX/MD/CSV without dumping the whole file), `read_range` (read only Lstart..Lend), `export_xlsx` (create formatted .xlsx from headers+rows for Web->Excel workflows).");
+    let props = &mut doc["inputSchema"]["properties"];
+    props["action"]["enum"] = json!(["index", "read_range", "export_xlsx"]);
+    props["path"]["description"] = json!("Document path (for index/read_range) or output .xlsx path (for export_xlsx).");
+    props["sheet"] = json!({ "type": "string", "description": "Sheet name for export_xlsx (default 'Datos')." });
+    props["headers"] = json!({ "type": "array", "items": { "type": "string" }, "description": "Column headers for export_xlsx." });
+    props["rows"] = json!({ "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Table rows for export_xlsx." });
+    doc
+}
+
 pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
     let mut tools = Vec::new();
         tools.push(json!({
@@ -126,23 +156,7 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
                 "required": ["url"]
             }
         }));
-        tools.push(json!({
-            "name": "cockpit_doc",
-            "description": "Document Engine ($0 / 0-GPU): `index` (headings/sheets index of PDF/DOCX/XLSX/MD/CSV without dumping the whole file), `read_range` (read only Lstart..Lend), `export_xlsx` (create formatted .xlsx from headers+rows for Web->Excel workflows).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["index", "read_range", "export_xlsx"], "description": "Default 'index'." },
-                    "path": { "type": "string", "description": "Document path (for index/read_range) or output .xlsx path (for export_xlsx)." },
-                    "start_line": { "type": "integer", "description": "For read_range (default 1)." },
-                    "end_line": { "type": "integer", "description": "For read_range (default 120)." },
-                    "sheet": { "type": "string", "description": "Sheet name for export_xlsx (default 'Datos')." },
-                    "headers": { "type": "array", "items": { "type": "string" }, "description": "Column headers for export_xlsx." },
-                    "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Table rows for export_xlsx." }
-                },
-                "required": ["path"]
-            }
-        }));
+        tools.push(document_schema());
         tools.push(json!({
             "name": "cockpit_canva_studio",
             "description": "Use validate_edit with edit to check known edit-design fields locally without writing. Canva Editable Template & Design Upgrade Studio ($0 / 0-GPU, pure Rust + Chrome/Edge HQ Google Fonts render, Win/Mac/Linux, Canva Free & Pro): `presets` (20 parametric archetypes, safe-zones, Free/Pro fonts, Canva MCP live-edit status), `extract_style` (clone palette/mood/fonts from screenshot), `compose_pack` (PREFERRED for new packs: 20 archetypes + `slots` + optional `fill_photos:true`), `import_pptx` (parse existing Canva/PowerPoint `.pptx` -> `DesignPack` preserving her real photos/logos + `$0` audit), `polish_pack` (deterministic auto-fix WCAG contrast, safe-zones, Canva fonts, text overflow, alignment + automatic `before_after.png`), `remove_bg` (transparent PNG cutout: Rust perceptual + auto-upgrade `rembg` if installed), `vectorize_svg` (logo/icon PNG/JPG -> `<=5` flat-color Canva-recolorable `.svg`), `before_after` (side-by-side ANTES vs DESPUÉS PNG), `scaffold_pack`, `calibration_pack`, `build_pptx`, `audit`, `verify_parity`, `contact_sheet`, `resize_pack` (Magic Resize $0), `rebrand`, `svg_pack`, `generate_background`, `fetch_photo`, `sales_kit`, `upload_plan`, `stage_ephemeral_url`, `open_for_drag`.",

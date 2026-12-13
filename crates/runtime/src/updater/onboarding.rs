@@ -205,7 +205,7 @@ fn resolve_agy_bin() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     if let Ok(home) = std::env::var("HOME") {
-        for rel in [".local/bin/agy", ".agy/bin/agy"] {
+        for rel in [".local/bin/agy", ".agy/bin/agy", ".gemini/bin/agy"] {
             let p = PathBuf::from(&home).join(rel);
             if p.is_file() {
                 return Some(p);

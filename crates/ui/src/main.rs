@@ -119,6 +119,10 @@ fn main() {
         }
         return;
     }
+    if args.len() == 2 && args[1] == "--gws-mcp" {
+        orchestrator_runtime::gws_mcp::run();
+        return;
+    }
     if args.len() == 2 && args[1] == "--mcp-guard" {
         std::process::exit(orchestrator_runtime::diagnostics::run_mcp_guard());
     }

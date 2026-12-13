@@ -405,10 +405,20 @@ pub struct EmbeddedTerminal {
 }
 
 impl EmbeddedTerminal {
+    pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        Self::spawn_program(working_dir, None)
+    }
+
+    /// Start an allowlisted executable directly, never type a command into an existing session.
+    pub fn spawn_cli(working_dir: &Path, id: &str) -> Result<Self, String> {
+        let binary = crate::cli_catalog::resolve(id).ok_or_else(|| format!("CLI unavailable: {id}"))?;
+        Self::spawn_program(working_dir, Some(&binary))
+    }
+
     /// Arranca una shell interactiva PTY real (Windows ConPTY con fallback seguro a PowerShell
     /// con tuberías si ConPTY no está disponible en builds muy antiguos de Windows 10).
     #[cfg(windows)]
-    pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+    fn spawn_program(working_dir: &Path, program: Option<&Path>) -> Result<Self, String> {
         if !working_dir.is_dir() {
             return Err(format!(
                 "Directorio de terminal no disponible: {}",
@@ -439,7 +449,16 @@ impl EmbeddedTerminal {
             } else {
                 "powershell.exe"
             };
-            let mut cmd = CommandBuilder::new(shell);
+            let is_cmd = program.is_some_and(|p| p.extension().is_some_and(|ext| ext == "cmd"));
+            let mut cmd = CommandBuilder::new(program.filter(|_| !is_cmd).map(Path::as_os_str)
+                .unwrap_or_else(|| std::ffi::OsStr::new(shell)));
+            if let Some(path) = program {
+                if is_cmd {
+                    // npm shims. Treat the full path as data, never PowerShell syntax.
+                    cmd.env("COCKPIT_CLI_BINARY", path);
+                    cmd.args(["-NoLogo", "-NoProfile", "-Command", "& $env:COCKPIT_CLI_BINARY"]);
+                }
+            } else {
             cmd.arg("-NoLogo");
             cmd.arg("-NoProfile");
             // GPUI already edits and recalls commands. Avoid PSReadLine repainting the
@@ -449,6 +468,7 @@ impl EmbeddedTerminal {
             // A launcher may ignore Ctrl+C, a flag inherited even across ConPTY.
             // Reset it inside this shell only. Restricted PowerShell may forbid Add-Type.
             cmd.arg(r#"Remove-Module PSReadLine -ErrorAction SilentlyContinue; try { Add-Type -Name ConsoleSignals -Namespace Cockpit -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool ignore);' -ErrorAction Stop; [void][Cockpit.ConsoleSignals]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {}"#);
+            }
             cmd.cwd(working_dir);
             cmd.env("TERM", "xterm-256color");
             if let Ok(child) = pair.slave.spawn_command(cmd) {
@@ -491,6 +511,7 @@ impl EmbeddedTerminal {
             }
         }
 
+        if program.is_some() { return Err("CLI requires Windows ConPTY".into()); }
         Self::spawn_piped(working_dir)
     }
 
@@ -573,7 +594,7 @@ impl EmbeddedTerminal {
 
     /// Arranca una shell interactiva PTY en Unix/macOS (`$SHELL`).
     #[cfg(not(windows))]
-    pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+    fn spawn_program(working_dir: &Path, program: Option<&Path>) -> Result<Self, String> {
         if !working_dir.is_dir() {
             return Err(format!(
                 "Directorio de terminal no disponible: {}",
@@ -600,8 +621,9 @@ impl EmbeddedTerminal {
         };
         let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
         let sh = std::ffi::OsStr::new("/bin/sh");
-        let child = match shell.as_deref() {
-            Some(path) if path != sh => launch(path).or_else(|_| launch(sh)),
+        let child = match (program, shell.as_deref()) {
+            (Some(binary), _) => launch(binary.as_os_str()),
+            (None, Some(path)) if path != sh => launch(path).or_else(|_| launch(sh)),
             _ => launch(sh),
         }
         .map_err(|e| format!("No se pudo iniciar shell interactiva: {e}"))?;
@@ -955,6 +977,24 @@ mod tests {
         term.send_command("echo RESUMED").unwrap();
         // Stay below the 20s sleep so a lost Ctrl+C can never pass by timeout.
         wait_for("RESUMED", 8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_program_does_not_fall_back_to_a_shell() {
+        let dir = std::env::temp_dir();
+        assert!(EmbeddedTerminal::spawn_cli(&dir, "codex; echo BAD").is_err());
+        assert!(EmbeddedTerminal::spawn_program(&dir, Some(&dir.join("no-such-cockpit-cli"))).is_err());
+        let cat = EmbeddedTerminal::spawn_program(&dir, Some(std::path::Path::new("/bin/cat"))).unwrap();
+        cat.send_command("fake-session-101").unwrap();
+        for _ in 0..100 {
+            if cat.filtered_tail_for_chat(8).contains("fake-session-101") {
+                cat.shutdown();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("No line from CLI");
     }
 
     #[test]

@@ -60,7 +60,7 @@ pub(super) fn handle_server_discover(id: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
-        "result": discovery_document("http://127.0.0.1:48621/mcp")
+        "result": discovery_document("http://127.0.0.1:48622/mcp")
     })
 }
 
@@ -283,6 +283,33 @@ pub(super) fn handle_resources_list(id: Value) -> Value {
     })
 }
 
+fn bridge_catalog(state: &bridges::State, custom: &[bridges::CustomBridge]) -> Value {
+    // Lista explícita de campos públicos. Las URL, argumentos y variables pueden contener secretos.
+    let entry = |id: &str, name: &str, category: &str, http: bool, enabled: bool| {
+        json!({
+            "id": id,
+            "name": name,
+            "category": category,
+            "transport": if http { "streamable-http" } else { "stdio" },
+            "enabled": enabled
+        })
+    };
+    let mut items = Vec::with_capacity(bridges::CATALOG.len() + custom.len());
+    for b in bridges::CATALOG {
+        // Supabase usa OAuth remoto sin PAT y el CLI local con PAT.
+        let http = bridges::is_oauth_remote_bridge(b, state)
+            || b.command.starts_with("http://")
+            || b.command.starts_with("https://");
+        let enabled = state.get(b.id).is_some_and(|s| s.enabled);
+        items.push(entry(b.id, b.name, b.category, http, enabled));
+    }
+    for b in custom {
+        let http = b.kind.eq_ignore_ascii_case("http");
+        items.push(entry(&b.id, &b.name, "custom", http, b.enabled));
+    }
+    json!({ "count": items.len(), "bridges": items })
+}
+
 /// Lee un recurso MCP por URI (`resources/read`).
 pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
     let uri = params.get("uri").and_then(Value::as_str).unwrap_or("").trim();
@@ -312,28 +339,10 @@ pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
                 }
             }))
         }
-        "cockpit://bridges/catalog" => {
-            let b_state = bridges::load_state();
-            let items: Vec<Value> = bridges::CATALOG
-                .iter()
-                .map(|b| {
-                    let enabled = b_state.get(b.id).is_some_and(|s| s.enabled);
-                    let transport = if b.command.starts_with("http://") || b.command.starts_with("https://") {
-                        "streamable-http"
-                    } else {
-                        "stdio"
-                    };
-                    json!({
-                        "id": b.id,
-                        "name": b.name,
-                        "category": b.category,
-                        "transport": transport,
-                        "enabled": enabled
-                    })
-                })
-                .collect();
-            Some(json!({ "count": items.len(), "bridges": items }))
-        }
+        "cockpit://bridges/catalog" => Some(bridge_catalog(
+            &bridges::load_state(),
+            &bridges::load_custom_bridges(),
+        )),
         "cockpit://workspace/chats" => Some(offload::inspect_local_chats(None, 2)),
         "cockpit://security/trust" => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -447,5 +456,60 @@ pub(super) fn enrich_tool_annotations(tools: &mut [Value]) {
             .or_insert(Value::Bool(!read_only && destructive));
         map.entry("openWorldHint")
             .or_insert(Value::Bool(open_world));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_catalog_reports_supabase_transport_without_exposing_pat() {
+        for (value, expected) in [("  ", "streamable-http"), ("private-pat", "stdio")] {
+            let mut state = bridges::State::new();
+            state.insert(
+                "supabase".into(),
+                bridges::BridgeState { enabled: true, value: value.into() },
+            );
+            let catalog = bridge_catalog(&state, &[]);
+            let row = catalog["bridges"]
+                .as_array().unwrap().iter()
+                .find(|b| b["id"] == "supabase").unwrap();
+            assert_eq!(row["transport"], expected);
+            assert_eq!(row["enabled"], true);
+            assert!(!catalog.to_string().contains("private-pat"));
+        }
+    }
+
+    #[test]
+    fn bridge_catalog_only_includes_public_custom_fields() {
+        let remote = bridges::CustomBridge {
+            id: "remote".into(),
+            name: "Remote".into(),
+            description: "private-note".into(),
+            kind: "HTTP".into(),
+            command_or_url: "https://example.invalid/mcp?key=private-key".into(),
+            args: vec!["private-arg".into()],
+            env: [("TOKEN".into(), "private-env".into())].into(),
+            enabled: true,
+        };
+        let local = bridges::CustomBridge {
+            id: "local".into(),
+            name: "Local".into(),
+            kind: "stdio".into(),
+            command_or_url: "private-command".into(),
+            enabled: false,
+            ..remote.clone()
+        };
+        let catalog = bridge_catalog(&bridges::State::new(), &[remote, local]);
+        let rows = catalog["bridges"].as_array().unwrap();
+        assert_eq!(catalog["count"], bridges::CATALOG.len() + 2);
+        assert_eq!(
+            &rows[bridges::CATALOG.len()..],
+            &[
+                json!({"id":"remote","name":"Remote","category":"custom","transport":"streamable-http","enabled":true}),
+                json!({"id":"local","name":"Local","category":"custom","transport":"stdio","enabled":false}),
+            ]
+        );
     }
 }

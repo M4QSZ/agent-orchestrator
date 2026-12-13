@@ -721,7 +721,29 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
                 }
             }
         }
+        "google-workspace" => {
+            let state = super::storage::load_state();
+            let pair = state.get(bridge_id).and_then(|s| s.value.split_once(':'));
+            let has = |key| std::env::var(key).is_ok_and(|s| !s.trim().is_empty());
+            if pair.is_some_and(|(a,b)| !a.trim().is_empty() && !b.trim().is_empty())
+                || (has("GOOGLE_OAUTH_CLIENT_ID") && has("GOOGLE_OAUTH_CLIENT_SECRET")) {
+                "configured(OAuth unverified)".into()
+            } else {
+                "check OAuth client ID + secret".into()
+            }
+        }
+        "google-cli" => if crate::cli_catalog::gws_path().is_some() {
+            "installed(check gws auth status)".into()
+        } else { "missing(gws)".into() },
+        "gmail-autoauth" => if std::env::home_dir().is_some_and(|h| h.join(".gmail-mcp/credentials.json").is_file()) {
+            "configured(OAuth unverified)".into()
+        } else { "check Gmail OAuth".into() },
         "windows" => "redundant(usa cockpit pc_*)".into(),
+        id if super::catalog::CATALOG.iter().find(|b| b.id == id)
+            .is_some_and(|b| super::oauth::is_oauth_remote_bridge(b, &super::storage::load_state())) => {
+            if super::oauth::has_oauth_token(id) { "token(unverified)".into() }
+            else { "check OAuth (Cockpit or client)".into() }
+        }
         _ => "ready".into(),
     }
 }
@@ -907,6 +929,7 @@ pub fn missing_requirement(b: &Bridge) -> Option<String> {
             }
         }
         Need::Cmd("npx") if find_npx_exe().is_none() => Some("Instala Node.js (nodejs.org)".to_string()),
+        Need::Cmd("gws") if crate::cli_catalog::gws_path().is_none() => Some("npm install -g @googleworkspace/cli".into()),
         Need::Cmd(_) => None,
         Need::RobloxStudioMcp => {
             let bat = PathBuf::from(expand("{LOCALAPPDATA}\\Roblox\\mcp.bat"));

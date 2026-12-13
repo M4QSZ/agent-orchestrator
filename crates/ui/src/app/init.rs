@@ -843,6 +843,9 @@ impl AgentCockpitApp {
             _terminal_input_sub,
             terminal_scroll: ScrollHandle::new(),
             terminal_poll_task: None,
+            cli_picker: Default::default(),
+            cli_active: None,
+            terminal_sessions: Default::default(),
             terminal_notice: None,
             terminal_agent_expanded: true,
             process_log: None,
@@ -1347,7 +1350,7 @@ impl AgentCockpitApp {
                         .background_executor()
                         .spawn(async { orchestrator_runtime::updater::inspect_onboarding_status() })
                         .await;
-                    if status.agy_installed || status.claude_installed || status.codex_installed {
+                    if status.agy_installed || status.claude_installed || status.codex_installed || status.opencode_installed {
                         let _ = weak_self.update(cx, |this, cx| {
                             if this.active_modal == Some(ActiveModal::Onboarding)
                                 && this.threads.is_empty()

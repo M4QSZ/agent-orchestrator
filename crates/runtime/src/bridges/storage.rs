@@ -1,11 +1,11 @@
 //! Persistencia en disco de puentes integrados, personalizados y utilidades de importación JSON.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::skills::app_data_dir;
 
-use super::servers::{build_all_servers, servers_to_claude_json};
+use super::servers::{build_all_servers, previous_servers, servers_to_claude_json};
 use super::sync::{sync_antigravity_config_mcp, sync_opencode_config_mcp};
 use super::sync_clients::{sync_claude_config_mcp, sync_codex_config_mcp};
 use super::types::{BridgeState, CustomBridge, State};
@@ -63,13 +63,31 @@ pub fn load_custom_bridges() -> Vec<CustomBridge> {
     serde_json::from_str::<Vec<CustomBridge>>(&text).unwrap_or_default()
 }
 
+/// Un guardado sin permiso explícito no debe ampliar el acceso del último MCP.
+/// load_snapshot() tiene un valor de respaldo permisivo si falta la configuración.
+fn persisted_pc_control(dir: &Path) -> bool {
+    if !crate::app_settings::load_snapshot_in(dir).is_some_and(|s| s.pc_control) {
+        return false;
+    }
+    match std::fs::read(dir.join("bridges-mcp.json")) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| {
+                let args = v.pointer("/mcpServers/cockpit/args")?.as_array()?;
+                Some(args.iter().any(|a| a == "--pc-control"))
+            })
+            .unwrap_or(false),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Guarda los puentes personalizados y regenera los archivos MCP sincronizados.
 pub fn save_custom_bridges(list: &[CustomBridge]) -> Result<(), String> {
     let dir = app_data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
     std::fs::write(custom_path(), json).map_err(|e| e.to_string())?;
-    regenerate_mcp_file(&load_state(), list, true)
+    regenerate_mcp_file(&load_state(), list, persisted_pc_control(&dir))
 }
 
 /// Convierte un nombre libre en un identificador slug seguro para puentes MCP.
@@ -115,7 +133,7 @@ pub fn remove_custom_bridge(id: &str) -> Result<bool, String> {
 
 /// Persiste los interruptores de puentes integrados y regenera `bridges-mcp.json`.
 pub fn save_state(state: &State) -> Result<(), String> {
-    save_state_with_pc(state, true)
+    save_state_with_pc(state, persisted_pc_control(&app_data_dir()))
 }
 
 /// Persiste los puentes integrados especificando si se habilita `--pc-control`.
@@ -146,18 +164,20 @@ pub fn regenerate_mcp_file(
     allow_pc_control: bool,
 ) -> Result<(), String> {
     let servers = build_all_servers(state, custom, true, true, allow_pc_control);
+    let path = mcp_path();
+    let existing = std::fs::read_to_string(&path).ok();
+    let previous = existing.as_deref().map(previous_servers).unwrap_or_default();
     if servers.is_empty() {
-        let _ = std::fs::remove_file(mcp_path());
+        let _ = std::fs::remove_file(&path);
     } else {
-        let path = mcp_path();
         let next = servers_to_claude_json(&servers);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(next.as_str()) {
+        if existing.as_deref() != Some(next.as_str()) {
             std::fs::write(&path, next).map_err(|e| e.to_string())?;
         }
     }
-    sync_opencode_config_mcp(&servers);
+    sync_opencode_config_mcp(&servers, &previous);
     sync_antigravity_config_mcp(state, &servers);
-    sync_codex_config_mcp(&servers);
+    sync_codex_config_mcp(&servers, &previous);
     sync_claude_config_mcp(&servers);
     Ok(())
 }
@@ -244,4 +264,45 @@ pub fn import_mcp_servers_json(raw: &str) -> Result<Vec<String>, String> {
     }
     save_custom_bridges(&existing)?;
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_settings::{AppSettingsSnapshot, save_snapshot_in};
+
+    #[test]
+    fn imported_cockpit_bridge_respects_pc_permission() {
+        let custom = parse_mcp_servers_json(
+            r#"{"copy":{"command":"cockpit","args":["--mcp-bridge","--pc-control"]}}"#,
+        )
+        .unwrap();
+        for allow_pc in [false, true] {
+            let servers = build_all_servers(&State::new(), &custom, false, false, allow_pc);
+            let json = servers_to_claude_json(&servers);
+            assert!(json.contains("--mcp-bridge"));
+            assert_eq!(json.contains("--pc-control"), allow_pc);
+        }
+    }
+
+    #[test]
+    fn custom_save_never_restores_restricted_pc_control() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let path = base.join("bridges-mcp.json");
+        let enabled = r#"{"mcpServers":{"cockpit":{"args":["--mcp-bridge","--pc-control"]}}}"#;
+        std::fs::write(&path, enabled).unwrap();
+        assert!(!persisted_pc_control(base));
+        let mut settings = AppSettingsSnapshot::default();
+        save_snapshot_in(base, &settings).unwrap();
+        assert!(!persisted_pc_control(base));
+
+        settings.pc_control = true;
+        save_snapshot_in(base, &settings).unwrap();
+        assert!(persisted_pc_control(base));
+        for restricted in [r#"{"mcpServers":{"cockpit":{"args":["--mcp-bridge"]}}}"#, "{"] {
+            std::fs::write(&path, restricted).unwrap();
+            assert!(!persisted_pc_control(base));
+        }
+    }
 }

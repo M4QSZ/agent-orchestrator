@@ -355,6 +355,7 @@ impl AgentCockpitApp {
             "recover" => self.recover_lost_chats(args, cx),
             "remote" => self.manage_remote(args, cx),
             "diagnostico" => self.open_bug_detector(cx),
+            "cli" => self.show_cli(args.trim(), window, cx),
             "terminal" => self.open_terminal_panel(cx),
             "preview" | "browser" | "navegador" | "web" => {
                 if args.trim().is_empty() {

@@ -7,6 +7,8 @@ pub mod approvals;
 pub mod assistant_bot;
 pub mod attachments;
 pub mod bridges;
+pub mod cli_catalog;
+pub mod gws_mcp;
 pub mod cli_filter;
 pub mod code_intel;
 pub mod compact_context;

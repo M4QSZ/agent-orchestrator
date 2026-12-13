@@ -46,6 +46,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("canva", "Estudio de plantillas editables para Canva (Free y Pro): crear packs, clonar estilo, Magic Resize, rebrand y kit de venta"),
     ("whatsapp", "WhatsApp Business Cloud API + Coexistence + bandeja local SQLite FTS5 + notas de voz + Flows + guardias de seguridad"),
     ("trust", "Workspace Trust para `.cockpit/hooks.json` y sandbox SO: /trust [on|off|status|list]"),
+    ("cli", "Abrir CLI de IA por nombre o fijar hasta cuatro en la terminal"),
     ("terminal", "Abrir/cerrar consola PTY ligera del worktree"),
     ("preview", "Abrir/cerrar navegador interno nativo (y Live Preview): /navegador [url]"),
     ("colab", "Google Colab GPU bajo demanda (LLM G4, 3D, Audio, auto-stop): /colab [help|status|start|run 3d|run audio|stop|idle <min>]"),

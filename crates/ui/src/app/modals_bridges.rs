@@ -660,6 +660,7 @@ impl AgentCockpitApp {
                         let oauth_remote = bridges::is_oauth_remote_bridge(b, &self.bridge_state);
                         let oauth_url = bridges::oauth_bridge_url(b);
                         let oauth_connected = oauth_remote && bridges::has_oauth_token(b.id);
+                        let check_google = on && matches!(b.id, "google-workspace" | "google-cli" | "gmail-autoauth");
                         let vis = bridge_visual_meta(b.id);
                         let card_border = if on {
                             brand_rgba(vis.accent_hex, if is_dark { 0.48 } else { 0.38 })
@@ -707,7 +708,7 @@ impl AgentCockpitApp {
                                                             .gap_1p5()
                                                             .min_w_0()
                                                             .when(on, |r| {
-                                                                r.child(status_dot(if oauth_remote && !oauth_connected {
+                                                                r.child(status_dot(if check_google || (oauth_remote && !oauth_connected) {
                                                                     theme_pal.warn
                                                                 } else {
                                                                     theme_pal.ok
@@ -735,7 +736,9 @@ impl AgentCockpitApp {
                                                                 muted,
                                                             ))
                                                             .child(menu_pill_badge(
-                                                                if oauth_remote {
+                                                                if check_google {
+                                                                    crate::i18n::t("Check OAuth", "Revisar OAuth")
+                                                                } else if oauth_remote {
                                                                     if oauth_connected {
                                                                         crate::i18n::t("Connected", "Conectado")
                                                                     } else if on {
@@ -746,7 +749,7 @@ impl AgentCockpitApp {
                                                                 } else {
                                                                     vis.tag
                                                                 },
-                                                                on && (!oauth_remote || oauth_connected),
+                                                                on && !check_google && (!oauth_remote || oauth_connected),
                                                                 false,
                                                                 is_dark,
                                                                 fg,

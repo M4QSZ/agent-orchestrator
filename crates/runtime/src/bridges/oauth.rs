@@ -108,7 +108,8 @@ pub fn has_oauth_token(bridge_id: &str) -> bool {
         let store = load_store_from(&tokens_path());
         store
             .get(bridge_id)
-            .is_some_and(|t| !t.access_token.trim().is_empty())
+            .is_some_and(|t| !t.access_token.trim().is_empty()
+                && t.expires_at_epoch.is_none_or(|expiration| expiration > chrono::Utc::now().timestamp()))
     }
 }
 

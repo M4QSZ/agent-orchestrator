@@ -120,7 +120,10 @@ pub fn build_all_servers(
 
         let mut command = b.command.to_string();
         let mut args: Vec<String> = b.args.iter().map(|a| expand(a)).collect();
-        if b.id == "roblox-studio"
+        if b.id == "google-cli" {
+            let Some(exe) = cockpit_exe_path() else { continue };
+            command = exe.to_string_lossy().to_string();
+        } else if b.id == "roblox-studio"
             && let Some(studio_exe) = find_roblox_studio_mcp_exe()
         {
             command = studio_exe.to_string_lossy().to_string();
@@ -210,6 +213,10 @@ pub fn build_all_servers(
         } else {
             let mut command = cb.command_or_url.trim().to_string();
             let mut args = cb.args.clone();
+            // Una copia importada del propio MCP tampoco puede restaurar el permiso.
+            if !allow_pc_control && args.iter().any(|a| a == "--mcp-bridge") {
+                args.retain(|a| a != "--pc-control");
+            }
             #[cfg(windows)]
             if let Some((node_cmd, node_args)) = resolve_windows_npx_command(&command, &args) {
                 command = node_cmd;
@@ -420,8 +427,59 @@ pub fn servers_to_claude_json(servers: &[ServerSpec]) -> String {
     serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": map })).unwrap_or_default()
 }
 
+/// Reconstruye sólo lo que Cockpit escribió en su propio bridges-mcp.json.
+/// Permite reconocer las entradas anteriores sin fiarse sólo del nombre del puente.
+pub(super) fn previous_servers(raw: &str) -> Vec<ServerSpec> {
+    use std::collections::BTreeMap;
+
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Stdio {
+            command: String,
+            args: Vec<String>,
+            env: BTreeMap<String, String>,
+        },
+        Http {
+            url: String,
+            #[serde(default)]
+            headers: BTreeMap<String, String>,
+        },
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Config {
+        #[serde(rename = "mcpServers")]
+        servers: BTreeMap<String, Saved>,
+    }
+
+    let Ok(config) = serde_json::from_str::<Config>(raw) else {
+        return Vec::new();
+    };
+    config
+        .servers
+        .into_iter()
+        .map(|(id, saved)| {
+            let transport = match saved {
+                Saved::Stdio { command, args, env } => {
+                    ServerTransport::Stdio { command, args, env: env.into_iter().collect() }
+                }
+                Saved::Http { url, headers } => {
+                    ServerTransport::Http { url, headers: headers.into_iter().collect() }
+                }
+            };
+            ServerSpec { id, transport }
+        })
+        .collect()
+}
+
 /// Serializa la lista de servidores al formato `{"mcp": {"servers": ...}}` de OpenCode.
 pub fn servers_to_opencode_json(servers: &[ServerSpec]) -> String {
+    let map = opencode_servers(servers);
+    serde_json::to_string(&serde_json::json!({ "mcp": { "servers": map } })).unwrap_or_default()
+}
+
+pub(super) fn opencode_servers(servers: &[ServerSpec]) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     for s in servers {
         let val = match &s.transport {
@@ -466,7 +524,14 @@ pub fn servers_to_opencode_json(servers: &[ServerSpec]) -> String {
         };
         map.insert(s.id.clone(), val);
     }
-    serde_json::to_string(&serde_json::json!({ "mcp": { "servers": map } })).unwrap_or_default()
+    map
+}
+
+pub(super) fn codex_server_id(id: &str) -> String {
+    id.replace('-', "_")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
 }
 
 fn toml_inline_key(k: &str) -> Option<String> {
@@ -487,12 +552,7 @@ pub fn codex_overrides(servers: &[ServerSpec]) -> Vec<String> {
     let js = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
     let mut out = Vec::new();
     for s in servers {
-        let safe_id: String = s
-            .id
-            .replace('-', "_")
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
+        let safe_id = codex_server_id(&s.id);
         if safe_id.is_empty() {
             continue;
         }

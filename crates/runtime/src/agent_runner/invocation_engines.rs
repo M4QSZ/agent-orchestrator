@@ -613,7 +613,11 @@ pub(super) fn push_opencode_args(
     }
     if let Some(model) = &spec.model {
         args.push("-m".into());
-        args.push(model.clone());
+        // OpenCode 2.5 uses provider/model#variant. Explicit model variants win.
+        args.push(match spec.effort.as_deref() {
+            Some(level @ ("low" | "medium" | "high")) if !model.contains('#') => format!("{model}#{level}"),
+            _ => model.clone(),
+        });
     }
     for p in &spec.attachments {
         args.push("-f".into());

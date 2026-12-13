@@ -5,110 +5,297 @@ use std::path::PathBuf;
 
 use super::types::{ServerSpec, ServerTransport};
 
-/// Upserts a `[mcp_servers.<id>]` section in a TOML config string without disturbing other sections.
-pub(super) fn upsert_toml_mcp_section(
-    raw: &str,
-    section_header: &str,
-    block: &str,
-) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut skipping = false;
-    let sub_prefix = format!("{}.", section_header.trim_end_matches(']'));
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed == section_header {
-            skipping = true;
-            continue;
-        }
-        if skipping && trimmed.starts_with('[') && !trimmed.starts_with(&sub_prefix) {
-            skipping = false;
-        }
-        if !skipping {
-            out.push(line);
-        }
-    }
-    while out.last().is_some_and(|l| l.trim().is_empty()) {
-        out.pop();
-    }
-    let mut result = out.join("\n");
-    if !result.is_empty() {
-        result.push_str("\n\n");
-    }
-    result.push_str(block.trim_end());
-    result.push('\n');
-    result
-}
-
-/// Keeps `~/.codex/config.toml` (`[mcp_servers.cockpit]`) synchronized so Codex CLI / voice mode
-/// can invoke Cockpit MCP tools directly.
-pub(super) fn sync_codex_config_mcp(servers: &[ServerSpec]) {
-    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
-        return;
-    };
-    let cfg_path = PathBuf::from(home).join(".codex").join("config.toml");
-    if !cfg_path.is_file() {
-        return;
-    }
-    let Some(cockpit) = servers.iter().find(|s| s.id.eq_ignore_ascii_case("cockpit")) else {
-        return;
-    };
-    let ServerTransport::Stdio { command, args, .. } = &cockpit.transport else {
-        return;
-    };
-    let Ok(existing) = std::fs::read_to_string(&cfg_path) else {
-        return;
-    };
-    let escaped_cmd = command.replace('\\', "\\\\").replace('"', "\\\"");
-    let escaped_args: Vec<String> = args
-        .iter()
-        .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
-        .collect();
-    let block = format!(
-        "[mcp_servers.cockpit]\ncommand = \"{escaped_cmd}\"\nargs = [{}]\nstartup_timeout_sec = 60\ntool_timeout_sec = 600",
-        escaped_args.join(", ")
-    );
-    let mut updated = upsert_toml_mcp_section(&existing, "[mcp_servers.cockpit]", &block);
-
-    // Sincronizar también puentes HTTP/OAuth activos con token (p. ej. Canva, Figma, Slack, Supabase)
-    // para que `codex` tenga el Bearer OAuth vigente tanto en Cockpit como en CLI directo.
+/// Genera el mismo cuerpo que las versiones sin marca para reconocer entradas heredadas.
+fn codex_http_bodies(servers: &[ServerSpec]) -> std::collections::BTreeMap<String, String> {
+    let mut bodies = std::collections::BTreeMap::new();
     for srv in servers {
         let ServerTransport::Http { url, headers } = &srv.transport else {
             continue;
         };
-        if headers.is_empty() {
+        let id = super::servers::codex_server_id(&srv.id);
+        if headers.is_empty() || id.is_empty() || id.eq_ignore_ascii_case("cockpit") {
             continue;
         }
-        let safe_id: String = srv
-            .id
-            .replace('-', "_")
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if safe_id.is_empty() {
-            continue;
-        }
-        let escaped_url = url.replace('\\', "\\\\").replace('"', "\\\"");
-        let hdr_pairs: Vec<String> = headers
+        let pairs = headers
             .iter()
-            .map(|(k, v)| {
-                let ek = k.replace('\\', "\\\\").replace('"', "\\\"");
-                let ev = v.replace('\\', "\\\\").replace('"', "\\\"");
-                format!("\"{ek}\" = \"{ev}\"")
-            })
-            .collect();
-        let section = format!("[mcp_servers.{safe_id}]");
-        let mut srv_block = format!(
-            "{section}\nurl = \"{escaped_url}\"\nhttp_headers = {{ {} }}",
-            hdr_pairs.join(", ")
-        );
+            .map(|(k, v)| format!("{} = {}", serde_json::json!(k), serde_json::json!(v)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut body = format!("url = {}\nhttp_headers = {{ {pairs} }}", serde_json::json!(url));
         if srv.id.eq_ignore_ascii_case("canva") {
-            srv_block.push_str("\ntool_timeout_sec = 90");
+            body.push_str("\ntool_timeout_sec = 90");
         }
-        updated = upsert_toml_mcp_section(&updated, &section, &srv_block);
+        bodies.insert(id, body);
+    }
+    bodies
+}
+
+/// La marca deja de coincidir si el usuario reutiliza la sección o cambia sus credenciales.
+fn managed_header(id: &str, body: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("{id}\n{body}"));
+    format!("[mcp_servers.{id}] # cockpit-managed-http {hash:x}")
+}
+
+fn cockpit_body(servers: &[ServerSpec]) -> Option<String> {
+    let cockpit = servers.iter().find(|s| s.id.eq_ignore_ascii_case("cockpit"))?;
+    let ServerTransport::Stdio { command, args, .. } = &cockpit.transport else {
+        return None;
+    };
+    let args = args.iter().map(|a| serde_json::json!(a).to_string()).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "command = {}\nargs = [{args}]\nstartup_timeout_sec = 60\ntool_timeout_sec = 600",
+        serde_json::json!(command)
+    ))
+}
+
+/// Busca tablas sin confundir el texto de instrucciones multilínea con configuración.
+fn toml_tables(raw: &str) -> Vec<usize> {
+    let mut offsets = vec![0];
+    let mut multiline: Option<&str> = None;
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        let trimmed = line.trim_start_matches('\u{feff}').trim_start();
+        if multiline.is_none() && trimmed.starts_with('[') && offset != 0 {
+            offsets.push(offset);
+        }
+        let mut rest = line;
+        while !rest.is_empty() {
+            if let Some(delimiter) = multiline {
+                let Some((_, tail)) = rest.split_once(delimiter) else { break };
+                rest = tail;
+                multiline = None;
+            } else if rest.starts_with("\"\"\"") || rest.starts_with("'''") {
+                multiline = Some(&rest[..3]);
+                rest = &rest[3..];
+            } else if rest.starts_with('#') {
+                break;
+            } else if rest.starts_with(['"', '\'']) {
+                let quote = rest.as_bytes()[0];
+                let mut i = 1;
+                while i < rest.len() && rest.as_bytes()[i] != quote {
+                    i += if quote == b'"' && rest.as_bytes()[i] == b'\\' { 2 } else { 1 };
+                }
+                rest = rest.get(i + 1..).unwrap_or_default();
+            } else {
+                rest = rest.trim_start_matches(|c| !matches!(c, '"' | '\'' | '#'));
+            }
+        }
+        offset += line.len();
+    }
+    offsets.push(raw.len());
+    offsets
+}
+
+fn toml_key(key: &str) -> &str {
+    key.trim().trim_matches(['"', '\''])
+}
+
+/// Sólo se sustituyen bloques propios. Una sección manual, incluso con el mismo
+/// identificador normalizado, reserva el nombre y se copia literalmente.
+fn update_codex_toml(raw: &str, servers: &[ServerSpec], previous: &[ServerSpec]) -> String {
+    let mut active = codex_http_bodies(servers);
+    let legacy = codex_http_bodies(previous);
+    let mut cockpit = cockpit_body(servers);
+    let eol = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::with_capacity(raw.len());
+    let raw = if let Some(text) = raw.strip_prefix('\u{feff}') {
+        out.push('\u{feff}');
+        text
+    } else {
+        raw
+    };
+
+    for bounds in toml_tables(raw).windows(2) {
+        let section = &raw[bounds[0]..bounds[1]];
+        let header = section.lines().next().unwrap_or_default();
+        let table = header.split('#').next().unwrap_or_default().trim();
+        let name = table.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+        let mut parts = name.unwrap_or_default().split('.').map(toml_key);
+        let mcp = parts.next() == Some("mcp_servers");
+        let id = parts.next();
+        if name.is_none() || (mcp && id.is_none()) {
+            // También se admiten mcp_servers.id.url y [mcp_servers] con tablas en línea.
+            for line in section.lines() {
+                let Some((key, _)) = line.split_once('=') else { continue };
+                let mut keys = key.split('.').map(toml_key);
+                if !mcp && keys.next() != Some("mcp_servers") {
+                    continue;
+                }
+                match keys.next() {
+                    Some("cockpit") => cockpit = None,
+                    Some(key) => {
+                        active.remove(key);
+                    }
+                    None => {
+                        active.clear();
+                        cockpit = None;
+                    }
+                }
+            }
+        }
+        let Some(id) = id.filter(|_| mcp && parts.next().is_none()) else {
+            out.push_str(section);
+            continue;
+        };
+        let is_cockpit = id == "cockpit";
+        let next = if is_cockpit { cockpit.take() } else { active.remove(id) };
+        let count = if is_cockpit {
+            4
+        } else if id.eq_ignore_ascii_case("canva") {
+            3
+        } else {
+            2
+        };
+        let body = section.lines().skip(1).take(count).collect::<Vec<_>>().join("\n");
+        let used = section.split_inclusive('\n').take(count + 1).map(str::len).sum::<usize>();
+        let tail = &section[used..];
+        let owned = if is_cockpit {
+            next.is_some()
+                && body.starts_with("command = ")
+                && body.contains("\nargs = [\"--mcp-bridge\"")
+                && body.ends_with("\nstartup_timeout_sec = 60\ntool_timeout_sec = 600")
+        } else {
+            (header == managed_header(id, &body)
+                || (header == format!("[mcp_servers.{id}]") && legacy.get(id) == Some(&body)))
+                && tail.lines().all(|s| s.trim().is_empty() || s.trim_start().starts_with('#'))
+        };
+        if !owned {
+            out.push_str(section);
+            continue;
+        }
+        if let Some(body) = next {
+            let title = if is_cockpit { header.to_string() } else { managed_header(id, &body) };
+            out.push_str(&format!("{title}\n{body}\n").replace('\n', eol));
+        }
+        out.push_str(tail);
     }
 
+    let mut append = |title: &str, body: &str| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        out.push_str(&format!("{title}\n{body}\n").replace('\n', eol));
+    };
+    if let Some(body) = cockpit {
+        append("[mcp_servers.cockpit]", &body);
+    }
+    for (id, body) in active {
+        append(&managed_header(&id, &body), &body);
+    }
+    out
+}
+
+pub(super) fn sync_codex_config_mcp(servers: &[ServerSpec], previous: &[ServerSpec]) {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return;
+    };
+    let cfg_path = PathBuf::from(home).join(".codex").join("config.toml");
+    let Ok(existing) = std::fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let updated = update_codex_toml(&existing, servers, previous);
     if updated != existing {
         let _ = std::fs::write(&cfg_path, updated);
+    }
+}
+
+#[cfg(test)]
+mod codex_tests {
+    use super::super::servers::{previous_servers, servers_to_claude_json};
+    use super::*;
+
+    fn http(id: &str, token: &str) -> ServerSpec {
+        ServerSpec {
+            id: id.into(),
+            transport: ServerTransport::Http {
+                url: "https://example.org/mcp".into(),
+                headers: vec![("Authorization".into(), format!("Bearer {token}"))],
+            },
+        }
+    }
+
+    #[test]
+    fn codex_removes_only_managed_http_even_without_local_cockpit() {
+        let user = concat!(
+            "\u{feff}model = \"test\"\r\n",
+            "[mcp_servers.user]\r\nurl = \"https://example.org/mcp\"\r\n",
+            "[mcp_servers.user.http_headers]\r\nAuthorization = \"Bearer user\"\r\n",
+        );
+        let active = [http("my-api", "first"), http("canva", "second")];
+        let initial = update_codex_toml(user, &active, &[]);
+        assert!(initial.contains("[mcp_servers.my_api]"));
+        assert!(initial.contains("tool_timeout_sec = 90\r\n"));
+        assert_eq!(update_codex_toml(&initial, &active, &active), initial);
+        let tail = "# keep\r\n[mcp_servers.my_api_other]\r\ncommand = 'other'\r\n";
+        let rotated = update_codex_toml(&(initial + tail), &[http("canva", "third")], &[]);
+        assert!(!rotated.contains("Bearer first"));
+        assert!(!rotated.contains("Bearer second"));
+        assert!(rotated.contains("Bearer third"));
+        assert_eq!(update_codex_toml(&rotated, &[], &[]), format!("{user}{tail}"));
+    }
+
+    #[test]
+    fn codex_preserves_manual_collisions_and_modified_blocks() {
+        let active = [http("my-api", "generated")];
+        for user in [
+            "mcp_servers.my_api.url = 'mine'\n",
+            "[mcp_servers]\nmy_api = { url = 'mine' }\n",
+            "[mcp_servers.my_api]\nurl = 'mine'\nhttp_headers = { A = 'keep' }\n",
+            "[mcp_servers.\"my_api\"] # manual\ncommand = 'mine'\n",
+            "[mcp_servers.my_api]\nurl = 'mine'\n[mcp_servers.my_api.http_headers]\nA = 'keep'\n",
+        ] {
+            assert_eq!(update_codex_toml(user, &active, &[]), user);
+            assert_eq!(update_codex_toml(user, &[], &active), user);
+        }
+        let generated = update_codex_toml("", &active, &[]);
+        let edited = generated.replace("Bearer generated", "Bearer mine");
+        assert_eq!(update_codex_toml(&edited, &[], &active), edited);
+        let instructions = format!("instructions = \"\"\"\n{generated}\"\"\"\n");
+        assert_eq!(update_codex_toml(&instructions, &[], &active), instructions);
+    }
+
+    #[test]
+    fn codex_legacy_http_requires_exact_previous_config() {
+        let active = [http("canva", "old")];
+        let prior = previous_servers(&servers_to_claude_json(&active));
+        assert_eq!(prior, active);
+        let legacy = concat!(
+            "[mcp_servers.canva]\nurl = \"https://example.org/mcp\"\n",
+            "http_headers = { \"Authorization\" = \"Bearer old\" }\ntool_timeout_sec = 90\n"
+        );
+        assert_eq!(update_codex_toml(legacy, &[], &[]), legacy);
+        assert_eq!(update_codex_toml(legacy, &[], &prior), "");
+        let refreshed = update_codex_toml(legacy, &[http("canva", "rotated")], &prior);
+        assert!(refreshed.contains("Bearer rotated"));
+        assert_eq!(update_codex_toml(&refreshed, &[], &[]), "");
+    }
+
+    #[test]
+    fn codex_updates_pc_permission_without_removing_user_subtables() {
+        let cockpit = ServerSpec {
+            id: "cockpit".into(),
+            transport: ServerTransport::Stdio {
+                command: "cockpit".into(),
+                args: vec!["--mcp-bridge".into()],
+                env: vec![],
+            },
+        };
+        let active = [cockpit, http("canva", "test")];
+        let user = "[mcp_servers.cockpit.env]\nMY_KEY = 'keep'\n";
+        let raw = update_codex_toml("", &active[..1], &[])
+            .replace("\"--mcp-bridge\"", "\"--mcp-bridge\", \"--pc-control\"")
+            + user;
+        let updated = update_codex_toml(&raw, &active, &[]);
+        assert!(!updated.contains("--pc-control"));
+        assert!(updated.contains(user));
+        let mut no_token = active.clone();
+        if let ServerTransport::Http { headers, .. } = &mut no_token[1].transport {
+            headers.clear();
+        }
+        let result = update_codex_toml(&updated, &no_token, &active);
+        assert!(!result.contains("canva"));
+        assert!(result.ends_with(user));
     }
 }
 

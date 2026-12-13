@@ -176,6 +176,10 @@ fn builds_headless_flags_for_claude_codex_and_antigravity() {
     let (_, _, oc_res_cmd) = build_headless_invocation(&oc).unwrap();
     assert!(oc_res_cmd.contains("--session ses_123"));
     assert!(!oc_res_cmd.contains("fs_patch"));
+    oc.effort = Some("medium".into());
+    assert!(build_headless_invocation(&oc).unwrap().2.contains("opencode/big-pickle#medium"));
+    oc.model = Some("opencode/big-pickle#high".into());
+    assert!(!build_headless_invocation(&oc).unwrap().2.contains("#high#medium"));
 }
 
 #[test]
