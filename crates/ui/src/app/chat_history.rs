@@ -4,6 +4,32 @@ use super::*;
 use crate::i18n::t;
 use std::ops::Range;
 
+// The preview controls disappear before the native prompt opens. Give it a
+// stable return target instead of a handle owned by the disappearing menu.
+fn prepare_history_focus(rail: &gpui::FocusHandle, window: &mut Window, cx: &mut gpui::App) -> bool {
+    let from_rail = rail.contains_focused(window, cx);
+    if from_rail {
+        window.focus(rail, cx);
+    }
+    from_rail
+}
+
+fn restore_history_focus(
+    rail: &gpui::FocusHandle,
+    composer: &gpui::FocusHandle,
+    from_rail: bool,
+    has_exchanges: bool,
+    accepted: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if accepted && !has_exchanges {
+        window.focus(composer, cx);
+    } else if from_rail && has_exchanges {
+        window.focus(rail, cx);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HistoryTarget {
     Exchange(usize),
@@ -375,6 +401,7 @@ impl AgentCockpitApp {
             ),
         };
         let revision = self.timeline_selection.revision;
+        let from_rail = prepare_history_focus(&self.timeline_focus, window, cx);
         self.reset_timeline_hover();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -387,13 +414,27 @@ impl AgentCockpitApp {
             cx,
         );
         cx.spawn_in(window, async move |view, cx| {
-            if answer.await.ok() != Some(1) {
-                return;
-            }
-            let _ = view.update_in(cx, |this, _, cx| {
-                if this.timeline_selection.revision == revision {
+            let accepted = answer.await.ok() == Some(1);
+            let _ = view.update_in(cx, |this, window, cx| {
+                if this.timeline_selection.revision != revision
+                    || this.history_edit_thread(id, &target).is_none()
+                {
+                    return;
+                }
+                if accepted {
                     this.commit_history_edit(id, target, plan, cx);
                 }
+                if this.active_modal.is_some() || this.active_thread != Some(id)
+                    || (from_rail && (this.simple_mode || !this.chat_timeline_open || this.split_thread.is_some()))
+                {
+                    return;
+                }
+                let has_exchanges = this.active_thread_ref()
+                    .is_some_and(|thread| thread.turns.iter().any(|turn| turn.is_user));
+                restore_history_focus(
+                    &this.timeline_focus, &this.prompt_input.read(cx).focus_handle(cx),
+                    from_rail, has_exchanges, accepted, window, cx,
+                );
             });
         })
         .detach();

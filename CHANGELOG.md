@@ -4,6 +4,8 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Tab now reaches the assistant presets, pet colors, links and coordinator switch.
+- Tab to a chat title and press Delete or Backspace to review the Trash confirmation. Cancelling an exchange deletion returns keyboard focus to the timeline.
 - If a project folder is offline, its chats, drafts and queued files stay with that project. Reconnect the folder or choose a new one before sending.
 - Live corrections keep their full text and file paths, including when you choose Send now or the next turn starts automatically.
 

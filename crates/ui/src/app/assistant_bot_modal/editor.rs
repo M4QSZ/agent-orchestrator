@@ -165,7 +165,7 @@ impl AgentCockpitApp {
             .role(Role::Button)
             .aria_label(pixel_label)
             .aria_expanded(expanded)
-            .tab_stop(true)
+            .focusable().tab_stop(true)
             .w_full()
             .h(action_height)
             .flex_shrink_0()
@@ -225,7 +225,7 @@ impl AgentCockpitApp {
                     } else {
                         gpui::Toggled::False
                     })
-                    .tab_stop(true)
+                    .focusable().tab_stop(true)
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()

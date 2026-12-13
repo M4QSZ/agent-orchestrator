@@ -24,7 +24,7 @@ pub(in crate::app) fn coordinator_toggle<V: 'static>(
     h_flex()
         .id("effort-coordinator-toggle")
         .role(gpui::Role::Button)
-        .tab_stop(true)
+        .focusable().tab_stop(true)
         .aria_label(format!("{} · {detail}", crate::i18n::t("Coordinator", "Coordinador")))
         .aria_toggled(if enabled { gpui::Toggled::True } else { gpui::Toggled::False })
         .focus_visible(move |s| s.bg(pal.pill_active_bg))

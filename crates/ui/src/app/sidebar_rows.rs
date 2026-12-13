@@ -10,7 +10,96 @@ pub(in crate::app) const ARCHIVE_RESTORE_ICON_SVG: &[u8] = crate::duotone_icons:
 pub(in crate::app) const STAR_OUTLINE_ICON_SVG: &[u8] = crate::duotone_icons::STAR_DUOTONE_SVG;
 pub(in crate::app) const STAR_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::STAR_SOLID_SVG;
 
+// Only the title participates in the tab order. The rename input replaces it
+// and the pointer actions are siblings, so their keys never reach this listener.
+fn sidebar_chat_title(
+    row_key: usize,
+    tid: ThreadId,
+    title: String,
+    lang: crate::i18n::UiLanguage,
+    cx: &mut Context<AgentCockpitApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let action = crate::i18n::tr(lang, "Open chat", "Abrir chat");
+    cockpit_button::keyboard_button(
+        div().id(("sidebar-chat-title", row_key)),
+        format!("{action} · {title}"),
+    )
+    .aria_description(crate::i18n::tr(
+        lang,
+        "Press Delete or Backspace to move this chat to Trash after confirmation.",
+        "Pulsa Supr o Retroceso para mover este chat a la papelera tras confirmar.",
+    ))
+    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+        if event.is_held || event.keystroke.modifiers.modified()
+            || !matches!(event.keystroke.key.as_str(), "delete" | "backspace")
+        {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        this.confirm_sidebar_trash(tid, window, cx);
+    }))
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        this.switch_to_thread(tid, window, cx);
+    }))
+    .child(title)
+}
+
+#[derive(PartialEq)]
+struct SidebarTrashTarget {
+    title: String,
+    folder: PathBuf,
+    archived: bool,
+    assistant: bool,
+    run: Option<AgentId>,
+    turns: Vec<usize>,
+}
+
 impl AgentCockpitApp {
+    fn sidebar_trash_target(&self, tid: ThreadId) -> Option<SidebarTrashTarget> {
+        if self.active_modal.is_some() || self.renaming_thread.is_some_and(|(id, _)| id == tid) {
+            return None;
+        }
+        let mut matches = self.threads.iter().filter(|t| t.id == tid);
+        let chat = matches.next()?;
+        if chat.is_trashed() || matches.next().is_some() {
+            return None;
+        }
+        Some(SidebarTrashTarget {
+            title: chat.title.clone(),
+            folder: chat.working_dir.clone(),
+            archived: chat.archived,
+            assistant: chat.is_assistant_bot,
+            run: chat.active_run_id,
+            turns: chat.turns.iter().map(|turn| turn.id).collect(),
+        })
+    }
+
+    fn confirm_sidebar_trash(&self, tid: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.sidebar_trash_target(tid) else { return };
+        let title = clean_sidebar_thread_title(&target.title, &target.folder);
+        let info = crate::i18n::t(
+            "Move this conversation to Trash? Any active run will stop.",
+            "¿Mover esta conversación a la papelera? Se detendrá la ejecución activa.",
+        );
+        let owner = cx.weak_entity();
+        super::confirm_removal::ask(format!("{title}\n{info}"), true, false, window, cx, move |_, window, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                if this.sidebar_trash_target(tid).as_ref() == Some(&target) {
+                    this.delete_thread(tid, cx);
+                    // The dialog restored focus to a row that is about to disappear.
+                    let focus = if this.project_hub_dir.is_some() {
+                        this.project_hub_prompt_input.read(cx).focus_handle(cx)
+                    } else {
+                        this.prompt_input.read(cx).focus_handle(cx)
+                    };
+                    window.focus(&focus, cx);
+                }
+            });
+        });
+    }
+
     pub(in crate::app) fn render_vpn_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // Never nag about `.conf` unless StrictAppOnly is explicitly selected and unprotected.
         let no_conf = self.vpn_info.service_status.available_profiles.is_empty();
@@ -308,7 +397,7 @@ impl AgentCockpitApp {
                                     .child(Input::new(&self.rename_thread_input).xsmall())
                                     .into_any_element()
                             } else {
-                                div()
+                                sidebar_chat_title(row_id_key, tid, clean_title, lang, cx)
                                     .flex_1()
                                     .min_w_0()
                                     .text_size(text_px)
@@ -325,7 +414,6 @@ impl AgentCockpitApp {
                                         gpui::Hsla { alpha: 0.78, ..cx.theme().foreground }
                                     })
                                     .truncate()
-                                    .child(clean_title)
                                     .into_any_element()
                             })
                             .when(has_status_dot && !is_renaming && !is_hovered, |row| {
@@ -524,20 +612,7 @@ impl AgentCockpitApp {
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            let Some(target) = this.threads.iter().find(|t| t.id == tid) else { return; };
-                                            let title = clean_sidebar_thread_title(&target.title, &target.working_dir);
-                                            let info = crate::i18n::t(
-                                                "Move this conversation to Trash? Any active run will stop.",
-                                                "¿Mover esta conversación a la papelera? Se detendrá la ejecución activa.",
-                                            );
-                                            let owner = cx.weak_entity();
-                                            super::confirm_removal::ask(format!("{title}\n{info}"), true, false, window, cx, move |_, _, cx| {
-                                                let _ = owner.update(cx, |this, cx| {
-                                                    if this.threads.iter().any(|t| t.id == tid) {
-                                                        this.delete_thread(tid, cx);
-                                                    }
-                                                });
-                                            });
+                                            this.confirm_sidebar_trash(tid, window, cx);
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Close)

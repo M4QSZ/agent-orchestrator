@@ -44,6 +44,13 @@ impl AgentCockpitApp {
             .child(
                 v_flex().w_full().gap_1()
                     .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                        .child(tr(lang, "Chat keyboard shortcuts · Dec 13, 2026", "Atajos de chat · 13 dic 2026")))
+                    .child(div().text_xs().whitespace_normal().text_color(muted)
+                        .child(tr(lang,
+                            "Tab to a chat title or an assistant preset. On a chat, press Delete or Backspace to review the Trash confirmation. Escape cancels.",
+                            "Usa Tab para llegar a un chat o a un perfil del asistente. En un chat, pulsa Supr o Retroceso para revisar la confirmación de la papelera. Escape cancela.",
+                        )))
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
                         .child(tr(lang, "Project queues · Dec 13, 2026", "Colas de proyecto · 13 dic 2026")))
                     .child(div().text_xs().whitespace_normal().text_color(muted)
                         .child(tr(lang,

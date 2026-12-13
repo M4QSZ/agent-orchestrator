@@ -30,7 +30,7 @@ pub(crate) fn picker<V: 'static>(
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .tab_stop(true)
+            .focusable().tab_stop(true)
             .size(px(size))
             .flex_shrink_0()
             .rounded(px(if swatch { size / 2. } else { 12. }))

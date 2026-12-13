@@ -200,7 +200,7 @@ impl AgentCockpitApp {
             34.
         });
         v_flex().w_full().min_w_0().gap_2().child(
-            h_flex().id("bot-toggle-links").anchor_scroll(Some(anchor.clone())).role(gpui::Role::Button).aria_label(label).tab_stop(true)
+            h_flex().id("bot-toggle-links").anchor_scroll(Some(anchor.clone())).role(gpui::Role::Button).aria_label(label).focusable().tab_stop(true)
                 .aria_expanded(expanded).h(height).w_full().min_w_0().items_center().gap_2()
                 .pl_3().pr_1p5().rounded_full().border_1().border_color(pal.hairline).bg(pal.pill_bg)
                 .hover(move |s|s.bg(pal.row_hover)).focus_visible(move|s|s.border_color(fg)).cursor_pointer()
@@ -229,7 +229,7 @@ impl AgentCockpitApp {
                     let owner=self.assistant_bots.owner(&link).filter(|b|b.profile_id!=draft.profile_id).map(|b|b.display_name().to_owned());
                     let tip=match &link {BotLink::Project(path)=>path.display().to_string(),_=>title.clone()};
                     h_flex().id(("bot-link",index)).w_full().min_w_0().h(height).flex_shrink_0().px_2().gap_2().items_center()
-                        .role(gpui::Role::Button).tab_stop(true).aria_label(format!("{kind} · {title}"))
+                        .role(gpui::Role::Button).focusable().tab_stop(true).aria_label(format!("{kind} · {title}"))
                         .aria_toggled(if on {gpui::Toggled::True}else{gpui::Toggled::False})
                         .rounded_full().cursor_pointer().when(on,|r|r.bg(pal.row_active))
                         .hover(move|r|r.bg(pal.row_hover)).focus_visible(move|r|r.bg(pal.pill_active_bg))
