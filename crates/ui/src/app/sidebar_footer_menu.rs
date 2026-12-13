@@ -102,7 +102,7 @@ impl AgentCockpitApp {
                 projects_n,
                 app.skills.len(),
                 app.bug_logs.len(),
-                !app.threads.is_empty(),
+                app.threads.iter().any(|t| super::confirm_removal::eligible(t.is_trashed(), t.archived, t.is_assistant_bot)),
                 app.vpn_info.state.is_protected(),
                 app.theme_preset.spec().short_name,
                 app.ui_language,
@@ -461,8 +461,8 @@ impl AgentCockpitApp {
                                 make_wrapped_tooltip(
                                     crate::i18n::tr(
                                         ui_language,
-                                        "Appearance, 18 themes, High Contrast & Monochrome",
-                                        "Apariencia, 18 paletas, Alto contraste y Monocromático",
+                                        "Appearance, 23 themes, High Contrast & Monochrome",
+                                        "Apariencia, 23 paletas, Alto contraste y Monocromático",
                                     )
                                     .into(),
                                     w,
@@ -1276,15 +1276,15 @@ impl AgentCockpitApp {
                                                         LucideIconName::Delete,
                                                         crate::i18n::tr(
                                                             ui_language,
-                                                            "Clear all chats",
-                                                            "Borrar todos los chats",
+                                                            "Move active chats to Trash",
+                                                            "Mover chats activos a la papelera",
                                                         )
                                                         .into(),
                                                         "".into(),
                                                         true,
-                                                        std::rc::Rc::new(move |_, cx| {
+                                                        std::rc::Rc::new(move |window, cx| {
                                                             v_clr.update(cx, |this, cx| {
-                                                                this.clear_all_threads(cx)
+                                                                this.confirm_chat_batch(window, cx)
                                                             });
                                                         }),
                                                     ))

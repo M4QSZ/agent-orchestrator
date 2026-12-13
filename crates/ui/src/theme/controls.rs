@@ -97,6 +97,36 @@ pub(crate) const fn label_gap(size: f32) -> f32 {
     LABEL_X - ACTION_CENTER - size / 2.
 }
 
+
+/// The keyboard and pointer share the same on-screen glass range.
+pub(crate) fn opacity_key(current: u8, key: &str) -> Option<u8> {
+    use super::{MAX_GLASS_OPACITY_PCT as MAX, MIN_GLASS_OPACITY_PCT as MIN};
+    let next = match key {
+        "home" => MIN,
+        "end" => MAX,
+        "left" | "down" => current.saturating_sub(1),
+        "right" | "up" => current.saturating_add(1),
+        "pageup" => current.saturating_add(5),
+        "pagedown" => current.saturating_sub(5),
+        _ => return None,
+    };
+    Some(next.clamp(MIN, MAX))
+}
+
+#[test]
+fn opacity_keyboard_stays_in_range_and_leaves_navigation_keys_alone() {
+    assert_eq!(opacity_key(75, "left"), Some(74));
+    assert_eq!(opacity_key(75, "up"), Some(76));
+    assert_eq!(opacity_key(75, "home"), Some(55));
+    assert_eq!(opacity_key(75, "end"), Some(95));
+    assert_eq!(opacity_key(55, "down"), Some(55));
+    assert_eq!(opacity_key(95, "right"), Some(95));
+    assert_eq!(opacity_key(93, "pageup"), Some(95));
+    assert_eq!(opacity_key(58, "pagedown"), Some(55));
+    assert_eq!(opacity_key(75, "tab"), None);
+    assert_eq!(opacity_key(75, "escape"), None);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

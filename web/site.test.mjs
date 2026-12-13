@@ -40,9 +40,9 @@ test("both pages, metadata and accessible labels have matching translations", ()
   assert.equal(I18N.en.sampleView, "View screenshot");
 });
 
-test("localized theme descriptions preserve the 18 official names", () => {
+test("localized theme descriptions preserve the 23 official names", () => {
   const { themes } = JSON.parse(read("./theme-tokens.json"));
-  assert.equal(themes.length, 18);
+  assert.equal(themes.length, 23);
   for (const theme of themes) {
     for (const lang of ["es", "en"]) assert.ok(themeTitle(theme, lang).startsWith(theme.name));
     if (!["OLED", "Original", "Retro", "Editorial"].includes(theme.tag)) {
@@ -222,4 +222,24 @@ test("film scores differ by product and match between language and aspect varian
     scores.add([...variants][0]);
   }
   assert.equal(scores.size, 3);
+});
+
+test("suite app colours match the website, native pickers and desktop themes", () => {
+  const selected = JSON.parse(read("./theme-tokens.json")).themes.filter(t => t.category === "suite");
+  assert.equal(selected.length, 5);
+  const swift = read("../ios/CockpitMobile/Core/CockpitTheme.swift");
+  const kotlin = read("../android/app/src/main/java/com/cockpit/mobile/CockpitTheme.kt");
+  const rust = read("../crates/ui/src/theme/suite_presets.rs");
+  for (const t of selected) {
+    const scope = t.id === "suite-obliterate" ? ":root" : "#" + t.name.toLowerCase();
+    const block = css.split(scope + " {")[1].split("}")[0];
+    assert.ok(block.includes((scope === ":root" ? "--page-accent: " : "--tone: ") + t.primary), t.id);
+    const colours = ["sidebar", "sidebar_border", "sidebar_accent", "bg", "card", "secondary", "border",
+      "fg", "muted", "primary", "primary_fg", "ok", "warn", "err", "sel"].map(k => t[k].replace("#", "0x"));
+    for (const src of [swift, kotlin, rust]) {
+      const entry = src.split('"' + t.id + '"')[1]?.split("ThemeSpec")[0];
+      assert.ok(entry, "Missing " + t.id);
+      for (const colour of colours) assert.ok(entry.includes(colour), t.id + " missing " + colour);
+    }
+  }
 });

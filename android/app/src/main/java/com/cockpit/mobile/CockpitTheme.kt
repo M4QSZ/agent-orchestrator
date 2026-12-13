@@ -5,7 +5,7 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
- * Modelos de datos y sistema dinámico de 18 apariencias (paletas) sincronizadas
+ * Modelos de datos y sistema dinámico de 23 apariencias (paletas) sincronizadas
  * con Cockpit Desktop (`crates/ui/src/theme/presets*.rs`).
  */
 internal data class Node(
@@ -42,6 +42,7 @@ internal data class ConnectedModelOpt(
 internal class MeshNotSupportedException : IOException("Host sin /v1/mesh")
 
 internal enum class ThemeCategory(val title: String, val subtitle: String) {
+    SUITE("Suite", "Temas de las apps"),
     NEUTRAL("Eclipse", "Negros y grises con acentos discretos"),
     CLASSIC("Órbita", "Azules y violetas sobre fondos oscuros"),
     WARM("Solsticio", "Ámbar, rosa y verde sobre fondos oscuros"),
@@ -85,6 +86,21 @@ internal object CockpitTheme {
     }
 
     val presets: List<ThemeSpec> = listOf(
+        ThemeSpec("suite-cockpit", "Cockpit", "Cockpit", ThemeCategory.SUITE, true, "Suite",
+            hex(0x0d0b18), hex(0x302945), hex(0x2a2442), hex(0x141123), hex(0x1e1a31), hex(0x27213e), hex(0x403756),
+            hex(0xf3efff), hex(0xb6aecf), hex(0xcebcff), hex(0x201537), hex(0x64dfb0), hex(0xffce88), hex(0xff888f), hex(0xb499ff)),
+        ThemeSpec("suite-cluster", "Cluster", "Cluster", ThemeCategory.SUITE, true, "Suite",
+            hex(0x081415), hex(0x19393c), hex(0x14383a), hex(0x0d1d20), hex(0x13292c), hex(0x193438), hex(0x305055),
+            hex(0xedfffb), hex(0x9ebebb), hex(0x89f0df), hex(0x072422), hex(0x8be899), hex(0xffc57c), hex(0xff8d90), hex(0x57e7ce)),
+        ThemeSpec("suite-kepler", "Kepler", "Kepler", ThemeCategory.SUITE, true, "Suite",
+            hex(0x091220), hex(0x203957), hex(0x193655), hex(0x0e1c2d), hex(0x16273d), hex(0x1a314b), hex(0x354f6a),
+            hex(0xeff7ff), hex(0xaac0d6), hex(0x99dfff), hex(0x09233a), hex(0x66e7ab), hex(0xffc977), hex(0xff8e94), hex(0x67bbff)),
+        ThemeSpec("suite-tess", "Tess", "Tess", ThemeCategory.SUITE, true, "Suite",
+            hex(0x1b0e10), hex(0x482d29), hex(0x4b2922), hex(0x251619), hex(0x321f20), hex(0x422926), hex(0x604038),
+            hex(0xfff4ed), hex(0xd4b6ae), hex(0xffc093), hex(0x371909), hex(0x85dba5), hex(0xffdf8c), hex(0xff959b), hex(0xfc7354)),
+        ThemeSpec("suite-obliterate", "Obliterate", "Obliterate", ThemeCategory.SUITE, true, "Suite",
+            hex(0x050609), hex(0x303039), hex(0x352820), hex(0x07080c), hex(0x111218), hex(0x212129), hex(0x383840),
+            hex(0xf6eee1), hex(0xbfbcc0), hex(0xffab82), hex(0x171514), hex(0x77dfaf), hex(0xffda83), hex(0xff8c90), hex(0xf6c6af)),
         // 1. Neutros (3)
         ThemeSpec("cockpit-graphite", "Nadir", "Nadir", ThemeCategory.NEUTRAL, true, "Base B/N",
             hex(0x09090b), hex(0x1f1f24), hex(0x1c1c20), hex(0x0d0d0f), hex(0x151518), hex(0x1c1c20), hex(0x27272d),
@@ -190,7 +206,7 @@ internal object CockpitTheme {
     var diffHeader: Int = 0; private set
 
     init {
-        apply("cockpit-graphite", false)
+        apply("suite-cockpit", false)
     }
 
     fun findById(id: String?): ThemeSpec {

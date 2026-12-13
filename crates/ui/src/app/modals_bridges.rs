@@ -271,7 +271,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label("Sync")
+                                    .label(crate::i18n::t("Sync", "Sincronizar"))
                                     .tooltip(crate::i18n::t(
                                         "Sync active bridges to Antigravity (AGY)",
                                         "Sincronizar puentes activos con Antigravity (AGY)",

@@ -304,7 +304,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(11.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child("Skills"),
+                                    .child(crate::i18n::t("Skills", "Habilidades")),
                             )
                         })
                         .when(!icon_only && skill_count > 0, |row| {

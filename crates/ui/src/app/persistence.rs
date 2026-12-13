@@ -279,6 +279,7 @@ impl AgentCockpitApp {
             simple_mode: self.simple_mode,
             simple_fast_mode: self.simple_fast_mode,
             enter_starts_new_line: self.enter_starts_new_line,
+            skip_list_delete_prompt: self.skip_list_delete_prompt,
             theme_preset: self.theme_preset.id().to_string(),
             theme_monochrome_accent: self.theme_monochrome_accent,
             theme_high_contrast: self.theme_high_contrast,

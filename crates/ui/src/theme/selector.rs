@@ -32,6 +32,9 @@ pub(crate) fn picker<V: 'static>(
             h_flex()
                 .id(("theme-group", cat as usize))
                 .role(Role::Button)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_1().border_color(focus))
                 .aria_label(cat.title())
                 .aria_selected(selected)
                 .flex_shrink_0()
@@ -122,6 +125,9 @@ pub(crate) fn picker<V: 'static>(
         v_flex()
             .id(("theme-card", preset as usize))
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |r| r.border_color(focus))
             .aria_label(s.name)
             .aria_selected(selected)
             .w_full()
@@ -201,6 +207,19 @@ pub(crate) fn picker<V: 'static>(
 mod tests {
     use super::{ThemeCategory, ThemePreset};
     #[test]
+    fn suite_text_and_action_colours_remain_readable_on_their_surfaces() {
+        use super::super::transform::contrast_ratio;
+        for preset in ThemePreset::by_category(ThemeCategory::Suite) {
+            let spec = preset.spec();
+            for surface in [spec.sidebar, spec.bg, spec.card, spec.secondary] {
+                for ink in [spec.fg, spec.muted, spec.primary] {
+                    assert!(contrast_ratio(ink, surface) >= 4.5, "{}", spec.name);
+                }
+            }
+            assert!(contrast_ratio(spec.primary_fg, spec.primary) >= 4.5);
+        }
+    }
+    #[test]
     fn every_palette_is_reachable_once_under_its_saved_id() {
         let mut names = std::collections::HashSet::new();
         for group in ThemeCategory::ALL {
@@ -212,6 +231,6 @@ mod tests {
                 assert_eq!(p.spec().is_dark, group != ThemeCategory::Light);
             }
         }
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 23);
     }
 }

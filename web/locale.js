@@ -109,7 +109,7 @@ export const I18N = {
     simple: "Simple mode",
     caption: "Desktop and mobile screenshots use sample projects.",
     featured: "Preview a theme",
-    palette: "18 color palettes",
+    palette: "23 color palettes",
     core1: "AI providers and local models",
     desc1: "Switch between Claude Code, Codex CLI, Antigravity and OpenCode. Run a local model with Ollama or LM Studio, or connect OpenRouter, Groq, Gemini, Anthropic or a compatible API.",
     core2: "Phones, tablets and remote desktops",
@@ -216,7 +216,7 @@ export const I18N = {
     cockpitTopic5: "Live Voice and connected devices",
     cockpitTopic5Text: "Speak to Cockpit through Gemini Live with your key or managed minutes. Check a run from a paired device, send a follow-up and choose when another computer should take on a demanding job.",
     cockpitTopic6: "Pit, pixel pets and themes",
-    cockpitTopic6Text: "Edit assistant profiles on desktop or a paired phone. Choose an icon or a character, pick its eyes and color, and let it walk across the desktop. Compare 18 palettes in four collections and adjust glass and contrast.",
+    cockpitTopic6Text: "Edit assistant profiles on desktop or a paired phone. Choose an icon or a character, pick its eyes and color, and let it walk across the desktop. Compare 23 palettes in five collections and adjust glass and contrast.",
     cockpitTopic7: "Permissions and reusable tools",
     cockpitTopic7Text: "Review project access before an agent runs commands. Set actions to run around tool calls, connect MCP servers, and sync skills and rules through Git. Choose whether to enable cloud sync and telemetry.",
     cockpitTopic8: "Cluster tasks and chats",
@@ -381,7 +381,7 @@ export const I18N = {
     simple: "Modo simple",
     caption: "Las capturas de escritorio y móvil muestran proyectos de ejemplo.",
     featured: "Vista previa del tema",
-    palette: "18 paletas de color",
+    palette: "23 paletas de color",
     core1: "Proveedores de IA y modelos locales",
     desc1: "Alterna entre Claude Code, Codex CLI, Antigravity y OpenCode. Ejecuta modelos locales con Ollama o LM Studio, o conecta OpenRouter, Groq, Gemini, Anthropic o una API compatible.",
     core2: "Teléfonos, tabletas y otros equipos",
@@ -488,7 +488,7 @@ export const I18N = {
     cockpitTopic5: "Voz en vivo y dispositivos vinculados",
     cockpitTopic5Text: "Habla con Cockpit mediante Gemini Live con tu clave o con minutos del plan. Revisa una ejecución desde un dispositivo vinculado, envía otra instrucción o encarga una tarea pesada a otro equipo.",
     cockpitTopic6: "Pit, mascotas pixel y temas",
-    cockpitTopic6Text: "Edita los perfiles en el escritorio o desde el teléfono vinculado. Elige un icono o un personaje, personaliza sus ojos y su color y deja que camine por el escritorio. Compara 18 paletas en cuatro colecciones y ajusta el cristal y el contraste.",
+    cockpitTopic6Text: "Edita los perfiles en el escritorio o desde el teléfono vinculado. Elige un icono o un personaje, personaliza sus ojos y su color y deja que camine por el escritorio. Compara 23 paletas en cinco colecciones y ajusta el cristal y el contraste.",
     cockpitTopic7: "Permisos y herramientas reutilizables",
     cockpitTopic7Text: "Revisa el acceso al proyecto antes de ejecutar comandos. Configura acciones antes o después de usar herramientas, conecta servidores MCP y sincroniza habilidades y reglas con Git. Tú decides si activas la nube y la telemetría.",
     cockpitTopic8: "Tareas y chats de Cluster",
@@ -549,6 +549,7 @@ export const I18N = {
 
 // Theme names are product names. Descriptive tags come from the Spanish token file.
 const themeTags = {
+  "De la suite": ["Suite theme", "De la suite"],
   "Suave 8h+": ["Easy on the eyes, 8h+", "Suave 8h+"],
   Favorito: ["Favorite", "Favorito"], Cian: ["Cyan", "Cian"], Mauve: ["Mauve", "Malva"],
   Clásico: ["Classic", "Clásico"], Vibrante: ["Bright", "Intenso"], Ártico: ["Arctic", "Ártico"],

@@ -2,7 +2,7 @@
 //!
 //! En lugar de colapsar todos los temas a negro/blanco genéricos o dejar colores arcoíris en
 //! monocromático, todas las transformaciones preservan el matiz (`hue`) y temperatura de cada una
-//! de las 18 paletas garantizando relaciones de contraste WCAG 2.1 exactas.
+//! de las 23 paletas garantizando relaciones de contraste WCAG 2.1 exactas.
 
 use super::presets::ThemeSpec;
 

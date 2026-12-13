@@ -8,7 +8,7 @@ import android.view.View
 import android.widget.LinearLayout
 
 /**
- * Selector nativo de las 18 apariencias de Cockpit (4 categorías),
+ * Selector nativo de las 23 apariencias de Cockpit (5 categorías),
  * toggle de Acento Monocromo y sincronización automática con Cockpit Desktop.
  */
 internal fun CockpitActivity.openThemePickerSheet() {
@@ -66,10 +66,14 @@ internal fun CockpitActivity.openThemePickerSheet() {
         }
         body.addView(monoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // 3. Las 18 paletas agrupadas en las 4 categorías exactas de Desktop
+        // 3. Las 23 paletas agrupadas en las 5 categorías exactas de Desktop
         val tabs = row()
         val collections = column()
-        body.addView(tabs, LinearLayout.LayoutParams(-1, -2))
+        body.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            addView(tabs)
+        }, LinearLayout.LayoutParams(-1, -2))
         body.addView(collections, LinearLayout.LayoutParams(-1, -2))
         fun browse(cat: ThemeCategory) {
             collections.removeAllViews()
@@ -163,8 +167,10 @@ internal fun CockpitActivity.openThemePickerSheet() {
         for (category in ThemeCategory.entries) {
             tabs.addView(text(category.title, 12, CockpitTheme.ink).apply {
                 gravity = Gravity.CENTER
+                setSingleLine()
+                setPadding(dp(12), 0, dp(12), 0)
                 setOnClickListener { browse(category) }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }, LinearLayout.LayoutParams(-2, dp(44), 1f))
         }
         browse(activeSpec.category)
     }

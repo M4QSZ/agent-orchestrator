@@ -166,7 +166,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .outline()
                             .icon(LucideIconName::RefreshCw)
-                            .label("Sync chats")
+                            .label(crate::i18n::t("Sync chats", "Sincronizar chats"))
                             .tooltip(crate::i18n::t(
                                 "Merges chats per turn between this device and the remote one (outage backup)",
                                 "Fusiona chats por turno entre este equipo y el remoto (respaldo anti-apagón)",

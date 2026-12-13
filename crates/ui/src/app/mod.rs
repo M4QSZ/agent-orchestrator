@@ -61,6 +61,7 @@ mod remote_view;
 mod roblox_explorer_view;
 
 mod account_panel;
+mod confirm_removal;
 mod account_switcher;
 mod accounts_actions;
 mod activity_rows;

@@ -1,5 +1,5 @@
 /**
- * Extracts all 18 real Cockpit GPUI theme palettes from crates/ui/src/theme/
+ * Extracts all 23 real Cockpit GPUI theme palettes from crates/ui/src/theme/
  * into web/theme-tokens.json so the landing page & promo video stay 100% in sync with the native app.
  */
 import fs from "node:fs";
@@ -8,9 +8,31 @@ import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sources = [
+  path.join(repo, "crates/ui/src/theme/suite_presets.rs"),
   path.join(repo, "crates/ui/src/theme/presets_catalog.rs"),
   path.join(repo, "crates/ui/src/theme/presets_catalog_warm.rs"),
 ];
+
+const tags = {
+  "cockpit-graphite": "Original",
+  "obsidian-oled": "OLED",
+  "github-dimmed": "Suave 8h+",
+  "tokyo-night": "Favorito",
+  "tokyo-storm": "Cian",
+  "catppuccin-mocha": "Mauve",
+  "one-dark-pro": "Clásico",
+  "dracula": "Vibrante",
+  "nord": "Ártico",
+  "gruvbox-dark": "Retro",
+  "kanagawa-wave": "Editorial",
+  "rose-pine": "Elegante",
+  "everforest-dark": "Anti-fatiga",
+  "ayu-mirage": "Ámbar",
+  "monokai-pro": "Clásico",
+  "paper-light": "Claro base",
+  "tokyo-day": "Claro técnico",
+  "catppuccin-latte": "Claro pastel"
+};
 
 function parseThemeBlocks(src) {
   const blocks = [];
@@ -42,7 +64,7 @@ function parseThemeBlocks(src) {
       short_name: strField("short_name"),
       category: catMatch ? catMatch[1].toLowerCase() : "neutral",
       is_dark: boolField("is_dark"),
-      tag: strField("tag"),
+      tag: tags[id] ?? "De la suite",
       sidebar: hexField("sidebar"),
       sidebar_border: hexField("sidebar_border"),
       sidebar_accent: hexField("sidebar_accent"),
@@ -64,6 +86,11 @@ function parseThemeBlocks(src) {
 }
 
 const order = [
+  "suite-cockpit",
+  "suite-cluster",
+  "suite-kepler",
+  "suite-tess",
+  "suite-obliterate",
   "cockpit-graphite",
   "obsidian-oled",
   "github-dimmed",

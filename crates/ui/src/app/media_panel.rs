@@ -4,7 +4,66 @@ use super::*;
 
 pub(in crate::app) const MEDIA_PAGE_SIZE: usize = 24;
 
+// Only files directly staged by Cockpit can be unlinked. A fork, a draft,
+// a queued message or a chat in Trash may still refer to the same file.
+fn unreferenced_media<'a>(
+    root: &Path,
+    candidates: impl IntoIterator<Item = PathBuf>,
+    favorites: &HashSet<String>,
+    threads: &[ChatThread],
+    pending: impl Iterator<Item = &'a AttachmentItem>,
+) -> HashSet<PathBuf> {
+    let mut paths: HashSet<_> = candidates.into_iter()
+        .filter(|p| p.parent() == Some(root) && !attachments::is_favorite_image(favorites, p))
+        .collect();
+    if paths.is_empty() { return paths; }
+    for file in pending { paths.remove(&file.path); }
+    for chat in threads {
+        if paths.is_empty() { break; }
+        for file in chat.draft_attachments.iter()
+            .chain(chat.queued_prompts.iter().flat_map(|q| &q.attachments)) {
+            paths.remove(&file.path);
+        }
+        for image in &chat.cached_images { paths.remove(&image.path); }
+        for turn in &chat.turns {
+            for file in &turn.attachments { paths.remove(&file.path); }
+            for path in &turn.cached_image_paths { paths.remove(path); }
+            for path in &turn.analyzed_files { paths.remove(Path::new(path)); }
+            for file in &turn.modified_files { paths.remove(Path::new(&file.path)); }
+        }
+    }
+    paths
+}
+
+#[test]
+fn gallery_removal_keeps_favorites_shared_drafts_and_external_files() {
+    let root = Path::new("staged");
+    let mut chat = ChatThread::blank(ThreadId::new(), "Test".into(), "test".into(), AgentKind::CodexCli, String::new());
+    chat.trashed_at = Some(1);
+    let fake = |name: &str| AttachmentItem {
+        path: root.join(name), name: name.into(), is_image: true, size_bytes: 1, compressed: false,
+    };
+    chat.draft_attachments.push(fake("draft.png"));
+    let live = [fake("composer.png")];
+    let favorites = HashSet::from([attachments::normalize_media_key(&root.join("star.png"))]);
+    let paths = unreferenced_media(root,
+        ["star.png", "composer.png", "draft.png", "remove.png", "../outside.png"].map(|s| root.join(s)),
+        &favorites, &[chat], live.iter());
+    assert_eq!(paths, HashSet::from([root.join("remove.png")]));
+}
+
 impl AgentCockpitApp {
+    fn release_gallery_files(&self, files: impl IntoIterator<Item = PathBuf>) {
+        let pending = self.attachments.iter()
+            .chain(self.composers.files.values().flatten())
+            .chain(self.pending_steer_attachments.values().flatten());
+        for path in unreferenced_media(&attachments::attachments_dir(), files, &self.favorite_images, &self.threads, pending) {
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
     pub(in crate::app) fn is_image_favorited(&self, path: &Path) -> bool {
         attachments::is_favorite_image(&self.favorite_images, path)
     }
@@ -120,9 +179,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn delete_thread_image(&mut self, target: &Path, cx: &mut Context<Self>) {
-        let att_root = attachments::attachments_dir();
-        if self.is_image_favorited(target) {
-            let _ = attachments::toggle_favorite_image(&mut self.favorite_images, target);
+        if self.is_image_favorited(target)
+            || !self.active_thread_ref().is_some_and(|t| t.cached_images.iter().any(|i| i.path == target))
+        {
+            return;
         }
         if let Some(th) = self.active_thread_mut() {
             for turn in &mut th.turns {
@@ -133,9 +193,7 @@ impl AgentCockpitApp {
             }
             th.cached_images.retain(|it| it.path != target);
         }
-        if target.starts_with(&att_root) && target.is_file() {
-            let _ = std::fs::remove_file(target);
-        }
+        self.release_gallery_files([target.to_owned()]);
         if self.media_view.as_deref() == Some(target) {
             self.media_view = None;
         }
@@ -178,11 +236,7 @@ impl AgentCockpitApp {
             th.cached_images
                 .retain(|it| attachments::is_favorite_image(&favs, &it.path));
         }
-        for p in to_remove {
-            if p.is_file() {
-                let _ = std::fs::remove_file(p);
-            }
-        }
+        self.release_gallery_files(to_remove);
         if self
             .media_view
             .as_ref()
@@ -320,8 +374,8 @@ impl AgentCockpitApp {
                                                     "Delete non-favorite images from this chat (keeps ★ favorites)",
                                                     "Borrar imágenes no favoritas de este chat (conserva ★ favoritas)",
                                                 ))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.clear_thread_images(cx);
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.confirm_gallery_clear(window, cx);
                                                 })),
                                         )
                                     })
@@ -671,15 +725,17 @@ impl AgentCockpitApp {
                                                 )
                                                 .child(
                                                     Button::new("media-delete-selected")
+                                                        .disabled(is_fav)
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::Delete)
-                                                        .tooltip(crate::i18n::t(
-                                                            "Remove this image from the list",
-                                                            "Borrar esta imagen de la lista",
-                                                        ))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.delete_thread_image(&del_btn_path, cx);
+                                                        .tooltip(if is_fav {
+                                                            crate::i18n::t("Unstar to remove", "Quita la estrella para eliminar")
+                                                        } else {
+                                                            crate::i18n::t("Delete image", "Borrar imagen")
+                                                        })
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            this.confirm_image_removal(&del_btn_path, window, cx);
                                                         })),
                                                 ),
                                         ),
@@ -805,13 +861,18 @@ impl AgentCockpitApp {
                                                         )
                                                         .child(
                                                             Button::new(("media-thumb-del", ix))
+                                                                .disabled(is_fav)
                                                                 .xsmall()
                                                                 .ghost()
-                                                                .tooltip(crate::i18n::t("Delete image", "Borrar imagen"))
+                                                                .tooltip(if is_fav {
+                                                                    crate::i18n::t("Unstar to remove", "Quita la estrella para eliminar")
+                                                                } else {
+                                                                    crate::i18n::t("Delete image", "Borrar imagen")
+                                                                })
                                                                 .child(Icon::new(LucideIconName::Close).size(px(10.)).text_color(muted))
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
                                                                     cx.stop_propagation();
-                                                                    this.delete_thread_image(&del_thumb_path, cx);
+                                                                    this.confirm_image_removal(&del_thumb_path, window, cx);
                                                                 })),
                                                         ),
                                                 )

@@ -45,7 +45,7 @@ impl AgentCockpitApp {
                 .xsmall()
                 .ghost()
                 .icon(LucideIconName::Close)
-                .tooltip("Cerrar panel derecho")
+                .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.right_panel_roblox_open = false;
                     this.right_panel_open = false;
@@ -132,7 +132,7 @@ impl AgentCockpitApp {
                                         } else {
                                             "Ocultos"
                                         })
-                                        .tooltip("Mostrar archivos ocultos y carpetas compiladas")
+                                        .tooltip(crate::i18n::t("Show hidden files and build folders", "Mostrar archivos ocultos y carpetas compiladas"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.fs_show_hidden =
                                                 !this.roblox_explorer.fs_show_hidden;
@@ -144,7 +144,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Minimize)
-                                        .tooltip("Colapsar todas las carpetas")
+                                        .tooltip(crate::i18n::t("Collapse all folders", "Colapsar todas las carpetas"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.fs_expanded.clear();
                                             cx.notify();
@@ -155,7 +155,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::FolderOpen)
-                                        .tooltip("Abrir carpeta en el sistema")
+                                        .tooltip(crate::i18n::t("Open folder in file manager", "Abrir carpeta en el sistema"))
                                         .on_click(cx.listener(move |this, _, _, _| {
                                             this.explorer_open_path_in_os(&open_ws_path);
                                         })),
@@ -166,7 +166,7 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .icon(LucideIconName::RefreshCw)
                                         .loading(self.roblox_explorer.fs_loading)
-                                        .tooltip("Refrescar árbol de archivos")
+                                        .tooltip(crate::i18n::t("Refresh file tree", "Refrescar árbol de archivos"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.explorer_refresh_fs(cx);
                                         })),
@@ -185,7 +185,7 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .label("UI")
                                         .loading(self.roblox_explorer.ui_audit_busy)
-                                        .tooltip("UI Layout / Overlap Audit ($0): solapes, fuera de pantalla, TextFits y móvil sin screenshots")
+                                        .tooltip(crate::i18n::t("UI layout audit ($0) checks overlaps, offscreen items, TextFits and mobile layout without screenshots", "UI Layout / Overlap Audit ($0): solapes, fuera de pantalla, TextFits y móvil sin screenshots"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer_run_ui_audit(None, cx);
                                         })),
@@ -196,7 +196,7 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .icon(LucideIconName::Pin)
                                         .label(w_lbl)
-                                        .tooltip("Watchlist de variables en vivo ($0 · Client/Server/Edit sin print())")
+                                        .tooltip(crate::i18n::t("Live variable watchlist ($0 · Client/Server/Edit without print())", "Watchlist de variables en vivo ($0 · Client/Server/Edit sin print())"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.watchlist_open =
                                                 !this.roblox_explorer.watchlist_open;
@@ -218,7 +218,7 @@ impl AgentCockpitApp {
                                         } else {
                                             "Todos"
                                         })
-                                        .tooltip("Mostrar también servicios internos ocultos de Roblox")
+                                        .tooltip(crate::i18n::t("Include hidden internal Roblox services", "Mostrar también servicios internos ocultos de Roblox"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.include_hidden_services =
                                                 !this.roblox_explorer.include_hidden_services;
@@ -231,7 +231,7 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .icon(LucideIconName::RefreshCw)
                                         .loading(is_loading_root)
-                                        .tooltip("Recargar árbol desde Roblox Studio en vivo")
+                                        .tooltip(crate::i18n::t("Reload the live Roblox Studio tree", "Recargar árbol desde Roblox Studio en vivo"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer_refresh_all(cx);
                                         })),
@@ -332,7 +332,7 @@ impl AgentCockpitApp {
                                 .outline()
                                 .icon(LucideIconName::Search)
                                 .loading(self.roblox_explorer.remote_searching)
-                                .tooltip("Buscar en todo Roblox Studio (Enter)")
+                                .tooltip(crate::i18n::t("Search all of Roblox Studio (Enter)", "Buscar en todo Roblox Studio (Enter)"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.roblox_explorer_run_remote_search(cx);
                                 })),

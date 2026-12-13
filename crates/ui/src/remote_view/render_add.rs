@@ -110,10 +110,10 @@ impl AgentCockpitApp {
                 div()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Controlar otro equipo con Cockpit (Wi-Fi local o 4G Relay sin apps externas)"),
+                    .child(crate::i18n::t("Control another computer with Cockpit (local Wi-Fi or 4G relay without extra apps)", "Controlar otro equipo con Cockpit (Wi-Fi local o 4G Relay sin apps externas)")),
             )
             .child(div().text_xs().text_color(muted).whitespace_normal().child(
-                "1. En el otro equipo (Windows, Linux o macOS) abre Equipos › Este equipo. Si quieres elegir permisos desde aquí, activa «Equipo de confianza».\n2. Por Wi-Fi: elige el equipo detectado abajo (o pega su IP http://192.168.x.x:47823).\n3. Por 4G / Datos: pega su enlace 4G (https://...workers.dev/n/ckpt-...) junto con el código de 8 dígitos (caduca en 120 s) y pulsa Emparejar.",
+                crate::i18n::t("1. On the other computer (Windows, Linux or macOS), open Devices › This computer. To set permissions here, enable Trusted computer.\n2. On Wi-Fi, choose a computer below or paste its address (http://192.168.x.x:47823).\n3. On mobile data, paste its 4G link (https://...workers.dev/n/ckpt-...) and the 8-digit code (expires in 120 seconds). Select Pair.", "1. En el otro equipo (Windows, Linux o macOS) abre Equipos › Este equipo. Si quieres elegir permisos desde aquí, activa «Equipo de confianza».\n2. Por Wi-Fi: elige el equipo detectado abajo (o pega su IP http://192.168.x.x:47823).\n3. Por 4G / Datos: pega su enlace 4G (https://...workers.dev/n/ckpt-...) junto con el código de 8 dígitos (caduca en 120 s) y pulsa Emparejar."),
             ))
             .child(
                 v_flex()
@@ -132,7 +132,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Equipos detectados en tu Wi-Fi"),
+                                    .child(crate::i18n::t("Computers found on your Wi-Fi", "Equipos detectados en tu Wi-Fi")),
                             )
                             .child(
                                 Button::new("peer-scan-lan")
@@ -153,7 +153,7 @@ impl AgentCockpitApp {
                             div()
                                 .text_xs()
                                 .text_color(muted)
-                                .child("Ningún otro equipo con Cockpit respondió aún en esta red Wi-Fi."),
+                                .child(crate::i18n::t("No other computer running Cockpit has responded on this Wi-Fi network yet.", "Ningún otro equipo con Cockpit respondió aún en esta red Wi-Fi.")),
                         )
                     })
                     .when(!self.peers.lan_found.is_empty(), |col| {
@@ -199,7 +199,7 @@ impl AgentCockpitApp {
                             .small()
                             .primary()
                             .icon(LucideIconName::Plug)
-                            .label("Emparejar")
+                            .label(crate::i18n::t("Pair", "Emparejar"))
                             .loading(self.peers.busy)
                             .on_click(cx.listener(|this, _, window, cx| this.pair_peer(window, cx))),
                     )
@@ -208,7 +208,7 @@ impl AgentCockpitApp {
                     }),
             )
             .child(div().text_xs().text_color(muted).whitespace_normal().child(
-                "El token se guarda solo en este equipo (remote_peers.json en la carpeta de datos de Cockpit) y caduca a los 30 días.",
+                crate::i18n::t("The token is stored only on this computer (remote_peers.json in the Cockpit data folder) and expires after 30 days.", "El token se guarda solo en este equipo (remote_peers.json en la carpeta de datos de Cockpit) y caduca a los 30 días."),
             ))
     }
 }

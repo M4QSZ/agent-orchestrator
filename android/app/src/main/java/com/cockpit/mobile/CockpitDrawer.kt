@@ -627,7 +627,7 @@ internal fun CockpitActivity.openChatsDrawer() {
         ellipsize = TextUtils.TruncateAt.END
     })
     themeCol.addView(text(
-        if (themeSyncWithDesktop) "18 paletas · Igualada con PC" else "18 paletas · Manual",
+        if (themeSyncWithDesktop) "${CockpitTheme.presets.size} paletas · Igualada con PC" else "${CockpitTheme.presets.size} paletas · Manual",
         11,
         CockpitTheme.muted,
     ))

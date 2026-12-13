@@ -4,7 +4,7 @@ import UIKit
 /// Cajón lateral deslizable en paridad 1:1 con `CockpitDrawer.kt` (Android):
 /// - Cabecera limpia solo con logo Cockpit + nombre (sin línea "Wi-Fi" debajo) + botón `+ Nuevo`.
 /// - En modo IA local: salir a PC/inicio, lista multi-chat persistente con búsqueda y borrado, Cambiar API key.
-/// - En modo PC: fijados, carpetas expandibles, recientes, equipos, selector de 18 apariencias y Sencillo/Programador.
+/// - En modo PC: fijados, carpetas expandibles, recientes, equipos, selector de 23 apariencias y Sencillo/Programador.
 struct SidebarDrawerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
@@ -157,7 +157,7 @@ struct SidebarDrawerView: View {
 
             Rectangle().fill(CockpitTheme.border).frame(height: 1)
 
-            // Selector de Apariencia (18 paletas)
+            // Selector de Apariencia (23 paletas)
             Button {
                 store.showDrawer = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -178,7 +178,7 @@ struct SidebarDrawerView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(CockpitTheme.ink)
                             .lineLimit(1)
-                        Text(store.themeSyncWithDesktop ? "18 paletas · Igualada con PC" : "18 paletas · Manual")
+                        Text(store.themeSyncWithDesktop ? "\(CockpitTheme.presets.count) paletas · Igualada con PC" : "\(CockpitTheme.presets.count) paletas · Manual")
                             .font(.system(size: 11))
                             .foregroundColor(CockpitTheme.muted)
                     }

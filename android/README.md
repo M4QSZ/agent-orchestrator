@@ -8,7 +8,7 @@ Native Cockpit companion app for **Android 8.0+ (API 26+)** in 1:1 parity with t
 - **Transport Security Note:** `android:usesCleartextTraffic="true"` is enabled in `AndroidManifest.xml` solely so the app can reach dynamic local LAN IPs (`192.168.x.x`, `10.x.x.x`, `172.16.x.x`) over HTTP, because Android's `network_security_config.xml` does not support CIDR ranges or IP wildcards. All paired Mesh payloads over LAN and 4G are end-to-end encrypted (`AES-256-GCM`), and external Live Voice / Relay connections enforce strict TLS hostname verification.
 - **Native QR Scanner (`QrScannerActivity.kt`):** Camera2 + ZXing offline QR scanner (works on sideloaded APKs and devices without GMS).
 - **Live Voice & Inline Dictation (`CockpitLiveVoice.kt`, `LiveVoiceWebSocket.kt`):** Bidirectional Gemini Live BYOK audio (`AudioRecord`/`AudioTrack` + hardware AEC + RFC 6455 TLS WebSocket with hostname/SNI verification), reactive inline dictation, and an adaptive Send/Voice composer button.
-- **18 Themes + Monochrome Mode + On-Device BYOK AI:** Syncs visual theme with desktop and supports direct OpenRouter/Gemini chat without a connected PC.
+- **23 Themes + Monochrome Mode + On-Device BYOK AI:** Syncs visual theme with desktop and supports direct OpenRouter/Gemini chat without a connected PC.
 
 ## Build & Install
 Prerequisites: JDK 17, Android SDK (`compileSdk 36`), and Gradle 8.13+.

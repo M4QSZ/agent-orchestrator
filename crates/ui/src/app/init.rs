@@ -16,6 +16,7 @@ impl AgentCockpitApp {
                 crate::i18n::set_current(crate::i18n::UiLanguage::from_code(&ws.ui_language));
             }
         }
+        let skip_list_delete_prompt = saved_ws.as_ref().is_some_and(|ws| ws.skip_list_delete_prompt);
         let initial_enter_newline = saved_ws
             .as_ref()
             .is_some_and(|ws| ws.enter_starts_new_line);
@@ -439,7 +440,7 @@ impl AgentCockpitApp {
             s
         });
         let cloud_sb_key_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("Publishable Key (sb_publishable_...)");
+            let mut s = InputState::new(window, cx).placeholder(crate::i18n::t("Publishable Key (sb_publishable_...)", "Clave publicable (sb_publishable_...)"));
             if !cloud_config.publishable_key.is_empty() && !cloud_config.is_default_server() {
                 s.set_value(&cloud_config.publishable_key, window, cx);
             }
@@ -896,6 +897,7 @@ impl AgentCockpitApp {
             project_hub_cloud_url_input,
             _project_hub_cloud_url_sub,
             project_hub_cached_files: (None, Vec::new()),
+            skip_list_delete_prompt,
             selected_model_ix,
             auto_mode: auto_mode && coordinator_mode,
             coordinator_mode,

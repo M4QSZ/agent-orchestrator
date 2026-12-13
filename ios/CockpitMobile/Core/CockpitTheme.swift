@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Categorías de apariencia en paridad 1:1 con Cockpit Desktop y Android (`CockpitTheme.kt`).
 enum ThemeCategory: String, CaseIterable, Identifiable {
+    case suite
     case neutral
     case classic
     case warm
@@ -11,6 +12,7 @@ enum ThemeCategory: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .suite: return "Suite"
         case .neutral: return "Eclipse"
         case .classic: return "Órbita"
         case .warm: return "Solsticio"
@@ -20,6 +22,7 @@ enum ThemeCategory: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
+        case .suite: return "Temas de las apps"
         case .neutral: return "Negros y grises con acentos discretos"
         case .classic: return "Azules y violetas sobre fondos oscuros"
         case .warm: return "Ámbar, rosa y verde sobre fondos oscuros"
@@ -52,9 +55,24 @@ struct ThemeSpec: Identifiable, Equatable {
     let sel: UInt32
 }
 
-/// Sistema dinámico de 18 apariencias + acento monocromo sincronizado con Cockpit Desktop y Android.
+/// Sistema dinámico de 23 apariencias + acento monocromo sincronizado con Cockpit Desktop y Android.
 enum CockpitTheme {
     static let presets: [ThemeSpec] = [
+        ThemeSpec(id: "suite-cockpit", name: "Cockpit", shortName: "Cockpit", category: .suite, isDark: true, tag: "Suite",
+                  sidebar: 0x0d0b18, sidebarBorder: 0x302945, sidebarAccent: 0x2a2442, bg: 0x141123, card: 0x1e1a31, secondary: 0x27213e, border: 0x403756,
+                  fg: 0xf3efff, muted: 0xb6aecf, primary: 0xcebcff, primaryFg: 0x201537, ok: 0x64dfb0, warn: 0xffce88, err: 0xff888f, sel: 0xb499ff),
+        ThemeSpec(id: "suite-cluster", name: "Cluster", shortName: "Cluster", category: .suite, isDark: true, tag: "Suite",
+                  sidebar: 0x081415, sidebarBorder: 0x19393c, sidebarAccent: 0x14383a, bg: 0x0d1d20, card: 0x13292c, secondary: 0x193438, border: 0x305055,
+                  fg: 0xedfffb, muted: 0x9ebebb, primary: 0x89f0df, primaryFg: 0x072422, ok: 0x8be899, warn: 0xffc57c, err: 0xff8d90, sel: 0x57e7ce),
+        ThemeSpec(id: "suite-kepler", name: "Kepler", shortName: "Kepler", category: .suite, isDark: true, tag: "Suite",
+                  sidebar: 0x091220, sidebarBorder: 0x203957, sidebarAccent: 0x193655, bg: 0x0e1c2d, card: 0x16273d, secondary: 0x1a314b, border: 0x354f6a,
+                  fg: 0xeff7ff, muted: 0xaac0d6, primary: 0x99dfff, primaryFg: 0x09233a, ok: 0x66e7ab, warn: 0xffc977, err: 0xff8e94, sel: 0x67bbff),
+        ThemeSpec(id: "suite-tess", name: "Tess", shortName: "Tess", category: .suite, isDark: true, tag: "Suite",
+                  sidebar: 0x1b0e10, sidebarBorder: 0x482d29, sidebarAccent: 0x4b2922, bg: 0x251619, card: 0x321f20, secondary: 0x422926, border: 0x604038,
+                  fg: 0xfff4ed, muted: 0xd4b6ae, primary: 0xffc093, primaryFg: 0x371909, ok: 0x85dba5, warn: 0xffdf8c, err: 0xff959b, sel: 0xfc7354),
+        ThemeSpec(id: "suite-obliterate", name: "Obliterate", shortName: "Obliterate", category: .suite, isDark: true, tag: "Suite",
+                  sidebar: 0x050609, sidebarBorder: 0x303039, sidebarAccent: 0x352820, bg: 0x07080c, card: 0x111218, secondary: 0x212129, border: 0x383840,
+                  fg: 0xf6eee1, muted: 0xbfbcc0, primary: 0xffab82, primaryFg: 0x171514, ok: 0x77dfaf, warn: 0xffda83, err: 0xff8c90, sel: 0xf6c6af),
         // 1. Neutros (3)
         ThemeSpec(id: "cockpit-graphite", name: "Nadir", shortName: "Nadir", category: .neutral, isDark: true, tag: "Base B/N",
                   sidebar: 0x09090b, sidebarBorder: 0x1f1f24, sidebarAccent: 0x1c1c20, bg: 0x0d0d0f, card: 0x151518, secondary: 0x1c1c20, border: 0x27272d,

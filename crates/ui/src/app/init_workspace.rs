@@ -367,7 +367,7 @@ pub(in crate::app) fn restore_saved_workspace(
                 false,
                 false,
                 false,
-                crate::theme::ThemePreset::CockpitGraphite,
+                crate::theme::ThemePreset::default(),
                 false,
                 false,
                 false,

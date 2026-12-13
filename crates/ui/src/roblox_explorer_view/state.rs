@@ -139,13 +139,13 @@ impl RobloxExplorerState {
         cx: &mut Context<AgentCockpitApp>,
     ) -> Self {
         let filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filtrar archivos o buscar…")
+            InputState::new(window, cx).placeholder(crate::i18n::t("Filter files or search…", "Filtrar archivos o buscar…"))
         });
-        let edit_prop_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nuevo valor…"));
-        let edit_attr_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Atributo"));
-        let edit_attr_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Valor"));
-        let edit_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tag CollectionService"));
-        let watch_edit_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nuevo valor (Play/Edit)…"));
+        let edit_prop_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("New value…", "Nuevo valor…")));
+        let edit_attr_key_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("Attribute", "Atributo")));
+        let edit_attr_val_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("Value", "Valor")));
+        let edit_tag_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("CollectionService tag", "Tag CollectionService")));
+        let watch_edit_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("New value (Play/Edit)…", "Nuevo valor (Play/Edit)…")));
         let filter_sub = cx.subscribe_in(
             &filter_input,
             window,

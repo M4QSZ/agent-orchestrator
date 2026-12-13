@@ -52,7 +52,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .outline()
                             .label("+ Prompt")
-                            .tooltip("Insertar reporte UI Audit ($0) en el composer para arreglar sin screenshots")
+                            .tooltip(crate::i18n::t("Add the UI audit report ($0) to the prompt to fix issues without screenshots", "Insertar reporte UI Audit ($0) en el composer para arreglar sin screenshots"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.insert_roblox_ref_into_composer(&prompt_text, window, cx);
                             })),
@@ -191,7 +191,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .label(if auto_on { "Auto 2s ✓" } else { "Auto 2s" })
-                                    .tooltip("Refresca todos los pins en 1 llamada batch cada 2s (sin congelar Studio)")
+                                    .tooltip(crate::i18n::t("Refresh all pinned variables in one batch every 2 seconds without freezing Studio", "Refresca todos los pins en 1 llamada batch cada 2s (sin congelar Studio)"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.roblox_explorer_toggle_watch_auto(cx);
                                     })),
@@ -202,7 +202,7 @@ impl AgentCockpitApp {
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
                                     .loading(busy)
-                                    .tooltip("Leer todas las variables fijadas en 1 RPC batch ($0)")
+                                    .tooltip(crate::i18n::t("Read all pinned variables in one RPC batch ($0)", "Leer todas las variables fijadas en 1 RPC batch ($0)"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.roblox_explorer_refresh_watchlist(cx);
                                     })),
@@ -213,7 +213,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .outline()
                                         .label("+ Prompt")
-                                        .tooltip("Adjuntar snapshot actual del Watchlist al composer")
+                                        .tooltip(crate::i18n::t("Attach the current watchlist to the prompt", "Adjuntar snapshot actual del Watchlist al composer"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.insert_roblox_ref_into_composer(
                                                 &prompt_snippet,
@@ -243,7 +243,7 @@ impl AgentCockpitApp {
                         .text_size(px(10.))
                         .text_color(muted)
                         .whitespace_normal()
-                        .child("Inspecciona (👁) un nodo y pulsa 📌 en un Attribute o '+ Watch' en un ValueBase para leer/editar en vivo en Play (Client/Server) o Edit sin print()."),
+                        .child(crate::i18n::t("Inspect (👁) a node. Pin (📌) an Attribute or select '+ Watch' on a ValueBase to read and edit live in Play (Client/Server) or Edit without print().", "Inspecciona (👁) un nodo y pulsa 📌 en un Attribute o '+ Watch' en un ValueBase para leer/editar en vivo en Play (Client/Server) o Edit sin print().")),
                 )
             })
             .children(items.into_iter().enumerate().map(|(ix, item)| {
@@ -376,9 +376,9 @@ impl AgentCockpitApp {
                                     Button::new(("rbx-watch-set", ix))
                                         .xsmall()
                                         .outline()
-                                        .label("Set")
+                                        .label(crate::i18n::t("Set", "Aplicar"))
                                         .loading(busy)
-                                        .tooltip("Escribir valor en vivo ($0 · Client no replica a Server)")
+                                        .tooltip(crate::i18n::t("Write a live value ($0 · client changes do not replicate to the server)", "Escribir valor en vivo ($0 · Client no replica a Server)"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             let v = this
                                                 .roblox_explorer

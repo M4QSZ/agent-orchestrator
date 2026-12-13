@@ -17,8 +17,13 @@ use crate::workspace_state::atomic_write_bytes;
 const SNAPSHOT_FILE: &str = "ui_settings_snapshot.json";
 const IPC_DIR: &str = "settings_ipc";
 
-/// Catálogo estable de las 18 paletas visuales de Cockpit `(id, nombre, categoría)`.
+/// Catálogo estable de las 23 paletas visuales de Cockpit `(id, nombre, categoría)`.
 pub const THEME_PRESETS: &[(&str, &str, &str)] = &[
+    ("suite-cockpit", "Cockpit", "Suite"),
+    ("suite-cluster", "Cluster", "Suite"),
+    ("suite-kepler", "Kepler", "Suite"),
+    ("suite-tess", "Tess", "Suite"),
+    ("suite-obliterate", "Obliterate", "Suite"),
     ("cockpit-graphite", "Cockpit Graphite", "Neutral"),
     ("obsidian-oled", "Obsidian OLED", "Neutral"),
     ("github-dimmed", "GitHub Dark Dimmed", "Neutral"),
@@ -46,7 +51,8 @@ pub fn resolve_theme_id(raw: &str) -> Option<&'static str> {
         return None;
     }
     let alias = match key.as_str() {
-        "default" | "base" | "oscuro" | "dark" | "graphite" | "grafito" => Some("cockpit-graphite"),
+        "default" | "base" | "predeterminado" => Some("suite-cockpit"),
+        "oscuro" | "dark" | "graphite" | "grafito" => Some("cockpit-graphite"),
         "oled" | "negro" | "black" | "obsidian" => Some("obsidian-oled"),
         "github" | "github-dark" | "dimmed" => Some("github-dimmed"),
         "tokyo" => Some("tokyo-night"),
@@ -171,7 +177,7 @@ fn default_true() -> bool {
 }
 
 fn default_theme() -> String {
-    "cockpit-graphite".into()
+    "suite-cockpit".into()
 }
 
 fn default_ui_language() -> String {

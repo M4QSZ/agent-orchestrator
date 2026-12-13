@@ -108,7 +108,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(muted)
-                                                .child("Conectando con Roblox Studio…"),
+                                                .child(crate::i18n::t("Connecting to Roblox Studio…", "Conectando con Roblox Studio…")),
                                         ),
                                 )
                             })
@@ -129,21 +129,21 @@ impl AgentCockpitApp {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .child("Roblox Studio offline"),
+                                                .child(crate::i18n::t("Roblox Studio offline", "Roblox Studio sin conexión")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.))
                                                 .text_color(muted)
                                                 .whitespace_normal()
-                                                .child("Abre tu .rbxlx en Roblox Studio para explorar jerarquías y arrastrar rutas exactas al composer."),
+                                                .child(crate::i18n::t("Open your .rbxlx in Roblox Studio to explore the hierarchy and drag exact paths into the prompt.", "Abre tu .rbxlx en Roblox Studio para explorar jerarquías y arrastrar rutas exactas al composer.")),
                                         )
                                         .child(
                                             Button::new("rbx-exp-retry")
                                                 .xsmall()
                                                 .outline()
                                                 .icon(LucideIconName::RefreshCw)
-                                                .label("Conectar")
+                                                .label(crate::i18n::t("Connect", "Conectar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.roblox_explorer_refresh_all(cx);
                                                 })),
@@ -175,7 +175,7 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .outline()
                                                         .icon(LucideIconName::Search)
-                                                        .label("Buscar en todo Studio")
+                                                        .label(crate::i18n::t("Search all of Studio", "Buscar en todo Studio"))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.roblox_explorer_run_remote_search(cx);
                                                         })),
@@ -218,7 +218,7 @@ impl AgentCockpitApp {
                                                     this.roblox_explorer.remote_results.clear();
                                                     cx.notify();
                                                 }))
-                                                .child("Volver al árbol"),
+                                                .child(crate::i18n::t("Back to tree", "Volver al árbol")),
                                         ),
                                 )
                             })

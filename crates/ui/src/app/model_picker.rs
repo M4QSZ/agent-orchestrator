@@ -180,7 +180,7 @@ impl AgentCockpitApp {
                 let muted = pop_cx.theme().muted_foreground;
                 let fg = pop_cx.theme().foreground;
 
-                // Theme-adaptive surface tokens (honors all 18 themes, High Contrast & Monochrome)
+                // Theme-adaptive surface tokens (honors all 23 themes, High Contrast & Monochrome)
                 let hairline = pal.hairline;
                 let hairline_strong = pal.border;
                 let surface_subtle = pal.pill_bg;

@@ -313,6 +313,13 @@ impl AgentCockpitApp {
 
     /// Mueve un chat a la papelera (recuperable durante 15 días antes de purgarse).
     pub(in crate::app) fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        self.trash_thread_without_snapshot(thread_id);
+        self.sync_tray_attention_badge();
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(super) fn trash_thread_without_snapshot(&mut self, thread_id: ThreadId) {
         if self.renaming_thread.is_some_and(|(id, _)| id == thread_id) {
             self.renaming_thread = None;
         }
@@ -345,7 +352,6 @@ impl AgentCockpitApp {
         self.threads[pos].needs_attention = None;
         self.threads[pos].interrupting = false;
         self.threads[pos].active_turn_ix = None;
-        self.sync_tray_attention_badge();
         if self.active_thread == Some(thread_id) {
             self.active_thread = self
                 .threads
@@ -354,8 +360,6 @@ impl AgentCockpitApp {
                 .or_else(|| self.threads.iter().find(|t| t.id != thread_id && !t.is_trashed() && !t.archived))
                 .map(|t| t.id);
         }
-        self.save_workspace_snapshot();
-        cx.notify();
     }
 
     /// Recupera un chat desde la papelera.
@@ -866,42 +870,6 @@ impl AgentCockpitApp {
         if self.todo_link_picker_for.as_deref() == Some(todo_id) {
             self.todo_link_picker_for = None;
         }
-        self.save_workspace_snapshot();
-        cx.notify();
-    }
-
-    pub(in crate::app) fn clear_all_threads(&mut self, cx: &mut Context<Self>) {
-        self.renaming_thread = None;
-        self.split_thread = None;
-        for t in &self.threads {
-            self.dismissed_threads.insert(t.id);
-            if let Some(run_id) = t.active_run_id {
-                self.orchestrator.stop_agent(run_id);
-            }
-            let _ = orchestrator_runtime::long_run::stop_run(&t.working_dir, &t.id.to_string());
-        }
-        self.threads.clear();
-        self.expanded_user_turns.clear();
-        self.expanded_subagent_stacks.clear();
-        self.expanded_failures.clear();
-        self.turn_checks.clear();
-        self.turn_verify_auto_retries.clear();
-        self.turn_run_ids.clear();
-        self.failover_attempted_turns.clear();
-        self.run_to_thread.clear();
-        self.last_event_at_by_run.clear();
-        self.turn_started_at.clear();
-        self.first_delta_at.clear();
-        self.last_tool_at.clear();
-        self.turn_model_ids.clear();
-        self.watchdog_killed_runs.clear();
-        self.long_run_retry_counts.clear();
-        self.pending_md_break.clear();
-        self.delegation_logged.clear();
-        self.pending_steer_attachments.clear();
-        self.steps_scroll_handles.borrow_mut().clear();
-        self.copy_parts_cache.borrow_mut().clear();
-        self.active_thread = None;
         self.save_workspace_snapshot();
         cx.notify();
     }

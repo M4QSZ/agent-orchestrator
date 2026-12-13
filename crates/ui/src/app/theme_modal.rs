@@ -1,4 +1,4 @@
-//! Modal selector de apariencia y paletas (18 presets en 4 grupos + acento monocromo + alto contraste).
+//! Modal selector de apariencia y paletas (23 presets en 5 grupos + acento monocromo + alto contraste).
 
 use super::*;
 use crate::theme::{
@@ -124,7 +124,7 @@ impl AgentCockpitApp {
         let next = if self.theme_preset.is_dark() {
             ThemePreset::PaperLight
         } else {
-            ThemePreset::CockpitGraphite
+            ThemePreset::default()
         };
         self.set_theme_preset(next, self.theme_monochrome_accent, window, cx);
     }
@@ -201,7 +201,7 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let active_spec_owned = resolve_theme_spec(active_preset.spec(), mono_now, hc_now);
         let active_spec = &active_spec_owned;
-        let is_default = active_preset == ThemePreset::CockpitGraphite
+        let is_default = active_preset == ThemePreset::default()
             && !mono_now
             && !hc_now
             && !glass_now;
@@ -340,8 +340,8 @@ impl AgentCockpitApp {
                                         make_wrapped_tooltip(
                                             crate::i18n::tr(
                                                 lang,
-                                                "WCAG AAA high contrast adapted to each of the 18 themes' own color hue (dark and light).",
-                                                "Alto contraste (WCAG AAA) adaptado al color propio de cada uno de los 18 temas (oscuros y claros).",
+                                                "WCAG AAA high contrast adapted to each of the 23 themes' own color hue (dark and light).",
+                                                "Alto contraste (WCAG AAA) adaptado al color propio de cada uno de los 23 temas (oscuros y claros).",
                                             )
                                             .into(),
                                             w,
@@ -477,18 +477,18 @@ impl AgentCockpitApp {
                             })
                             .when(!is_default, |row| {
                                 row.child(
-                                    Button::new("theme-reset-graphite")
+                                    Button::new("theme-reset-default")
                                         .small()
                                         .ghost()
                                         .label("Original")
                                         .tooltip(crate::i18n::tr(
                                             lang,
-                                            "Reset to Nadir",
-                                            "Volver a Nadir",
+                                            "Reset to Cockpit",
+                                            "Volver a Cockpit",
                                         ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.set_theme_full(
-                                                ThemePreset::CockpitGraphite,
+                                                ThemePreset::default(),
                                                 false,
                                                 false,
                                                 false,
@@ -805,6 +805,32 @@ impl AgentCockpitApp {
                                             };
                                             div()
                                                 .id("theme-glass-slider-hit")
+                                                .role(gpui::Role::Slider)
+                                                .focusable()
+                                                .tab_stop(true)
+                                                .aria_label(crate::i18n::t("Glass opacity", "Opacidad del vidrio"))
+                                                .aria_value(format!("{current_pct}%"))
+                                                .aria_min_numeric_value(f64::from(min_pct))
+                                                .aria_max_numeric_value(f64::from(max_pct))
+                                                .aria_numeric_value(f64::from(current_pct))
+                                                .aria_numeric_value_step(1.)
+                                                .rounded_full()
+                                                .focus_visible(move |s| s.border_1().border_color(accent))
+                                                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                                                    if e.keystroke.modifiers.modified() { return; }
+                                                    if let Some(next) = crate::theme::controls::opacity_key(
+                                                        this.theme_glass_opacity_pct, &e.keystroke.key,
+                                                    ) {
+                                                        cx.stop_propagation();
+                                                        window.prevent_default();
+                                                        if next != this.theme_glass_opacity_pct {
+                                                            this.set_theme_full(
+                                                                this.theme_preset, this.theme_monochrome_accent, this.theme_high_contrast,
+                                                                true, next, window, cx,
+                                                            );
+                                                        }
+                                                    }
+                                                }))
                                                 .absolute()
                                                 .inset_0()
                                                 .child(

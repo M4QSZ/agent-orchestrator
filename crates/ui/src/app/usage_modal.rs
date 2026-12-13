@@ -159,8 +159,8 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Sparkles)
-                                    .label("Benchmarks")
-                                    .tooltip("Abrir apartado dedicado de Benchmarks, ranking de valor y comparativa real")
+                                    .label(crate::i18n::t("Benchmarks", "Pruebas de rendimiento"))
+                                    .tooltip(crate::i18n::t("Open benchmarks, value rankings and measured results", "Abrir apartado dedicado de Benchmarks, ranking de valor y comparativa real"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Benchmarks);
                                         cx.notify();
@@ -343,7 +343,7 @@ impl AgentCockpitApp {
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .child("Ahorro Real Acumulado"),
+                                                .child(crate::i18n::t("Total measured savings", "Ahorro Real Acumulado")),
                                         )
                                         .child(
                                             div()
@@ -378,8 +378,8 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .icon(LucideIconName::ExternalLink)
-                                                .label("Observatorio")
-                                                .tooltip("Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)")
+                                                .label(crate::i18n::t("Observatory", "Observatorio"))
+                                                .tooltip(crate::i18n::t("Rebuild and open the comparison report (docs/cockpit-observatory.html)", "Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)"))
                                                 .on_click(cx.listener(|this, _, _, _| {
                                                     let repo = orchestrator_runtime::bridges::detect_cockpit_repo_root()
                                                         .unwrap_or_else(|| this.working_dir.clone());
@@ -400,7 +400,7 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .label(crate::i18n::tr(lang, "Clean", "Depurar"))
-                                                .tooltip("Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex")
+                                                .tooltip(crate::i18n::t("Recalculate usage_stats.json after subtracting historical AGY/Codex cumulative counts", "Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     if let Ok((n, _, _)) = accounts::sanitize_legacy_usage_stats_from_events() {
                                                         this.usage_per_model = accounts::load_usage_stats()
@@ -436,7 +436,7 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child("Valor API Global"))
+                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("Total API value", "Valor API Global")))
                                         .child(
                                             div()
                                                 .text_lg()
@@ -460,7 +460,7 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro KV-Cache"))
+                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("KV cache savings", "Ahorro KV-Cache")))
                                         .child(
                                             div()
                                                 .text_lg()
@@ -468,7 +468,7 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("+${global_cache_saved_usd:.2}")),
                                         )
-                                        .child(div().text_size(px(10.)).text_color(muted).child("Descuento 90–95% caché")),
+                                        .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("90% to 95% cache discount", "Descuento 90–95% caché"))),
                                 )
                                 .child(
                                     v_flex()
@@ -480,7 +480,7 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro Neto Global"))
+                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("Total net savings", "Ahorro Neto Global")))
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -554,7 +554,7 @@ impl AgentCockpitApp {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("Ranking de valor por tarea, matriz de subagentes y pruebas reales de velocidad y precisión."),
+                            .child(crate::i18n::t("Value by task, subagent comparisons and measured speed and accuracy.", "Ranking de valor por tarea, matriz de subagentes y pruebas reales de velocidad y precisión.")),
                     )
                     .child(
                         h_flex()
@@ -564,7 +564,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Zap)
-                                    .label("Usos y límites")
+                                    .label(crate::i18n::t("Usage and limits", "Usos y límites"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Usage);
                                         cx.notify();
@@ -575,7 +575,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::Sparkles)
-                                    .label("Comparativa A/B ciega")
+                                    .label(crate::i18n::t("Blind A/B comparison", "Comparativa A/B ciega"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::BlindCompare);
                                         cx.notify();

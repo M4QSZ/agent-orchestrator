@@ -29,7 +29,7 @@ struct MobileDiffSnapshot {
 }
 
 /// Estado central `@MainActor` de Cockpit Mobile iOS: coordina emparejamiento, polling 2.5 s,
-/// cola offline en Keychain, conmutación Wi-Fi ↔ 4G, 18 temas, Sesión Cockpit, Modo Sencillo/Pro
+/// cola offline en Keychain, conmutación Wi-Fi ↔ 4G, 23 temas, Sesión Cockpit, Modo Sencillo/Pro
 /// e IA local multi-conversación en el teléfono, en paridad 1:1 con Android.
 @MainActor
 final class CockpitStore: ObservableObject {
@@ -57,8 +57,8 @@ final class CockpitStore: ObservableObject {
     @Published var activeLocalChatId: String? { didSet { bindDraft() } }
     @Published var localTurns: [LocalAiTurn] = []
 
-    // Apariencia (18 paletas + monocromo + sync Desktop)
-    @Published var themeId: String = "cockpit-graphite"
+    // Apariencia (23 paletas + monocromo + sync Desktop)
+    @Published var themeId: String = "suite-cockpit"
     @Published var monochromeAccent: Bool = false
     @Published var themeSyncWithDesktop: Bool = false
     @Published var themeRevision: Int = 0
@@ -195,7 +195,7 @@ final class CockpitStore: ObservableObject {
     init() {
         proMode = store.get("mobile_pro_mode") == "1"
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
-        let savedTheme = store.get("mobile_theme_id") ?? "cockpit-graphite"
+        let savedTheme = store.get("mobile_theme_id") ?? "suite-cockpit"
         let savedMono = store.get("mobile_theme_mono") == "1"
         CockpitTheme.apply(id: savedTheme, mono: savedMono)
         themeId = CockpitTheme.currentId
@@ -372,7 +372,7 @@ final class CockpitStore: ObservableObject {
         return parts.isEmpty ? "" : "· \(parts.joined(separator: " · "))"
     }
 
-    // MARK: - Apariencia (18 temas)
+    // MARK: - Apariencia (23 temas)
 
     func applyTheme(id: String, mono: Bool, persistManual: Bool) {
         let spec = CockpitTheme.findById(id)

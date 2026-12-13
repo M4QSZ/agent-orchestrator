@@ -79,7 +79,7 @@ impl AgentCockpitApp {
                             Button::new("fs-exp-sync-ws")
                                 .xsmall()
                                 .outline()
-                                .label("Cargar")
+                                .label(crate::i18n::t("Load", "Cargar"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.explorer_refresh_fs(cx);
                                 })),
@@ -120,7 +120,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(muted)
-                                                .child("Leyendo archivos del proyecto…"),
+                                                .child(crate::i18n::t("Reading project files…", "Leyendo archivos del proyecto…")),
                                         ),
                                 )
                             })
@@ -387,7 +387,7 @@ impl AgentCockpitApp {
                                 Button::new("fs-prev-cite")
                                     .xsmall()
                                     .outline()
-                                    .label("@ Citar")
+                                    .label(crate::i18n::t("@ Reference", "@ Citar"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.insert_roblox_ref_into_composer(&ref_copy, window, cx);
                                     })),
@@ -396,7 +396,7 @@ impl AgentCockpitApp {
                                 Button::new("fs-prev-open")
                                     .xsmall()
                                     .ghost()
-                                    .label("Abrir")
+                                    .label(crate::i18n::t("Open", "Abrir"))
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         this.explorer_open_path_in_os(&path_open);
                                     })),

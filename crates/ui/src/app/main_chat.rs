@@ -1213,8 +1213,8 @@ impl AgentCockpitApp {
                                                     "Delete subtask",
                                                     "Eliminar subtarea",
                                                 ))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.delete_todo_item(&id_del, cx);
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.confirm_todo_delete(&id_del, window, cx);
                                                 })),
                                         )
                                 })),

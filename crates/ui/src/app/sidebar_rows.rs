@@ -516,15 +516,28 @@ impl AgentCockpitApp {
                                         .hover(move |s| s.bg(action_hover_bg).text_color(del_hover_col))
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Close conversation", "Cerrar conversación").into(),
+                                                crate::i18n::tr(lang, "Move conversation to Trash", "Mover conversación a la papelera").into(),
                                                 w,
                                                 cx,
                                             )
                                         })
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                        .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            this.delete_thread(tid, cx);
+                                            let Some(target) = this.threads.iter().find(|t| t.id == tid) else { return; };
+                                            let title = clean_sidebar_thread_title(&target.title, &target.working_dir);
+                                            let info = crate::i18n::t(
+                                                "Move this conversation to Trash? Any active run will stop.",
+                                                "¿Mover esta conversación a la papelera? Se detendrá la ejecución activa.",
+                                            );
+                                            let owner = cx.weak_entity();
+                                            super::confirm_removal::ask(format!("{title}\n{info}"), true, false, window, cx, move |_, _, cx| {
+                                                let _ = owner.update(cx, |this, cx| {
+                                                    if this.threads.iter().any(|t| t.id == tid) {
+                                                        this.delete_thread(tid, cx);
+                                                    }
+                                                });
+                                            });
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Close)

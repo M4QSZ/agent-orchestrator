@@ -419,7 +419,7 @@ impl AgentCockpitApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child("Costo-beneficio por tarea"),
+                                    .child(crate::i18n::t("Cost and benefit by task", "Costo-beneficio por tarea")),
                             ),
                     )
                     .child(

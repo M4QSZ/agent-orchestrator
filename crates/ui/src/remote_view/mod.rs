@@ -72,14 +72,14 @@ impl PeerHub {
             last_hello: None,
             origin_input: cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("http://192.168.x.x:47823 (Wi-Fi) o https://relay.workers.dev/n/... (4G)")
+                    .placeholder(crate::i18n::t("http://192.168.x.x:47823 (Wi-Fi) or https://relay.workers.dev/n/... (4G)", "http://192.168.x.x:47823 (Wi-Fi) o https://relay.workers.dev/n/... (4G)"))
             }),
-            otp_input: cx.new(|cx| InputState::new(window, cx).placeholder("Código de 8 dígitos")),
-            label_input: cx.new(|cx| InputState::new(window, cx).placeholder("Nombre (ej. Laptop Linux / Mac)")),
+            otp_input: cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("8-digit code", "Código de 8 dígitos"))),
+            label_input: cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("Name (e.g. Linux laptop / Mac)", "Nombre (ej. Laptop Linux / Mac)"))),
             prompt_input: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 6)
-                    .placeholder("Prompt para el equipo remoto…")
+                    .placeholder(crate::i18n::t("Prompt for the remote computer…", "Prompt para el equipo remoto…"))
             }),
             transcript_scroll: ScrollHandle::new(),
         }

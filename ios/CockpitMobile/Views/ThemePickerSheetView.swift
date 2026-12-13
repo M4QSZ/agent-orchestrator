@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Selector nativo de las 18 apariencias de Cockpit (4 categorías),
+/// Selector nativo de las 23 apariencias de Cockpit (5 categorías),
 /// toggle de Acento Monocromo y sincronización automática con Cockpit Desktop,
 /// en paridad 1:1 con `CockpitThemePicker.kt`.
 struct ThemePickerSheetView: View {
@@ -95,7 +95,7 @@ struct ThemePickerSheetView: View {
                         .cornerRadius(12)
                     }
 
-                    // 3. Las 18 paletas agrupadas en las 4 categorías exactas de Desktop
+                    // 3. Las 23 paletas agrupadas en las 5 categorías exactas de Desktop
                     Picker("Colección", selection: Binding(
                         get: { collection ?? activeSpec.category },
                         set: { collection = $0 }
@@ -104,7 +104,8 @@ struct ThemePickerSheetView: View {
                             Text(cat.title).tag(cat)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
+                    .tint(CockpitTheme.accent)
                     ForEach([collection ?? activeSpec.category]) { cat in
                         let items = CockpitTheme.presets.filter { $0.category == cat }
                         VStack(alignment: .leading, spacing: 6) {

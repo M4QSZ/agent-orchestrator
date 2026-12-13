@@ -1,7 +1,7 @@
-﻿//! Catálogo de las 18 paletas de Cockpit agrupadas en 4 categorías.
+﻿//! Catálogo de las 23 paletas de Cockpit agrupadas en 5 categorías.
 //!
 //! Todas las paletas preservan la jerarquía de 3 superficies (`sidebar` < `bg` < `card`) y
-//! mantienen `Nadir` como tema original exacto por defecto.
+//! conservan el tema original `Nadir` entre las opciones.
 
 use super::presets_catalog::{spec_classic, spec_neutral};
 use super::presets_catalog_warm::{spec_light, spec_warm};
@@ -9,6 +9,7 @@ use super::presets_catalog_warm::{spec_light, spec_warm};
 /// Categoría visual del selector de paletas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThemeCategory {
+    Suite,
     Neutral,
     Classic,
     Warm,
@@ -16,10 +17,11 @@ pub(crate) enum ThemeCategory {
 }
 
 impl ThemeCategory {
-    pub(crate) const ALL: [Self; 4] = [Self::Neutral, Self::Classic, Self::Warm, Self::Light];
+    pub(crate) const ALL: [Self; 5] = [Self::Suite, Self::Neutral, Self::Classic, Self::Warm, Self::Light];
 
     pub(crate) fn title(self) -> &'static str {
         match self {
+            Self::Suite => "Suite",
             Self::Neutral => crate::i18n::t("Eclipse", "Eclipse"),
             Self::Classic => crate::i18n::t("Orbit", "Órbita"),
             Self::Warm => crate::i18n::t("Solstice", "Solsticio"),
@@ -29,6 +31,7 @@ impl ThemeCategory {
 
     pub(crate) fn subtitle(self) -> &'static str {
         match self {
+            Self::Suite => crate::i18n::t("App themes", "Temas de las apps"),
             Self::Neutral => crate::i18n::t("Black and gray with subtle accents", "Negros y grises con acentos discretos"),
             Self::Classic => crate::i18n::t("Blue and violet on dark backgrounds", "Azules y violetas sobre fondos oscuros"),
             Self::Warm => crate::i18n::t("Amber, rose and green on dark backgrounds", "Ámbar, rosa y verde sobre fondos oscuros"),
@@ -37,10 +40,9 @@ impl ThemeCategory {
     }
 }
 
-/// Identificador estable de cada una de las 18 paletas soportadas.
+/// Identificador estable de cada una de las 23 paletas soportadas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ThemePreset {
-    #[default]
     CockpitGraphite,
     ObsidianOled,
     GitHubDarkDimmed,
@@ -59,6 +61,12 @@ pub(crate) enum ThemePreset {
     PaperLight,
     TokyoNightDay,
     CatppuccinLatte,
+    #[default]
+    SuiteCockpit,
+    SuiteCluster,
+    SuiteKepler,
+    SuiteTess,
+    SuiteObliterate,
 }
 
 /// Definición completa de tokens hexadecimales para una paleta de Cockpit.
@@ -88,7 +96,7 @@ pub(crate) struct ThemeSpec {
     pub(crate) sel: u32,
 }
 
-pub(crate) const ALL_PRESETS: [ThemePreset; 18] = [
+pub(crate) const ALL_PRESETS: [ThemePreset; 23] = [
     // 1. Neutros (3)
     ThemePreset::CockpitGraphite,
     ThemePreset::ObsidianOled,
@@ -111,11 +119,19 @@ pub(crate) const ALL_PRESETS: [ThemePreset; 18] = [
     ThemePreset::PaperLight,
     ThemePreset::TokyoNightDay,
     ThemePreset::CatppuccinLatte,
+    ThemePreset::SuiteCockpit,
+    ThemePreset::SuiteCluster,
+    ThemePreset::SuiteKepler,
+    ThemePreset::SuiteTess,
+    ThemePreset::SuiteObliterate,
 ];
 
 impl ThemePreset {
     pub(crate) fn from_id(raw: &str) -> Self {
         let key = raw.trim();
+        if key.is_empty() {
+            return Self::default();
+        }
         ALL_PRESETS
             .iter()
             .copied()
@@ -141,6 +157,11 @@ impl ThemePreset {
 
     pub(crate) const fn spec(self) -> &'static ThemeSpec {
         match self {
+            Self::SuiteCockpit => super::suite_presets::COCKPIT,
+            Self::SuiteCluster => super::suite_presets::CLUSTER,
+            Self::SuiteKepler => super::suite_presets::KEPLER,
+            Self::SuiteTess => super::suite_presets::TESS,
+            Self::SuiteObliterate => super::suite_presets::OBLITERATE,
             Self::CockpitGraphite | Self::ObsidianOled | Self::GitHubDarkDimmed => spec_neutral(self),
             Self::TokyoNight
             | Self::TokyoNightStorm

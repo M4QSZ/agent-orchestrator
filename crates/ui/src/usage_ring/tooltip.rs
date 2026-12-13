@@ -112,7 +112,7 @@ pub fn tooltip(
                                     ..muted
                                 }
                             })
-                            .child("CUOTA DISPONIBLE"),
+                            .child(crate::i18n::t("AVAILABLE QUOTA", "CUOTA DISPONIBLE")),
                     )
                     .child(
                         div()
@@ -123,7 +123,7 @@ pub fn tooltip(
                             .text_size(px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(muted)
-                            .child("Clic → Usos"),
+                            .child(crate::i18n::t("Click to see usage", "Clic → Usos")),
                     ),
             )
             .children(

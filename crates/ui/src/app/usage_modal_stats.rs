@@ -345,7 +345,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("KV Cache Hit Rate"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("KV Cache Hit Rate", "Aciertos de caché KV")))
                                     .child(
                                         h_flex()
                                             .items_center()

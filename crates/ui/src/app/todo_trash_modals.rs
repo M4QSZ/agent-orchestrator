@@ -708,8 +708,8 @@ impl AgentCockpitApp {
                                                                     "Delete subtask",
                                                                     "Eliminar subtarea",
                                                                 ))
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    this.delete_todo_item(&id_del, cx);
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                    this.confirm_todo_delete(&id_del, window, cx);
                                                                 })),
                                                         ),
                                                 )
@@ -838,8 +838,8 @@ impl AgentCockpitApp {
                                                             .ghost()
                                                             .icon(LucideIconName::Close)
                                                             .tooltip(crate::i18n::tr(lang, "Delete task", "Eliminar tarea"))
-                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                this.delete_todo_item(&id_del, cx);
+                                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                                this.confirm_todo_delete(&id_del, window, cx);
                                                             })),
                                                     ),
                                             ),
@@ -960,8 +960,9 @@ impl AgentCockpitApp {
                                 .small()
                                 .outline()
                                 .label(crate::i18n::tr(lang, "Empty Trash", "Vaciar papelera"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.empty_trash(cx);
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let title = crate::i18n::t("Empty Trash?", "¿Vaciar la papelera?");
+                                    this.confirm_permanent_removal(title.into(), window, cx, |app, cx| app.empty_trash(cx));
                                 })),
                         )
                     }),
@@ -1115,8 +1116,14 @@ impl AgentCockpitApp {
                                                             "Delete permanently",
                                                             "Eliminar definitivamente",
                                                         ))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.permanently_delete_trashed_project(&p_del, cx);
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            let path = p_del.clone();
+                                                            let info = crate::i18n::t("Delete the project and its trashed chats?", "¿Eliminar el proyecto y sus chats en la papelera?");
+                                                            this.confirm_permanent_removal(format!("{info}\n{path}"), window, cx, move |app, cx| {
+                                                                if app.trashed_projects.iter().any(|p| p.path == path) {
+                                                                    app.permanently_delete_trashed_project(&path, cx);
+                                                                }
+                                                            });
                                                         })),
                                                 ),
                                         )
@@ -1234,8 +1241,13 @@ impl AgentCockpitApp {
                                                             "Delete permanently",
                                                             "Eliminar definitivamente",
                                                         ))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.permanently_delete_thread(tid, cx);
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            let Some(chat) = this.threads.iter().find(|t| t.id == tid && t.is_trashed()) else { return; };
+                                                            this.confirm_permanent_removal(chat.title.clone(), window, cx, move |app, cx| {
+                                                                if app.threads.iter().any(|t| t.id == tid && t.is_trashed()) {
+                                                                    app.permanently_delete_thread(tid, cx);
+                                                                }
+                                                            });
                                                         })),
                                                 ),
                                         )

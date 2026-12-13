@@ -130,7 +130,7 @@ impl AgentCockpitApp {
                 .gap_1p5()
                 .child(modal_section_label(format!("{title} ({})", items.len()), muted))
                 .when(items.is_empty(), |col| {
-                    col.child(div().text_xs().text_color(muted).child("Sin archivos en esta sección."))
+                    col.child(div().text_xs().text_color(muted).child(crate::i18n::t("No files in this section.", "Sin archivos en esta sección.")))
                 })
                 .children(items.into_iter().enumerate().map(|(ix, entry)| {
                     let path_act = entry.path.clone();
@@ -258,7 +258,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .disabled(busy)
-                                    .label("Stage todo")
+                                    .label(crate::i18n::t("Stage all", "Stage todo"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         if let Err(e) = worktree::stage_all(&dir_stage_all) {
                                             this.git_publish_notice = Some(e);
@@ -273,7 +273,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .disabled(busy)
-                                    .label("Borrador $0")
+                                    .label(crate::i18n::t("Draft $0", "Borrador $0"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh_git_publish_state(true, window, cx);
                                     })),
@@ -309,7 +309,7 @@ impl AgentCockpitApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
-                            .child("Título Commit / PR"),
+                            .child(crate::i18n::t("Commit / PR title", "Título Commit / PR")),
                     )
                     .child(Input::new(&self.git_publish_title))
                     .child(
@@ -317,7 +317,7 @@ impl AgentCockpitApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
-                            .child("Descripción PR (editable)"),
+                            .child(crate::i18n::t("PR description (editable)", "Descripción PR (editable)")),
                     )
                     .child(div().h(px(86.)).child(Textarea::new(&self.git_publish_body)))
                     .child(
@@ -382,7 +382,7 @@ impl AgentCockpitApp {
                                             .small()
                                             .secondary()
                                             .disabled(busy)
-                                            .label("Commit & Push")
+                                            .label(crate::i18n::t("Commit & Push", "Commit y push"))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 let msg = this.git_publish_title.read(cx).value().to_string();
                                                 let d = dir_push.clone();

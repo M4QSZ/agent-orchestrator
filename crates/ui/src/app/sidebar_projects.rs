@@ -699,9 +699,21 @@ impl AgentCockpitApp {
                                             "Delete section (projects stay)",
                                             "Eliminar sección (los proyectos se conservan)",
                                         ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                        .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            this.delete_section(&sec_id_del, cx);
+                                            let id = sec_id_del.clone();
+                                            let Some(section) = this.project_sections.iter().find(|s| s.id == id) else { return; };
+                                            let info = crate::i18n::t("Delete this section and keep its projects?", "¿Eliminar la sección y conservar sus proyectos?");
+                                            let description = format!("{}\n{info}", section.name);
+                                            let owner = cx.weak_entity();
+                                            super::confirm_removal::ask(description, false, this.skip_list_delete_prompt, window, cx, move |remember, _, cx| {
+                                                let _ = owner.update(cx, |this, cx| {
+                                                    if this.project_sections.iter().any(|s| s.id == id) {
+                                                        this.skip_list_delete_prompt |= remember;
+                                                        this.delete_section(&id, cx);
+                                                    }
+                                                });
+                                            });
                                         })),
                                 ),
                         )
@@ -1104,9 +1116,21 @@ impl AgentCockpitApp {
                                             "Move project to Trash (15d recovery)",
                                             "Mover proyecto a la papelera (recuperable 15d)",
                                         ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                        .on_click(cx.listener(move |_, _, window, cx| {
                                             cx.stop_propagation();
-                                            this.close_project(&f_close, cx);
+                                            let path = f_close.clone();
+                                            let info = crate::i18n::t(
+                                                "Move this project and its conversations to Trash? Files on disk will be kept.",
+                                                "¿Mover este proyecto y sus conversaciones a la papelera? Se conservarán los archivos del disco.",
+                                            );
+                                            let owner = cx.weak_entity();
+                                            super::confirm_removal::ask(format!("{}\n{info}", path.display()), true, false, window, cx, move |_, _, cx| {
+                                                let _ = owner.update(cx, |this, cx| {
+                                                    if this.open_projects.contains(&path) {
+                                                        this.close_project(&path, cx);
+                                                    }
+                                                });
+                                            });
                                         })),
                                 )
                             }),

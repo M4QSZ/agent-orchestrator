@@ -1,4 +1,4 @@
-//! Pruebas unitarias de integridad, contraste WCAG y resolución de las 18 paletas.
+//! Pruebas unitarias de integridad, contraste WCAG y resolución de las 23 paletas.
 
 use std::collections::HashSet;
 
@@ -9,8 +9,9 @@ use super::transform::{
 };
 
 #[test]
-fn catalog_has_exact_18_presets_in_4_groups() {
-    assert_eq!(ALL_PRESETS.len(), 18);
+fn catalog_has_exact_23_presets_in_5_groups() {
+    assert_eq!(ALL_PRESETS.len(), 23);
+    assert_eq!(ThemePreset::by_category(ThemeCategory::Suite).len(), 5);
     assert_eq!(ThemePreset::by_category(ThemeCategory::Neutral).len(), 3);
     assert_eq!(ThemePreset::by_category(ThemeCategory::Classic).len(), 6);
     assert_eq!(ThemePreset::by_category(ThemeCategory::Warm).len(), 6);
@@ -23,7 +24,7 @@ fn catalog_has_exact_18_presets_in_4_groups() {
         assert_eq!(ThemePreset::from_id(spec.id), preset);
     }
     assert_eq!(ThemePreset::from_id("unknown-theme"), ThemePreset::CockpitGraphite);
-    assert_eq!(ThemePreset::default(), ThemePreset::CockpitGraphite);
+    assert_eq!(ThemePreset::default(), ThemePreset::SuiteCockpit);
 }
 
 #[test]
@@ -51,7 +52,7 @@ fn all_presets_meet_wcag_aa_contrast_for_text_and_primary_cta() {
 }
 
 #[test]
-fn everforest_primary_distinct_from_ok_and_graphite_is_exact_default() {
+fn everforest_primary_distinct_from_ok_and_graphite_keeps_original_values() {
     let g = ThemePreset::CockpitGraphite.spec();
     assert_eq!(g.bg, 0x18181c);
     assert_eq!(g.sidebar, 0x121215);

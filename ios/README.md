@@ -9,7 +9,7 @@ For maintainers, see the [TestFlight release guide](TESTFLIGHT.md) to sign and u
 - **Seamless Wi-Fi LAN ↔ 4G Relay Switching (`CockpitTransport.swift`):** Uses local LAN (`192.168.x.x:47823`) at home and automatically falls back to your HTTPS Cloudflare Relay over 4G/LTE.
 - **Full Pairing Flow:** Native QR scanner (`AVFoundation`), UDP LAN auto-discovery (`255.255.255.255:47824`), manual 8-digit pairing code, and PC-to-PC linking (`/v1/peer-link/propose`).
 - **Keychain Storage (`PrivateStore.swift`):** Credentials, Mesh keys, offline outbox queue, and optional on-device BYOK API keys stored in the iOS Keychain.
-- **Live Chat, Simple/Pro Modes & 18 Themes:** Markdown with copyable code blocks, authenticated image attachments, reasoning/tool steps, subagents, modified files, effort slider, permissions, live steering (`/v1/steer`), and interactive agent requests.
+- **Live Chat, Simple/Pro Modes & 23 Themes:** Markdown with copyable code blocks, authenticated image attachments, reasoning/tool steps, subagents, modified files, effort slider, permissions, live steering (`/v1/steer`), and interactive agent requests.
 - **Live Voice & Inline Dictation (`LiveVoiceManager.swift`, `VoiceDictationManager.swift`):** Bidirectional Gemini Live BYOK audio (`AVAudioEngine` + `URLSessionWebSocketTask`), reactive inline voice dictation (`SFSpeechRecognizer`), and an adaptive Send/Voice composer button.
 - **On-Device BYOK AI (`CockpitLocalAi.swift`):** Use OpenRouter or Gemini directly from your phone without a connected desktop.
 

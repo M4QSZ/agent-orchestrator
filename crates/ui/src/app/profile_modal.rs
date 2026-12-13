@@ -767,6 +767,19 @@ impl AgentCockpitApp {
                     .w_full()
                     .gap_3p5()
                     .child(enter_card)
+                    .child(v_flex().gap_1().p_3().rounded(crate::theme::radius::surface()).bg(pal.pill_bg)
+                        .child(gpui_kit::component::checkbox::Checkbox::new("confirm-section-delete")
+                            .label(crate::i18n::t("Confirm before deleting tasks and sections", "Confirmar al eliminar tareas y secciones"))
+                            .checked(!self.skip_list_delete_prompt)
+                            .on_change(cx.listener(|this, enabled: &bool, _, cx| {
+                                this.skip_list_delete_prompt = !*enabled;
+                                this.save_workspace_snapshot();
+                                cx.notify();
+                            })))
+                        .child(div().text_xs().text_color(muted).child(crate::i18n::t(
+                            "Projects, chats and individual exchanges always ask for confirmation.",
+                            "Los proyectos, chats e intercambios siempre requieren confirmación.",
+                        ))))
                     .child(self.render_privacy_transparency_card(false, cx))
                     .child(self.render_update_settings(cx))
                     .into_any_element()

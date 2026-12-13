@@ -99,8 +99,8 @@ impl AgentCockpitApp {
                                 .xsmall()
                                 .outline()
                                 .icon(LucideIconName::Pin)
-                                .label("Watch")
-                                .tooltip("Fijar .Value al Watchlist en vivo (Client/Server/Edit, $0)")
+                                .label(crate::i18n::t("Watch", "Seguir"))
+                                .tooltip(crate::i18n::t("Pin .Value to the live watchlist (Client/Server/Edit, $0)", "Fijar .Value al Watchlist en vivo (Client/Server/Edit, $0)"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.roblox_explorer_pin_watch(
                                         path_watch_val.clone(),
@@ -116,9 +116,9 @@ impl AgentCockpitApp {
                             Button::new("rbx-inspect-ui-audit")
                                 .xsmall()
                                 .outline()
-                                .label("UI Audit")
+                                .label(crate::i18n::t("UI Audit", "Auditar interfaz"))
                                 .loading(self.roblox_explorer.ui_audit_busy)
-                                .tooltip("Auditar solapes, offscreen, TextFits y móvil en este GUI ($0)")
+                                .tooltip(crate::i18n::t("Check this GUI for overlaps, offscreen items, TextFits and mobile layout ($0)", "Auditar solapes, offscreen, TextFits y móvil en este GUI ($0)"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.roblox_explorer_run_ui_audit(
                                         Some(path_ui_audit.clone()),
@@ -132,7 +132,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .outline()
                             .label("+ Prompt")
-                            .tooltip("Insertar ruta, propiedades, atributos y tags en el composer")
+                            .tooltip(crate::i18n::t("Insert path, properties, attributes and tags in the prompt", "Insertar ruta, propiedades, atributos y tags en el composer"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.insert_roblox_ref_into_composer(&snippet, window, cx);
                             })),
@@ -258,9 +258,9 @@ impl AgentCockpitApp {
                             Button::new("rbx-edit-prop-apply")
                                 .xsmall()
                                 .outline()
-                                .label("Set")
+                                .label(crate::i18n::t("Set", "Aplicar"))
                                 .loading(edit_busy)
-                                .tooltip("Aplicar propiedad directo en Studio (modo Edit, $0)")
+                                .tooltip(crate::i18n::t("Apply the property in Studio (Edit mode, $0)", "Aplicar propiedad directo en Studio (modo Edit, $0)"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let v = this
                                         .roblox_explorer
@@ -392,7 +392,7 @@ impl AgentCockpitApp {
                                 .outline()
                                 .label("+Attr")
                                 .loading(edit_busy)
-                                .tooltip("Agregar/editar atributo via SetAttribute ($0)")
+                                .tooltip(crate::i18n::t("Add or edit an attribute using SetAttribute ($0)", "Agregar/editar atributo via SetAttribute ($0)"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let k = this
                                         .roblox_explorer
@@ -488,7 +488,7 @@ impl AgentCockpitApp {
                                 .outline()
                                 .label("+Tag")
                                 .loading(edit_busy)
-                                .tooltip("Agregar tag CollectionService ($0)")
+                                .tooltip(crate::i18n::t("Add a CollectionService tag ($0)", "Agregar tag CollectionService ($0)"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let t = this
                                         .roblox_explorer

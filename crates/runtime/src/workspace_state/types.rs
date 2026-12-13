@@ -338,6 +338,9 @@ pub struct SavedWorkspaceState {
     /// When `true`, `Enter` inserts a newline and `Cmd+Enter` (macOS) / `Ctrl+Enter` (Win/Linux) sends.
     #[serde(default)]
     pub enter_starts_new_line: bool,
+    /// Only applies to tasks and sections. Chat history and projects always require a decision.
+    #[serde(default)]
+    pub skip_list_delete_prompt: bool,
     #[serde(default)]
     pub theme_preset: String,
     #[serde(default)]

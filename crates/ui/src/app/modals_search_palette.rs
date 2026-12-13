@@ -314,7 +314,7 @@ impl AgentCockpitApp {
                 PaletteCmd::OpenProfile,
             ),
             (
-                crate::i18n::t("Appearance & palettes (18 themes)", "Apariencia y paletas (18 temas)"),
+                crate::i18n::t("Appearance & palettes (23 themes)", "Apariencia y paletas (23 temas)"),
                 crate::i18n::t("Switch theme (Nadir, Vega, Lyra, Helios, Luna) and monochrome accent", "Cambiar tema (Nadir, Vega, Lyra, Helios, Luna) y acento monocromo"),
                 PaletteCmd::OpenAppearance,
             ),

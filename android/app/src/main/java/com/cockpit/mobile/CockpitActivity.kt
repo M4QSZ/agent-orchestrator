@@ -170,7 +170,7 @@ class CockpitActivity : Activity() {
         store = PrivateStore(this)
         proMode = store.get("mobile_pro_mode") == "1"
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
-        val savedThemeId = store.get("mobile_theme_id") ?: "cockpit-graphite"
+        val savedThemeId = store.get("mobile_theme_id") ?: "suite-cockpit"
         val savedThemeMono = store.get("mobile_theme_mono") == "1"
         CockpitTheme.apply(savedThemeId, savedThemeMono)
 

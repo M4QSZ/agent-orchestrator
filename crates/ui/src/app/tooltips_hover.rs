@@ -298,7 +298,7 @@ pub(in crate::app) fn make_model_hover_card(
                                     .text_size(px(10.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
-                                    .child("CUOTA Y USO"),
+                                    .child(crate::i18n::t("QUOTA AND USAGE", "CUOTA Y USO")),
                             )
                             .child(
                                 div()

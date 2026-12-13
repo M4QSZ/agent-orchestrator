@@ -1,15 +1,16 @@
-//! Sistema modular de paletas y tokens visuales de Cockpit (18 presets en 4 categorías).
+//! Sistema modular de paletas y tokens visuales de Cockpit (18 presets en 5 categorías).
 //!
 //! Estructura del módulo (archivos cohesivos <= 300 líneas):
-//! - [`presets`]: catálogo de 18 paletas (`ThemePreset`, `ThemeCategory`, `ThemeSpec`).
+//! - [`presets`]: catálogo de 23 paletas (`ThemePreset`, `ThemeCategory`, `ThemeSpec`).
 //! - [`apply`]: motor de aplicación sobre `gpui-kit::Theme`, acento monocromo y snapshot global
 //!   [`ActivePalette`] consumido por popovers, diffs, anillos de cuota y tarjetas flotantes.
-//! - [`tests`]: verificación de las 18 paletas, redondeos de ID y contraste WCAG >= 4.5:1.
+//! - [`tests`]: verificación de las 23 paletas, redondeos de ID y contraste WCAG >= 4.5:1.
 
 mod apply;
 pub(crate) mod controls;
 pub(crate) mod motion;
 mod presets;
+mod suite_presets;
 pub(crate) mod selector;
 mod presets_catalog;
 mod presets_catalog_warm;

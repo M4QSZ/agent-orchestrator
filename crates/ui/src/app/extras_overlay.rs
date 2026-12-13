@@ -215,7 +215,7 @@ impl AgentCockpitApp {
             ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Appearance & Themes (18 presets)", "Apariencia y paletas (18 temas)").into(),
+                crate::i18n::tr(lang, "Appearance & Themes (23 presets)", "Apariencia y paletas (23 temas)").into(),
             ),
             ActiveModal::Profile => (
                 LucideIconName::User,

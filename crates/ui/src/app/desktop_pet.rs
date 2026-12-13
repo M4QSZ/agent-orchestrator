@@ -403,7 +403,7 @@ impl DesktopPet {
                     .child(
                         Button::new("back")
                             .small()
-                            .label("Volver")
+                            .label(crate::i18n::t("Back", "Volver"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.reviewing = None;
                                 cx.notify();
@@ -412,7 +412,7 @@ impl DesktopPet {
                     .child(
                         Button::new("deny")
                             .small()
-                            .label("Rechazar")
+                            .label(crate::i18n::t("Reject", "Rechazar"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.decide(&deny, ApprovalDecision::Deny, cx);
                             })),
@@ -420,7 +420,7 @@ impl DesktopPet {
                     .child(
                         Button::new("allow")
                             .small()
-                            .label("Permitir una vez")
+                            .label(crate::i18n::t("Allow once", "Permitir una vez"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.decide(&allow, ApprovalDecision::AllowOnce, cx);
                             })),
