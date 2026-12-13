@@ -87,3 +87,21 @@ fn peer_messages_roundtrip_and_consume() {
     assert_eq!(receipt.count, 1);
     assert!(take_steer_receipt(&target).is_none());
 }
+
+#[test]
+fn live_corrections_preserve_the_full_message_and_only_restore_the_matching_legacy_preview() {
+    let prefix = "ñ".repeat(2_000);
+    let full = format!("{prefix}FIN\n\n[Adjuntos en vivo: `ficticio.png`]");
+    send_peer_message("user", "chat-a", "steer", &full).unwrap();
+    send_peer_message("chat-b", "chat-a", "note", &full).unwrap();
+    let mut inbox = read_peer_messages("chat-a", true);
+    assert_eq!(inbox[0].body, full);
+    assert_eq!(inbox[1].body, prefix);
+    assert!(!inbox[1].restore_steer_body("chat-a", &full));
+    inbox[0].body = prefix.clone();
+    assert!(!inbox[0].restore_steer_body("chat-b", &full));
+    assert!(!inbox[0].restore_steer_body("chat-a", &format!("{prefix}OTRO")));
+    assert_eq!(inbox[0].body, prefix);
+    assert!(inbox[0].restore_steer_body("chat-a", &full));
+    assert_eq!(inbox[0].body, full);
+}

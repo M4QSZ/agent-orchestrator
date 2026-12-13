@@ -174,28 +174,13 @@ impl AgentCockpitApp {
             cx.notify();
             return;
         }
-        let tid_str = thread_id.to_string();
-        let pending = orchestrator_runtime::coordination::read_peer_messages(&tid_str, false);
-        let steers: Vec<_> = pending
-            .iter()
-            .filter(|m| m.kind.eq_ignore_ascii_case("steer"))
-            .cloned()
-            .collect();
-        if !steers.is_empty() {
-            let others: Vec<_> = pending
-                .into_iter()
-                .filter(|m| !m.kind.eq_ignore_ascii_case("steer"))
-                .collect();
-            let _ = orchestrator_runtime::coordination::read_peer_messages(&tid_str, true);
-            for m in others {
-                let _ = orchestrator_runtime::coordination::send_peer_message(
-                    &m.from_thread,
-                    &m.to_thread,
-                    &m.kind,
-                    &m.body,
-                );
-            }
+        let Some(thread) = self.threads.iter().find(|t| t.id == thread_id && !t.is_trashed()) else {
+            return;
+        };
+        if !thread.turns.iter().any(|t| t.id == turn_id && turn_steer_fork::pending_steer(t)) {
+            return;
         }
+        let steers = turn_steer_fork::take_steers(thread);
 
         // A late correction belongs to its original thread even if the user switched chats.
         let steer_model = self.thread_model(thread_id);
@@ -217,22 +202,9 @@ impl AgentCockpitApp {
         }
         // Also remove any other unread pending Guiar bubbles if multiple were bundled together.
         if steers.len() > 1 {
-            th.turns.retain(|t| {
-                !(t.is_user
-                    && t.status_reason
-                        .as_deref()
-                        .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
-            });
+            th.turns.retain(|t| !turn_steer_fork::pending_steer(t));
         }
-        let body = if !steers.is_empty() {
-            steers
-                .into_iter()
-                .map(|m| m.body)
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            fallback_text
-        };
+        let body = if steers.is_empty() { fallback_text } else { steers.join("\n") };
         if body.trim().is_empty() && steer_atts.is_empty() {
             return;
         }

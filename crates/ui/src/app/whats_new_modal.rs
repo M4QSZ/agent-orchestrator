@@ -44,6 +44,13 @@ impl AgentCockpitApp {
             .child(
                 v_flex().w_full().gap_1()
                     .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                        .child(tr(lang, "Project queues · Dec 13, 2026", "Colas de proyecto · 13 dic 2026")))
+                    .child(div().text_xs().whitespace_normal().text_color(muted)
+                        .child(tr(lang,
+                            "If a folder is offline, its chat and files stay with the original project. Live corrections keep the full text when you send them now or queue them.",
+                            "Si una carpeta se desconecta, el chat y los archivos siguen en su proyecto. Guiar conserva el texto completo al enviar la corrección o ponerla en cola.",
+                        )))
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
                         .child(tr(lang, "Faster panels · Dec 13, 2026", "Paneles más rápidos · 13 dic 2026")))
                     .child(div().text_xs().whitespace_normal().text_color(muted)
                         .child(tr(lang,

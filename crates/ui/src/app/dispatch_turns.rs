@@ -104,13 +104,20 @@ impl AgentCockpitApp {
         } else {
             (model, kind, slot, saved.or(effort_override))
         };
-        if !coordinator && !routing::single_model(&model) {
-            // Do not silently choose a fallback for an old Auto/orchestrator pin.
-            let th = &mut self.threads[t_ix];
-            th.needs_attention = Some(crate::i18n::t(
+        // Check the target again here. Timers, queued turns and shortcuts bypass the composer.
+        let paused_reason = if !usable_working_dir(&self.threads[t_ix].working_dir) {
+            Some(unavailable_project(crate::i18n::current()))
+        } else if !coordinator && !routing::single_model(&model) {
+            Some(crate::i18n::t(
                 "Choose a specific model with Coordinator off.",
                 "Elige un modelo concreto con Coordinador apagado.",
-            ).into());
+            ))
+        } else {
+            None
+        };
+        if let Some(reason) = paused_reason {
+            let th = &mut self.threads[t_ix];
+            th.needs_attention = Some(reason.into());
             th.auto_resume_at = None;
             th.auto_resume_prompt = None;
             th.queue_paused = true;

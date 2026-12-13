@@ -33,6 +33,25 @@ pub(in crate::app) fn restore_saved_workspace(
     default_dir: PathBuf,
     _cx: &mut Context<AgentCockpitApp>,
 ) -> RestoredWorkspace {
+    if saved_ws.is_some() {
+        let _ = general_chat_dir();
+    }
+    restore_workspace_in(saved_ws, default_dir, &skills::app_data_dir())
+}
+
+pub(super) fn unavailable_project(lang: crate::i18n::UiLanguage) -> &'static str {
+    crate::i18n::tr(
+        lang,
+        "Project folder unavailable. Reconnect it or choose a folder before sending.",
+        "La carpeta del proyecto no está disponible. Vuelve a conectarla o elige una carpeta antes de enviar.",
+    )
+}
+
+fn restore_workspace_in(
+    saved_ws: Option<SavedWorkspaceState>,
+    default_dir: PathBuf,
+    data_dir: &Path,
+) -> RestoredWorkspace {
         let (
             working_dir,
             open_projects,
@@ -63,7 +82,7 @@ pub(in crate::app) fn restore_saved_workspace(
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
             let _ = orchestrator_runtime::workspace_state::purge_expired_workspace_items(&mut ws, now_unix);
-            let _ = general_chat_dir();
+            let language = crate::i18n::UiLanguage::from_code(&ws.ui_language);
             let mut projs: Vec<PathBuf> = ws
                 .open_projects
                 .into_iter()
@@ -88,12 +107,10 @@ pub(in crate::app) fn restore_saved_workspace(
             let mut threads = Vec::with_capacity(ws.threads.len());
             for st in ws.threads {
                 let tid = AgentId::from_uuid_str(&st.id).unwrap_or_else(ThreadId::new);
-                let tdir = if Path::new(&st.working_dir).exists() {
-                    PathBuf::from(&st.working_dir)
-                } else {
-                    active_dir.clone()
-                };
-                if !is_general_chat_dir(&tdir) && !projs.contains(&tdir) {
+                // A disconnected volume must never move a chat and its files to another project.
+                let tdir = PathBuf::from(&st.working_dir);
+                let available = usable_working_dir(&tdir);
+                if !tdir.as_os_str().is_empty() && !is_general_chat_dir(&tdir) && !projs.contains(&tdir) {
                     projs.push(tdir.clone());
                 }
                 let mut turns = Vec::with_capacity(st.turns.len());
@@ -113,7 +130,7 @@ pub(in crate::app) fn restore_saved_workspace(
                     } else {
                         tu.error_text
                     };
-                    let t_work = if Path::new(&tu.working_dir).exists() {
+                    let t_work = if !tu.working_dir.is_empty() {
                         PathBuf::from(tu.working_dir)
                     } else {
                         tdir.clone()
@@ -209,21 +226,24 @@ pub(in crate::app) fn restore_saved_workspace(
                         .rev()
                         .find_map(|tu| tu.task_plan.clone().filter(|p| !p.is_empty()))
                 }).or_else(|| {
-                    read_tasks_jsonl_for_thread(&tdir, tid)
+                    if available { read_tasks_jsonl_for_thread(&tdir, tid) } else { None }
                 });
-                let active_long_run = orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string())
-                    .filter(|r| r.active);
+                let active_long_run = if available {
+                    orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string()).filter(|r| r.active)
+                } else {
+                    None
+                };
                 let now_ts = chrono::Utc::now().timestamp();
                 let stale_or_crash_resume = st.trashed_at.is_some() || st.auto_resume_at.is_some_and(|ts| ts <= now_ts || unclean_shutdown_turns > 0);
-                let (restored_auto_resume_at, restored_auto_resume_prompt) = if stale_or_crash_resume {
+                let (restored_auto_resume_at, restored_auto_resume_prompt) = if !available || stale_or_crash_resume {
                     (None, None)
                 } else {
                     (st.auto_resume_at, st.auto_resume_prompt)
                 };
-                let paused = paused || stale_or_crash_resume;
-                let restored_attention = active_long_run
-                    .as_ref()
-                    .map(|_| "Trabajo largo pausado".to_string())
+                let paused = paused || !available || stale_or_crash_resume;
+                let restored_attention = (!available && st.trashed_at.is_none())
+                    .then(|| unavailable_project(language).to_owned())
+                    .or_else(|| active_long_run.as_ref().map(|_| "Trabajo largo pausado".to_string()))
                     .or_else(|| {
                         stale_or_crash_resume.then(|| {
                             "Pausado tras corte/reinicio para proteger cuota · usa /resume".to_string()
@@ -279,7 +299,7 @@ pub(in crate::app) fn restore_saved_workspace(
                     is_assistant_bot: st.is_assistant_bot,
                     assistant_context: st.assistant_context.clone(),
                     pinned_rules: orchestrator_runtime::pinned_rules::restore_thread_rules_in(
-                        &skills::app_data_dir(), &tid.to_string(), &st.pinned_rules,
+                        data_dir, &tid.to_string(), &st.pinned_rules,
                     ).unwrap_or(st.pinned_rules),
                     worktree: st.worktree,
                     needs_attention: restored_attention,
@@ -346,7 +366,7 @@ pub(in crate::app) fn restore_saved_workspace(
                 ws.theme_high_contrast,
                 ws.theme_glass,
                 crate::theme::clamp_glass_opacity_pct(ws.theme_glass_opacity_pct),
-                crate::i18n::UiLanguage::from_code(&ws.ui_language),
+                language,
                 ws.todos,
                 ws.trashed_projects,
                 threads,
@@ -405,4 +425,44 @@ pub(in crate::app) fn restore_saved_workspace(
             restored_active_thread,
             next_turn_uid,
         }
+}
+
+#[test]
+fn offline_project_keeps_its_chat_queue_and_files_when_another_project_is_open() {
+    let id = ThreadId::new();
+    let root = std::env::temp_dir().join(format!("cockpit-offline-{id}"));
+    let (offline, other) = (root.join("A"), root.join("B"));
+    std::fs::create_dir_all(&other).unwrap();
+    let file = offline.join("privado-A.png");
+    let saved: SavedWorkspaceState = serde_json::from_value(serde_json::json!({
+        "active_working_dir": other, "open_projects": [offline, other],
+        "active_thread_id": id.to_string(), "ui_language": "en", "simple_mode": true,
+        "threads": [{
+            "id": id.to_string(), "title": "Ficticio", "working_dir": offline,
+            "last_kind": AgentKind::CodexCli, "last_model_label": "Test",
+            "auto_resume_at": i64::MAX, "auto_resume_prompt": "continuar",
+            "draft_text": "borrador A",
+            "queued_prompts": [{
+                "text": "tarea A", "model_kind": AgentKind::CodexCli,
+                "attachments": [{"path": file, "name": "privado-A.png", "size_bytes": 12,
+                                  "is_image": true, "compressed": false}]
+            }]
+        }]
+    })).unwrap();
+    let restored = restore_workspace_in(Some(saved.clone()), other.clone(), &root);
+    let chat = &restored.restored_threads[0];
+    assert_eq!(restored.working_dir, other);
+    assert_eq!(restored.restored_active_thread, None);
+    assert_eq!(chat.working_dir, offline);
+    assert!(chat.queue_paused && chat.auto_resume_at.is_none());
+    assert_eq!(chat.needs_attention.as_deref(), Some(unavailable_project(crate::i18n::UiLanguage::En)));
+    assert_eq!(chat.draft_text, "borrador A");
+    assert_eq!(chat.queued_prompts[0].text, "tarea A");
+    assert_eq!(chat.queued_prompts[0].attachments[0].path, file);
+    assert!(!offline.exists());
+    std::fs::create_dir(&offline).unwrap();
+    let online = restore_workspace_in(Some(saved), other, &root);
+    assert_eq!(online.restored_active_thread, Some(id));
+    assert_eq!(online.restored_threads[0].working_dir, offline);
+    std::fs::remove_dir_all(root).unwrap();
 }

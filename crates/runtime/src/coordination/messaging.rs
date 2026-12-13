@@ -33,6 +33,32 @@ fn steer_receipt_path(thread_id: &str) -> PathBuf {
         .join(format!("{}.steer_seen.json", safe_thread_key(thread_id)))
 }
 
+fn message_id(now: i64, from: &str, to: &str, body: &str) -> String {
+    format!("pm-{now}-{}", fnv1a_hex(&format!("{from}:{to}:{body}")))
+}
+
+impl PeerMessage {
+    pub fn is_user_steer_for(&self, thread: &str) -> bool {
+        self.from_thread == "user" && self.to_thread == thread && self.kind.eq_ignore_ascii_case("steer")
+    }
+
+    // Older inboxes stored a 2,000-character preview but hashed the full payload.
+    // A shared prefix alone cannot identify two corrections from the same chat.
+    pub fn restore_steer_body(&mut self, thread: &str, original: &str) -> bool {
+        let original = original.trim();
+        if self.is_user_steer_for(thread)
+            && original.len() > self.body.len()
+            && original.starts_with(&self.body)
+            && self.id == message_id(self.created_at, "user", thread, original)
+        {
+            self.body = original.to_owned();
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Envía un mensaje JSONL al buzón del hilo destino `to_thread`.
 pub fn send_peer_message(
     from_thread: &str,
@@ -50,10 +76,7 @@ pub fn send_peer_message(
     }
     let now = chrono::Utc::now().timestamp();
     let msg = PeerMessage {
-        id: format!(
-            "pm-{now}-{}",
-            fnv1a_hex(&format!("{from_thread}:{to}:{body_trimmed}"))
-        ),
+        id: message_id(now, from_thread, to, body_trimmed),
         from_thread: from_thread.to_string(),
         to_thread: to.to_string(),
         kind: if kind.trim().is_empty() {
@@ -61,7 +84,12 @@ pub fn send_peer_message(
         } else {
             kind.trim().to_string()
         },
-        body: body_trimmed.chars().take(2_000).collect(),
+        // The inbox is also the delivery channel for live corrections, including file paths.
+        body: if from_thread == "user" && kind.trim().eq_ignore_ascii_case("steer") {
+            body_trimmed.to_owned()
+        } else {
+            body_trimmed.chars().take(2_000).collect()
+        },
         created_at: now,
     };
     let path = peer_inbox_path(to);

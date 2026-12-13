@@ -2,6 +2,57 @@
 
 use super::*;
 
+fn steer_payload(draft: &str, attachments: &[AttachmentItem]) -> String {
+    let mut payload = draft.to_owned();
+    if !attachments.is_empty() {
+        let paths = attachments.iter()
+            .map(|a| format!("`{}`", a.path.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !payload.is_empty() {
+            payload.push_str("\n\n");
+        }
+        payload.push_str(&format!(
+            "[Adjuntos en vivo: {paths}]\nAbre las imágenes/archivos adjuntos con read_file para verlos."
+        ));
+    }
+    payload
+}
+
+pub(super) fn pending_steer(turn: &ChatTurn) -> bool {
+    turn.is_user && turn.status_reason.as_deref()
+        .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳'))
+}
+
+// Both "Send now" and end-of-turn promotion must use the same complete payloads.
+pub(super) fn take_steers(thread: &ChatThread) -> Vec<String> {
+    use orchestrator_runtime::coordination::{read_peer_messages, send_peer_message};
+    let id = thread.id.to_string();
+    if !read_peer_messages(&id, false).iter().any(|msg| msg.is_user_steer_for(&id)) {
+        return Vec::new();
+    }
+    let mut bodies = Vec::new();
+    for mut msg in read_peer_messages(&id, true) {
+        if !msg.is_user_steer_for(&id) {
+            let _ = send_peer_message(&msg.from_thread, &msg.to_thread, &msg.kind, &msg.body);
+            continue;
+        }
+        if msg.body.chars().count() == 2_000 {
+            for turn in thread.turns.iter().rev().filter(|t| pending_steer(t)) {
+                let payload = steer_payload(&turn.user_text, &turn.attachments);
+                if msg.restore_steer_body(&id, &payload)
+                    || (!turn.attachments.is_empty()
+                        && msg.restore_steer_body(&id, &steer_payload("", &turn.attachments)))
+                {
+                    break;
+                }
+            }
+        }
+        bodies.push(msg.body);
+    }
+    bodies
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn request_second_opinion(&mut self, turn_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.active_thread_ref() else {
@@ -248,21 +299,7 @@ impl AgentCockpitApp {
             return;
         }
         let att_count = self.attachments.len();
-        let mut payload = draft.clone();
-        if !self.attachments.is_empty() {
-            let paths = self
-                .attachments
-                .iter()
-                .map(|a| format!("`{}`", a.path.display()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if !payload.is_empty() {
-                payload.push_str("\n\n");
-            }
-            payload.push_str(&format!(
-                "[Adjuntos en vivo: {paths}]\nAbre las imágenes/archivos adjuntos con read_file para verlos."
-            ));
-        }
+        let payload = steer_payload(&draft, &self.attachments);
         match orchestrator_runtime::coordination::send_peer_message(
             "user",
             &tid.to_string(),

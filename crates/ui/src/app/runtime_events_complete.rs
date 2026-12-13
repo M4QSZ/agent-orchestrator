@@ -510,32 +510,10 @@ impl AgentCockpitApp {
                     // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
                     // note at the front so the correction is NEVER silently dropped.
                     if !manually_stopped && !scheduled_resume && !failed_over {
-                        let tid_str = t_id.to_string();
-                        let pending = orchestrator_runtime::coordination::read_peer_messages(&tid_str, false);
-                        let steers: Vec<_> = pending
-                            .iter()
-                            .filter(|m| m.kind.eq_ignore_ascii_case("steer"))
-                            .cloned()
-                            .collect();
+                        let steers = self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                            .map(turn_steer_fork::take_steers).unwrap_or_default();
                         if !steers.is_empty() {
-                            let others: Vec<_> = pending
-                                .into_iter()
-                                .filter(|m| !m.kind.eq_ignore_ascii_case("steer"))
-                                .collect();
-                            let _ = orchestrator_runtime::coordination::read_peer_messages(&tid_str, true);
-                            for m in others {
-                                let _ = orchestrator_runtime::coordination::send_peer_message(
-                                    &m.from_thread,
-                                    &m.to_thread,
-                                    &m.kind,
-                                    &m.body,
-                                );
-                            }
-                            let combined = steers
-                                .into_iter()
-                                .map(|m| m.body)
-                                .collect::<Vec<_>>()
-                                .join("\n");
+                            let combined = steers.join("\n");
                             let steer_model = self.thread_model(t_id);
                             let steer_atts = self
                                 .pending_steer_attachments
@@ -551,13 +529,7 @@ impl AgentCockpitApp {
                                 }
                                 // Remove unread pending Guiar placeholder user bubbles so the promoted
                                 // queued follow-up turn renders cleanly once with zero duplication.
-                                th.turns.retain(|turn| {
-                                    !(turn.is_user
-                                        && turn
-                                            .status_reason
-                                            .as_deref()
-                                            .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
-                                });
+                                th.turns.retain(|turn| !turn_steer_fork::pending_steer(turn));
                                 self.composers.edits.prepend(
                                     th,
                                     QueuedPrompt {

@@ -4,6 +4,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- If a project folder is offline, its chats, drafts and queued files stay with that project. Reconnect the folder or choose a new one before sending.
+- Live corrections keep their full text and file paths, including when you choose Send now or the next turn starts automatically.
+
 - Quick actions leave draft attachments alone. Editing a queued message keeps the original draft separate, even when another message moves to the front. Save or cancel to return to the draft.
 - Reopen a chat to continue a queue edit. Cockpit saves file references and checks quoted lines against their source before sending.
 

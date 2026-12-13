@@ -557,6 +557,11 @@ impl AgentCockpitApp {
             trimmed
         };
         if self.execute_slash(&final_text, window, cx) { return; }
+        if self.active_thread_ref().is_some_and(|t| !usable_working_dir(&t.working_dir)) {
+            self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
+            cx.notify();
+            return;
+        }
         // Modo Juego / Offload: sync persisted toggle (e.g. toggled via MCP or /juego) and route
         // directly to the best paired remote peer so this PC stays 100% free of CPU/RAM/GPU load.
         let persisted_game_mode = orchestrator_runtime::offload::is_game_mode();
@@ -630,14 +635,9 @@ impl AgentCockpitApp {
             return;
         }
         let Some(final_text) = self.with_draft_quotes(final_text, cx) else { return; };
-        let folder = self.active_thread_ref().map(|thread| thread.working_dir.as_path()).unwrap_or(&self.working_dir);
-        if !usable_working_dir(folder) {
+        if self.active_thread.is_none() && !usable_working_dir(&self.working_dir) {
             if self.simple_mode {
-                let gen_dir = general_chat_dir();
-                self.working_dir = gen_dir.clone();
-                if let Some(t) = self.active_thread_mut() {
-                    t.working_dir = gen_dir;
-                }
+                self.working_dir = general_chat_dir();
             } else {
                 self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
                 cx.notify();
