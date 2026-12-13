@@ -784,6 +784,7 @@ impl AgentCockpitApp {
                                                 })
                                                 .children(attention_items.into_iter().take(5).enumerate().map(
                                                     |(a_ix, (_prio, tid, title, tag, dot_col))| {
+                                                        let dismiss = format!("{} · {title}", crate::i18n::tr(lang, "Dismiss alert", "Descartar aviso"));
                                                         h_flex()
                                                             .id(("attn-inbox-row", a_ix))
                                                             .h(px(ROW_H))
@@ -832,8 +833,9 @@ impl AgentCockpitApp {
                                                                             .child(tag),
                                                                     )
                                                                     .child(
-                                                                        div()
-                                                                            .id(("attn-dismiss-btn", a_ix))
+                                                                        super::cockpit_button::keyboard_button(
+                                                                            div().id(("attn-dismiss-btn", a_ix)), dismiss,
+                                                                        )
                                                                             .size(px(ACTION_SIZE))
                                                                             .rounded_full()
                                                                             .flex()

@@ -282,6 +282,18 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.102",
+        date: "2026-12-13",
+        headline_es: "Avisos de los chats",
+        headline_en: "Chat alerts",
+        items: &[ReleaseHighlight {
+            badge_es: "Accesibilidad", badge_en: "Accessibility",
+            title_es: "Descartar un aviso con el teclado", title_en: "Dismiss an alert from the keyboard",
+            detail_es: "Usa Tab para llegar a Descartar aviso. El lector anuncia el título del chat. Los avisos de finalización se muestran en el idioma elegido.",
+            detail_en: "Use Tab to reach Dismiss alert. Screen readers announce the chat title. Completion notices follow your selected language.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.101",
         date: "2026-12-13",
         headline_es: "Tus CLI y conexiones",

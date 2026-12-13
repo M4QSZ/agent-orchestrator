@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.102 (2026-12-13)
+
+- Dismiss an individual alert from the keyboard. The accessible button name includes the chat title.
+- Show completed background chats in the selected language when opening Triage.
+
 ## 0.2.101 (2026-12-13)
 
 - Open /cli to find local AI programs, pin up to four and switch between project sessions.

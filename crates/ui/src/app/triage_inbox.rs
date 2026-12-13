@@ -2,6 +2,23 @@
 
 use super::*;
 
+// Keep the persisted marker stable when the display language changes.
+fn attention_summary(text: &str, finished: &str) -> String {
+    clip_chars(if text == "Terminó" { finished } else { text }, 140)
+}
+
+#[cfg(test)]
+mod attention_tests {
+    #[test]
+    fn finished_marker_follows_language_without_rewriting_details() {
+        use super::attention_summary;
+        assert_eq!(attention_summary("Terminó", "Finished"), "Finished");
+        assert_eq!(attention_summary("Terminó", "Terminó"), "Terminó");
+        assert_eq!(attention_summary("Terminó la tarea", "Finished"), "Terminó la tarea");
+        assert_eq!(attention_summary("Error", "Finished"), "Error");
+    }
+}
+
 impl AgentCockpitApp {
     /// Descarta el aviso de atención / error actual de un chat (hasta que ocurra un nuevo turno).
     pub(in crate::app) fn dismiss_attention_thread(&mut self, tid: ThreadId, cx: &mut Context<Self>) {
@@ -105,7 +122,7 @@ impl AgentCockpitApp {
                     title: th.title.clone(),
                     project: proj,
                     status_tag: crate::i18n::t("Attention", "Atención").into(),
-                    summary: clip_chars(attn, 140),
+                    summary: attention_summary(attn, crate::i18n::t("Finished", "Terminó")),
                     priority: 1,
                     has_diff: mod_count > 0,
                 });
