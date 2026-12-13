@@ -125,9 +125,33 @@ test("the three pixel sheets are original, locally deferred and motion-aware", (
   assert.match(css, /h1, h2, h3, \.tagline[^}]*Plus Jakarta Sans[^}]*font-weight: 800;[^}]*text-stroke: [\d.]+em currentColor/);
 });
 
+test("the developer links match the two portfolios and local portraits", () => {
+  const profiles = [...page.matchAll(/<a class="developer" href="([^"]+)"[\s\S]*?<\/a>/g)];
+  assert.equal(profiles.length, 2);
+  for (const [name, href] of [
+    ["Miguel Quevedo", "https://m4qsz.github.io/"],
+    ["Emelie Rowland", "https://emelie-portfolio.emelie-fve03.workers.dev/#inicio"],
+  ]) {
+    const profile = profiles.find(([html]) => html.includes(">" + name + "</h3>"));
+    assert.equal(profile?.[1], href, name);
+    const html = profile[0];
+    assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+    const portrait = "/images/" + name.toLowerCase().replace(" ", "-") + ".webp";
+    assert.ok(html.includes('src="' + portrait + '"') && statSync(url("." + portrait)).size);
+    assert.match(html, /data-i18n="viewPortfolio"/);
+  }
+  for (const section of ["nav", "footer"]) {
+    const content = page.split("<" + section)[1].split("</" + section + ">")[0];
+    assert.match(content, /href="#developers" data-i18n="developers"/);
+  }
+  assert.equal(I18N.es.viewPortfolio, "Ver portafolio");
+  assert.equal(I18N.en.viewPortfolio, "View portfolio");
+});
+
 test("news uses the local release headings and date in both languages", () => {
   assert.deepEqual([...page.matchAll(/<time datetime="([^"]+)"[^>]*>[^<]+<\/time><h3>([^<]+)<\/h3>/g)]
     .map(m => [m[1], m[2]]), [
+    ["2026-12-13", "Cockpit Suite"],
     ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.95"],
     ["2026-12-12", "Cluster v0.2.42"], ["2026-12-12", "Kepler &amp; Tess v0.5.2"],
   ]);
