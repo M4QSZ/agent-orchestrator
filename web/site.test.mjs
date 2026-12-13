@@ -12,6 +12,15 @@ const page = read("./index.html");
 const sample = read("./observatory.html");
 const css = read("./styles.css");
 
+test("the canonical home, sharing metadata and legacy redirect use the same short host", () => {
+  const home = "https://ckpit.pages.dev/";
+  assert.ok(page.includes('<link rel="canonical" href="' + home + '">'));
+  assert.ok(page.includes('<meta property="og:url" content="' + home + '">'));
+  assert.ok(page.includes('property="og:image" content="' + home + 'images/en/cockpit-suite.jpg"'));
+  assert.equal(read("../scripts/cockpit-web-redirect/_redirects").trim(), "/* " + home + ":splat 301");
+  if (existsSync(url("./_redirects"))) assert.ok(!read("./_redirects").includes("/* " + home));
+});
+
 test("both pages, metadata and accessible labels have matching translations", () => {
   assert.deepEqual(Object.keys(I18N.en).sort(), Object.keys(I18N.es).sort());
   for (const html of [page, sample]) {

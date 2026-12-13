@@ -3,12 +3,12 @@
 Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **OpenCode**, and local or API model providers. Use your own accounts and API keys in one fast Rust + GPUI interface, with native **Android** and **iOS** companion apps.
 
 <p align="center">
-  <a href="https://cockpit-web.pages.dev"><img src="https://img.shields.io/badge/Official_Website-cockpit--web.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
-  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.101-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.101" /></a>
-  <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
+  <a href="https://ckpit.pages.dev"><img src="https://img.shields.io/badge/Official_Website-ckpit.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
+  <a href="https://ckpit.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.101-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.101" /></a>
+  <a href="https://ckpit.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
-> **Official Website & Cloud Plans:** Visit **[cockpit-web.pages.dev](https://cockpit-web.pages.dev)** for 1-click downloads, interactive showcase, and **[Cockpit Cloud & Pro](https://cockpit-web.pages.dev/#planes)** (Managed 4G E2EE Relay, Push Notifications, 24/7 WhatsApp Webhook & Managed Live Voice — instant activation via PayPal, USDT, or Binance Pay).
+> **Official Website & Cloud Plans:** Visit **[ckpit.pages.dev](https://ckpit.pages.dev)** for 1-click downloads, interactive showcase, and **[Cockpit Cloud & Pro](https://ckpit.pages.dev/#planes)** (Managed 4G E2EE Relay, Push Notifications, 24/7 WhatsApp Webhook & Managed Live Voice — instant activation via PayPal, USDT, or Binance Pay).
 
 <p align="center">
   <img src="web/images/cockpit-windows-demo.jpg" alt="Cockpit Desktop — Multi-AI native Rust + GPUI workspace" width="100%" />
@@ -35,7 +35,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 ### 1-Click Direct Downloads (Recommended for most users)
 
-Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.pages.dev/#descargar)** or grab the latest release binary below:
+Download directly from **[ckpit.pages.dev/#descargar](https://ckpit.pages.dev/#descargar)** or grab the latest release binary below:
 
 | Platform | Direct Download (`v0.2.101`) |
 |---|---|
@@ -159,7 +159,8 @@ cargo test -p orchestrator-ui
 - `crates/ui/` — GPUI desktop UI, theme presets, diff review, subagent inspector, Roblox Explorer, and device pairing.
 - `android/` & `ios/` — Native encrypted mobile companions (LAN + 4G relay + on-device BYOK mode).
 - `scripts/` — Release installers, source setup scripts, the self-hostable Cloudflare Relay Worker, and studio helpers.
-- `web/` — Interactive landing page and local preview showcase.
+- `web/` contains the interactive landing page. Publish it to the Cloudflare Pages project `ckpit`.
+- `scripts/cockpit-web-redirect/` serves the permanent redirects for the old `cockpit-web` project. Keep these two deployment directories separate.
 
 ---
 
@@ -198,12 +199,12 @@ Cockpit is an independent open-source project with no affiliation, endorsement, 
 Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are **free and open-source forever**. If Cockpit saves you time or tokens, you can support ongoing development, multi-OS builds, and infrastructure:
 
 <p>
-  <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
+  <a href="https://ckpit.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
   <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source&no_shipping=1"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" /></a>
   <img src="https://img.shields.io/badge/Binance_Pay_ID-775700028_(MQSZ)-F0B90B?style=for-the-badge&logo=binance&logoColor=black" alt="Binance Pay ID 775700028 (MQSZ)" />
 </p>
 
-- **Cockpit Cloud / Pro** — Instant activation via PayPal, USDT (NOWPayments), or Binance Pay ID at [cockpit-web.pages.dev/#planes](https://cockpit-web.pages.dev/#planes).
+- **Cockpit Cloud / Pro** — Instant activation via PayPal, USDT (NOWPayments), or Binance Pay ID at [ckpit.pages.dev/#planes](https://ckpit.pages.dev/#planes).
 - **One-time donation (PayPal)** — [Donate via PayPal (USD)](https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source&no_shipping=1).
 - **Zero-fee crypto tip (Binance Pay)** — Send USDT to Binance Pay ID **`775700028`** (Alias: **`MQSZ`** · `0%` fee).
 

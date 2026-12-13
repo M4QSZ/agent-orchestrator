@@ -94,7 +94,7 @@ fn post_json_billing(
 }
 
 pub const LICENSE_FILE_NAME: &str = "license.json";
-pub const PLANS_WEB_URL: &str = "https://cockpit-web.pages.dev/#planes";
+pub const PLANS_WEB_URL: &str = "https://ckpit.pages.dev/#planes";
 
 /// Optional build-time default Ed25519 public key (64 hex chars, 32 raw bytes).
 /// Override at runtime with `COCKPIT_LICENSE_PUBKEY_HEX` for testing or custom deployments.

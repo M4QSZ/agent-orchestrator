@@ -66,6 +66,7 @@ function switchTo(lang) {
 
 function player(t, hash) {
   environment(t, hash);
+  document.documentElement.lang = initialLanguage();
   const ids = ["suite", "cockpit", "cluster"];
   const triggers = ids.map(demo => new Control({ demo }));
   const films = ids.map(film => new Control({ film }));
@@ -115,6 +116,13 @@ test("initial page defers playback, keyboard switches films, close releases reso
   assert.equal(video.getAttribute("poster"), null);
   assert.equal(location.hash, "#cluster");
   assert.equal(document.activeElement, triggers[2]);
+});
+
+test("closing a shared suite trailer returns to a clean home URL without losing the query", t => {
+  const { dialog } = player(t, "?lang=es&ref=site#demo-suite");
+  assert.ok(dialog.open);
+  dialog.close();
+  assert.equal(location.href, "https://example.invalid/?lang=es&ref=site");
 });
 
 test("time, pause, speed and language survive consecutive changes before metadata arrives", t => {

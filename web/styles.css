@@ -52,13 +52,21 @@ button:disabled { cursor: default; }
 button { border: 0; padding: 0; background: none; }
 h2 { font-size: clamp(2.625rem, 4.9vw, 4.45rem); letter-spacing: -.024em; line-height: 1.12; }
 h3 { letter-spacing: -.019em; }
-/* Let adjacent sections share light behind the content, including the iOS guide. */
-#main { isolation: isolate; }
+/* The whole landing page shares a night sky. Its stars stay in document
+   coordinates while the closer stars and planets move inside each scene. */
+.suite {
+  --overlap: clamp(5rem, 10vw, 12rem);
+  position: relative; isolation: isolate; background-color: #08091b;
+}
+.suite::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: url("/images/stars.svg") 14% 0 / 710px auto; opacity: .23;
+}
 .section { position: relative; padding-block: clamp(4.2rem, 7vw, 7.3rem); }
 .section::before {
-  content: ""; position: absolute; z-index: -1; pointer-events: none;
-  inset: 0 0 auto; height: clamp(14rem, 28vw, 28rem); translate: 0 -50%;
-  background: radial-gradient(ellipse closest-side, var(--wash, #51409426), transparent);
+  content: ""; position: absolute; z-index: -3; pointer-events: none;
+  inset: 0 0 auto; height: clamp(24rem, 48vw, 45rem); translate: 0 -50%;
+  background: radial-gradient(ellipse closest-side, var(--wash, #51409432), transparent);
 }
 #code { --wash: #a2525921; }
 #updates { --wash: #39798421; }
@@ -242,20 +250,32 @@ h3 { letter-spacing: -.019em; }
   --disc: min(59vw, max(42rem, 86svh));
   display: grid; place-items: center;
   margin-top: calc(-1 * var(--topbar-height) - 1px);
-  min-height: max(41rem, 100svh); padding: 8rem 0; overflow: hidden;
+  min-height: max(41rem, 100svh); padding: 8rem 0; overflow-x: clip;
 }
-/* Fade the complete sky, including its contrast overlay, never the links or copy. */
-.sky, .world::before {
+.sky, .sky > * { position: absolute; pointer-events: none; }
+.sky {
+  inset: 0; z-index: -2; overflow: hidden; user-select: none;
   -webkit-mask-image: var(--fade);
   mask-image: var(--fade);
 }
+/* The eclipse and galaxy overlap across the section boundary. Equal insets
+   keep the eclipse exactly behind the title on every aspect ratio. */
 .universe .sky {
-  --fade: linear-gradient(to top, transparent, #0001 2%, #0005 5%, #000a 9%, #000e 14%, black 20%);
+  inset-block: calc(-1 * var(--overlap));
+  --fade: linear-gradient(to top, transparent, #0004 calc(.4 * var(--overlap)),
+    #000d var(--overlap), black calc(1.4 * var(--overlap)));
   background: radial-gradient(ellipse at 82% 90%, #544074, transparent 58%),
     radial-gradient(ellipse at 14% 32%, #22134d, #0b061c 65%);
 }
-.sky, .sky > * { position: absolute; pointer-events: none; }
-.sky { inset: 0; z-index: -1; overflow: hidden; user-select: none; }
+.universe .sky::after, .universe :is(.flares, .meteors) { inset-block: var(--overlap); }
+/* One outer orbit reaches the copper planet in the next sky. */
+.universe::after {
+  content: ""; pointer-events: none; position: absolute; z-index: -2;
+  top: 50%; left: 50%; translate: -50% -50%;
+  width: max(66vw, 56rem); height: calc(100% + 10rem);
+  border: 1px solid #ffc99875; border-radius: 50%;
+  mask-image: linear-gradient(transparent 69%, black 98%);
+}
 .sky::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(#06071aaf, transparent 18%);
@@ -337,32 +357,36 @@ h3 { letter-spacing: -.019em; }
   box-shadow: 0 12px 24px #03061d77, 0 0 2px 1px var(--ring);
 }
 
-/* Product sections retain their own scene independent of navigation or saved preferences. */
-.product { scroll-margin-top: -1rem; }
-/* Clip the orbit paths at narrow widths while letting light extend vertically. */
+/* Light from each app carries through its tour and into the next scene.
+   Only decorative layers overlap. Links keep the bounds of their sections. */
+.product { position: relative; scroll-margin-top: -1rem; --light-side: 82%; }
+:is(#cluster,#tess) { --light-side: 18%; }
+.product::before, .world::before {
+  content: ""; position: absolute; z-index: -3; pointer-events: none;
+}
+.product::before {
+  inset: -10rem 0;
+  background: radial-gradient(ellipse 80% 50% at var(--light-side) 50%, var(--mist), transparent);
+  opacity: .32;
+}
 .world { overflow-x: clip; }
 .world::before {
-  --bleed: clamp(10rem, 15vw, 18rem);
-  content: ""; position: absolute; z-index: -2; pointer-events: none;
-  inset: calc(-1 * var(--bleed)) 0;
-  background:
-    var(--corona, none),
-    radial-gradient(ellipse 76% 70% at var(--light-side, 80%) 40%, var(--mist), transparent),
-    linear-gradient(#0d0c29d9, #0a0b1def), url("/images/stars.svg") 22% center / 815px auto;
-  --fade: linear-gradient(transparent, #0003 calc(var(--bleed) * .32), #000e calc(var(--bleed) * .8),
-    black var(--bleed), black calc(100% - var(--bleed)), #000e calc(100% - var(--bleed) * .8),
-    #0003 calc(100% - var(--bleed) * .32), transparent);
+  inset: calc(-2 * var(--overlap)) 0;
+  background: radial-gradient(ellipse 82% 50% at var(--light-side) 50%, var(--mist) 22%, transparent);
 }
-#cockpit .world::before {
-  --light-side: 89%;
-  --corona: radial-gradient(ellipse 52% var(--bleed) at 54% var(--bleed), #ce647622, transparent);
-}
-:is(#cluster,#tess) .world { --light-side: 20%; }
 .world .sky {
-  content-visibility: auto; background: #0b0e25;
-  --fade: linear-gradient(transparent, #0001 4%, #0007 11%, #000e 19%, black 26%,
-    black 72%, #000e 79%, #0007 88%, #0001 96%, transparent);
+  content-visibility: auto;
+  --fade: linear-gradient(transparent, #0002 6%, #0009 15%, #000e 22%, black 28%,
+    black 68%, #000e 75%, #0008 86%, #0001 97%, transparent);
 }
+#cockpit .sky {
+  top: calc(-1 * var(--overlap));
+  --fade: linear-gradient(transparent, #0002 calc(.45 * var(--overlap)),
+    #0008 var(--overlap), black calc(var(--overlap) + 7rem),
+    black 72%, #000e 79%, #0007 89%, #0001 97%, transparent);
+}
+#cockpit .polar { top: calc(var(--overlap) + 14%); }
+#cockpit .copper { top: calc(var(--overlap) + 5rem); }
 .product-head {
   min-height: clamp(28rem, 41vw, 37rem); padding-block: clamp(4.75rem, 7vw, 7.25rem);
   display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center;
@@ -479,8 +503,13 @@ h3 { letter-spacing: -.019em; }
     padding: 4.2rem 0 5.25rem; text-align: center;
   }
   .world .sky::after, :is(#cluster,#tess) .world .sky::after {
-    background: linear-gradient(transparent 11%, #0708214d 25%, #06061bd9 37%, #07071ad9 80%);
+    background: linear-gradient(transparent 13%, #07082130 24%, #06061bbe 43%, #07071ad9 80%);
   }
+  #cockpit .polar { top: calc(var(--overlap) + 12%); }
+  .universe::after { width: 166%; height: calc(100% + 13rem); }
+  #cockpit .copper { top: calc(var(--overlap) + 8%); }
+  #cockpit .ringed { top: calc(var(--overlap) + 19%); }
+  #cockpit .sky::after { top: var(--overlap); }
   .emblem { width: 5.5rem; }
   .product-copy { max-width: 32rem; }
   .product-head .overline, .product-head .actions { justify-content: center; }
@@ -739,8 +768,8 @@ html:has(dialog[open]) { overflow: hidden; }
 .plan-price-row { flex-wrap: wrap; }
 footer {
   padding-top: clamp(4rem,10vw,9rem);
-  background: radial-gradient(ellipse 80% 100% at 50% 100%, #48368855, transparent),
-    linear-gradient(var(--page-bg), #090913f5 20%, #16133499 82%), url("/images/stars.svg") center / 900px auto;
+  background: radial-gradient(ellipse 80% 100% at 50% 100%, #48368869, transparent),
+    linear-gradient(transparent, #16133499 82%);
 }
 footer p { font-size: clamp(2.2rem, 4.8vw, 4.7rem); line-height: 1.16; text-wrap: balance; text-align: center; letter-spacing: -.022em; }
 .foot-row { margin-top: clamp(3rem, 9vw, 8rem); padding: 1.6rem 0; gap: 2rem; flex-wrap: wrap; border-top: 1px solid #ffffff25; }

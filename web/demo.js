@@ -160,7 +160,7 @@ export function setupPlayer(dialog, triggers, portrait) {
     clearStill();
     if (demoFromHash(location.hash)) {
       if (typeof history.state?.demoFrom === "string") history.back();
-      else history.replaceState(history.state, "", active === "suite" ? "#top" : "#" + active);
+      else history.replaceState(history.state, "", active === "suite" ? location.pathname + location.search : "#" + active);
     }
     active = pendingTime = null;
     speed = 1;

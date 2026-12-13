@@ -715,6 +715,14 @@ function setupFinder() {
 }
 
 function init() {
+  function cleanHomeUrl() {
+    if (location.hash !== "#top") return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    // Interrupt any smooth scroll still heading to a previous section.
+    window.scrollTo({ top: 0 });
+  }
+  cleanHomeUrl();
+  window.addEventListener("hashchange", cleanHomeUrl);
   const params = new URLSearchParams(location.search);
   function loadPlans() {
     document.getElementById("plan-styles").media = "all";

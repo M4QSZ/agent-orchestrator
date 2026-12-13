@@ -4,7 +4,7 @@
  * Zero external dependencies — runs identically on Cloudflare Workers and Node 20+.
  */
 
-export const UPGRADE_URL = "https://cockpit-web.pages.dev/#planes";
+export const UPGRADE_URL = "https://ckpit.pages.dev/#planes";
 
 export const PAID_RELAY_TIERS = new Set(["cloud", "pro", "teams"]);
 
