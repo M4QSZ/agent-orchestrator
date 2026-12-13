@@ -17,6 +17,11 @@ export const I18N = {
     viewPortfolio: "View portfolio",
     newTab: "Opens in a new tab",
     dec13: "Dec 13, 2026",
+    guidesNews: "Try four step-by-step guides with examples for code review, billing, timesheets and restaurant orders.",
+    cockpitGuide: "How to review code with two AI agents",
+    clusterGuide: "How to invoice a client for tracked hours",
+    keplerGuide: "How to calculate hours for an overnight shift",
+    tessGuide: "How to send restaurant orders and track stock",
     skyNews: "Share Cockpit Suite at ckpit.pages.dev. The eclipse and planets now share one continuous sky.",
     developersNews: "See the portfolios of Miguel Quevedo and Emelie Rowland.",
     suiteIntro: "Code with AI, manage client projects, plan shifts or run a restaurant. Pick the app that fits your day.",
@@ -83,8 +88,8 @@ export const I18N = {
     suiteAlt: "Four app icons orbit the glowing rim of an eclipse around the Cockpit Suite title.",
     watch: "Watch demo",
     watchSuite: "Watch trailer",
-    watchCockpit: "Watch the Cockpit demo",
-    watchCluster: "Watch the Cluster demo",
+    watchCockpit: "Watch demo for Cockpit",
+    watchCluster: "Watch demo for Cluster",
     suiteFilm: "Cockpit Suite trailer",
     cockpitFilm: "Cockpit demo",
     clusterFilm: "Cluster demo",
@@ -300,6 +305,11 @@ export const I18N = {
     viewPortfolio: "Ver portafolio",
     newTab: "Se abre en una pestaña nueva",
     dec13: "13 dic 2026",
+    guidesNews: "Consulta cuatro guías con ejemplos de revisión de código, facturación, turnos y comandas.",
+    cockpitGuide: "Cómo revisar código con dos agentes de IA",
+    clusterGuide: "Cómo facturar las horas de un proyecto",
+    keplerGuide: "Cómo calcular las horas de un turno nocturno",
+    tessGuide: "Cómo enviar comandas y controlar el inventario",
     skyNews: "Comparte Cockpit Suite con el enlace corto ckpit.pages.dev. El eclipse y los planetas ahora comparten un mismo cielo.",
     developersNews: "Explora los portafolios de Miguel Quevedo y Emelie Rowland.",
     suiteIntro: "Programa con IA, gestiona proyectos, organiza turnos o lleva tu restaurante. Elige la app que necesitas hoy.",
@@ -366,8 +376,8 @@ export const I18N = {
     suiteAlt: "Los iconos de las cuatro apps rodean el eclipse con el título Cockpit Suite en el centro.",
     watch: "Ver demo",
     watchSuite: "Ver tráiler",
-    watchCockpit: "Ver la demo de Cockpit",
-    watchCluster: "Ver la demo de Cluster",
+    watchCockpit: "Ver demo de Cockpit",
+    watchCluster: "Ver demo de Cluster",
     suiteFilm: "Tráiler de Cockpit Suite",
     cockpitFilm: "Demo de Cockpit",
     clusterFilm: "Demo de Cluster",
@@ -585,14 +595,36 @@ export function themeTitle(theme, lang) {
   return tag ? theme.name + " · " + tag : theme.name;
 }
 
+export function homePath(lang) {
+  return lang === "es" ? "/es/" : "/";
+}
+
+function homePage(path) {
+  return path === "/" || path === "/es/" || path === "/index.html" || path === "/es/index.html";
+}
+
 export function initialLanguage() {
   const query = new URLSearchParams(location.search).get("lang");
   if (query === "es" || query === "en") return query;
+  if (homePage(location.pathname)) return location.pathname.startsWith("/es/") ? "es" : "en";
   try { if (localStorage.getItem(LANG_KEY) === "es") return "es"; } catch {}
   return "en";
 }
 
+// Keep anchors and campaign parameters, including on older ?lang=es links.
+function syncAddress(lang) {
+  const url = new URL(location.href);
+  if (homePage(url.pathname)) {
+    url.pathname = homePath(lang);
+    url.searchParams.delete("lang");
+  } else {
+    url.searchParams.set("lang", lang);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
+}
+
 export function translatePage(lang) {
+  syncAddress(lang);
   const copy = I18N[lang];
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll("[data-i18n]")) {
@@ -606,29 +638,35 @@ export function translatePage(lang) {
     el.content = copy[el.dataset.content];
   }
   for (const btn of document.querySelectorAll("[data-lang]")) {
-    btn.setAttribute("aria-pressed", String(btn.dataset.lang === lang));
+    if (btn.tagName === "A") btn.setAttribute("aria-current", btn.dataset.lang === lang ? "page" : "false");
+    else btn.setAttribute("aria-pressed", String(btn.dataset.lang === lang));
+  }
+  for (const link of document.querySelectorAll("[data-guide]")) {
+    link.href = homePath(lang) + link.dataset.guide + "/";
   }
   // Keep the choice on internal links even when private browsing blocks storage.
   for (const link of document.querySelectorAll("[data-local-link]")) {
     const target = new URL(link.getAttribute("href"), location.href);
-    target.searchParams.set("lang", lang);
+    if (homePage(target.pathname)) {
+      target.pathname = homePath(lang);
+      target.searchParams.delete("lang");
+    } else target.searchParams.set("lang", lang);
     link.href = target.pathname + target.search + target.hash;
   }
 }
 
 export function bindLanguage(onChange) {
   for (const btn of document.querySelectorAll("[data-lang]")) {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
       const lang = btn.dataset.lang;
       try { localStorage.setItem(LANG_KEY, lang); } catch {}
-      const url = new URL(location.href);
-      if (url.searchParams.has("lang")) {
-        url.searchParams.set("lang", lang);
-        history.replaceState(history.state, "", url);
-      }
       if (document.documentElement.lang !== lang) onChange(lang);
     });
   }
+  // Closing a demo via Back may restore the path preceding a language switch.
+  window.addEventListener("popstate", () => syncAddress(document.documentElement.lang));
   window.addEventListener("pageshow", event => {
     if (event.persisted && initialLanguage() !== document.documentElement.lang) onChange(initialLanguage());
   });

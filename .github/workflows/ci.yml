@@ -79,5 +79,8 @@ jobs:
       - name: Syntax-check JS/MJS scripts
         run: npm run lint
 
-      - name: Run web showcase & relay logic tests
-        run: node --test web/showcase_logic.test.mjs scripts/relay-worker/relay_logic.test.mjs
+      - name: Build the public site
+        run: node scripts/build-site.mjs
+
+      - name: Run website and relay logic tests
+        run: node --test web/*.test.mjs scripts/relay-worker/*.test.mjs

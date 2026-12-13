@@ -202,13 +202,16 @@ test("language switches work without localStorage, including labels, metadata an
   assert.equal(label.getAttribute("aria-label"), "Cerrar");
   assert.equal(text.textContent, "Proyectos de ejemplo");
   assert.match(meta.content, /^Explora /);
-  assert.equal(link.href, "/?lang=es#vista-real");
+  assert.equal(link.href, "/es/#vista-real");
+  assert.equal(location.pathname, "/es/");
+  assert.equal(initialLanguage(), "es");
   en.click();
-  assert.equal(location.search, "?lang=en&sky=atlas");
+  assert.equal(location.pathname, "/");
+  assert.equal(location.search, "?sky=atlas");
   assert.equal(location.hash, "#demo-suite");
   assert.equal(label.getAttribute("aria-label"), "Close");
   assert.equal(text.textContent, "Sample projects");
-  assert.equal(link.href, "/?lang=en#vista-real");
+  assert.equal(link.href, "/#vista-real");
 });
 
 test("lazy gallery and open zoom follow the active locale, including retries and stale previews", t => {

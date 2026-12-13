@@ -1,6 +1,6 @@
 /**
  * Cockpit Suite public landing page controller:
- * - Bilingual EN | ES toggle (persisted in localStorage, defaults to EN)
+ * - Bilingual EN | ES toggle with stable shareable URLs
  * - Real presentation video player (16:9 Web & 9:16 Reels) with graceful fallback
  * - Native Cockpit and Cluster galleries plus the Cockpit theme comparison
  * - 5-platform download center with 1-click copy & UA auto-detection
@@ -8,11 +8,11 @@
 import {
   PLATFORMS,
   SHOWCASE_THEMES,
-  capturePath,
   detectPlatformFromUA,
   resolveShowcaseMedia,
 } from "./showcase_logic.mjs";
 
+import { updateMetadata } from "./seo.js";
 import { I18N, bindLanguage, initialLanguage, themeTitle, translatePage } from "./locale.js";
 import { setupPlayer } from "./demo.js";
 import { setupGallery } from "./gallery.js";
@@ -52,8 +52,7 @@ function findTheme(id) {
 function applyI18n(lang) {
   state.lang = lang;
   translatePage(lang);
-  const cover = document.querySelector('meta[property="og:image"]');
-  cover.content = new URL(capturePath("/images/cockpit-suite.jpg", lang), cover.content).href;
+  updateMetadata(lang);
   if (document.querySelector(".theme-showcase").open) {
     renderThemeSelectors();
     renderCaptureStage();

@@ -9,12 +9,10 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { buildSite, output } from "./build-site.mjs";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(__dirname, "..");
-const WEB_DIR = path.join(ROOT_DIR, "web");
-const REAL_WEB_DIR = fs.realpathSync(WEB_DIR);
+buildSite();
+const REAL_WEB_DIR = fs.realpathSync(output);
 const OBSERVATORY_HTML = path.join(REAL_WEB_DIR, "observatory.html");
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "127.0.0.1";
@@ -32,7 +30,8 @@ const MIME_TYPES = {
   ".woff2": "font/woff2",
   ".mp4": "video/mp4",
   ".webm": "video/webm",
-  ".md": "text/plain; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
 };
 
 function serveFile(req, res, filePath) {
@@ -133,7 +132,8 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+  if (urlPath.endsWith("/")) urlPath += "index.html";
+  const rel = urlPath.replace(/^\/+/, "");
   const webCandidate = path.resolve(REAL_WEB_DIR, rel);
   if (webCandidate.startsWith(REAL_WEB_DIR + path.sep)) {
     try {
@@ -150,8 +150,8 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-  res.end("Not Found");
+  res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+  res.end(fs.readFileSync(path.join(REAL_WEB_DIR, "404.html")));
 });
 
 server.listen(PORT, HOST, () => {

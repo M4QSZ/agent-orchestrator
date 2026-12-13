@@ -11,6 +11,14 @@
   <meta property="og:title" data-content="title" content="Cockpit Suite · AI coding, projects, shifts and restaurants">
   <meta property="og:description" data-content="summary" content="Explore the four apps, watch Cockpit and Cluster in action and find the right version for your device.">
   <meta property="og:type" content="website">
+  <link rel="alternate" hreflang="en" href="https://ckpit.pages.dev/">
+  <link rel="alternate" hreflang="es" href="https://ckpit.pages.dev/es/">
+  <link rel="alternate" hreflang="x-default" href="https://ckpit.pages.dev/">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta property="og:site_name" content="Cockpit Suite">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <!-- structured-data -->
   <link rel="canonical" href="https://ckpit.pages.dev/">
   <meta property="og:url" content="https://ckpit.pages.dev/">
   <meta property="og:image" content="https://ckpit.pages.dev/images/en/cockpit-suite.jpg">
@@ -24,6 +32,7 @@
   <link rel="modulepreload" href="/showcase_logic.mjs">
   <link rel="preload" href="/images/eclipse.svg" as="image" fetchpriority="high">
   <link rel="modulepreload" href="/locale.js">
+  <link rel="modulepreload" href="/seo.js">
   <link rel="stylesheet" href="/pricing.css" id="plan-styles" media="print">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -71,8 +80,8 @@
           <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.25"/><path d="m16 16 5 5"/></svg>
         </button>
         <div class="lang-switch" role="group" data-label="language" aria-label="Language">
-          <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
-          <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
+          <a lang="en" hreflang="en" href="/" data-lang="en" data-label="english" aria-label="EN, English" aria-current="page">EN</a>
+          <a lang="es" hreflang="es" href="/es/" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-current="false">ES</a>
         </div>
         <a class="nav-download" href="#descargar"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg><span data-i18n="download">Download</span></a>
       </div>
@@ -149,7 +158,7 @@
             <p class="lead" data-i18n="cockpitIntro">Ask one model to fix a bug and another to review it. Follow the changes, run tests and pick up the same conversation on your phone.</p>
             <div class="actions">
               <a href="#descargar" class="btn-primary"><span data-i18n="cockpitGet">Download Cockpit</span><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg></a>
-              <button class="btn-secondary demo-trigger" type="button" id="watch-demo" data-demo="cockpit" aria-haspopup="dialog" aria-controls="demo" data-label="watchCockpit" aria-label="Watch the Cockpit demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
+              <button class="btn-secondary demo-trigger" type="button" id="watch-demo" data-demo="cockpit" aria-haspopup="dialog" aria-controls="demo" data-label="watchCockpit" aria-label="Watch demo for Cockpit"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
             </div>
           </div>
           <div class="emblem cockpit" aria-hidden="true">
@@ -220,6 +229,7 @@
         </details>
         <div class="topics" id="cockpit-features">
           <h3 data-i18n="cockpitFeatures">What you can do in Cockpit</h3>
+          <a class="text-link guide-link" data-guide="cockpit" href="/cockpit/"><span data-i18n="cockpitGuide">How to review code with two AI agents</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
           <div class="topic-grid">
             <details id="cockpit-models">
               <summary><span data-i18n="cockpitTopic1">Models, quotas and automatic routing</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
@@ -276,7 +286,7 @@
             <p class="lead" data-i18n="clusterIntro">Turn a client request into a task without losing the original message. Assign it, reserve time on the calendar and bill for the hours you log.</p>
             <div class="actions">
               <a class="btn-primary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/latest" rel="noreferrer"><span data-i18n="clusterBuild">Get Cluster on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
-              <button class="btn-secondary demo-trigger" type="button" data-demo="cluster" aria-haspopup="dialog" aria-controls="demo" data-label="watchCluster" aria-label="Watch the Cluster demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
+              <button class="btn-secondary demo-trigger" type="button" data-demo="cluster" aria-haspopup="dialog" aria-controls="demo" data-label="watchCluster" aria-label="Watch demo for Cluster"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
               <small data-i18n="restricted">You need access to the private GitHub repository.</small>
             </div>
           </div>
@@ -326,6 +336,7 @@
         </div>
         <div class="topics" id="cluster-features">
           <h3 data-i18n="clusterFeatures">How a project moves through Cluster</h3>
+          <a class="text-link guide-link" data-guide="cluster" href="/cluster/"><span data-i18n="clusterGuide">How to invoice a client for tracked hours</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
           <div class="topic-grid">
             <details id="cluster-channels">
               <summary><span data-i18n="clusterTopic1">Channels, calls and shared files</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
@@ -402,6 +413,7 @@
       <div class="container tour">
         <div class="topics" id="kepler-features">
           <h3 data-i18n="keplerFeatures">From the schedule to the timesheet</h3>
+          <a class="text-link guide-link" data-guide="kepler" href="/kepler/"><span data-i18n="keplerGuide">How to calculate hours for an overnight shift</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
         <p class="scope" data-i18n="keplerScope">This preview saves schedules and time records on each device. Clock-ins stay on the device where you record them.</p>
           <div class="topic-grid">
             <details id="kepler-availability">
@@ -469,6 +481,7 @@
       <div class="container tour">
         <div class="topics" id="tess-features">
           <h3 data-i18n="tessFeatures">From the first reservation to closing time</h3>
+          <a class="text-link guide-link" data-guide="tess" href="/tess/"><span data-i18n="tessGuide">How to send restaurant orders and track stock</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
         <p class="scope" data-i18n="tessScope">Each location has its own local records. Run service from one device. Card payments and refunds go through an external terminal.</p>
           <div class="topic-grid">
             <details id="tess-locations">
@@ -568,7 +581,7 @@
       <h2 id="developers-title" tabindex="-1" data-i18n="developersTitle">Meet the Cockpit Suite developers</h2>
       <span class="sr-only" id="portfolio-tab" data-i18n="newTab">Opens in a new tab</span>
       <div class="developer-list">
-        <a class="developer" href="https://m4qsz.github.io/" target="_blank" rel="noopener noreferrer" aria-labelledby="miguel-name miguel-portfolio" aria-describedby="portfolio-tab">
+        <a class="developer" href="https://m4qsz.github.io/" target="_blank" rel="noopener noreferrer" aria-describedby="portfolio-tab">
           <span class="portrait">
             <img src="/images/miguel-quevedo.webp" alt="" width="800" height="800" loading="lazy" decoding="async">
           </span>
@@ -577,7 +590,7 @@
           <p class="developer-work" data-i18n="miguelWork">He integrated AI assistants into Cockpit so you can request, review and test code changes in the same chat.</p>
           <span class="text-link"><span id="miguel-portfolio" data-i18n="viewPortfolio">View portfolio</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></span>
         </a>
-        <a class="developer" href="https://emelie-portfolio.emelie-fve03.workers.dev/#inicio" target="_blank" rel="noopener noreferrer" aria-labelledby="emelie-name emelie-portfolio" aria-describedby="portfolio-tab">
+        <a class="developer" href="https://emelie-portfolio.emelie-fve03.workers.dev/#inicio" target="_blank" rel="noopener noreferrer" aria-describedby="portfolio-tab">
           <span class="portrait">
             <img src="/images/emelie-rowland.webp" alt="" width="1263" height="1245" loading="lazy" decoding="async">
           </span>
@@ -592,6 +605,7 @@
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
         <article><time datetime="2026-12-13" data-i18n="dec13">Dec 13, 2026</time><h3>Cockpit Suite</h3>
+          <p data-i18n="guidesNews">Try four step-by-step guides with examples for code review, billing, timesheets and restaurant orders.</p>
           <p data-i18n="skyNews">Share Cockpit Suite at ckpit.pages.dev. The eclipse and planets now share one continuous sky.</p>
           <p><a class="text-link" href="#developers" data-i18n="developersNews">See the portfolios of Miguel Quevedo and Emelie Rowland.</a></p>
         </article>

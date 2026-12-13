@@ -159,7 +159,8 @@ cargo test -p orchestrator-ui
 - `crates/ui/` — GPUI desktop UI, theme presets, diff review, subagent inspector, Roblox Explorer, and device pairing.
 - `android/` & `ios/` — Native encrypted mobile companions (LAN + 4G relay + on-device BYOK mode).
 - `scripts/` — Release installers, source setup scripts, the self-hostable Cloudflare Relay Worker, and studio helpers.
-- `web/` contains the interactive landing page. Publish it to the Cloudflare Pages project `ckpit`.
+- `web/` contains the interactive landing page. Run `npm start` to preview both languages and the guides. Rebuild with `npm run build` and publish `dist/website/` to the Cloudflare Pages project `ckpit`. Keep the Google verification HTML and its `_redirects` rule in every deployment.
+- `scripts/site-guides.mjs` holds the worked examples. The build generates the English and Spanish pages, canonical URLs and sitemap. Run `node --test web/*.test.mjs` to verify them.
 - `scripts/cockpit-web-redirect/` serves the permanent redirects for the old `cockpit-web` project. Keep these two deployment directories separate.
 
 ---

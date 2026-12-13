@@ -101,10 +101,11 @@ h3 { letter-spacing: -.019em; }
 .brand img { margin-left: -.3rem; }
 .site-nav { order: 3; }
 .lang-switch { margin-inline-start: auto; }
-.lang-switch button { font-size: .805rem; font-weight: 600; min-height: 44px; min-width: 2.75rem; color: #acaab2; }
-.lang-switch button:hover, .lang-switch [aria-pressed="true"] { color: #fff6ee; }
-.lang-switch button + button { position: relative; }
-.lang-switch button + button::before { content: ""; width: 1px; height: .9em; background: #ffffff4d; position: absolute; left: 0; top: 36%; }
+.lang-switch a { display: grid; place-items: center; }
+.lang-switch :is(button, a) { font-size: .805rem; font-weight: 600; min-height: 44px; min-width: 2.75rem; color: #acaab2; }
+.lang-switch :is(button, a):hover, .lang-switch [aria-pressed="true"], .lang-switch [aria-current="page"] { color: #fff6ee; }
+.lang-switch :is(button, a) + :is(button, a) { position: relative; }
+.lang-switch :is(button, a) + :is(button, a)::before { content: ""; width: 1px; height: .9em; background: #ffffff4d; position: absolute; left: 0; top: 36%; }
 .nav-download { font-size: .9rem; min-height: 44px; padding-inline: 1.1rem; }
 .menu-button { anchor-name: --menu-button; display: grid; place-items: center; width: 44px; height: 44px; font-size: 1.45rem; }
 .site-menu {
@@ -451,6 +452,7 @@ h3 { letter-spacing: -.019em; }
 
 /* Native disclosure controls keep every capability searchable without a second request. */
 .tour { padding-bottom: clamp(4rem, 7vw, 7rem); }
+.guide-link { margin-top: .55rem; min-height: 44px; color: var(--tone); }
 .topics h3 { font-size: clamp(1.45rem, 2.55vw, 2.25rem); letter-spacing: -.019em; }
 .topics { padding-top: 2.6rem; }
 .topics .scope { color: #c2bdc9; max-width: 70ch; margin-top: .85rem; }
@@ -918,7 +920,7 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
   .brand img { width: 34px; height: 34px; }
   .menu-button { margin-right: -.55rem; }
   .nav-download { padding-inline: .84rem; font-size: .82rem; gap: .38rem; }
-  .lang-switch button { font-size: .78rem; }
+  .lang-switch :is(button, a) { font-size: .78rem; }
   .gallery { margin-top: 2rem; }
   .feature-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .feature-title { font-size: .93rem; }
@@ -994,5 +996,5 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
   .brand img { margin-left: 0; width: 30px; height: 30px; }
   .topbar .brand { font-size: 1rem; }
   .menu-button { margin-right: -.25rem; }
-  .topbar .lang-switch button { min-width: 2.4rem; }
+  .topbar .lang-switch :is(button, a) { min-width: 2.4rem; }
 }
