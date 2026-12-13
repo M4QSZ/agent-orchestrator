@@ -31,6 +31,20 @@ import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
+// Each foreground interval owns its requests. A rapid stop/start must not
+// let an old response redraw the new screen or trigger a stale device prompt.
+internal class RefreshSession {
+    @Volatile var current: Any? = null
+        private set
+
+    fun start() { current = Any() }
+    fun stop() { current = null }
+    fun accepts(ticket: Any): Boolean = current === ticket
+    fun checkActive(ticket: Any) {
+        if (!accepts(ticket)) throw java.util.concurrent.CancellationException()
+    }
+}
+
 /**
  * Actividad principal de Cockpit Mobile para Android.
  *
@@ -140,7 +154,8 @@ class CockpitActivity : Activity() {
     internal var isRunning = false
     private var previousProgress: ChatProgress? = null
     private var pushRegisteredFor: String? = null
-    private var started = false
+    private val refreshSession = RefreshSession()
+    private val started get() = refreshSession.current != null
     private var loading = false
     private val refreshTick = Runnable { refresh() }
 
@@ -330,13 +345,13 @@ class CockpitActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        started = true
+        refreshSession.start()
         refresh()
     }
 
     override fun onStop() {
         chatDrafts.flush()
-        started = false
+        refreshSession.stop()
         ui.removeCallbacks(refreshTick)
         companion.stop()
         super.onStop()
@@ -728,17 +743,22 @@ class CockpitActivity : Activity() {
     }
 
     internal fun refresh() {
+        val ticket = refreshSession.current ?: return
         val target = node ?: run {
             updateLayoutForConnection()
             return
         }
-        if (!started || loading) return
+        if (loading || isDestroyed) return
         loading = true
         worker.execute {
             val result = runCatching {
-                flush(target)
+                refreshSession.checkActive(ticket)
+                flush(target, ticket)
+                refreshSession.checkActive(ticket)
                 val hello = runCatching { callNode(target, "/v1/hello") }.getOrNull()
+                refreshSession.checkActive(ticket)
                 val state = callNode(target, "/v1/state")
+                refreshSession.checkActive(ticket)
                 val pendingReq = runCatching {
                     callNode(target, "/v1/device/pending").optJSONArray("requests")?.optJSONObject(0)
                 }.getOrNull()
@@ -746,7 +766,11 @@ class CockpitActivity : Activity() {
             }
             ui.post {
                 loading = false
-                if (node == target && !isDestroyed) {
+                if (!refreshSession.accepts(ticket) || node != target) {
+                    if (started && !isDestroyed) refresh()
+                    return@post
+                }
+                if (!isDestroyed) {
                     result.onSuccess { (state, trusted, pendingReq) ->
                         isConnected = true
                         if (trusted != null) isTrustedDevice = trusted
@@ -842,10 +866,11 @@ class CockpitActivity : Activity() {
         }
     }
 
-    private fun flush(target: Node) {
+    private fun flush(target: Node, ticket: Any) {
         val name = "outbox:${target.url}"
         val array = JSONArray(store.get(name) ?: "[]")
         for (i in 0 until minOf(4, array.length())) {
+            refreshSession.checkActive(ticket)
             callNode(target, "/v1/prompt", array.getJSONObject(i))
             val remaining = JSONArray()
             for (j in i + 1 until array.length()) remaining.put(array.getJSONObject(j))

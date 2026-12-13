@@ -225,6 +225,7 @@ internal object CockpitTheme {
     var dangerTint: Int = 0; private set
     var ink: Int = 0; private set
     var muted: Int = 0; private set
+    var fieldHint: Int = 0; private set
     var dim: Int = 0; private set
     var inlineCodeBg: Int = 0; private set
     var inlineCodeFg: Int = 0; private set
@@ -286,6 +287,7 @@ internal object CockpitTheme {
 
         ink = s.fg
         muted = s.muted
+        fieldHint = blend(s.muted, s.fg, 0.25f)
         dim = blend(s.muted, s.bg, if (s.isDark) 0.28f else 0.22f)
         inlineCodeBg = if (s.isDark) blend(s.secondary, liftTarget, 0.08f) else s.secondary
         inlineCodeFg = s.sel

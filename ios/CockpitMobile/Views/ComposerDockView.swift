@@ -77,7 +77,9 @@ struct ComposerDockView: View {
             }
 
             VStack(spacing: 8) {
-                TextField(placeholder, text: $store.composerText, axis: .vertical)
+                TextField(placeholder, text: $store.composerText,
+                          prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
+                          axis: .vertical)
                     .focused($editingMessage)
                     .accessibilityLabel(uiText("Message", "Mensaje"))
                     .lineLimit(1...5)

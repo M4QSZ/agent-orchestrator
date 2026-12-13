@@ -119,7 +119,9 @@ struct SidebarDrawerView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim).frame(width: 18, height: 18)
-                TextField(uiText("Search chats…", "Buscar chats…"), text: $query)
+                let searchHint = uiText("Search chats…", "Buscar chats…")
+                TextField(searchHint, text: $query,
+                          prompt: Text(searchHint).foregroundColor(CockpitTheme.fieldHint))
                     .font(.system(size: 14))
                     .foregroundColor(CockpitTheme.ink)
             }

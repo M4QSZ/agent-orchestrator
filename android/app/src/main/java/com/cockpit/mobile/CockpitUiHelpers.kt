@@ -188,7 +188,7 @@ internal fun CockpitActivity.searchField(placeholder: String, onQuery: (String) 
     val edit = EditText(this).apply {
         hint = placeholder
         setTextColor(CockpitTheme.ink)
-        setHintTextColor(CockpitTheme.dim)
+        setHintTextColor(CockpitTheme.fieldHint)
         textSize = 14f
         background = null
         maxLines = 1

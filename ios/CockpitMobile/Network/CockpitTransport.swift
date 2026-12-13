@@ -144,10 +144,12 @@ final class CockpitTransport {
             && now.timeIntervalSince(lastLanProbeDate) < 20.0
 
         func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> [String: Any] {
+            try Task.checkCancellation()
             if target.hasMeshE2ee {
                 do {
                     return try await callMeshJSON(endpoint: endpoint, target: target, path: path, body: body, timeout: timeoutSec)
                 } catch TransportError.meshNotSupported {
+                    try Task.checkCancellation()
                     return try await callPlain(url: endpoint, path: path, token: target.token, body: body, timeout: timeoutSec)
                 }
             }

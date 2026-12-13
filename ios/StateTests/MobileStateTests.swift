@@ -1,7 +1,58 @@
 import XCTest
 @testable import Cockpit
 
+private final class RefreshFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        ["paused.example.invalid", "offline.example.invalid"].contains(request.url?.host ?? "")
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        if url.path == "/v1/hello" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } else {
+            let code: URLError.Code = url.host == "paused.example.invalid" ? .cancelled : .notConnectedToInternet
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+        }
+    }
+}
+
 final class MobileStateTests: XCTestCase {
+    @MainActor func testRefreshCancellationPreservesConnectionButOfflineStillDisconnects() async throws {
+        try requireTestHost()
+        XCTAssertTrue(URLProtocol.registerClass(RefreshFixture.self))
+        defer { URLProtocol.unregisterClass(RefreshFixture.self) }
+        let store = CockpitStore()
+        store.node = Node(url: "https://paused.example.invalid", token: "fixture")
+        store.isConnected = true
+        store.statusBanner = "Same session"
+        await store.refreshNow()
+        XCTAssertEqual(store.transport.activeEndpoint, "https://paused.example.invalid")
+        XCTAssertTrue(store.isConnected)
+        XCTAssertEqual(store.statusBanner, "Same session")
+        store.node = Node(url: "https://offline.example.invalid", token: "fixture")
+        await store.refreshNow()
+        XCTAssertFalse(store.isConnected)
+        XCTAssertNotEqual(store.statusBanner, "Same session")
+    }
+
+    @MainActor func testPetColorLabelsPreserveCustomColors() throws {
+        try requireTestHost()
+        let saved = UserDefaults.standard.string(forKey: "mobile_ui_language")
+        defer { UserDefaults.standard.set(saved, forKey: "mobile_ui_language") }
+        let colors = ["e7eaf7", "f56ba8", "d366dc", "a361ff", "5984ff", "15b7f5", "15bfa7", "b7d924", "ffcb43", "ff8267"]
+        MobileLanguage.current = .es
+        XCTAssertEqual(colors.map(petColorLabel), ["Perla", "Rosa", "Orquídea", "Violeta", "Azul", "Celeste", "Turquesa", "Verde lima", "Amarillo dorado", "Coral"])
+        MobileLanguage.current = .en
+        XCTAssertEqual(colors.map(petColorLabel), ["Pearl", "Pink", "Orchid", "Violet", "Blue", "Sky blue", "Turquoise", "Lime green", "Golden yellow", "Coral"])
+        XCTAssertEqual(petColorLabel("15BFA7"), "Turquoise")
+        XCTAssertEqual(petColorLabel("112233"), "Color #112233")
+    }
+
     @MainActor func testChatAnnouncementsOnlyFollowTheSameDeviceAndThread() throws {
         try requireTestHost()
         let saved = UserDefaults.standard.string(forKey: "mobile_ui_language")

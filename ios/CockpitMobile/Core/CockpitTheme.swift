@@ -187,6 +187,7 @@ enum CockpitTheme {
     static private(set) var dangerTint = Color(hex: 0x3e2528)
     static private(set) var ink = Color(hex: 0xf4f4f6)
     static private(set) var muted = Color(hex: 0x8e8e98)
+    static private(set) var fieldHint = Color(hex: 0xb6aecf)
     static private(set) var dim = Color(hex: 0x6a6a72)
     static private(set) var inlineCodeBg = Color(hex: 0x2e2e32)
     static private(set) var inlineCodeFg = Color(hex: 0xe4e4e7)
@@ -253,6 +254,7 @@ enum CockpitTheme {
 
         ink = Color(hex: s.fg)
         muted = Color(hex: s.muted)
+        fieldHint = Color(hex: blendHex(s.muted, s.fg, t: 0.25))
         dim = Color(hex: blendHex(s.muted, s.bg, t: s.isDark ? 0.28 : 0.22))
         inlineCodeBg = Color(hex: s.isDark ? blendHex(s.secondary, liftTarget, t: 0.08) : s.secondary)
         inlineCodeFg = Color(hex: s.sel)

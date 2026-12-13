@@ -16,6 +16,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal fun petColorLabel(hex: String): String = when (hex.lowercase()) {
+    "e7eaf7" -> uiText("Pearl", "Perla")
+    "f56ba8" -> uiText("Pink", "Rosa")
+    "d366dc" -> uiText("Orchid", "Orquídea")
+    "a361ff" -> uiText("Violet", "Violeta")
+    "5984ff" -> uiText("Blue", "Azul")
+    "15b7f5" -> uiText("Sky blue", "Celeste")
+    "15bfa7" -> uiText("Turquoise", "Turquesa")
+    "b7d924" -> uiText("Lime green", "Verde lima")
+    "ffcb43" -> uiText("Golden yellow", "Amarillo dorado")
+    "ff8267" -> "Coral"
+    else -> "Color #$hex"
+}
+
 /** Previews are fetched once for this dialog, never as part of the polling loop. */
 internal fun CockpitActivity.openAssistantEditor(thread: String?) {
     val host = node ?: return
@@ -153,7 +167,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         grid(colors.length(), 5, 48) { i ->
             val hex = colors.getString(i)
             ImageView(this).apply {
-                contentDescription = "Color " + hex
+                contentDescription = petColorLabel(hex)
                 setImageDrawable(circle(Color.parseColor("#" + hex)).apply { setSize(dp(28), dp(28)) })
                 scaleType = ImageView.ScaleType.CENTER
                 select(this, { hex == color }) { color = hex }

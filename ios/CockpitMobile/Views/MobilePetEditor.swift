@@ -1,6 +1,22 @@
 import SwiftUI
 import UIKit
 
+func petColorLabel(_ hex: String) -> String {
+    switch hex.lowercased() {
+    case "e7eaf7": return uiText("Pearl", "Perla")
+    case "f56ba8": return uiText("Pink", "Rosa")
+    case "d366dc": return uiText("Orchid", "Orquídea")
+    case "a361ff": return uiText("Violet", "Violeta")
+    case "5984ff": return uiText("Blue", "Azul")
+    case "15b7f5": return uiText("Sky blue", "Celeste")
+    case "15bfa7": return uiText("Turquoise", "Turquesa")
+    case "b7d924": return uiText("Lime green", "Verde lima")
+    case "ffcb43": return uiText("Golden yellow", "Amarillo dorado")
+    case "ff8267": return "Coral"
+    default: return "Color #\(hex)"
+    }
+}
+
 struct AssistantEditorTarget: Identifiable {
     let id = UUID()
     let thread: String?
@@ -88,7 +104,7 @@ struct MobilePetEditor: View {
                                         .padding(4)
                                         .overlay(Circle().stroke(hex == color ? CockpitTheme.ink : .clear, lineWidth: 2))
                                         .frame(width: 44, height: 44)
-                                }.accessibilityLabel("Color \(color)").accessibilityAddTraits(hex == color ? .isSelected : [])
+                                }.accessibilityLabel(Text(petColorLabel(color))).accessibilityAddTraits(hex == color ? .isSelected : [])
                             }
                         }
                         tiles(uiText("Customize Pit", "Personalizar Pit"), catalog.shapes, selected: simple ? shape : nil) { shape = $0; pet = "simple:" }

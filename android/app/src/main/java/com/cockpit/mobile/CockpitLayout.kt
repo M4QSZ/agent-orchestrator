@@ -220,7 +220,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     input = EditText(this).apply {
         hint = uiText("Type a message…", "Escribe un mensaje…")
         setTextColor(CockpitTheme.ink)
-        setHintTextColor(CockpitTheme.dim)
+        setHintTextColor(CockpitTheme.fieldHint)
         textSize = 15f
         background = null
         maxLines = 5

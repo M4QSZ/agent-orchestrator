@@ -533,7 +533,7 @@ final class CockpitStore: ObservableObject {
     }
 
     func startPolling() {
-        stopPolling()
+        guard pollingTask == nil else { return }
         #if COCKPIT_MOBILE_QA && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-fixture-chat") {
             loadChatFixture()
@@ -541,7 +541,7 @@ final class CockpitStore: ObservableObject {
         }
         #endif
         pollingTask = Task { [weak self] in
-            while !Task.isCancelled {
+            while !Task.isCancelled, self != nil {
                 await self?.refreshNow()
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
             }
@@ -683,16 +683,19 @@ final class CockpitStore: ObservableObject {
     }
 
     func refreshNow() async {
-        guard let target = node, !isRefreshing else { return }
+        guard !Task.isCancelled, let target = node, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         do {
             try await flushOutbox(target: target)
+            guard !Task.isCancelled, node == target else { return }
             let hello = try? await transport.callNode(target: target, path: "/v1/hello")
+            guard !Task.isCancelled, node == target else { return }
             let rawState = try await transport.callNode(target: target, path: "/v1/state")
+            guard !Task.isCancelled, node == target else { return }
             let rawPending = try? await transport.callNode(target: target, path: "/v1/device/pending")
 
-            guard node == target else { return }
+            guard !Task.isCancelled, node == target else { return }
             isConnected = true
             activeTransportTag = transport.activeTransportTag
             activeEndpoint = transport.activeEndpoint
@@ -735,7 +738,9 @@ final class CockpitStore: ObservableObject {
                 )
             }
         } catch {
-            guard node == target else { return }
+            // Suspending the app cancels polling without changing connectivity.
+            guard node == target, !Task.isCancelled, !(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled else { return }
             isConnected = false
             updateChatProgress(for: target)
             statusBanner = CockpitTransport.shortNetError(error)
@@ -746,6 +751,7 @@ final class CockpitStore: ObservableObject {
         var queue = store.loadOutbox(for: target.url)
         var sent = 0
         while !queue.isEmpty && sent < 4 {
+            guard !Task.isCancelled, node == target else { return }
             let next = queue[0]
             _ = try await transport.callNode(target: target, path: "/v1/prompt", body: next.toJSONObject())
             queue.removeFirst()

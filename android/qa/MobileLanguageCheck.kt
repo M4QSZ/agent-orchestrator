@@ -2,6 +2,19 @@ package com.cockpit.mobile
 
 // JVM smoke test. Run against the compiled mobile classes without an Android device.
 fun main() {
+    val session = RefreshSession()
+    check(session.current == null)
+    session.start()
+    val beforePause = checkNotNull(session.current)
+    session.checkActive(beforePause)
+    session.stop()
+    check(!session.accepts(beforePause))
+    session.start()
+    val afterResume = checkNotNull(session.current)
+    check(runCatching { session.checkActive(beforePause) }.exceptionOrNull() is java.util.concurrent.CancellationException)
+    session.checkActive(afterResume)
+    println("PASS stopped and stale foreground responses rejected")
+    val colors = listOf("e7eaf7", "f56ba8", "d366dc", "a361ff", "5984ff", "15b7f5", "15bfa7", "b7d924", "ffcb43", "ff8267")
     val category = ThemeCategory.LIGHT
     val mode = LiveVoiceMode.CONTINUOUS
     val profile = Node("https://one.example.invalid", "fictional", host = "Mi PC")
@@ -25,10 +38,15 @@ fun main() {
     check(listening.spokenStatus() == "Microphone muted")
     check(listening.copy(micActive = true).spokenStatus() == "Listening")
     check(listening.copy(state = LiveVoiceState.ERROR).spokenStatus() == "Live Voice error")
+    check(colors.map(::petColorLabel) == listOf("Pearl", "Pink", "Orchid", "Violet", "Blue", "Sky blue", "Turquoise", "Lime green", "Golden yellow", "Coral"))
+    check(petColorLabel("15BFA7") == "Turquoise")
+    check(petColorLabel("112233") == "Color #112233")
     check(uiText("Close", "Cerrar") == "Close")
     check(category.subtitle.startsWith("Light backgrounds"))
     check(mode.label == "Continuous")
     MobileLanguage.restore("es", listOf("en"))
+    check(colors.map(::petColorLabel) == listOf("Perla", "Rosa", "Orquídea", "Violeta", "Azul", "Celeste", "Turquesa", "Verde lima", "Amarillo dorado", "Coral"))
+    println("PASS 10 color names in both languages")
     check(offline.announcement(busy) == "Se perdió la conexión")
     check(busy.announcement(idle) == "Trabajando. 2 en fila")
     check(idle.announcement(offline) == "Conexión restablecida. Turno completado. Fila vacía")
