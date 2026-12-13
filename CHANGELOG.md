@@ -2,7 +2,7 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
-## Unreleased (2026-12-13)
+## 0.2.100 (2026-12-13)
 
 - See companion activity even with the chat bubble closed. Releasing the command queue lock explicitly lets Cockpit recover interrupted jobs while another process starts. A closing MCP bridge leaves later jobs for the next client or the desktop worker.
 - Tab now reaches the assistant presets, pet colors, links and coordinator switch.

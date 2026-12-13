@@ -282,6 +282,23 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.100",
+        date: "2026-12-13",
+        headline_es: "Protege tus borradores y retoma el trabajo",
+        headline_en: "Keep your drafts and resume work",
+        items: &[ReleaseHighlight {
+            badge_es: "Chat", badge_en: "Chat",
+            title_es: "Borradores y adjuntos por proyecto", title_en: "Drafts and attachments stay with each project",
+            detail_es: "Si una carpeta se desconecta, sus chats y adjuntos se conservan. Puedes revisar el borrado con el teclado y volver al intercambio al cancelar.",
+            detail_en: "When a folder goes offline, its chats and attachments stay put. Review deletions from the keyboard and return to the exchange on cancel.",
+        }, ReleaseHighlight {
+            badge_es: "Asistentes", badge_en: "Assistants",
+            title_es: "Actividad visible y recuperación de tareas", title_en: "Visible activity and job recovery",
+            detail_es: "Puedes ver la actividad de la mascota con el globo cerrado. Cockpit recupera trabajos interrumpidos al reiniciar el puente MCP.",
+            detail_en: "See companion activity with the bubble closed. Cockpit recovers interrupted jobs when the MCP bridge restarts.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.99",
         date: "2026-12-12",
         headline_es: "Cómo retomar una tarea tras un error",
