@@ -80,6 +80,9 @@ impl AgentCockpitApp {
             exit_code,
             raw_tail,
         };
+        if run_thread.is_some() {
+            orchestrator_runtime::diagnostics::queue_recovery(agent_id, &diag);
+        }
         if let Err(error) = orchestrator_runtime::diagnostics::append(&diag) {
             self.bug_notice = Some(format!("No se pudo guardar el diagnóstico: {error}"));
         }

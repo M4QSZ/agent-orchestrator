@@ -150,7 +150,7 @@ pub(super) fn handle_bg_delegate_lookup(
     ok_text(json!({ "ok": true, "background_delegates": jobs }).to_string())
 }
 
-pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
+pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
     use std::sync::Mutex;
 
@@ -178,6 +178,9 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
         || !req_ids.is_empty()
         || (action == "get" && req_id.is_some_and(|id| id.starts_with("bg-") || load_bg_delegate_job(id).is_some()))
     {
+        if depth > 0 {
+            return err_text("Delegated runs only have a private checklist.".into());
+        }
         return handle_bg_delegate_lookup(req_id, &req_ids, wait_secs);
     }
 
@@ -185,7 +188,8 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
     // TaskPlanUpdated events, but this process must never write project files.
     let read_only = current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly;
     let thread = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
-    let persist_path = if read_only {
+    // Delegates inherit their parent's thread ID. Never let them replace its plan.
+    let persist_path = if read_only || depth > 0 {
         None
     } else {
         match tasks_jsonl_path() {
@@ -292,7 +296,7 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
     let (done, total) = plan.leaf_counts();
     let active = plan.active_task_label();
     let unresolved_blockers = plan.unresolved_blockers();
-    let bg_summary: Vec<Value> = if action == "get" {
+    let bg_summary: Vec<Value> = if depth == 0 && action == "get" {
         list_recent_bg_delegate_jobs(8)
             .into_iter()
             .map(|j| {

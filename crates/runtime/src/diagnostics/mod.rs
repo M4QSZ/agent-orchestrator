@@ -4,7 +4,10 @@
 //! para que sobrevivan reinicios sin consumir tokens ni invocar modelos de IA.
 
 mod classify;
+mod recovery;
 mod redact;
+pub use recovery::{clear_recovery, queue_recovery};
+pub(crate) use recovery::append_recovery;
 mod report;
 mod store;
 

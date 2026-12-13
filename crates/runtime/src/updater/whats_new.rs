@@ -282,6 +282,23 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.99",
+        date: "2026-12-12",
+        headline_es: "Cómo retomar una tarea tras un error",
+        headline_en: "Resume work after a tool error",
+        items: &[ReleaseHighlight {
+            badge_es: "Conexiones", badge_en: "Connections",
+            title_es: "Indicaciones para recuperar la sesión", title_en: "Session recovery tips",
+            detail_es: "Si falla Computer Use, GitHub o Roblox Studio, Cockpit indica a la IA cómo comprobar el estado antes de continuar.",
+            detail_en: "When Computer Use, GitHub or Roblox Studio fails, Cockpit tells the agent how to check the current state before continuing.",
+        }, ReleaseHighlight {
+            badge_es: "Tareas", badge_en: "Tasks",
+            title_es: "Listas independientes al delegar", title_en: "Separate checklists for delegated work",
+            detail_es: "Cada agente delegado usa una lista temporal y conserva intacto el plan del chat.",
+            detail_en: "Each delegated agent uses a temporary checklist and leaves the chat plan intact.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.98",
         date: "2026-12-12",
         headline_es: "El Coordinador y tus tareas en el mismo proyecto",

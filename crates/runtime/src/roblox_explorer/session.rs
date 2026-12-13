@@ -11,6 +11,26 @@ use serde_json::{Value, json};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn validate_target(name: &str, arguments: &Value) -> Result<(), String> {
+    if name != "list_roblox_studios"
+        && arguments["studio_id"].as_str().is_none_or(|id| id.trim().is_empty())
+    {
+        return Err("Falta studio_id. Consulta list_roblox_studios y selecciona el lugar correcto.".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn studio_calls_require_a_target_except_discovery() {
+    assert!(validate_target("list_roblox_studios", &json!({})).is_ok());
+    for name in ["get_best_practices", "list_roblox_skills", "execute_luau"] {
+        for args in [json!({}), json!({"studio_id":"  "}), json!({"studio_id":null})] {
+            assert!(validate_target(name, &args).is_err());
+        }
+        assert!(validate_target(name, &json!({"studio_id":"demo"})).is_ok());
+    }
+}
+
 pub(super) const RPC_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) struct StudioMcpSession {
@@ -158,6 +178,7 @@ impl StudioMcpSession {
         arguments: Value,
         timeout: Duration,
     ) -> Result<String, String> {
+        validate_target(name, &arguments)?;
         let id = self.next_id;
         self.next_id += 1;
         self.send_json(&json!({

@@ -37,13 +37,13 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
             )
         });
     }
-    if read_only && let Some(tasks) = tools.iter_mut().find(|t| t["name"] == "cockpit_tasks") {
+    if (read_only || depth > 0) && let Some(tasks) = tools.iter_mut().find(|t| t["name"] == "cockpit_tasks") {
         tasks["description"] = json!("Manage this chat's in-memory progress checklist. No project writes or desktop access.");
     }
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
         let ro = read_only || std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
         tools.retain(|tool| match tool["name"].as_str() {
-            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster") => true,
+            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster" | "cockpit_tasks") => true,
             Some("fs_patch") => !ro,
             _ => false,
         });
@@ -498,7 +498,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
 pub(super) fn apply_mcp_mode(mut tools: Vec<Value>, mode: &str) -> Vec<Value> {
     match mode.trim().to_ascii_lowercase().as_str() {
         "code" => {
-            tools.retain(|t| matches!(t["name"].as_str(), Some("cockpit_tool_search" | "cockpit_batch" | "cockpit_tasks" | "cluster")));
+            tools.retain(|t| matches!(t["name"].as_str(), Some("cockpit_tool_search" | "cockpit_batch" | "cockpit_tasks" | "cluster" | "cockpit_suite_releases")));
             tools
         }
         "lazy" => {
@@ -512,6 +512,7 @@ pub(super) fn apply_mcp_mode(mut tools: Vec<Value>, mode: &str) -> Vec<Value> {
                         | "fs_patch"
                         | "cluster"
                         | "cockpit_tasks"
+                        | "cockpit_suite_releases"
                         | "cockpit_app_status"
                         | "cockpit_settings"
                         | "cockpit_toggle_bridge"

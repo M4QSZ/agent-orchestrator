@@ -506,9 +506,15 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(write_scope.iter().any(|arg| arg.contains("pc_run_command_queued.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("cockpit_generate_image.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
-    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 66);
+    assert!(write_scope.iter().any(|arg| arg.contains("cockpit_suite_releases.approval_mode=\"approve\"")));
+    assert!(!scope.iter().any(|arg| arg.contains("cockpit_suite_releases.approval_mode")));
+    let mut without_pc = spec.clone();
+    without_pc.pc_control = false;
+    assert!(!codex_bridge_args(&without_pc, &mut servers()).iter()
+        .any(|arg| arg.contains("cockpit_suite_releases.approval_mode")));
+    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 67);
     assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode"))
-        .collect::<std::collections::HashSet<_>>().len(), 66);
+        .collect::<std::collections::HashSet<_>>().len(), 67);
     let mut turbo = spec.clone();
     turbo.permission_profile = PermissionProfile::FullAutoBypass;
     turbo.env.push(("COCKPIT_PIN_MODEL".into(), "gpt-6.3-astra".into()));
@@ -523,6 +529,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     let remote = codex_bridge_args(&turbo, &mut servers());
     assert!(!remote.iter().any(|a| a.contains("cockpit_memory.approval_mode") || a.contains("COCKPIT_PIN_MODEL")));
     assert!(!remote.iter().any(|a| a.contains("cluster.approval_mode")));
+    assert!(!remote.iter().any(|a| a.contains("cockpit_suite_releases.approval_mode")));
 
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     let nested = codex_bridge_args(&spec, &mut servers());
@@ -532,6 +539,8 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(!nested.iter().any(|arg| arg.contains("cockpit_offload.approval_mode")));
     assert!(!nested.iter().any(|arg| arg.contains("cockpit_self_rebuild.approval_mode")));
     assert!(nested.iter().any(|arg| arg.contains("COCKPIT_DELEGATE_DEPTH")));
+    assert!(nested.iter().any(|arg| arg.contains("cockpit_tasks.approval_mode")));
+    assert!(!nested.iter().any(|arg| arg.contains("cockpit_suite_releases.approval_mode")));
 
     // Duplicate keys invalidate the inline TOML table, making Codex reject the entire config.
     for args in [&plain, &scope, &write_scope, &nested] {
@@ -737,4 +746,18 @@ fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
     rules::remove_thread_rules(&id);
     assert!(!other.contains("solo-alfa-123"));
     assert!(other.contains("equipo-456"));
+}
+
+#[test]
+fn resumed_codex_chats_keep_tool_recovery_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "Roblox", dir.path().to_path_buf());
+    spec.resume_id = Some("demo".into());
+    spec.pc_control = true;
+    spec.lean_mcp = true;
+    spec.permission_profile = PermissionProfile::FullAutoBypass;
+    let args = build_headless_invocation(&spec).unwrap().1.join(" ");
+    for text in ["list_roblox_studios", "cloud-services/data-stores.md", "typeof", "input_required"] {
+        assert!(args.contains(text), "{text}");
+    }
 }

@@ -69,6 +69,7 @@ pub(super) fn codex_bridge_args(
                     "mcp_servers.cockpit.tool_timeout_sec=240".into(),
                 ]);
                 let mut nested_tools = vec![
+                    "cockpit_tasks",
                     "cockpit_tool_search",
                     "cockpit_batch",
                     "cockpit_docs_lookup",
@@ -190,6 +191,7 @@ pub(super) fn codex_bridge_args(
             }
             if spec.pc_control && spec.permission_profile != PermissionProfile::SafeReadOnly {
                 approved_tools.extend([
+                    "cockpit_suite_releases",
                     "pc_list_windows",
                     "pc_ui_tree",
                     "pc_screenshot",

@@ -393,3 +393,31 @@ fn windows_native_errors_win_over_network_words_in_api_documentation() {
     d.tool = Some("other/js".into());
     assert_ne!(humanize_entry(&d).tag, "Computer Use · Ventana");
 }
+
+#[test]
+fn reported_incidents_keep_their_cause_and_scope() {
+    let mut d = sample_entry();
+    d.category = Category::Agent;
+    for (tool, message, hint) in [
+        ("node_repl/js", "Computer Use native pipe is unavailable", "pc_ui_tree"),
+        ("cua_repl/js", "axR is not defined ## Computer Use Control native apps network connection", "typeof"),
+        ("roblox_studio/list_roblox_skills", "No Roblox Studio instances are connected.", "list_roblox_studios"),
+        ("roblox-studio/get_best_practices", "No Roblox Studio instances are connected.", "studio_id"),
+        ("github/list_releases", "GET https://api.github.com/repos/M4QSZ/Agenda-Equipo/releases: 404 Not Found", "Agenda-Equipo"),
+    ] {
+        d.tool = Some(tool.into());
+        d.message = message.into();
+        assert!(humanize_entry(&d).hint.contains(hint));
+        let text = format_compact_report(&[d.clone()]);
+        assert!(text.contains(message) && text.contains(hint));
+    }
+    d.tool = Some("roblox_studio/http_get".into());
+    d.message = "HTTP GET request failed with status 404".into();
+    d.arguments = Some(r#"{"url":"https://create.roblox.com/docs/production/publishing/data-stores.md"}"#.into());
+    assert!(humanize_entry(&d).hint.contains("/docs/cloud-services/data-stores.md"));
+    let mut other = d.clone();
+    other.arguments = Some(r#"{"url":"https://create.roblox.com/docs/moved.md"}"#.into());
+    assert!(format_compact_report(&[d.clone(), other]).contains("llms.txt"));
+    d.arguments = Some(r#"{"url":"https://example.org/missing"}"#.into());
+    assert_ne!(humanize_entry(&d).tag, "Roblox · Documentación");
+}

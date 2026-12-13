@@ -472,7 +472,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         }
         "cockpit_timer" => handle_cockpit_timer(args),
         "cluster" => cluster::invoke(args),
-        "cockpit_tasks" => handle_cockpit_tasks(args),
+        "cockpit_tasks" => handle_cockpit_tasks(args, depth),
         "cockpit_ask_oracle" => {
             if depth > 0 {
                 return err_text("Oracle recursion blocked (COCKPIT_DELEGATE_DEPTH > 0): solve directly.".into());

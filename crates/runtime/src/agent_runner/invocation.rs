@@ -163,12 +163,9 @@ fn prepare_expanded_prompt(
                     expanded_prompt.push_str("\n[Windows] Prefer pc_ui_tree for supported native apps. For cua_repl obtain a live windowId from listApps() or listWindows() before cua.getApp({ windowId }). Never pass a name. If the native pipe is unavailable, reconnect once, then use a permitted read-only connector or pc_ui_tree. Never bypass a restriction or replay input.");
                 }
             }
-            if spec.kind == AgentKind::CodexCli
-                && !is_subagent
-                && spec.resume_id.as_deref().is_none_or(str::is_empty)
-            {
+            if spec.kind == AgentKind::CodexCli && !is_subagent {
                 expanded_prompt.push_str(
-                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. After an input_required round limit, inspect state and split actions into separate calls. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Verify effects before retrying clicks or writes.",
+                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. Use one input per call. After input_required, read state before continuing. If a helper is undefined, check typeof and recreate missing bindings from current state. Never retry a failed native pipe via node_repl. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Verify effects before retrying clicks or writes.",
                 );
             }
             expanded_prompt.push_str(&format!(
@@ -187,7 +184,13 @@ fn prepare_expanded_prompt(
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&hint);
     }
-    if is_fresh && strip_offline_roblox && crate::roblox_loop::is_roblox_project(&spec.working_dir) {
+    if !strip_offline_roblox && bridge_allows("roblox-studio")
+        && (has_bridge_filter || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
+            || hint_request(&spec.prompt).to_ascii_lowercase().contains("roblox"))
+    {
+        expanded_prompt.push_str("\n\n[Studio] Call list_roblox_studios first, including on resume. Only use a current nonempty studio_id matching the intended place. If none, stay offline. Do not call skills or best practices with an empty ID. For Data Stores use https://create.roblox.com/docs/cloud-services/data-stores.md. On 404 consult https://create.roblox.com/docs/llms.txt instead of repeating the URL.");
+    }
+    if strip_offline_roblox && crate::roblox_loop::is_roblox_project(&spec.working_dir) {
         expanded_prompt.push_str(
             "\n\n[Nota: Roblox Studio está cerrado; trabaja solo en archivos de disco sin llamar a roblox-studio MCP.]",
         );
@@ -333,7 +336,9 @@ fn prepare_expanded_prompt(
         orchestrator_core::PermissionProfile::FullAutoBypass => {}
     }
 
-    if !is_subagent && spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
+    if is_subagent {
+        expanded_prompt.push_str("\n\n[Progress] Use cockpit_tasks for your own in-memory checklist before reporting progress. Keep one active step and complete only verified work. If unavailable, use a Markdown checklist.");
+    } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
         expanded_prompt.push_str("\n\n[Progress] Before reporting progress, create or resume the Cockpit task list. Keep one step active, update each milestone, and only complete verified work. Use cockpit_tasks (get, set, update, complete) without desktop control. If unavailable, use your native plan or a Markdown checklist. Preserve unfinished tasks and avoid duplicates.");
     }
     if super::scoped_turn(spec) {

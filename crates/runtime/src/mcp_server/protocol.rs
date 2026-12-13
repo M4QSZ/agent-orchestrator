@@ -409,6 +409,10 @@ pub(super) fn handle_request_with_depth(
             let mut result = call_tool_with_depth(name, &args, allow_pc_control, depth);
             attach_structured_content(&mut result);
             inject_pending_user_steer(name, &mut result);
+            if depth == 0 && !is_remote_run_session() {
+                let pc = allow_pc_control && current_permission_profile() != orchestrator_core::PermissionProfile::SafeReadOnly;
+                crate::diagnostics::append_recovery(&mut result, pc);
+            }
             let elapsed_ms = started.elapsed().as_millis() as u64;
             maybe_record_mcp_call(name, &args, &result, elapsed_ms);
             if !cfg!(test) && !name.is_empty() {

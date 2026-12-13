@@ -32,6 +32,7 @@ impl AgentCockpitApp {
         exit_code: Option<i32>,
         cx: &mut Context<Self>,
     ) -> bool {
+                orchestrator_runtime::diagnostics::clear_recovery(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
                     self.turn_started_at.remove(&agent_id);
                     self.first_delta_at.remove(&agent_id);
@@ -741,6 +742,7 @@ impl AgentCockpitApp {
         message: String,
         cx: &mut Context<Self>,
     ) -> bool {
+                orchestrator_runtime::diagnostics::clear_recovery(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
                     self.turn_started_at.remove(&agent_id);
                     self.first_delta_at.remove(&agent_id);

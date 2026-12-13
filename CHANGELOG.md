@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.99] - 2026-12-12
+
+- Deliver a recovery tip on the next Cockpit tool response in the affected run. Preserve the original error and never replay desktop input.
+- Keep local Suite release checks discoverable in compact tool modes. Validate Studio targets and point to the current Data Stores guide.
+- Give delegated agents isolated in-memory checklists without changing the parent plan.
+
 ## [0.2.98] - 2026-12-12
 
 - Recover a missing Coordinator folder from the same chat's open project. Keep delegation inside that project.

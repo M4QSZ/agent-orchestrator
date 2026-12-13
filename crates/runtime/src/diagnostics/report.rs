@@ -169,13 +169,16 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
+    if let Some(code) = super::recovery::Recovery::detect(&tool, &entry.message, entry.arguments.as_deref()) {
+        return code.summary();
+    }
     if tool == "github/list_releases" && msg_low.contains("404")
         && (msg_low.contains("/releases") || msg_low.contains("not found"))
     {
         return HumanSummary {
             tag: "GitHub · Versiones",
             title: "GitHub no encontró las versiones con la sesión del puente".into(),
-            hint: "Un repositorio privado puede devolver 404 sin acceso. Comprueba la cuenta y el repositorio. Para Cockpit Suite usa cockpit_suite_releases con la sesión local de GitHub CLI.",
+            hint: "Un repositorio privado puede devolver 404 sin acceso. Comprueba la cuenta y el acceso al repositorio antes de volver a consultar las versiones.",
         };
     }
     if matches!(tool.as_str(), "cockpit/pc_ui_tree" | "cockpit/pc_act")
@@ -202,20 +205,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     if tool == "cua_repl/js" {
-        if msg_low.contains("windows getapp requires") && msg_low.contains("windowid") {
-            return HumanSummary {
-                tag: "Computer Use · Ventana",
-                title: "Windows necesita el identificador de la ventana".into(),
-                hint: "Busca la ventana con listApps() o listWindows() y usa cua.getApp({ windowId }) con el identificador actual.",
-            };
-        }
-        if msg_low.contains("native pipe is unavailable") || msg_low.contains("failed to connect native pipe") {
-            return HumanSummary {
-                tag: "Computer Use · Canal nativo",
-                title: "El canal de escritorio de Windows no está disponible".into(),
-                hint: "Recupera la sesión una vez. Si sigue sin conectar, consulta el estado con pc_ui_tree en una app permitida. No repitas clics ni escrituras.",
-            };
-        }
         if msg_low.contains("transport closed") {
             return HumanSummary {
                 tag: "Computer Use · Conexión",
@@ -235,15 +224,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
                 tag: "Computer Use · Cierre",
                 title: "Se consultó el estado después de cerrar la aplicación".into(),
                 hint: "Termina la llamada al cerrar la app. Si vuelve a abrirse, obtén una instancia nueva antes de consultar sus controles.",
-            };
-        }
-        if msg_low.contains("input_required did not complete within")
-            && msg_low.contains("mrtr rounds")
-        {
-            return HumanSummary {
-                tag: "Computer Use · Interacción",
-                title: "La herramienta agotó los intercambios de una llamada".into(),
-                hint: "Consulta el estado actual y continúa con una acción por llamada. Verifica los efectos antes de repetir clics.",
             };
         }
         if msg_low.contains("cua.computer.launch_app is not a function") {
@@ -488,6 +468,7 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
         count: usize,
         clean_msg: String,
         tag: &'static str,
+        hint: &'static str,
     }
     let mut groups: Vec<Group<'_>> = Vec::new();
     for entry in entries {
@@ -499,6 +480,7 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
                 && g.entry.engine == entry.engine
                 && g.entry.model == entry.model
                 && g.tag == summary.tag
+                && g.hint == summary.hint
                 && g.clean_msg == clean_msg
         }) {
             existing.count += 1;
@@ -508,6 +490,7 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
                 count: 1,
                 clean_msg,
                 tag: summary.tag,
+                hint: summary.hint,
             });
         }
     }
@@ -536,8 +519,8 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
             "\n- [{}{}] [{}] {} / {} ({} · {})\n  Error: {}\n",
             count_prefix, d.timestamp, g.tag, d.engine, d.model, exit, d.mode, g.clean_msg
         ));
-        if g.tag.starts_with("Computer Use ·") || g.tag == "Canva · Celdas" {
-            buf.push_str(&format!("  {}\n", humanize_entry(d).hint));
+        if g.tag.starts_with("Computer Use ·") || matches!(g.tag, "Canva · Celdas" | "GitHub · Versiones" | "Roblox · Documentación" | "Roblox · Sesión") {
+            buf.push_str(&format!("  {}\n", g.hint));
         }
         if let Some(tool) = &d.tool {
             let args_part = d

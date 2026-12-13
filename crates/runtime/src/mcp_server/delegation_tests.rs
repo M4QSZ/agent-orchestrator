@@ -101,7 +101,7 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
         output_tokens: 20,
         owner_pid: Some(std::process::id()),
     });
-    let got = handle_cockpit_tasks(&json!({"action": "get", "id": test_id}));
+    let got = handle_cockpit_tasks(&json!({"action": "get", "id": test_id}), 0);
     let txt = got["content"][0]["text"].as_str().unwrap();
     assert!(txt.contains("OK media_0.jpg"));
 
