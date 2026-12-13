@@ -1,0 +1,98 @@
+name: Verify Windows desktop inspection
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Cockpit release tag
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the locally verified Windows zip
+        type: string
+        required: true
+
+permissions: {}
+jobs:
+  inspect:
+    if: github.repository == 'M4QSZ/agent-orchestrator' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published executable against the local checksum
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $env:EXPECTED -notmatch '^[0-9a-f]{64}$') {
+            throw 'Invalid release tag or checksum'
+          }
+          $url = "https://github.com/M4QSZ/agent-orchestrator/releases/download/$env:TAG/Cockpit-windows-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile cockpit.zip -MaximumRetryCount 2
+          if ((Get-FileHash cockpit.zip -Algorithm SHA256).Hash -ne $env:EXPECTED) {
+            throw 'Release digest mismatch'
+          }
+          Expand-Archive -LiteralPath cockpit.zip -DestinationPath windows
+          if (!(Test-Path windows/orchestrator-ui.exe -PathType Leaf)) { throw 'Missing executable' }
+
+      - name: Read a test window and its button through the packaged MCP bridge
+        shell: pwsh
+        env:
+          COCKPIT_MCP_MODE: full
+          COCKPIT_ALLOW_MULTI_INSTANCE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          $form = [System.Windows.Forms.Form]::new()
+          $form.Text = 'Fixture' + [guid]::NewGuid().ToString('N')
+          $button = [System.Windows.Forms.Button]::new()
+          $button.Text = 'DiagnosticButton'
+          $button.Name = 'DiagnosticButton'
+          $button.Width = 180
+          $form.Controls.Add($button)
+          $start = [System.Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = (Resolve-Path windows/orchestrator-ui.exe).Path
+          $start.WorkingDirectory = (Resolve-Path windows).Path
+          $start.Arguments = '--mcp-bridge --pc-control'
+          $start.RedirectStandardInput = $true
+          $start.RedirectStandardOutput = $true
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $bridge = $null
+          try {
+            $form.Show()
+            $form.Refresh()
+            [System.Windows.Forms.Application]::DoEvents()
+            $bridge = [System.Diagnostics.Process]::Start($start)
+            $request = @{
+              jsonrpc = '2.0'
+              id = 1
+              method = 'tools/call'
+              params = @{
+                name = 'pc_ui_tree'
+                arguments = @{ window = $form.Text; max_nodes = 30 }
+              }
+            }
+            $bridge.StandardInput.WriteLine(($request | ConvertTo-Json -Depth 6 -Compress))
+            $bridge.StandardInput.Flush()
+            $read = $bridge.StandardOutput.ReadLineAsync()
+            $deadline = [DateTime]::UtcNow.AddSeconds(40)
+            while (!$read.IsCompleted -and [DateTime]::UtcNow -lt $deadline) {
+              [System.Windows.Forms.Application]::DoEvents()
+              Start-Sleep -Milliseconds 15
+            }
+            if (!$read.IsCompleted) { throw 'No MCP response in 40 seconds' }
+            $reply = $read.Result | ConvertFrom-Json
+            $text = $reply.result.content[0].text
+            if ($reply.result.isError -or !$text.Contains($form.Text)) { throw 'Test window not found' }
+            if (!$text.Contains('DiagnosticButton')) { throw 'UI Automation did not expose the test button' }
+            Write-Output 'PASS. The packaged Windows bridge located the test window and read its button.'
+          } finally {
+            if ($null -ne $bridge) {
+              $bridge.StandardInput.Close()
+              if (!$bridge.WaitForExit(5000)) { $bridge.Kill($true) }
+              $bridge.Dispose()
+            }
+            $form.Dispose()
+          }
