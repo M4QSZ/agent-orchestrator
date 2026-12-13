@@ -2,10 +2,83 @@
 
 use super::*;
 
+fn eleven_request(action: &str, args: &Value) -> Result<(String, Value), String> {
+    let text = args.get("audio_text").and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty()).ok_or("Missing audio_text")?;
+    match action {
+        "elevenlabs_tts" => {
+            let voice = args.get("voice").and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 128 &&
+                    s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+                .ok_or("Missing or invalid ElevenLabs voice ID")?;
+            Ok((format!("text-to-speech/{voice}"), json!({"text":text,"model_id":"eleven_multilingual_v2"})))
+        }
+        "elevenlabs_sfx" => Ok(("sound-generation".into(),
+            json!({"text":text,"model_id":"eleven_text_to_sound_v2"}))),
+        _ => Err("Unexpected audio action".into()),
+    }
+}
+
+fn eleven_audio(action: &str, args: &Value) -> Result<String, String> {
+    use std::io::Read;
+    let (route, body) = eleven_request(action, args)?;
+    let key = std::env::var("ELEVENLABS_API_KEY").ok()
+        .filter(|s| !s.trim().is_empty()).ok_or("Missing ELEVENLABS_API_KEY. MCP OAuth is separate.")?;
+    let name = args.get("output").and_then(Value::as_str).ok_or("Missing output")?;
+    let root = std::env::var_os("COCKPIT_PROJECT_ROOT").filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from).unwrap_or_else(|| resolve_fs_path(None))
+        .canonicalize().map_err(|e| e.to_string())?;
+    let path = root.join(name);
+    let parent = path.parent().ok_or("Invalid output")?.canonicalize().map_err(|e| e.to_string())?;
+    if !parent.starts_with(&root) || path.extension().is_none_or(|s| s != "mp3")
+        || path.symlink_metadata().is_ok() {
+        return Err("Choose a new .mp3 file in this project".into());
+    }
+    let dest = parent.join(path.file_name().ok_or("Missing filename")?);
+    let mut temp = tempfile::NamedTempFile::new_in(&parent).map_err(|e| e.to_string())?;
+    let agent = ureq::AgentBuilder::new().redirects(0)
+        .timeout(std::time::Duration::from_secs(90)).build();
+    let reply = agent.post(&format!("https://api.elevenlabs.io/v1/{route}?output_format=mp3_44100_128"))
+        .set("Content-Type", "application/json").set("Accept","audio/mpeg")
+        .set("xi-api-key",key.trim()).send_string(&body.to_string()).map_err(|e| match e {
+            ureq::Error::Status(code,_) => format!("ElevenLabs HTTP {code}"),
+            _ => "ElevenLabs connection failed".to_owned(),
+        })?;
+    if reply.status()!=200 || !reply.header("content-type").is_some_and(|h| h.starts_with("audio/")) {
+        return Err("Expected audio from ElevenLabs".into());
+    }
+    let limit = 64 * 1024 * 1024;
+    let size = std::io::copy(&mut reply.into_reader().take(limit+1), &mut temp).map_err(|e|e.to_string())?;
+    if size==0 || size>limit {return Err("Invalid ElevenLabs audio size".into());}
+    temp.persist_noclobber(&dest).map_err(|e|e.error.to_string())?;
+    Ok(dest.display().to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn elevenlabs_requests_are_scoped_and_do_not_include_credentials() {
+    let mut args = json!({"audio_text":"test","voice":"demo_001","api_key":"ignored"});
+    let (route,body) = eleven_request("elevenlabs_tts",&args).unwrap();
+    assert_eq!(route,"text-to-speech/demo_001");
+    assert_eq!(body,json!({"text":"test","model_id":"eleven_multilingual_v2"}));
+    assert_eq!(eleven_request("elevenlabs_sfx",&args).unwrap().0,"sound-generation");
+    args["voice"]=json!("../voice?unsafe=1");
+    assert!(eleven_request("elevenlabs_tts",&args).is_err());
+    assert!(eleven_request("elevenlabs_sfx",&json!({})).is_err());
+    assert!(eleven_request("edge_tts",&args).is_err());
+}
+
+
 pub(super) fn handle_media_studio(args: &Value) -> Value {
     let Some(action) = args.get("action").and_then(Value::as_str) else {
         return err_text("Missing `action`".into());
     };
+    if matches!(action, "elevenlabs_tts" | "elevenlabs_sfx") {
+        return match eleven_audio(action, args) {
+            Ok(path) => ok_text(path),
+            Err(error) => err_text(error),
+        };
+    }
     let scripts_dir = if let Ok(custom) = std::env::var("COCKPIT_MEDIA_STUDIO_DIR")
         && !custom.trim().is_empty()
     {
@@ -177,7 +250,7 @@ pub(super) fn handle_media_studio(args: &Value) -> Value {
     }
 
     let mut cmd = std::process::Command::new(resolve_uv_binary());
-    cmd.args(&py_args).current_dir(&scripts_dir);
+    cmd.args(&py_args).current_dir(&scripts_dir).env_remove("ELEVENLABS_API_KEY");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

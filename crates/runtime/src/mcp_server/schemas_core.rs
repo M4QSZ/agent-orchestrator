@@ -429,7 +429,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "action": { "type": "string", "enum": ["env_check", "list_options", "probe", "generate_visuals", "transcribe_ass", "render", "quick_edit", "silence_cut", "dialogue_cut", "preview_cut", "record_screen"] },
+                        "action": { "type": "string", "enum": ["env_check", "list_options", "elevenlabs_tts", "elevenlabs_sfx", "probe", "generate_visuals", "transcribe_ass", "render", "quick_edit", "silence_cut", "dialogue_cut", "preview_cut", "record_screen"] },
                         "window_title": { "type": "string", "description": "Window title to record for action=record_screen (e.g. Roblox Studio)" },
                         "region": { "type": "string", "description": "Optional x,y,w,h crop region for action=record_screen" },
                         "duration": { "type": "number", "description": "Recording duration in seconds (1..300) for action=record_screen" },
@@ -445,7 +445,8 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                         "preset": { "type": "string", "enum": ["shorts_9x16", "youtube_16x9", "square_1x1", "gif_loop"] },
                         "visual_engine": { "type": "string", "enum": ["programmatic_card", "gemini_image", "manim_animation", "screen_recording"] },
                         "tts": { "type": "string", "enum": ["none", "edge_tts", "silent"] },
-                        "voice": { "type": "string", "description": "Optional edge-tts voice ID (e.g. es-MX-JorgeNeural, en-US-AndrewNeural)" },
+                        "voice": { "type": "string", "description": "Required voice ID for elevenlabs_tts, optional voice for edge-tts." },
+                        "audio_text": { "type": "string", "description": "Text to speak or sound description. Only explicit elevenlabs_tts or elevenlabs_sfx actions send this to ElevenLabs using ELEVENLABS_API_KEY and may use credits. Supply a new project .mp3 output." },
                         "subtitle_backend": { "type": "string", "enum": ["auto", "script-align", "faster-whisper", "groq"] },
                         "subtitle_style": { "type": "string", "enum": ["shorts_yellow_pop", "minimal_white", "dev_terminal", "karaoke_box"] },
                         "subtitles": { "type": "string", "description": "auto | none | path/to/file.ass" },

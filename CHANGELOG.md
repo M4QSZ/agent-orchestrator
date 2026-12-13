@@ -7,6 +7,7 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Open /cli to find local AI programs, pin up to four and switch between project sessions.
 - Preserve MCP settings and PC control permissions. Report oversized batches before running any steps.
 - Check OAuth expiry and Google setup. Add the ElevenLabs remote MCP and a read-only adapter for current gws.
+- Bundle Media Studio scripts. The explicit elevenlabs_tts and elevenlabs_sfx actions use ELEVENLABS_API_KEY separately from OAuth.
 
 ## 0.2.100 (2026-12-13)
 

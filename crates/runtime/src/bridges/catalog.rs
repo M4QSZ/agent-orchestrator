@@ -34,7 +34,7 @@ pub const CATALOG: &[Bridge] = &[
     Bridge {
         id: "elevenlabs",
         name: "ElevenLabs",
-        category: "Audio",
+        category: "Media y Ciencia",
         description: "Voces y audio con el servidor remoto de ElevenLabs.",
         note: "Conecta tu cuenta mediante OAuth. El servicio puede consumir créditos.",
         command: "https://api.elevenlabs.io/v1/mcp",

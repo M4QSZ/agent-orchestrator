@@ -294,8 +294,8 @@ pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
         }, ReleaseHighlight {
             badge_es: "MCP", badge_en: "MCP",
             title_es: "Permisos y estado de las conexiones", title_en: "Permissions and connection status",
-            detail_es: "Revisa los accesos de Google y ElevenLabs. Cockpit conserva los permisos al guardar conexiones y avisa si un lote supera el límite.",
-            detail_en: "Check Google and ElevenLabs access. Cockpit preserves permissions when saving connections and reports oversized batches.",
+            detail_es: "Revisa los accesos de Google y ElevenLabs. Media Studio admite voz y efectos con tu propia clave. Se conservan los permisos al guardar conexiones.",
+            detail_en: "Check Google and ElevenLabs access. Media Studio supports speech and sound effects with your own key. Cockpit preserves permissions when saving connections.",
         }],
     },
     ReleaseNotesEntry {
