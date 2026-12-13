@@ -200,6 +200,26 @@ fn mcp_2025_capabilities_prompts_resources_annotations_and_structured_content() 
 }
 
 #[test]
+fn discovery_does_not_grant_delegates_host_access() {
+    let request = |method| handle_request_with_depth(json!(1), method, &json!({}), false, 1);
+    let discover = request("server/discover");
+    assert!(discover["result"]["capabilities"]["tools"].is_object());
+    assert!(discover["result"]["capabilities"].get("resources").is_none());
+    for method in ["tasks/list", "tasks/get", "tasks/cancel", "resources/read", "prompts/get"] {
+        assert_eq!(request(method)["error"]["code"], -32601);
+    }
+    assert_eq!(request("resources/list")["result"]["resources"], json!([]));
+    with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+        let init = handle_request(json!(2), "initialize", &json!({}), false);
+        assert!(init["result"]["capabilities"]["tasks"].get("cancel").is_none());
+        let cancel = handle_request(json!(3), "tasks/cancel", &json!({}), false);
+        assert_eq!(cancel["error"]["code"], -32601);
+    });
+    let legacy = handle_request(json!(4), "resources/templates/list", &json!({}), false);
+    assert_eq!(legacy["result"], json!({"resourceTemplates": []}));
+}
+
+#[test]
 fn mcp_http_discover_and_tasks_work() {
     // 1. /.well-known/mcp.json discovery
     let disc = dispatch_mcp_http("GET", "/.well-known/mcp.json", None, &[], "http://127.0.0.1:48622/mcp", false);
@@ -224,6 +244,27 @@ fn mcp_http_discover_and_tasks_work() {
     let discover_rpc = handle_request(json!(2), "server/discover", &json!({}), false);
     assert_eq!(discover_rpc["result"]["security"]["workspaceTrust"], true);
     assert_eq!(discover_rpc["result"]["security"]["sandboxScope"], "hooks");
+
+    for result in [&doc, &discover_rpc["result"]] {
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(result["cacheScope"], "private");
+        assert_eq!(result["ttlMs"], 0);
+        assert_eq!(result["supportedVersions"], result["protocolVersions"]);
+        assert_eq!(result["supportedVersions"][0], "2026-07-28");
+        assert_eq!(
+            result["_meta"]["io.modelcontextprotocol/serverInfo"],
+            init_json["result"]["serverInfo"]
+        );
+    }
+    // Discovery-first clients list tools without sending initialize.
+    let params = json!({"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}});
+    let list = handle_request_with_depth(json!("list"), "tools/list", &params, false, 1);
+    assert_eq!(list["id"], "list");
+    assert_eq!(list["result"]["ttlMs"], 0);
+    assert_eq!(list["result"]["cacheScope"], "private");
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "fs_read_range"));
+    assert!(!tools.iter().any(|t| t["name"] == "cockpit_delegate_agent"));
 
     let tasks_rpc = handle_request(json!(3), "tasks/list", &json!({}), false);
     assert!(tasks_rpc["result"]["tasks"].is_array());

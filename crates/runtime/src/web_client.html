@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -310,22 +310,22 @@
   <symbol id="ic-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g></symbol>
 </svg>
 
-<dialog id="drawer" class="Drawer" aria-label="Conversaciones y ajustes">
+<dialog id="drawer" class="Drawer" aria-label="Conversaciones y ajustes" data-en-label="Conversations and settings">
   <div class="Drawer-scroller">
     <nav class="Drawer-sheet">
       <div class="drw-top">
         <div class="drw-brand"><svg viewBox="0 0 64 64"><use href="#ic-logo"/></svg><span>Cockpit</span></div>
-        <button id="drawerClose" type="button" class="icon-btn sm" aria-label="Cerrar menú" autofocus>
+        <button id="drawerClose" type="button" class="icon-btn sm" aria-label="Cerrar menú" data-en-label="Close menu" autofocus>
           <svg class="ic" style="width:18px;height:18px"><use href="#ic-close"/></svg>
         </button>
       </div>
-      <div class="drw-sec">Conversaciones</div>
+      <div class="drw-sec" data-en="Conversations">Conversaciones</div>
       <div id="drawerThreads" class="drw-list"></div>
-      <div class="drw-sec">Apariencia</div>
-      <select id="thm" class="drw-sel" aria-label="Apariencia"></select>
+      <div class="drw-sec" data-en="Appearance">Apariencia</div>
+      <select id="thm" class="drw-sel" aria-label="Apariencia" data-en-label="Appearance"></select>
       <div class="drw-foot">
-        <button id="bellBtn" type="button" class="drw-item"><span>Notificaciones del navegador</span></button>
-        <button id="out" type="button" class="drw-item" style="color:var(--red)"><span>Desconectar PC</span></button>
+        <button id="bellBtn" type="button" class="drw-item"><span data-en="Browser notifications">Notificaciones del navegador</span></button>
+        <button id="out" type="button" class="drw-item" style="color:var(--red)"><span data-en="Disconnect PC">Desconectar PC</span></button>
       </div>
     </nav>
   </div>
@@ -333,17 +333,17 @@
 
 <div class="app">
   <header id="topbar" class="topbar hide">
-    <button id="drawerOpen" type="button" class="icon-btn" aria-label="Abrir chats" aria-expanded="false" aria-controls="drawer">
+    <button id="drawerOpen" type="button" class="icon-btn" aria-label="Abrir chats" data-en-label="Open chats" aria-expanded="false" aria-controls="drawer">
       <svg class="ic"><use href="#ic-menu"/></svg>
     </button>
     <button id="titleBtn" type="button" class="title-col">
       <span id="host" class="host-title">Cockpit</span>
-      <span id="sub" class="status-line">Conectado</span>
+      <span id="sub" class="status-line" data-en="Connected">Conectado</span>
     </button>
-    <button id="diffBtn" type="button" class="icon-btn sm" title="Ver cambios Git (Diff)" aria-label="Cambios Git">
+    <button id="diffBtn" type="button" class="icon-btn sm" title="Ver cambios Git (Diff)" data-en-title="View Git changes (diff)" aria-haspopup="dialog" aria-controls="diffDialog" aria-label="Cambios Git" data-en-label="Git changes">
       <svg class="ic" style="width:17px;height:17px"><use href="#ic-diff"/></svg>
     </button>
-    <button id="transportBtn" type="button" class="icon-btn tr" title="Estado de conexión" aria-label="Conexión">
+    <button id="transportBtn" type="button" class="icon-btn tr" title="Estado de conexión" data-en-title="Connection status" aria-label="Conexión" data-en-label="Connection">
       <svg id="transportSvg" class="ic" style="width:18px;height:18px"><use href="#ic-wifi"/></svg>
     </button>
   </header>
@@ -355,14 +355,14 @@
 
   <div id="approvalBar" class="attn-bar hide" role="alert" style="flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-      <strong id="approvalTitle" style="font-size:12px">Aprobación requerida</strong>
+      <strong id="approvalTitle" style="font-size:12px" data-en="Approval required">Aprobación requerida</strong>
       <span id="approvalMeta" style="font-size:11px;opacity:.78"></span>
     </div>
     <code id="approvalCmd" style="display:block;font-size:11px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.22);white-space:pre-wrap;word-break:break-all"></code>
     <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
-      <button id="approvalDeny" type="button" class="mini-btn" style="color:var(--red)">Denegar</button>
-      <button id="approvalSession" type="button" class="mini-btn">Permitir sesión</button>
-      <button id="approvalAllow" type="button" class="mini-btn" style="background:var(--fg);color:var(--bg);font-weight:600">Permitir una vez</button>
+      <button id="approvalDeny" type="button" class="mini-btn" style="color:var(--red)" data-en="Deny">Denegar</button>
+      <button id="approvalSession" type="button" class="mini-btn" data-en="Allow for this session">Permitir sesión</button>
+      <button id="approvalAllow" type="button" class="mini-btn" style="background:var(--fg);color:var(--bg);font-weight:600" data-en="Allow once">Permitir una vez</button>
     </div>
   </div>
 
@@ -371,39 +371,40 @@
     <div class="pair-brand">
       <svg viewBox="0 0 64 64"><use href="#ic-logo"/></svg>
       <h1>Cockpit</h1>
-      <p>Conecta tu PC con el código de 8 dígitos en Equipos › QR (caduca en 120s).</p>
+      <p id="pairHelp" data-en="Connect your PC with the 8-digit code in Devices › QR. It expires after 120 seconds.">Conecta tu PC con el código de 8 dígitos en Equipos › QR (caduca en 120s).</p>
     </div>
     <div class="pair-spacer"></div>
     <div class="pair-fields">
-      <input id="otp" class="pair-in otp" inputmode="numeric" maxlength="9" placeholder="0000 0000" autocomplete="one-time-code">
-      <input id="lbl" class="pair-in" maxlength="40" placeholder="Nombre del navegador (ej. iPhone / Laptop)">
-      <button id="goPair" type="button" class="pair-cta">Emparejar</button>
-      <div id="perr" class="pair-err"></div>
+      <input id="otp" class="pair-in otp" aria-label="Código de emparejamiento" data-en-label="Pairing code" aria-describedby="pairHelp perr" inputmode="numeric" maxlength="9" placeholder="0000 0000" autocomplete="one-time-code">
+      <input id="lbl" class="pair-in" aria-label="Nombre del navegador" data-en-label="Browser name" data-en-placeholder="Browser name (e.g. iPhone or laptop)" maxlength="40" placeholder="Nombre del navegador (ej. iPhone / Laptop)">
+      <button id="goPair" type="button" class="pair-cta" data-en="Pair">Emparejar</button>
+      <div id="perr" class="pair-err" role="alert"></div>
     </div>
   </main>
 
-  <section id="feed" class="feed hide" aria-label="Conversación"></section>
+  <section id="feed" class="feed hide" tabindex="0" aria-label="Conversación" data-en-label="Conversation"></section>
 
   <footer id="dock" class="dock hide">
     <div class="composer-card">
-      <textarea id="txt" class="composer-in" rows="1" placeholder="Escribe un mensaje…"></textarea>
+      <textarea id="txt" class="composer-in" rows="1" aria-label="Mensaje" data-en-label="Message" aria-describedby="composerHelp" placeholder="Escribe un mensaje…" data-en-placeholder="Write a message…"></textarea>
+      <span id="composerHelp" class="sr-only" data-en="Enter sends your message. Shift and Enter start a new line.">Enter envía el mensaje. Mayúsculas y Enter inician una línea nueva.</span>
       <div class="composer-div"></div>
       <div class="composer-row">
         <div class="left-pills">
-          <button id="aiPill" type="button" class="ai-pill" title="Motor IA activo">
+          <button id="aiPill" type="button" class="ai-pill" title="Motor IA activo" data-en-title="Active AI model">
             <svg><use href="#ic-sparkles"/></svg>
             <span id="aiPillLabel">Auto</span>
             <span id="aiPillPace" class="pace hide"></span>
             <svg class="chev"><use href="#ic-chev-d"/></svg>
           </button>
         </div>
-        <button id="micBtn" type="button" class="dock-btn" title="Dictar por voz" aria-label="Dictar por voz">
+        <button id="micBtn" type="button" class="dock-btn" title="Dónde usar el dictado" aria-label="Dónde usar el dictado" data-en-label="Where to use dictation">
           <svg><use href="#ic-mic"/></svg>
         </button>
-        <button id="steer" type="button" class="dock-btn steer hide" title="Guiar al agente en vivo" aria-label="Guiar">
+        <button id="steer" type="button" class="dock-btn steer hide" title="Guiar al agente en vivo" aria-label="Guiar al agente" data-en-label="Guide the agent">
           <svg><use href="#ic-compass"/></svg>
         </button>
-        <button id="primaryAction" type="button" class="dock-btn primary" title="Voz en Vivo / Enviar" aria-label="Voz en Vivo">
+        <button id="primaryAction" type="button" class="dock-btn primary" title="Dónde usar la voz en vivo" aria-label="Dónde usar la voz en vivo" data-en-label="Where to use live voice">
           <svg id="primaryActionIcon"><use href="#ic-wave"/></svg>
         </button>
       </div>
@@ -414,24 +415,36 @@
 <dialog id="diffDialog" class="diff-dlg" closedby="any" aria-labelledby="diffTitle">
   <div class="dlg-hdr">
     <div style="min-width:0">
-      <h1 id="diffTitle" class="dlg-title">Cambios Git (Diff)</h1>
-      <div id="diffMeta" class="dlg-meta">Cargando…</div>
+      <h1 id="diffTitle" class="dlg-title" data-en="Git changes (diff)">Cambios Git (Diff)</h1>
+      <div id="diffMeta" class="dlg-meta" role="status" data-en="Loading…">Cargando…</div>
     </div>
     <div style="display:flex;gap:6px">
-      <button id="diffRefresh" type="button" class="mini-btn">Actualizar</button>
-      <form method="dialog"><button type="submit" class="mini-btn" autofocus>Cerrar</button></form>
+      <button id="diffRefresh" type="button" class="mini-btn" data-en="Refresh">Actualizar</button>
+      <form method="dialog"><button type="submit" class="mini-btn" autofocus data-en="Close">Cerrar</button></form>
     </div>
   </div>
   <div id="diffBody" class="dlg-body"></div>
 </dialog>
 
-<div id="toastRegion" class="toast-wrap" role="region" aria-label="Notificaciones"></div>
-<p class="sr-only">Notificaciones de estado</p>
-<div id="liveAnnounce" class="sr-only" aria-live="polite"></div>
+<div id="toastRegion" class="toast-wrap" role="region" aria-label="Notificaciones" data-en-label="Notifications"></div>
+<div id="liveAnnounce" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script>
 const BASE=location.pathname.replace(/\/$/,"");
 const K="cockpit_web_token_v1:"+BASE, TK="cockpit_web_theme_v1", $=id=>document.getElementById(id);
+const lang=new URLSearchParams(location.search).get("lang");
+const english=lang==="en" || (lang!=="es" && /^en(?:-|$)/i.test(navigator.language));
+const tr=(es,en)=>english?en:es;
+if(english){
+  document.documentElement.lang="en";
+  for(const el of document.querySelectorAll("[data-en]")) el.textContent=el.dataset.en;
+  for(const el of document.querySelectorAll("[data-en-label]")){
+    el.setAttribute("aria-label",el.dataset.enLabel);
+    if(el.title) el.title=el.dataset.enLabel;
+  }
+  for(const el of document.querySelectorAll("[data-en-title]")) el.title=el.dataset.enTitle;
+  for(const el of document.querySelectorAll("[data-en-placeholder]")) el.placeholder=el.dataset.enPlaceholder;
+}
 const THEMES={
   "cockpit-graphite":{collection:"Eclipse",n:"Nadir",dark:1,bg:"#0d0d0f",bar:"#09090b",card:"#151518",elev:"#1c1c20",bd:"#27272d",fg:"#f4f4f6",mut:"#8e8e98",pri:"#fafafa",pfg:"#0b0b0d",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
   "obsidian-oled":{collection:"Eclipse",n:"Umbra",dark:1,bg:"#000000",bar:"#000000",card:"#0c0c0e",elev:"#16161a",bd:"#24242a",fg:"#ffffff",mut:"#888892",pri:"#ffffff",pfg:"#000000",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
@@ -496,7 +509,7 @@ function applyTheme(id, mono){
 
 (function initThemeSelect(){
   const s=$("thm");
-  const ao=document.createElement("option"); ao.value="sync"; ao.textContent="Sincronizar con PC"; s.appendChild(ao);
+  const ao=document.createElement("option"); ao.value="sync"; ao.textContent=tr("Sincronizar con PC","Sync with PC"); s.appendChild(ao);
   const groups = {};
   for (const [id, spec] of Object.entries(THEMES)) {
     const group = groups[spec.collection] ||= document.createElement("optgroup");
@@ -518,9 +531,19 @@ function applyTheme(id, mono){
 
 /* Navigation drawer controller — modern-web-guidance navigation-drawer */
 const drawer=$("drawer"), drawerOpen=$("drawerOpen"), drawerClose=$("drawerClose");
+const drawerTriggers=[drawerOpen,$("titleBtn"),$("transportBtn"),$("aiPill")];
+for(const btn of drawerTriggers){
+  btn.setAttribute("aria-haspopup","dialog");
+  btn.setAttribute("aria-controls","drawer");
+  btn.setAttribute("aria-expanded","false");
+}
+drawer.addEventListener("close",()=>{
+  for(const btn of drawerTriggers) btn.setAttribute("aria-expanded","false");
+});
 const scroller=drawer.querySelector(".Drawer-scroller"), sheet=drawer.querySelector(".Drawer-sheet");
 async function openDrawer(){
   drawer.showModal();
+  for(const btn of drawerTriggers) btn.setAttribute("aria-expanded","true");
   if(!CSS.supports("scroll-initial-target","nearest")){
     scroller.scrollTo({left:scroller.offsetWidth,behavior:"instant"});
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -538,9 +561,8 @@ const visThreshold=1/Math.max(320,window.innerWidth);
 new IntersectionObserver(entries=>{
   const entry=entries.at(-1);
   if(entry.intersectionRatio<visThreshold && drawer.open){
-    drawer.close(); drawerOpen.setAttribute("aria-expanded","false");
+    drawer.close();
   }
-  if(entry.intersectionRatio===1){ drawerOpen.setAttribute("aria-expanded","true"); }
 },{root:drawer,threshold:[visThreshold,1]}).observe(sheet);
 drawerOpen.addEventListener("click",openDrawer);
 $("titleBtn").addEventListener("click",openDrawer);
@@ -553,7 +575,12 @@ function show(paired){
   $("topbar").classList.toggle("hide", !paired);
   $("feed").classList.toggle("hide", !paired);
   $("dock").classList.toggle("hide", !paired);
-  if(!paired) $("attnBar").classList.add("hide");
+  if(!paired){
+    $("attnBar").classList.add("hide");
+    $("approvalBar").classList.add("hide");
+    $("liveAnnounce").textContent="";
+    previousChat=null;
+  }
   syncBellState();
 }
 
@@ -561,13 +588,24 @@ function syncBellState(){
   const b=$("bellBtn");
   if(!("Notification" in window)){ b.classList.add("hide"); return; }
   const granted=Notification.permission==="granted";
-  b.querySelector("span").textContent=granted?"Notificaciones activas":"Activar notificaciones";
+  b.querySelector("span").textContent=granted?tr("Notificaciones activas","Notifications on"):tr("Activar notificaciones","Enable notifications");
 }
 
-function requestNotifyPermission(){
-  if("Notification" in window && Notification.permission==="default"){
-    Notification.requestPermission().then(syncBellState).catch(()=>{});
-  }
+function resetPairing(message){
+  token=""; etag=""; state=null; tid=""; busy=false;
+  prevBusyByThread={}; prevAttnByThread={}; dismissedAttnKey=""; pendingToast=null;
+  localStorage.removeItem(K);
+  if(drawer.open) drawer.close();
+  if($("diffDialog").open) $("diffDialog").close();
+  $("feed").textContent="";
+  $("drawerThreads").textContent="";
+  delete $("drawerThreads").dataset.sig;
+  $("transportBtn").classList.remove("off");
+  show(false);
+  $("otp").value="";
+  $("otp").removeAttribute("aria-invalid");
+  $("perr").textContent=message;
+  $("otp").focus();
 }
 
 function announce(msg){
@@ -583,7 +621,7 @@ function showToast(msg, tone){
   if(canPop && !region.hasAttribute("popover")) region.setAttribute("popover","manual");
   const t=document.createElement("div"); t.className="toast"+(tone?" "+tone:"");
   const span=document.createElement("span"); span.textContent=msg;
-  const closeBtn=document.createElement("button"); closeBtn.type="button"; closeBtn.className="mini-btn"; closeBtn.textContent="Cerrar";
+  const closeBtn=document.createElement("button"); closeBtn.type="button"; closeBtn.className="mini-btn"; closeBtn.textContent=tr("Cerrar","Close");
   const dismiss=(fromUser)=>{
     const wasFocused=fromUser && t.contains(document.activeElement);
     const next=t.nextElementSibling||t.previousElementSibling;
@@ -610,12 +648,18 @@ function triggerAlert(title, body, tone){
 
 async function api(path, body, useEtag=false){
   const h={"Content-Type":"application/json"};
-  if(token) h["Authorization"]="Bearer "+token;
+  const session=token;
+  if(session) h["Authorization"]="Bearer "+session;
   if(!body && useEtag && etag) h["If-None-Match"]=etag;
   const r=await fetch(BASE+path,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});
+  if(session!==token) return null;
   if(r.status===304) return {notModified:true};
-  if(r.status===401){ token=""; localStorage.removeItem(K); show(false); return null; }
+  if(r.status===401 && session){
+    resetPairing(tr("La sesión caducó. Empareja de nuevo con un código nuevo.","Session expired. Pair again with a new code."));
+    return null;
+  }
   const txt=await r.text();
+  if(session!==token) return null;
   let data=null; try{data=txt?JSON.parse(txt):null}catch{}
   if(useEtag && r.headers.get("etag")) etag=r.headers.get("etag");
   return {ok:r.ok,status:r.status,data};
@@ -686,8 +730,15 @@ function renderMarkdownBlocks(container, raw){
       const lspan=document.createElement("span"); lspan.textContent=lang;
       const cbtn=document.createElement("button"); cbtn.type="button";
       cbtn.append(makeSvg("ic-copy","ic")); cbtn.firstChild.style.width="12px"; cbtn.firstChild.style.height="12px";
-      const clbl=document.createElement("span"); clbl.textContent="Copiar"; cbtn.appendChild(clbl);
-      cbtn.onclick=async()=>{ try{ await navigator.clipboard.writeText(code.trimEnd()); clbl.textContent="Copiado"; setTimeout(()=>clbl.textContent="Copiar",1400); }catch{} };
+      const clbl=document.createElement("span"); clbl.textContent=tr("Copiar","Copy"); cbtn.appendChild(clbl);
+      cbtn.onclick=async()=>{
+        try{
+          await navigator.clipboard.writeText(code.trimEnd());
+          clbl.textContent=tr("Copiado","Copied");
+          announce(clbl.textContent);
+          setTimeout(()=>clbl.textContent=tr("Copiar","Copy"),1400);
+        }catch{ showToast(tr("No se pudo copiar el código.","Could not copy the code."),"warn"); }
+      };
       hdr.append(lspan,cbtn);
       const pre=document.createElement("pre"); pre.className="code-pre"; pre.textContent=code.trimEnd();
       card.append(hdr,pre); container.appendChild(card);
@@ -700,35 +751,35 @@ function updateComposerButtons(){
   const primary=$("primaryAction"), icon=$("primaryActionIcon");
   const showStop=busy && !hasText;
   const showSteer=busy && hasText;
+  if(!showSteer && document.activeElement===$("steer")) $("txt").focus({preventScroll:true});
   $("steer").classList.toggle("hide", !showSteer);
-  primary.className="dock-btn "+(showStop?"stop":"primary");
-  if(showStop){
-    icon.innerHTML='<use href="#ic-stop"/>'; primary.title="Detener"; primary.setAttribute("aria-label","Detener");
-  } else if(hasText){
-    icon.innerHTML='<use href="#ic-up"/>'; primary.title="Enviar"; primary.setAttribute("aria-label","Enviar");
-  } else {
-    icon.innerHTML='<use href="#ic-wave"/>'; primary.title="Voz en Vivo"; primary.setAttribute("aria-label","Voz en Vivo");
+  const label=showStop?tr("Detener","Stop"):hasText?tr("Enviar","Send"):tr("Dónde usar la voz en vivo","Where to use live voice");
+  if(primary.title!==label){
+    primary.className="dock-btn "+(showStop?"stop":"primary");
+    icon.innerHTML=showStop?'<use href="#ic-stop"/>':hasText?'<use href="#ic-up"/>':'<use href="#ic-wave"/>';
+    primary.title=label;
+    primary.setAttribute("aria-label",label);
   }
 }
 
 async function loadDiff(){
   const body=$("diffBody"), meta=$("diffMeta");
-  meta.textContent="Cargando cambios…"; body.textContent="";
+  meta.textContent=tr("Cargando cambios…","Loading changes…"); body.textContent="";
   const cur=currentThread();
   const q=cur&&cur.project_path?"?project="+encodeURIComponent(cur.project_path):"";
   const r=await api("/v1/diff"+q, null, false);
-  if(!r||!r.ok||!r.data){ meta.textContent="No se pudo cargar /v1/diff"; return; }
+  if(!r||!r.ok||!r.data){ meta.textContent=tr("No se pudo cargar /v1/diff","Could not load /v1/diff"); return; }
   const d=r.data, files=d.files||[], hunks=d.hunks||[];
   meta.textContent="";
   const br=document.createElement("span");
-  br.textContent=(d.branch||"HEAD")+(d.base_branch?" → "+d.base_branch:"")+" · "+files.length+" archivo(s) · ";
+  br.textContent=(d.branch||"HEAD")+(d.base_branch?" → "+d.base_branch:"")+" · "+files.length+tr(" archivo(s) · ",files.length===1?" file · ":" files · ");
   const sAdd=document.createElement("span"); sAdd.className="stat-add"; sAdd.textContent="+"+(d.total_additions||0);
   const sp=document.createElement("span"); sp.textContent=" / ";
   const sDel=document.createElement("span"); sDel.className="stat-del"; sDel.textContent="-"+(d.total_deletions||0);
   meta.append(br,sAdd,sp,sDel);
   if(!files.length && !hunks.length){
     const empty=document.createElement("div"); empty.className="status-line";
-    empty.textContent="Árbol limpio: no hay cambios pendientes en este repositorio.";
+    empty.textContent=tr("No hay cambios pendientes en este repositorio.","No pending changes in this repository.");
     body.appendChild(empty); return;
   }
   if(files.length){
@@ -780,29 +831,79 @@ $("diffBtn").onclick=()=>{ $("diffDialog").showModal(); loadDiff(); };
 $("diffRefresh").onclick=()=>loadDiff();
 $("transportBtn").onclick=()=>openDrawer();
 $("aiPill").onclick=()=>openDrawer();
-$("micBtn").onclick=()=>showToast("Dictado por voz disponible en app nativa Android / iOS.");
+$("micBtn").onclick=()=>showToast(tr("El dictado está disponible en las apps de Android e iOS.","Dictation is available in the Android and iOS apps."));
 $("bellBtn").onclick=()=>{
   if(!("Notification" in window)) return;
-  if(Notification.permission==="granted"){ showToast("Notificaciones ya activas"); return; }
+  if(Notification.permission==="granted"){ showToast(tr("Notificaciones ya activas","Notifications are already on")); return; }
   Notification.requestPermission().then(p=>{
     syncBellState();
-    showToast(p==="granted"?"Notificaciones activadas":"Permiso de notificaciones denegado", p==="granted"?"":"warn");
+    showToast(p==="granted"?tr("Notificaciones activadas","Notifications enabled"):tr("Permiso de notificaciones denegado","Notifications not allowed"), p==="granted"?"":"warn");
   }).catch(()=>{});
 };
 $("attnClose").onclick=()=>{
   const cur=currentThread();
   if(cur) dismissedAttnKey=cur.id+":"+(cur.needs_attention||"");
   $("attnBar").classList.add("hide");
+  $("txt").focus({preventScroll:true});
 };
+function pairingError(r){
+  const reason=String(r?.data?.error||"");
+  if(!r) return tr("No se pudo conectar con la PC.","Could not connect to your PC.");
+  if(!english && reason) return reason;
+  switch(r.status){
+    case 400: return tr("Revisa el código de 8 dígitos.","Check the 8-digit code.");
+    case 401:
+    case 403:
+      return tr("Código no válido. Genera uno nuevo en Cockpit.",reason.includes("QR activo")?
+        "No active QR code. Generate a new one in Cockpit.":"Invalid pairing code. Check the code on your PC.");
+    case 429:
+      if(reason.includes("caducó")) return "The code expired. Generate a new one in Cockpit.";
+      if(reason.includes("15 min")) return "Too many attempts. Try again in 15 minutes.";
+      if(reason.includes("dispositivos")) return "The paired device limit has been reached.";
+      return tr("Demasiados intentos. Genera un código nuevo.","Too many attempts. Generate a new code.");
+    case 503: return tr("No se pudo guardar el dispositivo.","Could not save the paired device.");
+    default: return tr("No se pudo emparejar.","Could not pair.");
+  }
+}
+
+$("otp").addEventListener("input",()=>{
+  $("otp").removeAttribute("aria-invalid");
+  $("perr").textContent="";
+});
+for(const field of [$("otp"),$("lbl")]){
+  field.addEventListener("keydown",e=>{
+    if(e.key!=="Enter"||e.isComposing||e.keyCode===229||e.defaultPrevented) return;
+    e.preventDefault();
+    if(!e.repeat) $("goPair").click();
+  });
+}
 $("goPair").onclick=async()=>{
-  requestNotifyPermission(); $("perr").textContent="";
-  const otp=$("otp").value.trim(), label=$("lbl").value.trim()||"Navegador Web";
-  const r=await api("/v1/pair",{otp,label});
-  if(r&&r.ok&&r.data&&r.data.token){
+  const btn=$("goPair"), field=$("otp");
+  if(btn.disabled || token) return;
+  const otp=field.value.replace(/[\s-]/g,""), label=$("lbl").value.trim()||tr("Navegador Web","Web browser");
+  if(!/^\d{8}$/.test(otp)){
+    field.setAttribute("aria-invalid","true");
+    $("perr").textContent=tr("Introduce un código de 8 dígitos.","Enter an 8-digit code.");
+    field.focus();
+    return;
+  }
+  field.removeAttribute("aria-invalid");
+  $("perr").textContent="";
+  btn.disabled=true;
+  field.readOnly=true;
+  $("pairView").setAttribute("aria-busy","true");
+  const r=await api("/v1/pair",{otp,label}).catch(()=>null);
+  btn.disabled=false;
+  field.readOnly=false;
+  $("pairView").setAttribute("aria-busy","false");
+  if(r?.ok && r.data?.token){
+    field.value="";
     token=r.data.token; localStorage.setItem(K,token);
-    show(true); poll(true);
+    show(true); $("drawerOpen").focus(); poll(true);
   } else {
-    $("perr").textContent=(r&&r.data&&r.data.error)||"No se pudo emparejar.";
+    if(r?.status===400||r?.status===403) field.setAttribute("aria-invalid","true");
+    $("perr").textContent=pairingError(r);
+    field.focus();
   }
 };
 $("out").onclick=async()=>{
@@ -817,18 +918,28 @@ $("out").onclick=async()=>{
       });
     }catch{}
   }
-  token=""; etag=""; prevBusyByThread={}; prevAttnByThread={};
-  localStorage.removeItem(K); show(false);
+  if(token===prevToken) resetPairing("");
 };
 $("steer").onclick=()=>submit(true);
 $("primaryAction").onclick=async()=>{
   const hasText=$("txt").value.trim().length>0;
-  if(busy && !hasText){ if(tid) await api("/v1/stop",{thread:tid}); return; }
-  if(hasText){ requestNotifyPermission(); submit(false); return; }
-  showToast("Voz en Vivo disponible en Desktop, Android e iOS.");
+  if(busy && !hasText){
+    if(tid){
+      const r=await api("/v1/stop",{thread:tid}).catch(()=>null);
+      if(token && !r?.ok) showToast(tr("No se pudo detener el turno.","Could not stop the turn."),"warn");
+    }
+    return;
+  }
+  if(hasText){ submit(false); return; }
+  showToast(tr("La voz en vivo está disponible en las apps de escritorio, Android e iOS.","Live voice is available in the desktop, Android and iOS apps."));
 };
 $("txt").addEventListener("input",updateComposerButtons);
-$("txt").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); requestNotifyPermission(); submit(false); } });
+$("txt").addEventListener("keydown",e=>{
+  if(e.key!=="Enter"||e.shiftKey||e.isComposing||e.keyCode===229||e.defaultPrevented) return;
+  e.preventDefault();
+  if(e.repeat||!$("txt").value.trim()) return;
+  submit(false);
+});
 
 function genUuid(){
   if(typeof crypto!=="undefined" && typeof crypto.randomUUID==="function"){
@@ -846,12 +957,50 @@ function genUuid(){
   return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
 }
 
+let sending=false;
 async function submit(isSteer){
-  const text=$("txt").value.trim(); if(!text||!tid) return;
-  $("txt").value=""; updateComposerButtons();
-  if(isSteer){ await api("/v1/steer",{thread:tid,text}); }
-  else { await api("/v1/prompt",{id:genUuid(),thread:tid,text}); }
+  const input=$("txt"), draft=input.value, text=draft.trim(), thread=tid;
+  if(sending||!text||!thread) return;
+  sending=true;
+  $("dock").setAttribute("aria-busy","true");
+  const r=await (isSteer?api("/v1/steer",{thread,text}):api("/v1/prompt",{id:genUuid(),thread,text})).catch(()=>null);
+  sending=false;
+  $("dock").setAttribute("aria-busy","false");
+  if(!token) return;
+  if(!r?.ok){
+    showToast(r?.status===429?tr("La cola está llena.","The queue is full."):tr("No se pudo confirmar el envío.","Delivery could not be confirmed."),"warn");
+    return;
+  }
+  if(thread===tid && input.value===draft){
+    input.value="";
+    updateComposerButtons();
+  }
+  announce(isSteer?tr("Indicación enviada.","Guidance sent."):tr("Mensaje enviado.","Message sent."));
   setTimeout(()=>poll(true),350);
+}
+
+// The feed is a window over past turns. Never read out the whole window on a poll.
+let previousChat=null;
+function announceChatChanges(cur){
+  const prev=previousChat, last=cur?.turns?.at(-1);
+  const current=cur?{id:cur.id,running:Boolean(cur.running),queued:cur.queued||0,
+    reply:last && !(last.user??last.is_user) && (last.text||last.error)?last.id:null}:null;
+  previousChat=current;
+  if(!current||prev?.id!==current.id||cur.needs_attention) return;
+  // checkTransitions already announces completed turns and attention requests.
+  if(prev.running && !current.running) return;
+  const updates=[];
+  if(current.running && !prev.running) updates.push(tr("Trabajando.","Working."));
+  if(current.queued!==prev.queued) updates.push(current.queued?
+    tr(current.queued+" en fila.",current.queued+" queued."):tr("Cola vacía.","Queue empty."));
+  if(!current.running && current.reply && current.reply!==prev.reply)
+    updates.push(last.error?tr("Error en la respuesta.","Reply failed."):tr("Nueva respuesta.","New reply."));
+  if(updates.length) announce(updates.join(" "));
+}
+
+function updateText(id,text){
+  const el=$(id);
+  if(el.textContent!==text) el.textContent=text;
 }
 
 function checkTransitions(threads){
@@ -861,9 +1010,9 @@ function checkTransitions(threads){
     const name=t.title||"Chat";
     if(nowAttn && nowAttn!==prevAttn){
       const isErr=/error|fallo/i.test(nowAttn);
-      triggerAlert(isErr?"Error en "+name:"Atención en "+name, nowAttn, isErr?"err":"warn");
+      triggerAlert((isErr?tr("Error en ","Error in "):tr("Atención en ","Attention needed in "))+name, nowAttn, isErr?"err":"warn");
     } else if(wasBusy===true && !nowBusy){
-      triggerAlert("Turno terminado", name, "");
+      triggerAlert(tr("Turno terminado","Turn complete"), name, "");
     }
     prevBusyByThread[t.id]=nowBusy; prevAttnByThread[t.id]=nowAttn;
   });
@@ -876,17 +1025,18 @@ function render(){
   }
   const threads=state.threads||[];
   checkTransitions(threads);
-  if(!tid && threads.length) tid=state.active||state.active_thread||threads[0].id;
+  if(!threads.some(t=>t.id===tid)) tid=threads.find(t=>t.id===(state.active||state.active_thread))?.id||threads[0]?.id||"";
   const cur=currentThread();
   busy=Boolean(cur&&cur.running);
+  announceChatChanges(cur);
 
   /* Header — 1:1 with Android/iOS */
   $("host").textContent=(cur&&cur.title)||state.host||"Cockpit";
   const subParts=[];
   if(cur&&cur.project) subParts.push(cur.project);
   else if(state.host) subParts.push(state.host);
-  if(busy) subParts.push("Trabajando…");
-  if(cur&&cur.queued) subParts.push(cur.queued+" en fila");
+  if(busy) subParts.push(tr("Trabajando…","Working…"));
+  if(cur&&cur.queued) subParts.push(cur.queued+tr(" en fila"," queued"));
   $("sub").textContent=subParts.join(" · ");
   $("sub").classList.toggle("hide", subParts.length===0);
   const is4g=/4g|relay/i.test(state.host||"");
@@ -900,6 +1050,7 @@ function render(){
     threads.forEach(t=>{
       const btn=document.createElement("button"); btn.type="button";
       btn.className="drw-item"+(t.id===tid?" active":"");
+      if(t.id===tid) btn.setAttribute("aria-current","true");
       const sp=document.createElement("span"); sp.textContent=t.title||"Chat";
       btn.appendChild(sp);
       if(t.needs_attention){ const d=document.createElement("i"); d.className="drw-dot"; d.style.background="var(--amb)"; btn.appendChild(d); }
@@ -922,9 +1073,10 @@ function render(){
     const ap=approvals[0];
     ab.classList.remove("hide");
     ab.classList.toggle("err", ap.risk==="high");
-    $("approvalTitle").textContent="Aprobar comando ("+(ap.risk==="high"?"ALTO RIESGO":"MEDIO")+")"+(approvals.length>1?" · "+approvals.length+" pendientes":"");
-    $("approvalMeta").textContent=[ap.engine, ap.reason].filter(Boolean).join(" · ");
-    $("approvalCmd").textContent=ap.command||"";
+    const risk=ap.risk==="high"?tr("ALTO RIESGO","HIGH RISK"):tr("MEDIO","MEDIUM");
+    updateText("approvalTitle",tr("Aprobar comando (","Approve command (")+risk+")"+(approvals.length>1?" · "+approvals.length+tr(" pendientes"," pending"):""));
+    updateText("approvalMeta",[ap.engine, ap.reason].filter(Boolean).join(" · "));
+    updateText("approvalCmd",ap.command||"");
     const sendDec=async(dec)=>{
       await api("/v1/approvals/decide",{id:ap.id,decision:dec});
       await poll(true);
@@ -942,52 +1094,86 @@ function render(){
   const showAttn=Boolean(attn) && attnKey!==dismissedAttnKey;
   $("attnBar").classList.toggle("hide", !showAttn);
   $("attnBar").classList.toggle("err", /error|fallo/i.test(attn));
-  if(showAttn) $("attnText").textContent="Requiere atención ("+(cur.title||"Chat")+"): "+attn;
+  if(showAttn) updateText("attnText",tr("Requiere atención (","Attention needed (")+(cur.title||"Chat")+"). "+attn);
 
   /* Feed — 1:1 with Android CockpitChatView.kt */
   const f=$("feed"); const atBot=f.scrollHeight-f.scrollTop-f.clientHeight<60;
-  f.textContent="";
+  if(f.dataset.thread!==tid){ f.textContent=""; f.dataset.thread=tid; }
   const turns=(cur&&cur.turns)||[];
   if(!turns.length){
+    if(f.querySelector(".empty-chat")) return;
+    f.textContent="";
     const emp=document.createElement("div"); emp.className="empty-chat";
     emp.appendChild(makeSvg("ic-logo"));
-    const h2=document.createElement("h2"); h2.textContent="Listo para empezar";
-    const p=document.createElement("p"); p.textContent="Escribe abajo o abre ☰ para ver tus chats.";
+    const h2=document.createElement("h2"); h2.textContent=tr("Listo para empezar","Ready to start");
+    const p=document.createElement("p"); p.textContent=tr("Escribe abajo o abre ☰ para ver tus chats.","Write below or open the menu to see your chats.");
     emp.append(h2,p); f.appendChild(emp);
   } else {
     const visibleTurns=turns.slice(-30);
+    // Retain unchanged DOM nodes, including keyboard focus, while the last reply streams.
+    const ids=new Set(visibleTurns.map(m=>m.id));
+    for(const node of Array.from(f.children)){
+      if(!node.turnId || !ids.has(node.turnId)) node.remove();
+    }
     visibleTurns.forEach((m,idx)=>{
       const isLast=idx===visibleTurns.length-1;
       const isUser=Boolean(m.user ?? m.is_user);
+      const old=f.children[idx], signature=JSON.stringify([m,isLast&&busy]);
+      if(old?.turnSignature===signature) return;
+      const sameTurn=old && old.turnId===m.id;
+      const wasExpanded=sameTurn && old.querySelector(".a-steps[aria-expanded=true]");
+      const focusIndex=sameTurn?Array.from(old.querySelectorAll("button")).indexOf(document.activeElement):-1;
+      function insertTurn(node){
+        node.turnId=m.id; node.turnSignature=signature;
+        if(sameTurn) old.replaceWith(node); else f.insertBefore(node,old||null);
+        if(focusIndex>=0) (node.querySelectorAll("button")[focusIndex]||f).focus({preventScroll:true});
+      }
       if(isUser){
         const w=document.createElement("div"); w.className="u-wrap";
         const b=document.createElement("div"); b.className="u-bubble"; b.textContent=m.text||"";
-        w.appendChild(b); f.appendChild(w);
+        w.setAttribute("role","group"); w.setAttribute("aria-label",tr("Tú","You"));
+        w.appendChild(b); insertTurn(w);
       } else {
         const card=document.createElement("article"); card.className="a-turn";
+        card.setAttribute("aria-label",tr("Respuesta del agente","Agent reply"));
         if(m.model){
           const meta=document.createElement("div"); meta.className="a-meta";
           meta.appendChild(makeSvg("ic-sparkles"));
           const lbl=document.createElement("span"); lbl.textContent=shortModel(m.model);
           meta.appendChild(lbl); card.appendChild(meta);
         }
-        if(m.steps>0 || m.thinking){
-          const btn=document.createElement("button"); btn.type="button"; btn.className="a-steps";
-          const chev=makeSvg("ic-chev-r");
-          const parts=[]; if(m.steps>0) parts.push(m.steps+" pasos"); else parts.push("Pensamiento");
+        const detail=m.thinking || (Array.isArray(m.activity)?m.activity.join("\n"):"");
+        if(m.steps>0 || detail){
+          const btn=document.createElement(detail?"button":"span");
+          btn.className="a-steps";
+          const parts=[];
+          if(m.steps>0) parts.push(m.steps===1?tr("1 paso","1 step"):m.steps+tr(" pasos"," steps"));
+          else parts.push(tr("Actividad","Activity"));
           if(m.tokens>0) parts.push(m.tokens>=1000?(m.tokens/1000).toFixed(1)+"k tok":m.tokens+" tok");
           const sp=document.createElement("span"); sp.textContent=parts.join(" · ");
-          btn.append(chev,sp); card.appendChild(btn);
-          if(m.thinking){
-            const th=document.createElement("div"); th.className="a-think hide"; th.textContent=m.thinking;
-            btn.onclick=()=>{ const open=th.classList.toggle("hide"); chev.innerHTML=open?'<use href="#ic-chev-r"/>':'<use href="#ic-chev-d"/>'; };
+          card.appendChild(btn);
+          if(detail){
+            btn.type="button";
+            const chev=makeSvg("ic-chev-r");
+            const th=document.createElement("div"); th.className="a-think"; th.textContent=detail;
+            th.id="activity-"+(m.id||idx);
+            btn.setAttribute("aria-controls",th.id);
+            const expand=open=>{
+              th.classList.toggle("hide",!open);
+              btn.setAttribute("aria-expanded",String(open));
+              chev.innerHTML=open?'<use href="#ic-chev-d"/>':'<use href="#ic-chev-r"/>';
+            };
+            expand(Boolean(wasExpanded));
+            btn.onclick=()=>expand(th.classList.contains("hide"));
+            btn.appendChild(chev);
             card.appendChild(th);
           }
+          btn.appendChild(sp);
         }
         if(m.text){
           renderMarkdownBlocks(card, m.text);
         } else if(!m.error){
-          const stText=(m.status&&String(m.status).trim())||((isLast&&cur&&cur.running)?"Pensando…":"");
+          const stText=(m.status&&String(m.status).trim())||((isLast&&cur&&cur.running)?tr("Pensando…","Thinking…"):"");
           if(stText){
             const st=document.createElement("div"); st.className="a-meta";
             st.style.opacity=(isLast&&cur&&cur.running)?"0.9":"0.65";
@@ -998,7 +1184,7 @@ function render(){
           const mb=document.createElement("div"); mb.className="mod-box";
           const mh=document.createElement("div"); mh.className="mod-hdr";
           mh.appendChild(makeSvg("ic-diff"));
-          const mt=document.createElement("span"); mt.textContent="Archivos modificados · "+m.modified_files.length;
+          const mt=document.createElement("span"); mt.textContent=tr("Archivos modificados · ","Modified files · ")+m.modified_files.length;
           mh.appendChild(mt); mb.appendChild(mh);
           m.modified_files.slice(0,6).forEach(mf=>{
             const row=document.createElement("div"); row.className="mod-row";
@@ -1011,11 +1197,11 @@ function render(){
           card.appendChild(mb);
         }
         if(m.error){ const er=document.createElement("div"); er.className="a-err"; er.textContent=m.error; card.appendChild(er); }
-        f.appendChild(card);
+        insertTurn(card);
       }
     });
   }
-  if(atBot) f.scrollTop=f.scrollHeight;
+  if(atBot && !f.contains(document.activeElement)) f.scrollTop=f.scrollHeight;
 }
 
 async function poll(force){
@@ -1023,8 +1209,22 @@ async function poll(force){
   if(force) etag="";
   try{
     const r=await api("/v1/state", null, true);
-    if(r&&r.ok&&r.data){ state=r.data; render(); }
-  }catch{ $("sub").textContent="Sin conexión"; $("transportBtn").classList.add("off"); }
+    if(!r) return;
+    if(!r.ok && !r.notModified) throw new Error("state");
+    const restored=$("transportBtn").classList.contains("off");
+    if(restored){
+      $("transportBtn").classList.remove("off");
+      announce(tr("Conexión recuperada.","Reconnected."));
+    }
+    if(r.data) state=r.data;
+    if(r.data||restored) render();
+  }catch{
+    if(!token) return;
+    if(!$("transportBtn").classList.contains("off")) announce(tr("Sin conexión.","Offline."));
+    $("sub").textContent=tr("Sin conexión","Offline");
+    $("sub").classList.remove("hide");
+    $("transportBtn").classList.add("off");
+  }
 }
 show(Boolean(token));
 if(token) poll(true);

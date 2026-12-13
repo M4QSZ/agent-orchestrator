@@ -9,7 +9,7 @@ use super::sync::resolve_unix_npx_command;
 #[cfg(not(windows))]
 use super::tools::find_npx_exe;
 use super::tools::{
-    CHROME_WORK_CDP_PORT, ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path,
+    ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path, is_chrome_work_cdp_live,
     detect_chrome_attach_mode, expand, find_chrome_executable, find_roblox_studio_mcp_exe,
     find_scarlet_mcp_exe, find_uvx_exe, missing_requirement, needs_input,
     playwright_work_profile_dir,
@@ -136,65 +136,7 @@ pub fn build_all_servers(
             command = uvx_exe.to_string_lossy().to_string();
         }
 
-        // Conecta en orden: (1) Chrome Trabajo `:9223` (0-popup/4G), (2) Chrome abierto del usuario
-        // con `chrome://inspect/#remote-debugging`, o (3) perfil aislado persistente.
-        if b.id == "chrome-devtools" {
-            match chrome_mode {
-                ChromeAttachMode::WorkCdp => {
-                    args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
-                }
-                ChromeAttachMode::PersonalAutoConnect(_) => {
-                    args.push("--autoConnect".to_string());
-                }
-                ChromeAttachMode::IsolatedProfile => {
-                    let work_dir = browser_work_profile_dir();
-                    let _ = std::fs::create_dir_all(&work_dir);
-                    args.push("--userDataDir".to_string());
-                    args.push(work_dir.to_string_lossy().to_string());
-                    args.push("--ignore-default-chrome-arg=--enable-automation".to_string());
-                }
-            }
-            if !args.iter().any(|a| {
-                a == "--no-page-id-routing"
-                    || a == "--page-id-routing"
-                    || a.starts_with("--pageIdRouting")
-            }) {
-                args.push("--no-page-id-routing".to_string());
-            }
-            if !args.iter().any(|a| {
-                a == "--allow-unrestricted-paths"
-                    || a == "--allowUnrestrictedPaths"
-                    || a == "--workspace"
-                    || a.starts_with("--workspace=")
-                    || a == "--filesystemRoot"
-                    || a.starts_with("--filesystemRoot=")
-                    || a == "--filesystem-root"
-                    || a.starts_with("--filesystem-root=")
-            }) {
-                args.push("--allow-unrestricted-paths".to_string());
-            }
-        } else if b.id == "playwright" {
-            match chrome_mode {
-                ChromeAttachMode::WorkCdp => {
-                    args.push("--cdp-endpoint".to_string());
-                    args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
-                }
-                ChromeAttachMode::PersonalAutoConnect(_) => {
-                    args.push("--cdp-endpoint".to_string());
-                    args.push("chrome".to_string());
-                }
-                ChromeAttachMode::IsolatedProfile => {
-                    if !cfg!(test) && find_chrome_executable().is_some() {
-                        args.push("--browser".to_string());
-                        args.push("chrome".to_string());
-                    }
-                    let pw_dir = playwright_work_profile_dir();
-                    let _ = std::fs::create_dir_all(&pw_dir);
-                    args.push("--user-data-dir".to_string());
-                    args.push(pw_dir.to_string_lossy().to_string());
-                }
-            }
-        }
+        configure_browser_args(b.id, &mut args, chrome_mode);
 
         let mut env = Vec::new();
         if b.id == "chrome-devtools" {
@@ -297,6 +239,48 @@ pub fn build_all_servers(
     out
 }
 
+/// Los argumentos usados por los CLI y las configuraciones sincronizadas deben coincidir.
+pub(super) fn configure_browser_args(id: &str, args: &mut Vec<String>, mode: ChromeAttachMode) {
+    match id {
+        "chrome-devtools" => {
+            let work_dir = browser_work_profile_dir();
+            if mode == ChromeAttachMode::IsolatedProfile {
+                let _ = std::fs::create_dir_all(&work_dir);
+            }
+            super::sync::reconcile_chrome_devtools_args(args, mode, &work_dir);
+        }
+        "playwright" => {
+            let pw_dir = playwright_work_profile_dir();
+            let has_chrome = mode == ChromeAttachMode::IsolatedProfile
+                && !cfg!(test) && find_chrome_executable().is_some();
+            if mode == ChromeAttachMode::IsolatedProfile {
+                let _ = std::fs::create_dir_all(&pw_dir);
+            }
+            super::sync::reconcile_playwright_args(args, mode, &pw_dir, has_chrome);
+        }
+        _ => {}
+    }
+}
+
+/// La aplicación local prepara el CLI antes de exportar COCKPIT_REMOTE_RUN.
+/// Para un turno remoto, nunca heredar el Chrome principal del escritorio.
+pub(crate) fn route_remote_browser_servers(servers: &mut [ServerSpec]) {
+    let mode = std::cell::LazyCell::new(|| {
+        if !cfg!(test) && is_chrome_work_cdp_live() {
+            ChromeAttachMode::WorkCdp
+        } else {
+            ChromeAttachMode::IsolatedProfile
+        }
+    });
+    for server in servers {
+        if matches!(server.id.as_str(), "chrome-devtools" | "playwright")
+            && let ServerTransport::Stdio { args, .. } = &mut server.transport
+        {
+            configure_browser_args(&server.id, args, *mode);
+        }
+    }
+}
+
 /// Devuelve todos los servidores MCP activos actualmente.
 pub fn active_servers(include_cockpit: bool, allow_pc_control: bool) -> Vec<ServerSpec> {
     active_servers_scoped(include_cockpit, allow_pc_control, false)
@@ -324,6 +308,17 @@ pub fn normalize_bridge_id(raw: &str) -> String {
     }
 }
 
+/// Filtrar antes de resolver ejecutables, OAuth o puertos evita sondear puentes ajenos al turno.
+pub(super) fn retain_requested_bridges(
+    state: &mut State,
+    custom: &mut Vec<CustomBridge>,
+    wanted: &[String],
+) {
+    let requested = |id: &str| wanted.iter().any(|w| w.eq_ignore_ascii_case(id));
+    state.retain(|id, _| requested(id));
+    custom.retain(|bridge| requested(&bridge.id));
+}
+
 /// Devuelve servidores MCP activos aplicando filtro explícito `allowed_bridges` o modo `lean_mcp`.
 pub fn active_servers_filtered(
     include_cockpit: bool,
@@ -341,15 +336,16 @@ pub fn active_servers_filtered(
             .collect();
         if !wanted.is_empty() {
             let want_cockpit = include_cockpit && wanted.iter().any(|w| w == "cockpit");
-            let mut all = build_all_servers(
-                &load_state(),
-                &load_custom_bridges(),
+            let mut state = load_state();
+            let mut custom = load_custom_bridges();
+            retain_requested_bridges(&mut state, &mut custom, &wanted);
+            return build_all_servers(
+                &state,
+                &custom,
                 true,
                 want_cockpit,
                 allow_pc_control && want_cockpit,
             );
-            all.retain(|s| wanted.iter().any(|w| w.eq_ignore_ascii_case(&s.id)));
-            return all;
         }
     }
     if lean_mcp {

@@ -9,12 +9,28 @@ use serde_json::{Value, json};
 
 use crate::{app_settings, bridges, hooks, live_voice, offload, resource_guard, skills, timers};
 
+const PROTOCOL_VERSIONS: [&str; 5] =
+    ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
 /// Documento de descubrimiento MCP (`/.well-known/mcp.json` y `server/discover`).
 pub(super) fn discovery_document(endpoint_url: &str) -> Value {
     json!({
         "name": "cockpit",
         "version": env!("CARGO_PKG_VERSION"),
-        "protocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+        // Clients that discover before initialize require the complete cache
+        // contract, including both fields even when no caching is allowed.
+        "resultType": "complete",
+        "supportedVersions": PROTOCOL_VERSIONS,
+        "ttlMs": 0,
+        "cacheScope": "private",
+        "_meta": {
+            "io.modelcontextprotocol/serverInfo": {
+                "name": "cockpit",
+                "version": env!("CARGO_PKG_VERSION")
+            }
+        },
+        // Retain Cockpit's original well-known metadata for older consumers.
+        "protocolVersions": PROTOCOL_VERSIONS,
         "transports": {
             "stdio": { "command": "orchestrator-ui", "args": ["--mcp-bridge"] },
             "httpJsonRpc": {
@@ -283,7 +299,7 @@ pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
                 .collect();
             Some(json!({
                 "version": env!("CARGO_PKG_VERSION"),
-                "mcp_protocol_versions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+                "mcp_protocol_versions": PROTOCOL_VERSIONS,
                 "sandbox_backend": hooks::sandbox_backend_name(),
                 "settings": snap,
                 "enabled_bridges": enabled_bridges,

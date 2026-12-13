@@ -40,6 +40,29 @@ fn builds_claude_and_codex_config_from_state() {
 }
 
 #[test]
+fn requested_bridges_skip_unrelated_servers_before_resolution() {
+    let mut state = State::new();
+    for name in ["playwright", "chrome-devtools", "google-workspace", "supabase"] {
+        state.insert(name.into(), BridgeState { enabled: name != "supabase", value: String::new() });
+    }
+    let mut custom = parse_mcp_servers_json(
+        r#"{"mcpServers":{"Custom":{"url":"https://example.test"},"other":{"command":"stub"}}}"#
+    ).unwrap();
+    custom[0].id = "Custom".into();
+    let wanted = ["google", "custom", "supabase"].map(normalize_bridge_id);
+    let expected: Vec<_> = build_all_servers(&state, &custom, false, false, false)
+        .into_iter()
+        .filter(|s| wanted.iter().any(|w| w.eq_ignore_ascii_case(&s.id)))
+        .collect();
+    super::servers::retain_requested_bridges(&mut state, &mut custom, &wanted);
+    assert!(!state.contains_key("chrome-devtools") && !state.contains_key("playwright"));
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom[0].id, "Custom");
+    assert!(!state["supabase"].enabled);
+    assert_eq!(build_all_servers(&state, &custom, false, false, false), expected);
+}
+
+#[test]
 fn modernized_http_office_godot_and_work_browser_bridges_build_cleanly() {
     let mut st = State::new();
     st.insert("canva".into(), BridgeState { enabled: true, value: String::new() });
@@ -224,7 +247,10 @@ fn cdp_http_probe_validates_json_version_and_rejects_404() {
         if let Ok((mut stream, _)) = ok_listener.accept() {
             let mut req = [0u8; 256];
             let _ = stream.read(&mut req);
-            let body = r#"{"Browser":"Chrome/145","webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/abc"}"#;
+            let body = serde_json::json!({
+                "Browser": "Chrome/145",
+                "webSocketDebuggerUrl": format!("ws://127.0.0.1:{ok_port}/devtools/browser/abc")
+            }).to_string();
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
@@ -256,6 +282,105 @@ fn cdp_http_probe_validates_json_version_and_rejects_404() {
     let closed_port = closed_listener.local_addr().unwrap().port();
     drop(closed_listener);
     assert!(!is_cdp_http_live_on_port(closed_port));
+}
+
+#[test]
+fn cdp_version_requires_a_browser_on_the_expected_loopback_port() {
+    use super::tools::valid_cdp_version;
+
+    let valid = r#"{"webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/browser/abc"}"#;
+    assert!(valid_cdp_version(valid, 9222));
+    assert!(valid_cdp_version(&valid.replace("127.0.0.1", "localhost"), 9222));
+    assert!(!valid_cdp_version(valid, 9223));
+    assert!(!valid_cdp_version(&valid.replace("127.0.0.1", "external.example"), 9222));
+    assert!(!valid_cdp_version(&valid.replace("browser", "page"), 9222));
+    assert!(!valid_cdp_version(&valid.replace("abc", ""), 9222));
+    assert!(!valid_cdp_version("HTTP 200 webSocketDebuggerUrl", 9222));
+}
+
+#[test]
+fn chrome_prefers_primary_locally_and_never_probes_it_remotely() {
+    use super::tools::select_chrome_mode;
+    use ChromeAttachMode::*;
+
+    assert_eq!(select_chrome_mode(false, |p| p == 9222, || panic!()), PersonalCdp(9222));
+    assert_eq!(select_chrome_mode(false, |_| true, || panic!()), PersonalCdp(9222));
+    assert_eq!(select_chrome_mode(false, |p| p == 9223, || Some(9456)), PersonalAutoConnect(9456));
+    assert_eq!(select_chrome_mode(false, |p| p == 9223, || None), WorkCdp);
+    assert_eq!(select_chrome_mode(false, |_| false, || None), IsolatedProfile);
+    for work_live in [true, false] {
+        let probe = |port| {
+            assert_eq!(port, 9223);
+            work_live
+        };
+        let expected = if work_live { WorkCdp } else { IsolatedProfile };
+        assert_eq!(select_chrome_mode(true, probe, || panic!()), expected);
+    }
+}
+
+#[test]
+fn browser_mcp_clients_share_the_live_endpoint_and_drop_stale_profile_flags() {
+    use super::servers::configure_browser_args;
+    use ChromeAttachMode::*;
+
+    let mut devtools = Vec::new();
+    let mut playwright = Vec::new();
+    for (mode, port) in [(PersonalCdp(9222), 9222), (WorkCdp, 9223), (PersonalCdp(9222), 9222)] {
+        configure_browser_args("chrome-devtools", &mut devtools, mode);
+        configure_browser_args("playwright", &mut playwright, mode);
+        let url = format!("http://127.0.0.1:{port}");
+        assert_eq!(devtools.iter().filter(|s| s.starts_with("--browserUrl")).count(), 1);
+        assert!(devtools.contains(&format!("--browserUrl={url}")));
+        assert_eq!(playwright, ["--cdp-endpoint", url.as_str()]);
+        assert!(!devtools.iter().any(|a| a == "--userDataDir" || a == "--autoConnect"));
+    }
+}
+
+#[test]
+fn remote_browser_args_remove_desktop_chrome_and_keep_distinct_offline_profiles() {
+    use super::servers::configure_browser_args;
+
+    let mut state = State::new();
+    for id in ["chrome-devtools", "playwright"] {
+        state.insert(id.into(), BridgeState { enabled: true, value: String::new() });
+    }
+    let mut servers = build_servers(&state, false);
+    assert_eq!(servers.len(), 2);
+    for mode in [ChromeAttachMode::PersonalCdp(9222), ChromeAttachMode::PersonalAutoConnect(9444)] {
+        for server in &mut servers {
+            let ServerTransport::Stdio { args, .. } = &mut server.transport else { panic!() };
+            configure_browser_args(&server.id, args, mode);
+        }
+        route_remote_browser_servers(&mut servers);
+        for server in &servers {
+            let ServerTransport::Stdio { args, .. } = &server.transport else { panic!() };
+            let dir = if server.id == "playwright" {
+                playwright_work_profile_dir()
+            } else {
+                browser_work_profile_dir()
+            };
+            assert!(args.contains(&dir.to_string_lossy().into_owned()));
+            assert!(!args.iter().any(|a| a.contains("9222") || a == "--autoConnect" || a == "--cdp-endpoint"));
+        }
+    }
+}
+
+#[test]
+fn explicit_browser_transports_and_isolation_take_precedence() {
+    let dir = std::path::Path::new("/managed/profile");
+    let mode = ChromeAttachMode::PersonalCdp(9222);
+    for option in ["--wsEndpoint=ws://other", "--isolated", "--channel=canary", "--headless"] {
+        let mut args = vec![option.to_owned()];
+        assert!(!reconcile_chrome_devtools_args(&mut args, mode, dir));
+        assert_eq!(args, [option]);
+    }
+    for option in ["--browser=firefox", "--isolated", "--extension", "--config=/tmp/config.json",
+        "--user-data-dir=/tmp/other-playwright-work-profile", "--cdp-endpoint=http://other:9222"]
+    {
+        let mut args = vec![option.to_owned()];
+        assert!(!reconcile_playwright_args(&mut args, mode, dir, true));
+        assert_eq!(args, [option]);
+    }
 }
 
 #[test]

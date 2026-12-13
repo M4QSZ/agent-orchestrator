@@ -43,6 +43,9 @@ fn mock_prompt(extra: Value) -> Prompt {
     serde_json::from_value(body).unwrap()
 }
 
+#[path = "web_chat_test.rs"]
+mod web_chat_test;
+
 fn empty_state(secret: Vec<u8>) -> State {
     State {
         secret,
@@ -504,6 +507,9 @@ async fn untrusted_device_blocked_from_privileged_routes_and_logout_revokes_self
         )
         .await;
     assert_eq!(r_out.status(), StatusCode::OK);
+    let saved: Vec<Device> = super::types::load("remote_devices.json").unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].label, "Trusted Phone");
     let r_after = remote
         .dispatch_api(Method::GET, "/v1/hello", "", Some(&untrusted_tok), None, None, ip)
         .await;

@@ -278,6 +278,12 @@ pub fn run_delegated_subagent(
         cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
     }
     for (k, v) in &spec.env {
+        // Do not let a desktop config replace the restricted per-turn OpenCode policy.
+        if spec.kind == AgentKind::OpenCode && k == "OPENCODE_CONFIG_CONTENT"
+            && spec.env.iter().any(|(key, _)| key == "COCKPIT_REMOTE_RUN")
+        {
+            continue;
+        }
         cmd.env(k, v);
     }
     for &key in super::COORD_KEYS {

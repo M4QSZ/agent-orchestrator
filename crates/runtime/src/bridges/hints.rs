@@ -67,6 +67,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
                 ChromeAttachMode::WorkCdp => {
                     format!("Work Chrome LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
                 }
+                ChromeAttachMode::PersonalCdp(port) => format!("User Chrome LIVE 127.0.0.1:{port}"),
                 ChromeAttachMode::PersonalAutoConnect(port) => {
                     format!("User Chrome LIVE :{port} (--autoConnect; popup Allow required—if timeout/refused, do NOT loop: tell user to click Allow in Chrome or open Work Chrome :{CHROME_WORK_CDP_PORT})")
                 }
@@ -151,7 +152,7 @@ pub fn active_bridge_guardrail_hint(
     }
     if browser_active {
         lines.push(format!(
-            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`; use `new_page(url)` to open a URL directly or call `list_pages` before `select_page`/`navigate_page` (never guess `pageId: 1`)."
+            "- Browser: local Chrome :9222 or `--autoConnect` first, then Work Chrome `127.0.0.1:{CHROME_WORK_CDP_PORT}` (remote) or `browser-work-profile`. Use `new_page(url)` or `list_pages` before `select_page`/`navigate_page`. Never guess page IDs."
         ));
     }
     if lines.is_empty() {

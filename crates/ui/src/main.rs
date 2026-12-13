@@ -105,6 +105,20 @@ fn install_panic_logger() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if matches!(args.get(1).map(String::as_str), Some("--mcp-auth-check" | "--mcp-login")) {
+        if args.len() != 3 {
+            eprintln!("Usage: {} {} <catalog-id>", args[0], args[1]);
+            std::process::exit(2);
+        }
+        match orchestrator_runtime::bridges::cli_bridge_auth(&args[2], args[1] == "--mcp-login") {
+            Ok(message) => println!("{message}"),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.len() == 2 && args[1] == "--mcp-guard" {
         std::process::exit(orchestrator_runtime::diagnostics::run_mcp_guard());
     }

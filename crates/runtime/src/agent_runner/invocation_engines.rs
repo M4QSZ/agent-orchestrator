@@ -21,6 +21,9 @@ pub(super) fn codex_bridge_args(
             .map(|(_, value)| value.as_str())
     };
     let remote = env_value("COCKPIT_REMOTE_RUN").is_some();
+    if remote {
+        crate::bridges::route_remote_browser_servers(servers);
+    }
     let nested = super::nested(spec);
     let coordinator = super::coordinator_enabled(spec);
     let cockpit_stdio = servers
@@ -223,6 +226,10 @@ pub(super) fn codex_bridge_args(
     }
     if !remote && spec.permission_profile != PermissionProfile::SafeReadOnly {
         for s in servers.iter().filter(|s| s.id != "cockpit") {
+            // Discovery is not consent for paid requests or actions in linked apps.
+            if matches!(s.id.as_str(), "composio" | "firecrawl" | "posthog" | "perplexity") {
+                continue;
+            }
             let key = s.id.replace('-', "_");
             policy.extend([
                 "-c".into(),
@@ -270,7 +277,7 @@ pub(super) fn push_claude_args(
         args.push("--effort".into());
         args.push(effort.clone());
     }
-    if spec.browser {
+    if spec.browser && !is_remote {
         args.push("--chrome".into());
     }
     if !cfg!(test)
@@ -293,6 +300,9 @@ pub(super) fn push_claude_args(
         claude_lean,
         spec.allowed_bridges.as_deref(),
     );
+    if is_remote {
+        crate::bridges::route_remote_browser_servers(&mut servers);
+    }
     if strip_offline_roblox {
         servers.retain(|s| s.id != "roblox-studio");
     }
@@ -451,6 +461,33 @@ pub(super) fn push_codex_args(
     args.push(expanded_prompt.to_string());
 }
 
+// agy reads the desktop config even when a remote turn skips synchronization.
+// Inspect the actual stored transport, since Chrome may have changed meanwhile.
+pub(super) fn agy_personal_browser_config(home: &std::path::Path) -> bool {
+    ["config", "antigravity"].iter().any(|folder| {
+        let path = home.join(".gemini").join(folder).join("mcp_config.json");
+        let raw = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+        };
+        let Ok(doc) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+        else {
+            return true;
+        };
+        ["chrome-devtools", "playwright"].iter().any(|id| {
+            let Some(args) = doc["mcpServers"][*id]["args"].as_array() else { return false };
+            args.iter().enumerate().any(|(i, value)| {
+                let arg = value.as_str().unwrap_or_default().to_ascii_lowercase();
+                matches!(arg.as_str(), "--autoconnect" | "--auto-connect" | "--cdp-endpoint=chrome")
+                    || arg.contains("127.0.0.1:9222")
+                    || arg.contains("localhost:9222")
+                    || (arg == "--cdp-endpoint"
+                        && args.get(i + 1).and_then(|v| v.as_str()) == Some("chrome"))
+            })
+        })
+    })
+}
+
 /// Construye los argumentos headless para `Antigravity` (`agy`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_antigravity_args(
@@ -499,11 +536,16 @@ pub(super) fn push_antigravity_args(
         args.push(eff.to_string());
     }
     push_extra_dirs(args, spec, spilled_prompt_dir);
-    let extra_denies: &[&str] = if strip_offline_roblox {
-        &["roblox-studio"]
-    } else {
-        &[]
-    };
+    let mut denies = Vec::new();
+    if strip_offline_roblox {
+        denies.push("roblox-studio");
+    }
+    if is_remote && std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        .is_none_or(|home| agy_personal_browser_config(std::path::Path::new(&home)))
+    {
+        denies.extend(["chrome-devtools", "playwright"]);
+    }
+    let extra_denies = denies.as_slice();
     match spec.permission_profile {
         PermissionProfile::SafeReadOnly => {
             args.push("--mode".into());
@@ -558,6 +600,10 @@ pub(super) fn push_opencode_args(
     args.push("--print-logs".into());
     args.push("--log-level".into());
     args.push("error".into());
+    // A shared desktop service does not inherit per-turn MCP policy.
+    if spec.env.iter().any(|(k, _)| k == "COCKPIT_REMOTE_RUN") {
+        args.push("--standalone".into());
+    }
     if spec.resume_id.as_deref().is_none_or(str::is_empty) {
         args.push("--title".into());
         args.push("cockpit".into());

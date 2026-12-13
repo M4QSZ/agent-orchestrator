@@ -344,13 +344,26 @@ pub(super) fn coordinator_tool(name: &str) -> bool {
         | "cockpit_decide")
 }
 
+pub(super) fn remote_tool_allowed(name: &str) -> bool {
+    matches!(
+        name,
+        "cockpit_app_status"
+            | "fs_tree"
+            | "fs_search"
+            | "fs_fast_context"
+            | "fs_read_range"
+            | "fs_skeleton"
+            | "fs_blast_radius"
+            | "cockpit_lsp"
+            | "cockpit_cartridge"
+            | "cockpit_video_keyframes"
+            | "cockpit_tool_search"
+            | "cockpit_batch"
+    )
+}
+
 pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    if is_remote_run_session()
-        && !matches!(
-            name,
-            "cockpit_app_status" | "fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_lsp" | "cockpit_cartridge" | "cockpit_video_keyframes" | "cockpit_tool_search" | "cockpit_batch"
-        )
-    {
+    if is_remote_run_session() && !remote_tool_allowed(name) {
         return err_text("Herramienta no autorizada para un turno remoto.".into());
     }
     // This check covers direct calls, lazy discovery, hooks and each batch step.

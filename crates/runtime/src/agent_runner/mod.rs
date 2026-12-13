@@ -48,6 +48,15 @@ fn apply_opencode_policy(cfg: &mut serde_json::Value, spec: &AgentLaunchSpec) {
     if scoped_turn(spec) && !coordinator_enabled(spec) {
         cfg["permission"]["task"] = serde_json::json!("deny");
     }
+    if spec.env.iter().any(|(key, _)| key == "COCKPIT_REMOTE_RUN") {
+        // The remote path does not attach PC tools. Prevent the global OpenCode
+        // config from supplying desktop Chrome behind the per-turn policy.
+        for bridge in ["chrome-devtools", "playwright"] {
+            cfg["mcp"]["servers"][bridge] = serde_json::json!({
+                "type": "local", "command": [], "disabled": true,
+            });
+        }
+    }
     if cfg["mcp"]["servers"]["cockpit"].is_object() {
         for (key, value) in coordinator_env(spec) {
             cfg["mcp"]["servers"]["cockpit"]["environment"][key] = serde_json::Value::String(value);

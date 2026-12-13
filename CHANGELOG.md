@@ -4,6 +4,20 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Restore MCP startup in Codex CLI and delegated sessions. Look up tools by name without loading unrelated schemas. Reuse the catalog within each permission profile.
+- Add Firecrawl, Perplexity, PostHog and Composio to the bridge catalog. Detect local Chrome before falling back to the work profile. Locate command line tools when the build queue starts from the desktop.
+- Announce new replies, queue changes and delivery errors in the web chat. Keep drafts when a message fails and preserve focus during updates.
+- Ask for notification access only from the bell button. Isolate runtime test data so a simulated logout cannot overwrite paired devices or append events to the real audit log.
+
+### Español (2026-12-13)
+
+- Se corrigió la conexión MCP de Codex y sus subagentes. La búsqueda por nombre devuelve solo la herramienta solicitada y reutiliza el catálogo según los permisos.
+- Puentes MCP incluye Firecrawl, Perplexity, PostHog y Composio. El navegador local comprueba primero Chrome principal. La cola encuentra las herramientas de desarrollo al abrir la app desde el escritorio.
+- El chat web anuncia respuestas, cambios de cola y errores de envío. Conserva el borrador cuando falla la entrega y mantiene el foco al actualizarse.
+- Solo la campana solicita permiso para notificaciones. Las pruebas de conexión usan datos temporales para evitar que un cierre de sesión de prueba sobrescriba los dispositivos emparejados o añada eventos al historial real.
+
+### Earlier changes (2026-12-13)
+
 - Give icon buttons and composer actions accessible names, mark disabled controls, and improve keyboard navigation in the header and sidebar.
 - Check known Canva edit fields locally with `validate_edit`. Review drafts with the current Canva tools and distinguish destination folder access from local permissions.
 - Keep distinct recovery tips for concurrent MCP failures. Recover Chrome page selection, handle macOS capture and session errors, and point to the updated Roblox Assemblies guide. See the [optional Codex hooks](docs/mcp-guard.md).

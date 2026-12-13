@@ -438,6 +438,74 @@ fn claude_blocks_native_workers_only_for_restricted_turns() {
 }
 
 #[test]
+fn remote_cli_avoids_personal_chrome_and_keeps_desktop_settings_intact() {
+    use crate::bridges::{ServerSpec, ServerTransport};
+
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "check", std::env::temp_dir());
+    spec.browser = true;
+    spec.permission_profile = PermissionProfile::SafeReadOnly;
+    let mut servers = vec![ServerSpec {
+        id: "playwright".into(),
+        transport: ServerTransport::Stdio {
+            command: "node".into(),
+            args: vec!["cli.js".into(), "--cdp-endpoint".into(), "http://127.0.0.1:9222".into()],
+            env: vec![],
+        },
+    }];
+    let local = codex_bridge_args(&spec, &mut servers);
+    assert!(local.iter().any(|arg| arg.contains("127.0.0.1:9222")));
+
+    spec.env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
+    let remote = codex_bridge_args(&spec, &mut servers);
+    assert!(!remote.iter().any(|arg| arg.contains("9222") || arg.contains("approval_mode")));
+    assert!(remote.iter().any(|arg| arg.contains("playwright-work-profile")));
+
+    spec.kind = AgentKind::ClaudeCode;
+    let mut args = Vec::new();
+    super::invocation_engines::push_claude_args(
+        &mut args, &spec, "check", None, false, true, false, true, false,
+    );
+    assert!(!args.iter().any(|a| a == "--chrome"));
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+
+    spec.kind = AgentKind::OpenCode;
+    let mut args = Vec::new();
+    super::invocation_engines::push_opencode_args(&mut args, &spec, "check".into());
+    assert!(args.iter().any(|a| a == "--standalone"));
+    let mut cfg = serde_json::json!({
+        "mcp":{"servers":{"playwright":{"command":["--cdp-endpoint","chrome"]}}},
+        "permission":{"edit":"deny"}
+    });
+    super::apply_opencode_policy(&mut cfg, &spec);
+    assert_eq!(cfg["permission"]["edit"], "deny");
+    for id in ["chrome-devtools", "playwright"] {
+        assert_eq!(cfg["mcp"]["servers"][id]["disabled"], true);
+        assert_eq!(cfg["mcp"]["servers"][id]["command"], serde_json::json!([]));
+    }
+    assert!(!cfg.to_string().contains("--cdp-endpoint"));
+}
+
+#[test]
+fn remote_agy_checks_the_actual_persisted_browser_target() {
+    use super::invocation_engines::agy_personal_browser_config;
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".gemini/config");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("mcp_config.json");
+    for (id, args, personal) in [
+        ("chrome-devtools", vec!["--autoConnect"], true),
+        ("chrome-devtools", vec!["--browserUrl=http://127.0.0.1:9222"], true),
+        ("playwright", vec!["--cdp-endpoint", "chrome"], true),
+        ("playwright", vec!["--cdp-endpoint", "http://127.0.0.1:9223"], false),
+        ("playwright", vec!["--browser", "chrome", "--user-data-dir", "playwright-work-profile"], false),
+    ] {
+        let cfg = serde_json::json!({"mcpServers":{(id):{"args":args}}});
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        assert_eq!(agy_personal_browser_config(home.path()), personal);
+    }
+}
+
+#[test]
 fn every_chat_engine_requests_progress_without_pc_control() {
     for kind in [AgentKind::ClaudeCode, AgentKind::CodexCli, AgentKind::Antigravity, AgentKind::OpenCode] {
         let mut spec = AgentLaunchSpec::new(kind, "example", std::env::temp_dir());
@@ -449,6 +517,23 @@ fn every_chat_engine_requests_progress_without_pc_control() {
         assert!(args.contains("[Progress]") && args.contains("cockpit_tasks"), "{kind:?}");
         assert!(!args.contains("--pc-control"));
     }
+}
+
+#[test]
+fn research_bridges_retain_the_clients_own_approval_policy() {
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "QA", std::env::temp_dir());
+    spec.permission_profile = PermissionProfile::AcceptEdits;
+    let ids = ["firecrawl", "perplexity", "composio", "posthog"];
+    let state = ids.into_iter().map(|id| (id.to_owned(), crate::bridges::BridgeState {
+        enabled: true,
+        ..Default::default()
+    })).collect();
+    let mut servers = crate::bridges::build_all_servers(&state, &[], false, false, false);
+    let args = codex_bridge_args(&spec, &mut servers);
+    for id in ids {
+        assert!(args.iter().any(|s| s.starts_with(&format!("mcp_servers.{id}.url="))));
+    }
+    assert!(!args.iter().any(|s| s.contains("approval_mode")));
 }
 
 #[test]
@@ -737,6 +822,9 @@ fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
             spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
         }
         let args = prompt(&spec);
+        if mode == 2 {
+            assert!(!args.contains("[Host]"));
+        }
         for rule in ["solo-alfa-123", "equipo-456", "instrucciones-789"] {
             assert_eq!(args.matches(rule).count(), 1, "mode {mode}, rule {rule}");
         }

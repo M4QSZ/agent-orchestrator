@@ -205,7 +205,7 @@ impl AgentCockpitApp {
                                                         bridges::ChromeAttachMode::WorkCdp => {
                                                             crate::i18n::t("Work Chrome", "Chrome Trabajo").to_string()
                                                         }
-                                                        bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
+                                                        bridges::ChromeAttachMode::PersonalCdp(port) | bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
                                                             if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                                 format!("Your Chrome :{port}")
                                                             } else {
@@ -802,7 +802,7 @@ impl AgentCockpitApp {
                                                                     format!("En vivo :{}", bridges::CHROME_WORK_CDP_PORT)
                                                                 }
                                                             }
-                                                            bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
+                                                            bridges::ChromeAttachMode::PersonalCdp(port) | bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
                                                                 if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                                     format!("Your Chrome :{port}")
                                                                 } else {

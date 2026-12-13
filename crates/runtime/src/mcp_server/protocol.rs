@@ -353,7 +353,19 @@ pub(super) fn handle_request_with_depth(
     allow_pc_control: bool,
     depth: u32,
 ) -> Value {
-    match method {
+    let read_only = current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly;
+    let scoped = depth != 0 || is_remote_run_session();
+    // Non-tool RPCs must not bypass the tool dispatcher to inspect unrelated
+    // chats, read host tasks or cancel jobs from a delegated or remote session.
+    if (scoped && matches!(method, "tasks/list" | "tasks/get" | "tasks/cancel"
+        | "resources/read" | "prompts/get")) || (read_only && method == "tasks/cancel")
+    {
+        return json!({
+            "jsonrpc": "2.0", "id": id,
+            "error": { "code": -32601, "message": "Method unavailable in this session" }
+        });
+    }
+    let mut response = match method {
         "initialize" => {
             let requested = params
                 .get("protocolVersion")
@@ -378,9 +390,13 @@ pub(super) fn handle_request_with_depth(
                         "name": "cockpit",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": if !coordination_allowed(depth) {
-                        "Use cockpit_tool_search for available tools. Work directly with the selected model. No delegation or coordination."
-                    } else { "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. CANVA DESIGN: `cockpit_canva_studio`. WHATSAPP: `cockpit_whatsapp`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`." }
+                    "instructions": if depth > 0 || is_remote_run_session() {
+                        "Use only listed tools within your assigned scope."
+                    } else if coordination_allowed(depth) {
+                        "Discover tools with cockpit_tool_search. Prefer fs_fast_context and cockpit_batch. Check cockpit_app_status before delegating."
+                    } else {
+                        "Use cockpit_tool_search to find tools. Work directly without delegation."
+                    }
                 }
             })
         }
@@ -389,8 +405,13 @@ pub(super) fn handle_request_with_depth(
         "tasks/list" => handle_tasks_list(id),
         "tasks/get" => handle_tasks_get(id, params),
         "tasks/cancel" => handle_tasks_cancel(id, params),
+        "prompts/list" if scoped => json!({"jsonrpc": "2.0", "id": id, "result": {"prompts": []}}),
         "prompts/list" => handle_prompts_list(id),
         "prompts/get" => handle_prompts_get(id, params),
+        "resources/templates/list" => json!({
+            "jsonrpc": "2.0", "id": id, "result": {"resourceTemplates": []}
+        }),
+        "resources/list" if scoped => json!({"jsonrpc": "2.0", "id": id, "result": {"resources": []}}),
         "resources/list" => handle_resources_list(id),
         "resources/read" => handle_resources_read(id, params),
         "tools/list" => {
@@ -440,9 +461,26 @@ pub(super) fn handle_request_with_depth(
             "id": id,
             "error": { "code": -32601, "message": format!("Method not found: {method}") }
         }),
+    };
+    if let Some(result) = response.get_mut("result").filter(|r| r.is_object()) {
+        if matches!(method, "server/discover" | "initialize") {
+            if scoped {
+                result["capabilities"] = json!({ "tools": { "listChanged": false } });
+            } else if read_only && let Some(tasks) = result["capabilities"]["tasks"].as_object_mut() {
+                tasks.remove("cancel");
+            }
+        }
+        if matches!(method, "tools/list" | "prompts/list" | "resources/list"
+            | "resources/templates/list" | "resources/read")
+            && params["_meta"]["io.modelcontextprotocol/protocolVersion"] == "2026-07-28"
+        {
+            result["resultType"] = json!("complete");
+            result["ttlMs"] = json!(0);
+            result["cacheScope"] = json!("private");
+        }
     }
+    response
 }
-
 
 pub(super) fn ok_text(text: String) -> Value {
     json!({ "content": [{ "type": "text", "text": text }] })

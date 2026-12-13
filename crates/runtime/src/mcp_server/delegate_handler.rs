@@ -278,11 +278,14 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     };
 
     let ro_fs_hint = if read_only {
-        " No llames run_command; para archivos usa solo read_file/fs_tree/fs_search/fs_read_range."
+        " Para archivos usa solo read_file o fs_tree/fs_search/fs_fast_context/fs_read_range de Cockpit. No ejecutes comandos."
     } else {
         ""
     };
-    let final_task = format!("[{mode}{scope}{bridge_tag}]{format}{ro_fs_hint}\n\n{}", task.trim());
+    let final_task = format!(
+        "[{mode}{scope}{bridge_tag}]{format}{ro_fs_hint} Si te bloquea un error o falta de acceso, empieza la respuesta final con [COCKPIT_BLOCKED] y explica la causa.\n\n{}",
+        task.trim()
+    );
     let mut spec = orchestrator_core::AgentLaunchSpec::new(kind, final_task, exec_cwd);
     spec.lean_mcp = if explicit_empty_bridges {
         true

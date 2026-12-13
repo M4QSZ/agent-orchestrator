@@ -47,6 +47,10 @@ fn tokens_path() -> PathBuf {
 
 /// Devuelve la URL MCP remota OAuth para un puente del catálogo si admite OAuth 2.1.
 pub fn oauth_bridge_url(bridge: &Bridge) -> Option<&'static str> {
+    if bridge.id == "firecrawl" {
+        // The public v2 endpoint is intentionally keyless.
+        return None;
+    }
     if bridge.id == "supabase" {
         return Some("https://mcp.supabase.com/mcp");
     }
@@ -514,6 +518,50 @@ fn refresh_access_token(
     )
 }
 
+// PostHog advertises its entire permissions catalog, including write access.
+// Request only the read scopes needed for dashboard and error investigation.
+fn login_scopes(bridge_id: &str, offered: &[String]) -> String {
+    if bridge_id != "posthog" {
+        return offered.join(" ");
+    }
+    const READ: [&str; 8] = [
+        "organization:read", "project:read", "dashboard:read", "insight:read",
+        "error_tracking:read", "logs:read", "query:read", "metrics:read",
+    ];
+    offered.iter().map(String::as_str)
+        .filter(|s| READ.contains(s)).collect::<Vec<_>>().join(" ")
+}
+
+/// Inspect public OAuth metadata or start the same local, interactive login as
+/// the desktop. Accept catalog IDs only. Never accept a URL or a secret in argv.
+pub fn cli_bridge_auth(id: &str, login: bool) -> Result<String, String> {
+    let bridge = super::catalog::CATALOG.iter().find(|b| b.id == id)
+        .ok_or_else(|| "Unknown MCP catalog ID".to_string())?;
+    let url = oauth_bridge_url(bridge)
+        .ok_or_else(|| format!("{id} does not require an OAuth login"))?;
+    if login {
+        if std::env::var_os("COCKPIT_REMOTE_RUN").is_some()
+            || std::env::var("COCKPIT_DELEGATE_DEPTH").is_ok_and(|s| s != "0")
+            || std::env::var("COCKPIT_PERMISSION_PROFILE").is_ok_and(|s|
+                matches!(s.as_str(), "read_only" | "readonly" | "safe" | "plan"))
+        {
+            return Err("Start OAuth from the local desktop or a local CLI.".into());
+        }
+        return oauth_login_bridge_blocking(id, url);
+    }
+    let auth = discover_oauth_metadata(url)?;
+    let scopes = login_scopes(id, &auth.scopes);
+    if id == "posthog" && scopes.is_empty() {
+        return Err("No supported read scopes announced by PostHog".into());
+    }
+    Ok(serde_json::json!({
+        "bridge": id,
+        "oauth_metadata": true,
+        "configured": has_oauth_token(id),
+        "requested_scope_count": scopes.split_whitespace().count()
+    }).to_string())
+}
+
 /// Ejecuta el flujo completo OAuth 2.1 + PKCE en el navegador predeterminado del usuario para un
 /// puente MCP remoto (`canva`, `figma`, `slack`, `supabase`, `notion`, `linear`), guarda el token
 /// persistente y resincroniza todos los motores (Antigravity, Codex, Claude Code y OpenCode).
@@ -546,8 +594,12 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
         ("state", expected_state.clone()),
         ("resource", discovered.resource.clone()),
     ];
-    if !discovered.scopes.is_empty() {
-        auth_params.push(("scope", discovered.scopes.join(" ")));
+    let scopes = login_scopes(bridge_id, &discovered.scopes);
+    if scopes.is_empty() && bridge_id == "posthog" {
+        return Err("PostHog no anunció los permisos de lectura necesarios.".into());
+    }
+    if !scopes.is_empty() {
+        auth_params.push(("scope", scopes));
     }
     let query = auth_params
         .iter()
@@ -579,7 +631,7 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
                 let req_text = String::from_utf8_lossy(&buf[..n]);
                 let first_line = req_text.lines().next().unwrap_or("");
                 let target = first_line.split_whitespace().nth(1).unwrap_or("/");
-                if !target.starts_with("/callback") {
+                if target.split('?').next() != Some("/callback") {
                     let _ = stream.write_all(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     );
@@ -597,7 +649,7 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
                 if let Some(err) = get_param("error_description").or_else(|| get_param("error")) {
                     let resp = html_page(
                         "Autorización cancelada",
-                        &format!("No se pudo conectar {bridge_id}: {err}"),
+                        "El proveedor no concedió acceso. Puedes cerrar esta pestaña.",
                     );
                     let _ = stream.write_all(resp.as_bytes());
                     return Err(format!("OAuth `{bridge_id}` rechazado: {err}"));
@@ -620,10 +672,8 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
                     return Err(format!("OAuth `{bridge_id}`: código de autorización ausente."));
                 };
                 let resp = html_page(
-                    "Conectado con Cockpit",
-                    &format!(
-                        "La integración oficial de <b>{bridge_id}</b> quedó autorizada. Ya puedes cerrar esta pestaña y volver a Cockpit."
-                    ),
+                    "Autorización recibida",
+                    "Vuelve a Cockpit para comprobar si terminó la conexión.",
                 );
                 let _ = stream.write_all(resp.as_bytes());
                 break auth_code;
@@ -681,10 +731,11 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
         .entry(bridge_id.to_string())
         .or_default()
         .enabled = true;
-    let _ = super::storage::save_state(&state);
+    let pc = crate::app_settings::load_snapshot().pc_control;
+    super::storage::save_state_with_pc(&state, pc)?;
 
     Ok(format!(
-        "✓ `{bridge_id}` conectado por OAuth y sincronizado (AGY, Codex, Claude y OpenCode)."
+        "✓ `{bridge_id}` conectado por OAuth en Cockpit."
     ))
 }
 
@@ -731,6 +782,37 @@ mod tests {
         save_store_to(&path, &store).unwrap();
         let loaded = load_store_from(&path);
         assert_eq!(loaded.get("canva"), Some(&tok));
+    }
+
+    #[test]
+    fn auth_cli_never_accepts_urls_or_keyless_logins() {
+        for login in [false, true] {
+            for id in ["", "https://example.invalid/mcp", "firecrawl", "playwright"] {
+                assert!(cli_bridge_auth(id, login).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn research_bridges_use_the_expected_endpoint_and_authentication() {
+        for (id, url) in [
+            ("firecrawl", "https://mcp.firecrawl.dev/v2/mcp"),
+            ("perplexity", "https://api.perplexity.ai/mcp"),
+            ("posthog", "https://mcp.posthog.com/mcp"),
+            ("composio", "https://connect.composio.dev/mcp"),
+        ] {
+            let catalog = super::super::catalog::CATALOG;
+            let mut entries = catalog.iter().filter(|bridge| bridge.id == id);
+            let bridge = entries.next().unwrap();
+            assert!(entries.next().is_none());
+            assert_eq!(bridge.command, url);
+            assert_eq!(oauth_bridge_url(bridge), (id != "firecrawl").then_some(url));
+            assert!(bridge.args.is_empty());
+        }
+        let offered = ["project:read", "project:write", "logs:read", "billing:read"].map(String::from);
+        assert_eq!(login_scopes("posthog", &offered), "project:read logs:read");
+        assert_eq!(login_scopes("posthog", &[]), "");
+        assert_eq!(login_scopes("canva", &offered), offered.join(" "));
     }
 
     #[test]

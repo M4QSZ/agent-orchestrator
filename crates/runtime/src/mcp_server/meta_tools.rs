@@ -3,30 +3,42 @@
 use super::*;
 
 pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
-    let summary_only = args.get("summary_only").and_then(Value::as_bool).unwrap_or(query.is_empty());
-    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if summary_only { 80 } else { 5 }).clamp(1, 100) as usize;
-    // Exact lookups need a single definition, not the full catalog or
-    // additional tools whose descriptions merely happen to mention Cluster.
-    if query == "cluster" && !summary_only && !is_remote_run_session() {
-        let schema = minify_tool_definitions(vec![cluster::definition()]);
-        return ok_text(serde_json::to_string(&schema).unwrap_or_default());
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let summary_only = args
+        .get("summary_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(query.is_empty());
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(if summary_only { 80 } else { 5 })
+        .clamp(1, 100) as usize;
+    let all = search_catalog(allow_pc_control, depth);
+    // A named lookup should not include unrelated tools which happen to
+    // mention the name in a description or share its prefix.
+    if !summary_only && let Some(tool) = all.iter().find(|t| t["name"] == query.as_str()) {
+        return ok_text(serde_json::to_string(&[tool]).unwrap_or_default());
     }
-    let tokens: Vec<&str> = query.split_whitespace().filter(|t| !t.is_empty()).collect();
-    // MCP-Zero (#55/#56): search minified catalog; Layer 1 returns ultra-compact `name: <=8 words`, Layer 2 returns full schemas.
-    let all = minify_tool_definitions(apply_mcp_mode(tool_definitions_for_depth_full(allow_pc_control, depth), "full"));
-    let mut scored: Vec<(usize, Value)> = all
-        .into_iter()
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let mut scored: Vec<(usize, &Value)> = all
+        .iter()
         .filter_map(|tool| {
+            if tokens.is_empty() {
+                return Some((1, tool));
+            }
             let name = tool["name"].as_str().unwrap_or("").to_ascii_lowercase();
-            let desc = tool["description"].as_str().unwrap_or("").to_ascii_lowercase();
-            let score = if tokens.is_empty() {
-                1
-            } else {
-                tokens.iter().fold(0usize, |acc, tok| {
-                    acc + usize::from(name.contains(tok)) * 3 + usize::from(desc.contains(tok))
-                })
-            };
+            let desc = tool["description"]
+                .as_str()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let score = tokens.iter().fold(0usize, |acc, tok| {
+                acc + usize::from(name.contains(tok)) * 3 + usize::from(desc.contains(tok))
+            });
             (score > 0).then_some((score, tool))
         })
         .collect();
@@ -47,9 +59,13 @@ pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u3
                 vec![name, short_desc]
             })
             .collect();
-        return ok_text(crate::toon::encode_table("tools_l1", &["tool", "brief"], &rows));
+        return ok_text(crate::toon::encode_table(
+            "tools_l1",
+            &["tool", "brief"],
+            &rows,
+        ));
     }
-    let matches: Vec<Value> = scored.into_iter().take(limit).map(|(_, t)| t).collect();
+    let matches: Vec<&Value> = scored.into_iter().take(limit).map(|(_, t)| t).collect();
     ok_text(serde_json::to_string(&matches).unwrap_or_default())
 }
 
@@ -315,3 +331,111 @@ pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value
     }
 }
 
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    fn search(query: &str, pc: bool, depth: u32) -> Vec<Value> {
+        let result = handle_tool_search(&json!({"query":query}), pc, depth);
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn exact_lookup_returns_only_one_intact_schema_and_keywords_still_rank() {
+        let catalog = minify_tool_definitions(tool_definitions_for_depth_full(true, 0));
+        for name in ["cockpit_doc", "pc_screenshot", "pc_ui_tree", "cluster"] {
+            let expected = catalog.iter().find(|tool| tool["name"] == name).unwrap();
+            let query = format!("  {} ", name.to_ascii_uppercase());
+            assert_eq!(search(&query, true, 0), vec![expected.clone()]);
+        }
+        let related = search("cockpit_do", true, 0);
+        assert!(related.iter().any(|t| t["name"] == "cockpit_doc"));
+        assert!(related.iter().any(|t| t["name"] == "cockpit_docs_lookup"));
+        let only_one = handle_tool_search(&json!({"query":"cockpit_do","limit":1}), true, 0);
+        let schemas: Vec<Value> =
+            serde_json::from_str(only_one["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(schemas.len(), 1);
+        let briefs =
+            handle_tool_search(&json!({"query":"cockpit_doc","summary_only":true}), true, 0);
+        assert!(
+            briefs["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("cockpit_docs_lookup")
+        );
+    }
+
+    #[test]
+    fn cached_discovery_respects_pc_read_only_remote_and_coordinator_boundaries() {
+        assert_eq!(search("pc_ui_tree", true, 0).len(), 1);
+        assert!(search("pc_ui_tree", false, 0).is_empty());
+        assert_eq!(search("fs_patch", true, 0).len(), 1);
+        with_permission_profile_for_test(
+            orchestrator_core::PermissionProfile::SafeReadOnly,
+            || {
+                assert!(search("pc_ui_tree", true, 0).is_empty());
+                assert!(search("fs_patch", true, 0).is_empty());
+                let options = &search("cockpit_settings", true, 0)[0]["inputSchema"]["properties"];
+                assert_eq!(options.as_object().unwrap().len(), 2);
+                assert_eq!(
+                    options["action"]["enum"],
+                    json!(["get", "list_themes", "project_get", "rule_list"])
+                );
+                assert!(options.get("theme_preset").is_none());
+            },
+        );
+        assert!(
+            search("cockpit_settings", true, 0)[0]["inputSchema"]["properties"]
+                .get("theme_preset")
+                .is_some()
+        );
+        with_remote_run_for_test(true, || {
+            let remote = search_catalog(true, 0);
+            assert!(
+                remote
+                    .iter()
+                    .all(|t| remote_tool_allowed(t["name"].as_str().unwrap()))
+            );
+            assert!(search("cluster", true, 0).is_empty());
+            assert!(search("fs_patch", true, 0).is_empty());
+            assert_eq!(search("fs_fast_context", true, 0).len(), 1);
+        });
+        TEST_COORDINATOR.with(|flag| {
+            flag.set(true);
+            let delegated = search("cockpit_delegate_agent", true, 0);
+            flag.set(false);
+            assert_eq!(delegated.len(), 1);
+            assert_eq!(delegated[0]["name"], "cockpit_delegate_agent");
+            assert!(search("cockpit_delegate_agent", true, 0).is_empty());
+        });
+    }
+
+    #[test]
+    fn delegates_discover_parallel_search_and_only_private_task_options() {
+        let parent = search("cockpit_tasks", false, 0);
+        assert!(
+            parent[0]["inputSchema"]["properties"]
+                .get("wait_secs")
+                .is_some()
+        );
+        let nested = search("cockpit_tasks", false, 1);
+        let props = &nested[0]["inputSchema"]["properties"];
+        assert!(props.get("wait_secs").is_none() && props.get("ids").is_none());
+        assert!(props.get("id").is_some() && props.get("tasks").is_some());
+        assert!(
+            nested[0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("in-memory")
+        );
+        assert!(
+            serde_json::to_vec(&nested).unwrap().len() < serde_json::to_vec(&parent).unwrap().len()
+        );
+        assert_eq!(
+            search("fs_fast_context", false, 1),
+            search("fs_fast_context", false, 0)
+        );
+        assert_eq!(search("fs_fast_context", false, 1).len(), 1);
+        assert!(search("cockpit_delegate_agent", false, 1).is_empty());
+    }
+}

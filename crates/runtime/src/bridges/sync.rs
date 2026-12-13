@@ -244,7 +244,15 @@ fn strip_browser_chrome_flag(args: &mut Vec<String>) {
     *args = out;
 }
 
-/// Reconcilia los argumentos de `chrome-devtools-mcp` entre los 3 modos:
+fn has_browser_option(args: &[String], names: &[&str]) -> bool {
+    args.iter().any(|arg| {
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        names.contains(&name)
+    })
+}
+
+/// Reconcilia los argumentos administrados de `chrome-devtools-mcp`.
+/// - `PersonalCdp`: `--browserUrl=http://127.0.0.1:9222`
 /// - `WorkCdp`: `--browserUrl=http://127.0.0.1:9223` (Chrome Trabajo, 0-popup/4G)
 /// - `PersonalAutoConnect`: `--autoConnect` (Chrome abierto del usuario vía `DevToolsActivePort`)
 /// - `IsolatedProfile`: `--userDataDir <work_dir>` (reparando `:9222`/`--autoConnect` caídos)
@@ -254,15 +262,20 @@ pub(super) fn reconcile_chrome_devtools_args(
     work_dir: &std::path::Path,
 ) -> bool {
     let orig = args.clone();
+    if has_browser_option(args, &[
+        "-w", "--wsEndpoint", "--ws-endpoint", "--isolated", "--headless",
+        "--channel", "-e", "--executablePath", "--executable-path",
+    ]) {
+        return false;
+    }
     let url_flags = ["--browserUrl", "--browser-url", "-u"];
     let dir_flags = ["--userDataDir", "--user-data-dir"];
     let has_unmanaged_url = extract_flag_values(args, &url_flags)
         .into_iter()
         .any(|v| !is_managed_loopback_cdp(v));
-    let has_unmanaged_dir = extract_flag_values(args, &dir_flags).into_iter().any(|v| {
-        std::path::Path::new(v) != work_dir
-            && !v.to_ascii_lowercase().contains("browser-work-profile")
-    });
+    let has_unmanaged_dir = extract_flag_values(args, &dir_flags)
+        .into_iter()
+        .any(|v| std::path::Path::new(v) != work_dir);
 
     if !has_unmanaged_url && !has_unmanaged_dir {
         args.retain(|a| {
@@ -276,6 +289,9 @@ pub(super) fn reconcile_chrome_devtools_args(
         match mode {
             ChromeAttachMode::WorkCdp => {
                 args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+            }
+            ChromeAttachMode::PersonalCdp(port) => {
+                args.push(format!("--browserUrl=http://127.0.0.1:{port}"));
             }
             ChromeAttachMode::PersonalAutoConnect(_) => {
                 args.push("--autoConnect".into());
@@ -325,7 +341,8 @@ pub(super) fn reconcile_chrome_devtools_args(
     *args != orig
 }
 
-/// Reconcilia los argumentos de `@playwright/mcp` entre los 3 modos:
+/// Reconcilia los argumentos administrados de `@playwright/mcp`.
+/// - `PersonalCdp`: `--cdp-endpoint http://127.0.0.1:9222`
 /// - `WorkCdp`: `--cdp-endpoint http://127.0.0.1:9223`
 /// - `PersonalAutoConnect`: `--cdp-endpoint chrome` (lee `DevToolsActivePort` del Chrome abierto)
 /// - `IsolatedProfile`: `--browser chrome --user-data-dir <pw_dir>`
@@ -336,16 +353,22 @@ pub(super) fn reconcile_playwright_args(
     has_chrome: bool,
 ) -> bool {
     let orig = args.clone();
+    if has_browser_option(args, &[
+        "--extension", "--endpoint", "--config", "--executable-path", "--isolated", "--headless",
+    ]) || extract_flag_values(args, &["--browser"])
+        .iter()
+        .any(|value| !value.eq_ignore_ascii_case("chrome"))
+    {
+        return false;
+    }
     let has_unmanaged_cdp = extract_flag_values(args, &["--cdp-endpoint"])
         .into_iter()
         .any(|v| !is_managed_loopback_cdp(v));
     let has_unmanaged_dir = extract_flag_values(args, &["--user-data-dir"])
         .into_iter()
         .any(|v| {
-            let low = v.to_ascii_lowercase();
-            std::path::Path::new(v) != pw_dir
-                && !low.contains("playwright-work-profile")
-                && !low.contains("browser-work-profile")
+            let path = std::path::Path::new(v);
+            path != pw_dir && path != browser_work_profile_dir()
         });
 
     if !has_unmanaged_cdp && !has_unmanaged_dir {
@@ -355,6 +378,11 @@ pub(super) fn reconcile_playwright_args(
                 strip_browser_chrome_flag(args);
                 args.push("--cdp-endpoint".into());
                 args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+            }
+            ChromeAttachMode::PersonalCdp(port) => {
+                strip_browser_chrome_flag(args);
+                args.push("--cdp-endpoint".into());
+                args.push(format!("http://127.0.0.1:{port}"));
             }
             ChromeAttachMode::PersonalAutoConnect(_) => {
                 strip_browser_chrome_flag(args);

@@ -37,6 +37,20 @@ pub struct SkillInfo {
     pub triggers: Vec<String>,
 }
 
+// Runtime tests exercise real persistence (including pairing and logout). Never
+// resolve a user's directory in a test, including tests run outside Cargo.
+#[cfg(test)]
+pub fn app_data_dir() -> PathBuf {
+    thread_local! {
+        static ROOT: tempfile::TempDir = tempfile::Builder::new()
+            .prefix("cockpit-runtime-test-")
+            .tempdir()
+            .expect("isolated Cockpit test data");
+    }
+    ROOT.with(|root| root.path().to_path_buf())
+}
+
+#[cfg(not(test))]
 /// Devuelve el directorio persistente de datos de Cockpit respetando las convenciones
 /// de cada sistema operativo:
 /// - **Windows**: `%LOCALAPPDATA%\agent-orchestrator`

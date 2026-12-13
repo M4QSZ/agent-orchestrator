@@ -23,9 +23,10 @@ pub use hints::{
     minify_mcp_description, token_saving_bridge_hint,
 };
 pub use oauth::{
-    has_oauth_token, is_oauth_remote_bridge, oauth_bridge_url, oauth_login_bridge_blocking,
+    cli_bridge_auth, has_oauth_token, is_oauth_remote_bridge, oauth_bridge_url, oauth_login_bridge_blocking,
     remove_oauth_token, valid_bearer_token,
 };
+pub(crate) use servers::route_remote_browser_servers;
 pub use servers::{
     active_servers, active_servers_filtered, active_servers_scoped, build_all_servers,
     build_servers, codex_overrides, normalize_bridge_id, servers_to_claude_json,

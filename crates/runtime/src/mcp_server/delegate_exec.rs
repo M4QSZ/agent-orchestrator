@@ -2,6 +2,19 @@
 
 use super::*;
 
+// A CLI exit code describes the process. A delegate can exit cleanly after
+// explicitly reporting that it did not have the required tools or access.
+fn reported_blocker(output: &str) -> bool {
+    output.trim_start().starts_with("[COCKPIT_BLOCKED]")
+}
+
+#[test]
+fn delegate_blocker_is_an_explicit_status_not_a_keyword_search() {
+    assert!(reported_blocker("  [COCKPIT_BLOCKED] Missing file access."));
+    assert!(!reported_blocker("Verified handling of [COCKPIT_BLOCKED]"));
+    assert!(!reported_blocker("No blockers."));
+}
+
 pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutcome {
     let mut cascade_note: Option<String> = None;
     if p.cascade_enabled {
@@ -28,13 +41,14 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                     && !draft_res.output.starts_with("Error:")
                     && !draft_res.output.contains("[Error:")
                     && !draft_res.output.contains("[Subagente detenido");
-                let draft_ok = (draft_res.exit_code == Some(0)
+                let draft_ok = !draft_res.timed_out && !reported_blocker(&draft_res.output)
+                    && ((draft_res.exit_code == Some(0)
                     && (draft_clean
                         || !draft_res.modified_files.is_empty()
                         || (!draft_res.tool_steps.is_empty()
                             && !draft_res.output.starts_with("Error:")
                             && !draft_res.output.contains("[Error:"))))
-                    || (draft_clean && !draft_res.modified_files.is_empty());
+                    || (draft_clean && !draft_res.modified_files.is_empty()));
                 let verify_err = if draft_ok && !p.read_only {
                     p.verify_cmd
                         .as_deref()
@@ -139,13 +153,14 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                 && !res.output.starts_with("Error:")
                 && !res.output.contains("[Error:")
                 && !res.output.contains("[Subagente detenido");
-            let ok = (res.exit_code == Some(0)
+            let blocked = reported_blocker(&res.output);
+            let ok = !res.timed_out && !blocked && ((res.exit_code == Some(0)
                 && (has_clean_output
                     || !res.modified_files.is_empty()
                     || (!res.tool_steps.is_empty()
                         && !res.output.starts_with("Error:")
                         && !res.output.contains("[Error:"))))
-                || (has_clean_output && !res.modified_files.is_empty());
+                || (has_clean_output && !res.modified_files.is_empty()));
             router::record_turn_observation_for_task(
                 &mut store,
                 p.kind,
@@ -253,6 +268,8 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                         "[Timeout tras {}s{files_note} — {tip}]",
                         p.timeout_secs
                     ))
+                } else if blocked {
+                    Some("[Subagente bloqueado]".to_string())
                 } else if let Some(err_line) = res
                     .output
                     .lines()

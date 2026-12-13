@@ -2,6 +2,36 @@
 
 Cockpit puede revisar solicitudes antes de enviarlas y mostrar una indicación cuando falla un conector. Conserva el error original. Las indicaciones usan texto fijo y se limitan a la ejecución afectada. Cockpit no vuelve a enviar la acción por su cuenta.
 
+## Comprobar que el cliente reconoce el puente
+
+Con una compilación local, ejecuta `python3 scripts/check-mcp-client.py target/release-fast/orchestrator-ui --codex`. En Windows añade `.exe` al nombre del binario. La opción `--codex` requiere una CLI que admita `debug prompt-input`. La prueba crea un directorio temporal, exige que se cargue el servidor de Cockpit y comprueba una lectura ficticia sin enviar mensajes a un modelo. Si un MCP opcional falla al arrancar, el cliente puede continuar sin sus herramientas.
+
+La prueba cubre [descubrimiento](https://modelcontextprotocol.io/specification/2026-07-28/server/discover), inicialización anterior y búsquedas por nombre exacto. La caché del catálogo guarda esquemas de herramientas por perfil de acceso. No almacena consultas, credenciales ni resultados de herramientas. La mediana que muestra el script solo mide las búsquedas locales.
+
+## Puentes opcionales
+
+Selecciona los servicios necesarios en Puentes MCP. Usa `bridges` para indicar al subagente los identificadores que debe cargar. Incluye `cockpit` si también necesita leer archivos locales. Para una revisión local breve, `read_only: true` con `lean: true` conserva las herramientas de lectura sin solicitar otros servidores.
+
+| Servicio | ID | Conexión |
+| --- | --- | --- |
+| [Firecrawl](https://docs.firecrawl.dev/mcp-server/keyless) | `firecrawl` | Búsqueda y extracción de páginas públicas con límites diarios. No enviar contenido privado ni enlaces con claves. |
+| [Perplexity](https://github.com/perplexityai/modelcontextprotocol) | `perplexity` | Servidor de la API. La autorización de la cuenta y el saldo se gestionan con el proveedor. |
+| [PostHog](https://posthog.com/docs/model-context-protocol) | `posthog` | El login de Cockpit solicita permisos de lectura para consultar paneles, errores y métricas. No instala telemetría. |
+| [Composio Connect](https://docs.composio.dev/docs/composio-connect) | `composio` | Autoriza el servidor y cada aplicación que quieras conectar. |
+| Chrome DevTools y Playwright | `chrome-devtools`, `playwright` | En el escritorio, usa primero Chrome principal con depuración disponible. Chrome Trabajo usa el puerto local 9223. Sin conexión compartida cada herramienta conserva un perfil independiente. |
+
+También puedes verificar el acceso al proveedor con `cockpit-mcp --mcp-auth-check posthog`. Cambia `posthog` por `perplexity` o `composio` para los otros dos servicios. Este comando consulta metadatos públicos y comprueba si existe una credencial local. No registra aplicaciones ni prueba el acceso a la cuenta. Para autorizar, ejecuta `cockpit-mcp --mcp-login posthog` y revisa la solicitud en el navegador. No incluyas claves en el comando.
+
+Si el cliente ya usa un servidor propio, comprueba qué conexiones están habilitadas allí. Un servidor registrado por la CLI puede aparecer aunque Cockpit haya omitido los puentes opcionales. Las herramientas del navegador solo comparten pestañas cuando usan la misma conexión.
+
+## Probar el chat web
+
+Ejecuta `node scripts/check-web-client.mjs` y abre las dos direcciones locales que imprime el proceso. Las páginas comprueban la interfaz en español e inglés contra un servidor ficticio en memoria. El título indica el resultado. Los detalles aparecen en `window.webCheck`. Al terminar, cierra las dos pestañas de prueba y detén el servidor. Los ensayos de voz comprueban las descripciones de disponibilidad y los avisos de la interfaz. Los permisos de audio nativos y la lectura con tecnologías de asistencia requieren pruebas independientes.
+
+Para comprobar el servidor real de Cockpit, ejecuta `cargo test --locked -p orchestrator-runtime browser_chat_round_trip`. La prueba usa un puerto aleatorio de `127.0.0.1` y una carpeta de datos temporal. Verifica el emparejamiento, las revisiones HTTP, la entrega única de un mensaje repetido, el acuse de recibo y la revocación al desconectar. La respuesta del agente es ficticia.
+
+Para repetir el recorrido desde un navegador en macOS o Linux, ejecuta `COCKPIT_TEST_WEB_BROWSER=1 cargo test --locked -p orchestrator-runtime browser_chat_round_trip -- --nocapture`. Abre la dirección local que imprime la prueba con `?lang=es` o `?lang=en`. En los siguientes 120 segundos, usa el código temporal, envía `QA`, comprueba que aparece `QA OK` y elige Desconectar PC en el menú de chats. El servidor de prueba solo admite las rutas del recorrido y termina al desconectar.
+
 ## Revisar una edición de Canva
 
 La herramienta `cockpit_canva_studio` admite `action: "validate_edit"`. Coloca los argumentos propuestos para `edit-design` en `edit`. Esta llamada local no abre ni modifica diseños.

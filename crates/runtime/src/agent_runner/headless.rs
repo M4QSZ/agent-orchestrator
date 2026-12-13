@@ -537,6 +537,12 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         cmd.env(k, v);
     }
     for (k, v) in &spec.env {
+        // Do not let a desktop config replace the restricted per-turn OpenCode policy.
+        if spec.kind == AgentKind::OpenCode && k == "OPENCODE_CONFIG_CONTENT"
+            && remote
+        {
+            continue;
+        }
         cmd.env(k, v);
     }
     for &key in super::COORD_KEYS {

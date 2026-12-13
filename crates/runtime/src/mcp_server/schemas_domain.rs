@@ -2,6 +2,26 @@
 
 use super::*;
 
+// Also available to lean delegates, which do not load depth-zero tools.
+pub(super) fn fast_context_schema() -> Value {
+    json!({
+        "name": "fs_fast_context",
+        "annotations": {"readOnlyHint": true},
+        "description": "Search 1-16 strings in parallel under path (default cwd). TOON file:line hits, 32 by default (4-80). with_skeleton adds top 3 files.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "queries": { "type": "array", "items": { "type": "string" } },
+                "path": { "type": "string" },
+                "extensions": { "type": "array", "items": { "type": "string" } },
+                "max_matches": { "type": "integer" },
+                "with_skeleton": { "type": "boolean" }
+            },
+            "required": ["queries"]
+        }
+    })
+}
+
 pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
     let mut tools = Vec::new();
         tools.push(json!({
@@ -68,22 +88,7 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                 "required": ["goal"]
             }
         }));
-        tools.push(json!({
-            "name": "fs_fast_context",
-            "annotations": {"readOnlyHint": true},
-            "description": "SWE-grep parallel multi-query locator ($0, Rust threads): runs 1-16 search queries in parallel, warms skeleton cache, and returns ranked file:line matches in TOON format.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "queries": { "type": "array", "items": { "type": "string" }, "description": "1-16 parallel search strings/symbols." },
-                    "path": { "type": "string", "description": "Optional root directory (defaults to current working dir)." },
-                    "extensions": { "type": "array", "items": { "type": "string" }, "description": "Optional file extensions filter (e.g. ['rs','luau','py'])." },
-                    "max_matches": { "type": "integer", "description": "Max total matches (default 32, max 80)." },
-                    "with_skeleton": { "type": "boolean", "description": "Default false. When true, also returns compact symbol skeletons for top 3 matched files." }
-                },
-                "required": ["queries"]
-            }
-        }));
+        tools.push(fast_context_schema());
         tools.push(json!({
             "name": "cockpit_compiled_flow",
             "description": "Compiled AI (#32): list, match, save, record, or run 0-token deterministic project workflows stored in .cockpit/compiled_flows.json.",

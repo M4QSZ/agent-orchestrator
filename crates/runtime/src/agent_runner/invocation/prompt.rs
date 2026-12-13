@@ -140,6 +140,10 @@ pub fn prompt_needs_optional_bridges(prompt: &str) -> bool {
         "navegador",
         "devtools",
         "playwright",
+        "firecrawl",
+        "perplexity",
+        "posthog",
+        "composio",
         "dom",
         "localhost:",
         "http://",
@@ -227,6 +231,10 @@ fn optional_bridges_ignore_substrings_and_internal_hints() {
         "OneDrive",
         "GitHub",
         "PostgreSQL",
+        "Busca con Perplexity",
+        "Firecrawl",
+        "Revisa errores en PostHog",
+        "Usa Composio Connect",
     ] {
         assert!(prompt_needs_optional_bridges(explicit), "{explicit}");
     }

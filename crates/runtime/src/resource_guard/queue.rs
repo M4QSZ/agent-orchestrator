@@ -330,6 +330,15 @@ fn drain(mut pipe: impl Read, path: PathBuf) {
     }
 }
 
+fn prepare_job_path(cmd: &mut Command, inherited: Option<&std::ffi::OsStr>) {
+    // A GUI worker can have only the system PATH, even when the submitting
+    // terminal has cargo or node. Append the same tool paths as direct runs.
+    let program = cmd.get_program().to_string_lossy();
+    if let Some(path) = crate::agent_runner::augment_child_path(inherited, &program) {
+        cmd.env("PATH", path);
+    }
+}
+
 pub(super) fn run_next() -> Result<bool, String> {
     let Some(mut job) = jobs().into_iter().find(|j| j.state == "En espera") else {
         return Ok(false);
@@ -364,6 +373,7 @@ pub(super) fn run_next() -> Result<bool, String> {
         c.args(["-c", &job.command]);
         c
     };
+    prepare_job_path(&mut cmd, std::env::var_os("PATH").as_deref());
     // Preserve explicit user settings and command-line flags.
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let slots = freshest_snapshot().build_slots(cores).to_string();
@@ -705,6 +715,25 @@ impl Drop for ActiveAgentPgidGuard {
 
 #[cfg(test)]
 mod output_tests {
+    #[test]
+    fn gui_queue_keeps_the_original_path_and_locates_sibling_tools() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = root.path().join("tool bin");
+        std::fs::create_dir(&tools).unwrap();
+        let mut cmd = std::process::Command::new(tools.join("shell"));
+        let original = std::env::join_paths([root.path()]).unwrap();
+        super::prepare_job_path(&mut cmd, Some(&original));
+        let (_, value) = cmd.get_envs().find(|(k, _)| *k == "PATH").unwrap();
+        let dirs: Vec<_> = std::env::split_paths(value.unwrap()).collect();
+        assert_eq!(dirs[0], root.path());
+        assert_eq!(dirs.iter().filter(|dir| **dir == tools).count(), 1);
+        #[cfg(unix)]
+        if let Some(home) = std::env::var_os("HOME") {
+            let cargo = std::path::PathBuf::from(home).join(".cargo/bin");
+            assert!(!cargo.is_dir() || dirs.contains(&cargo));
+        }
+    }
+
     #[test]
     fn large_logs_keep_the_last_lines_and_reject_paths() {
         let path = std::env::temp_dir().join(crate::mesh_crypto::generate_nonce().1);
