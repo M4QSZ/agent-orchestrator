@@ -1,0 +1,27 @@
+name: Cockpit inbox access
+on:
+  workflow_dispatch:
+    inputs:
+      challenge:
+        description: SHA256 of a random session secret generated inside Cockpit
+        type: string
+        required: true
+permissions:
+  id-token: write
+jobs:
+  verify:
+    if: github.repository == 'M4QSZ/agent-orchestrator' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Authorize the requesting Cockpit session
+        env:
+          CHALLENGE: ${{ inputs.challenge }}
+        run: |
+          set -euo pipefail
+          [[ "$CHALLENGE" =~ ^[a-f0-9]{64}$ ]]
+          token=$(curl -fsS --max-time 20 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=cockpit-inbox-${CHALLENGE}" | jq -er .value)
+          echo "::add-mask::$token"
+          curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $token" \
+            https://cockpit-bug-inbox.maqzdev.workers.dev/v1/authorize

@@ -1,0 +1,22 @@
+name = "cockpit-bug-inbox"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+preview_urls = false
+
+[durable_objects]
+bindings = [{ name = "INBOX", class_name = "Inbox" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Inbox"]
+
+[[ratelimits]]
+name = "INGRESS"
+namespace_id = "7361"
+simple = { limit = 120, period = 60 }
+
+[vars]
+# Immutable GitHub account IDs for the creator and current moderator.
+# The signed workflow must ALSO originate from a writer on upstream main.
+MODERATOR_IDS = "175517184,367147582"
