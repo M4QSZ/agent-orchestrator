@@ -157,19 +157,19 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
 /// Smooth critically-damped macOS-style spring for sliding sidebars & panels .
 #[inline]
 pub(in crate::app) fn panel_slide_spring() -> gpui::SpringConfig {
-    gpui::spring(256., 32., 1.)
+    crate::theme::motion::panel_spring()
 }
 
 /// Refined ease-out spring for overlays, menus, view swaps & popovers (critically damped).
 #[inline]
 pub(in crate::app) fn snappy_ui_spring() -> gpui::SpringConfig {
-    gpui::spring(400., 40., 1.)
+    crate::theme::motion::quick_spring()
 }
 
-/// Graceful spring for the New Chat -> Active Chat composer dock glide (~440ms).
+/// Match the first reply and the composer without displacing the scroll anchor.
 #[inline]
 pub(in crate::app) fn dock_settle_spring() -> gpui::SpringConfig {
-    gpui::spring(170., 23.5, 1.)
+    crate::theme::motion::panel_spring()
 }
 
 /// Crisp 16x16 soft-amber circular pause badge for interrupted responses (replaces hollow `Square`).

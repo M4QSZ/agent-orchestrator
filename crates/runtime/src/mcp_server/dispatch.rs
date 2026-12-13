@@ -564,7 +564,12 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                     }
                 }
                 Some("status") => {
-                    let raw = json!(resource_guard::jobs().into_iter().filter(|j| id.is_empty() || j.id == id).rev().take(12).collect::<Vec<_>>()).to_string();
+                    let selected = if id.is_empty() {
+                        resource_guard::jobs().into_iter().rev().take(12).collect::<Vec<_>>()
+                    } else {
+                        resource_guard::read_job(id).into_iter().collect()
+                    };
+                    let raw = json!(selected).to_string();
                     if raw.len() > 3_500 {
                         let filtered = crate::cli_filter::filter_cli_output(Some("pc_run_command_queued"), &raw, Some(3_500));
                         crate::telemetry::record_token_saving("cli_filter", raw.len(), filtered.text.len(), "pc_run_command_queued");

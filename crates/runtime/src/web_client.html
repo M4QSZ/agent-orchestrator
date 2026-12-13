@@ -20,16 +20,21 @@
     --grn:#4ade80;--amb:#fbbf24;--red:#f87171;--red-tint:#2c1a1d;
     --add-bg:rgba(74,222,128,.14);--del-bg:rgba(248,113,113,.15);
     --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --ease-out:cubic-bezier(.2,.8,.2,1);
+    --dock-edge:136px;
     accent-color:var(--pri);
   }
   *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;height:100dvh;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
   body{overflow:hidden}
-  button,input,textarea,select{font:inherit;color:inherit}
+  button,input,textarea,select{font:inherit;color:inherit;min-height:44px}
+  button{min-width:44px;touch-action:manipulation}
+  button:disabled{cursor:wait;opacity:.64}
+  :is(button,input,textarea,select,[tabindex]):focus-visible{outline:2px solid var(--pri);outline-offset:-3px}
   .hide{display:none!important}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .ic{width:20px;height:20px;display:block;flex-shrink:0}
-  .app{display:flex;flex-direction:column;height:100%;max-width:760px;margin:0 auto;background:var(--bg)}
+  .app{display:flex;flex-direction:column;height:100%;overflow-y:auto;max-width:760px;margin:0 auto;background:var(--bg)}
 
   /* Top bar — 1:1 with Android CockpitLayout.kt & iOS ContentView.swift */
   .topbar{
@@ -38,17 +43,20 @@
     background:var(--bg);
   }
   .icon-btn{
-    width:40px;height:40px;border:0;border-radius:20px;background:transparent;
+    width:44px;height:44px;border:0;border-radius:50%;background:transparent;
     color:var(--fg);display:inline-flex;align-items:center;justify-content:center;
-    cursor:pointer;flex-shrink:0;transition:background .15s ease;
+    cursor:pointer;flex-shrink:0;
   }
-  .icon-btn:hover,.icon-btn:active{background:var(--elev)}
-  .icon-btn.sm{width:34px;height:34px;border-radius:17px;color:var(--mut)}
-  .icon-btn.tr{width:36px;height:36px;border-radius:18px;color:var(--fg)}
+  .icon-btn:active{background:var(--elev)}
+  .icon-btn.sm{color:var(--mut)}
+  @media (hover:hover) and (pointer:fine){
+    .icon-btn:hover,.drw-item:hover,.dock-btn:not(.primary,.stop):hover{background:var(--elev)}
+    .mini-btn:hover,.ai-pill:hover,.a-steps:is(button):hover{border-color:var(--bd-strong)}
+  }
   .icon-btn.off{color:var(--mut)}
   .title-col{
-    flex:1;min-width:0;border:0;background:transparent;text-align:center;
-    display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;padding:2px 4px;
+    flex:1;min-width:44px;border:0;background:transparent;text-align:center;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;padding:2px 4px;
   }
   .host-title{
     max-width:100%;font-size:16px;font-weight:700;line-height:1.2;letter-spacing:-.015em;
@@ -61,15 +69,18 @@
 
   /* Attention bar */
   .attn-bar{
+    max-height:40dvh;overflow:auto;overflow-wrap:anywhere;
     display:flex;align-items:center;justify-content:space-between;gap:8px;
     margin:0 12px 4px;padding:8px 12px;border-radius:12px;
     background:rgba(251,191,36,.13);border:1px solid rgba(251,191,36,.35);
     color:var(--fg);font-size:12px;font-weight:600;flex-shrink:0;
   }
+  .attn-bar>*{flex-shrink:0}
+  #attnText{min-width:0;flex-shrink:1}
   .attn-bar.err{background:var(--red-tint);border-color:var(--red);color:var(--red)}
   .mini-btn{
     border:1px solid var(--bd);background:var(--elev);color:var(--fg);
-    border-radius:8px;padding:4px 9px;font-size:11.5px;font-weight:600;cursor:pointer;flex-shrink:0;
+    border-radius:10px;padding:4px 9px;font-size:11.5px;font-weight:600;cursor:pointer;flex-shrink:0;
   }
 
   /* Welcome / Pairing view — 1:1 with Android buildPairingView() */
@@ -85,7 +96,7 @@
   .pair-fields{display:flex;flex-direction:column;gap:10px;width:100%;max-width:360px;margin:0 auto}
   .pair-in{
     width:100%;padding:12px 14px;border-radius:16px;border:1px solid var(--bd);
-    background:var(--card);color:var(--fg);font-size:15px;outline:none;
+    background:var(--card);color:var(--fg);font-size:16px;
   }
   .pair-in:focus{border-color:var(--bd-strong)}
   .pair-in.otp{text-align:center;font-family:var(--mono);font-size:20px;letter-spacing:3px}
@@ -93,11 +104,12 @@
     width:100%;min-height:50px;border:0;border-radius:25px;cursor:pointer;
     background:var(--pri);color:var(--pri-fg);font-size:15px;font-weight:700;
   }
+  .pair-cta>span{display:inline-block}
   .pair-err{font-size:12px;color:var(--red);text-align:center;min-height:16px;margin-top:2px}
 
   /* Chat transcript — 1:1 with Android CockpitChatView.kt & iOS ChatView.swift */
   .feed{
-    flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    flex:1;min-height:60px;overflow-y:auto;-webkit-overflow-scrolling:touch;
     padding:8px 16px 14px;display:flex;flex-direction:column;gap:4px;
     scrollbar-color:var(--bd-strong) transparent;
   }
@@ -125,6 +137,8 @@
     background:var(--card);border:1px solid var(--bd);color:var(--mut);
     font-size:12px;cursor:pointer;
   }
+  span.a-steps{cursor:default}
+  .a-steps[aria-expanded="true"] svg{transform:rotate(90deg)}
   .a-steps svg{width:12px;height:12px}
   .a-think{
     padding:4px 10px 8px;margin-bottom:6px;font-size:12px;line-height:1.45;
@@ -151,7 +165,7 @@
   }
   .code-hdr button{
     border:0;background:transparent;color:var(--mut);font-size:11px;font-weight:600;
-    display:inline-flex;align-items:center;gap:4px;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;
   }
   .code-pre{
     padding:10px 12px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;
@@ -183,7 +197,7 @@
   }
   .composer-in{
     width:100%;border:0;outline:0;background:transparent;color:var(--fg);
-    font-size:15px;line-height:1.35;resize:none;min-height:36px;max-height:120px;
+    font-size:16px;line-height:1.35;resize:none;max-height:120px;border-radius:10px;
     padding:4px 4px 8px 2px;
   }
   .composer-in::placeholder{color:var(--dim)}
@@ -191,15 +205,16 @@
   .composer-row{display:flex;align-items:center;gap:4px}
   .left-pills{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
   .ai-pill{
-    height:32px;padding:0 9px 0 10px;border-radius:16px;border:1px solid var(--bd);
+    max-width:100%;padding:0 9px 0 10px;border-radius:22px;border:1px solid var(--bd);
     background:var(--elev);color:var(--fg);display:inline-flex;align-items:center;gap:5px;
     font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;
   }
-  .ai-pill svg{width:13px;height:13px}
+  .ai-pill svg{width:13px;height:13px;flex-shrink:0}
+  #aiPillLabel,.ai-pill .pace{overflow:hidden;text-overflow:ellipsis}
   .ai-pill .chev{width:12px;height:12px;color:var(--mut)}
   .ai-pill .pace{font-size:11px;font-weight:500;color:var(--mut)}
   .dock-btn{
-    width:36px;height:36px;border-radius:18px;border:0;background:transparent;
+    width:44px;height:44px;border-radius:50%;border:0;background:transparent;
     color:var(--mut);display:inline-flex;align-items:center;justify-content:center;
     cursor:pointer;flex-shrink:0;
   }
@@ -212,7 +227,7 @@
   /* Navigation Drawer (<dialog>) — follows modern-web-guidance navigation-drawer */
   .Drawer{
     --drawer-width:min(312px,82dvw,100dvw - 24px);
-    --drawer-backdrop:0;
+    --drawer-backdrop:1;
     inset:0;width:auto;height:auto;max-width:none;max-height:none;
     margin:0;padding:0;background:transparent;border:0;overflow:visible;
   }
@@ -222,22 +237,14 @@
     overflow-x:scroll;overscroll-behavior:none;scrollbar-width:none;
     scroll-snap-type:x mandatory;
   }
-  @media (prefers-reduced-motion:no-preference){
-    .Drawer-scroller{scroll-behavior:smooth}
-  }
-  .Drawer-scroller::after{content:'';scroll-snap-align:end;scroll-initial-target:nearest}
+  .Drawer-scroller::after{content:'';scroll-snap-align:end}
   .Drawer-sheet{
-    display:flex;flex-direction:column;height:100svh;
+    display:flex;flex-direction:column;height:100svh;height:100dvh;
     background:var(--sidebar);color:var(--fg);border-right:1px solid var(--bd);
     padding:calc(18px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom)) 16px;
     overflow-y:auto;scroll-snap-align:start;scrollbar-width:none;gap:12px;
   }
-  @supports (animation-timeline:scroll()){
-    .Drawer{timeline-scope:--drawer-fade;animation:fade-drawer-backdrop linear both;animation-timeline:--drawer-fade}
-    .Drawer-scroller{scroll-timeline:--drawer-fade x}
-    @property --drawer-backdrop{syntax:'<number>';inherits:true;initial-value:0}
-    @keyframes fade-drawer-backdrop{0%{--drawer-backdrop:1}100%{--drawer-backdrop:0}}
-  }
+  .Drawer-sheet>*{flex-shrink:0}
   .drw-top{display:flex;align-items:center;gap:10px}
   .drw-brand{display:flex;align-items:center;gap:9px;flex:1;font-size:17px;font-weight:700;color:var(--fg)}
   .drw-brand svg{width:20px;height:20px}
@@ -265,10 +272,11 @@
   }
   dialog.diff-dlg[open]{display:flex;flex-direction:column}
   dialog.diff-dlg:modal{overscroll-behavior:contain}
-  dialog.diff-dlg::backdrop{background:rgba(0,0,0,.64);backdrop-filter:blur(2px)}
+  dialog.diff-dlg::backdrop{background:rgba(0,0,0,.64)}
   .dlg-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;background:var(--sidebar);border-bottom:1px solid var(--bd);flex-shrink:0}
   .dlg-title{font-size:15px;font-weight:700}
-  .dlg-meta{font-size:11px;color:var(--mut);margin-top:2px}
+  .dlg-meta{overflow-wrap:anywhere;font-size:11px;color:var(--mut);margin-top:2px}
+  .dlg-body>*{flex-shrink:0}
   .dlg-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px;display:flex;flex-direction:column;gap:12px}
   .stat-add{color:var(--grn);font-weight:700} .stat-del{color:var(--red);font-weight:700}
   .files-box{display:flex;flex-direction:column;gap:6px}
@@ -277,6 +285,7 @@
   .badge{font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:var(--elev);color:var(--mut);text-transform:uppercase;flex-shrink:0}
   .hunk{border:1px solid var(--bd);border-radius:12px;background:var(--card);overflow:hidden}
   .hunk-hdr{padding:7px 10px;background:var(--sidebar);border-bottom:1px solid var(--bd);font-family:var(--mono);font-size:11px;color:var(--mut);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .hunk-hdr>span{overflow-wrap:anywhere}
   .hunk-code{overflow-x:auto;padding:6px 0;font-family:var(--mono);font-size:11.5px;line-height:1.45}
   .dl{padding:0 10px;white-space:pre;min-width:max-content}
   .dl.add{background:var(--add-bg);color:var(--grn)}
@@ -284,11 +293,55 @@
   .dl.ctx{color:var(--mut)}
 
   /* Toast region */
-  .toast-wrap{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + env(safe-area-inset-bottom));width:min(calc(100vw - 24px),440px);display:flex;flex-direction:column;gap:8px;pointer-events:none;z-index:40;background:transparent;border:0;padding:0;margin:0;overflow:visible}
-  .toast-wrap[popover]{inset:auto;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + env(safe-area-inset-bottom));width:min(calc(100vw - 24px),440px);background:transparent;border:0;padding:0;margin:0;overflow:visible}
+  .toast-wrap{
+    position:fixed;inset:auto;left:50%;transform:translateX(-50%);
+    bottom:calc(var(--dock-edge) + env(safe-area-inset-bottom));
+    width:min(calc(100vw - 24px),440px);display:flex;flex-direction:column;
+    gap:8px;pointer-events:none;z-index:40;background:transparent;color:inherit;
+    border:0;padding:0;margin:0;overflow:visible;overflow-wrap:anywhere;
+  }
   .toast-wrap[popover]:not(:popover-open){display:none}
-  .toast{pointer-events:auto;width:100%;padding:10px 12px;border-radius:12px;background:var(--elev);color:var(--fg);border:1px solid var(--bd-strong);box-shadow:0 10px 28px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+  .toast{max-height:35dvh;overflow:auto;pointer-events:auto;width:100%;padding:10px 12px;border-radius:12px;background:var(--elev);color:var(--fg);border:1px solid var(--bd-strong);box-shadow:0 10px 28px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
   .toast.warn{border-color:var(--amb)} .toast.err{border-color:var(--red)}
+  .toast>span{margin-block:auto}
+  @media (max-width:400px){
+    .ai-pill .pace{display:none}
+    .composer-card{padding-inline:8px}
+    .ai-pill{gap:3px;padding-inline:7px}
+  }
+  @media (max-height:540px){
+    :root{--dock-edge:116px}
+    .topbar{padding:calc(4px + env(safe-area-inset-top)) 8px 4px}
+    .dock{padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
+    .composer-card{padding-block:4px}
+    .composer-div{margin-bottom:3px}
+    .pair{padding:12px 16px}
+    .pair-spacer{min-height:0}
+    .pair-brand{margin-bottom:10px}
+    .pair-brand svg{display:none}
+    .pair-brand h1{font-size:20px}
+    .pair-fields{gap:6px}
+    .pair-in{padding-block:8px}
+    .toast{padding-block:6px}
+  }
+  /* Stable hit targets. Only the artwork moves, and never during key navigation. */
+  @media (prefers-reduced-motion:no-preference){
+    .icon-btn>svg,.dock-btn>svg,.ai-pill>svg,.pair-cta>span{transition:transform 110ms var(--ease-out)}
+    :is(.icon-btn,.dock-btn,.ai-pill):active:not(:focus-visible)>svg,
+    .pair-cta:active:not(:focus-visible)>span{transform:scale(.97);transition-duration:50ms}
+    .a-steps:not(:focus-visible) svg{transition:transform 140ms cubic-bezier(.645,.045,.355,1)}
+    .Drawer[open] .Drawer-sheet{transform-origin:left center;animation:sheet-in 180ms var(--ease-out)}
+    .diff-dlg[open]{transform-origin:80% top;animation:surface-in 180ms var(--ease-out)}
+    .toast{transform-origin:center bottom;animation:surface-in 150ms var(--ease-out)}
+    @keyframes sheet-in{
+      from{opacity:0;transform:translateX(-12px) scale(.95)}
+      to{opacity:1;transform:none}
+    }
+    @keyframes surface-in{
+      from{opacity:0;transform:translateY(4px) scale(.95)}
+      to{opacity:1;transform:none}
+    }
+  }
 </style>
 </head>
 <body>
@@ -377,7 +430,7 @@
     <div class="pair-fields">
       <input id="otp" class="pair-in otp" aria-label="Código de emparejamiento" data-en-label="Pairing code" aria-describedby="pairHelp perr" inputmode="numeric" maxlength="9" placeholder="0000 0000" autocomplete="one-time-code">
       <input id="lbl" class="pair-in" aria-label="Nombre del navegador" data-en-label="Browser name" data-en-placeholder="Browser name (e.g. iPhone or laptop)" maxlength="40" placeholder="Nombre del navegador (ej. iPhone / Laptop)">
-      <button id="goPair" type="button" class="pair-cta" data-en="Pair">Emparejar</button>
+      <button id="goPair" type="button" class="pair-cta"><span data-en="Pair">Emparejar</span></button>
       <div id="perr" class="pair-err" role="alert"></div>
     </div>
   </main>
@@ -476,8 +529,11 @@ function blendHex(a,b,k){
 let token=localStorage.getItem(K)||"", themePref=localStorage.getItem(TK)||"sync", state=null, etag="", tid="", busy=false;
 let prevBusyByThread={}, prevAttnByThread={}, dismissedAttnKey="", pendingToast=null;
 
+let appliedTheme, appliedMono;
 function applyTheme(id, mono){
   const t=THEMES[id]||THEMES["cockpit-graphite"];
+  if(appliedTheme===t && appliedMono===mono) return;
+  appliedTheme=t; appliedMono=mono;
   const r=document.documentElement.style;
   const lift=t.dark?"#ffffff":"#000000";
   const pri=mono?t.fg:t.pri;
@@ -537,40 +593,43 @@ for(const btn of drawerTriggers){
   btn.setAttribute("aria-controls","drawer");
   btn.setAttribute("aria-expanded","false");
 }
+let drawerTrigger=null;
 drawer.addEventListener("close",()=>{
+  if(drawer.open) return;
   for(const btn of drawerTriggers) btn.setAttribute("aria-expanded","false");
+  if(token && drawerTrigger && document.activeElement===document.body) drawerTrigger.focus({preventScroll:true});
+  drawerTrigger=null;
 });
 const scroller=drawer.querySelector(".Drawer-scroller"), sheet=drawer.querySelector(".Drawer-sheet");
-async function openDrawer(){
+function openDrawer(event){
+  if(drawer.open) return;
+  drawerTrigger=event?.currentTarget||drawerOpen;
+  renderThreads(state?.threads||[]);
+  drawer.style.removeProperty("--drawer-backdrop");
   drawer.showModal();
+  scroller.scrollLeft=0;
   for(const btn of drawerTriggers) btn.setAttribute("aria-expanded","true");
-  if(!CSS.supports("scroll-initial-target","nearest")){
-    scroller.scrollTo({left:scroller.offsetWidth,behavior:"instant"});
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-  }
-  scroller.scrollTo({left:0,behavior:"auto"});
 }
-function closeDrawer(){ scroller.scrollTo({left:scroller.offsetWidth,behavior:"auto"}); }
-if(!CSS.supports("animation-timeline: scroll()")){
-  scroller.addEventListener("scroll",()=>{
-    const w=sheet.offsetWidth||1;
-    drawer.style.setProperty("--drawer-backdrop", String(Math.max(0,Math.min(1,1-scroller.scrollLeft/w))));
-  });
-}
-const visThreshold=1/Math.max(320,window.innerWidth);
-new IntersectionObserver(entries=>{
-  const entry=entries.at(-1);
-  if(entry.intersectionRatio<visThreshold && drawer.open){
-    drawer.close();
-  }
-},{root:drawer,threshold:[visThreshold,1]}).observe(sheet);
+function closeDrawer(){ if(drawer.open) drawer.close(); }
+// Let the browser track a swipe. Avoid an animation loop and a delayed close
+// observer that could dismiss a newly reopened sheet.
+scroller.addEventListener("scroll",()=>{
+  if(!drawer.open) return;
+  const width=sheet.offsetWidth;
+  if(!width) return;
+  if(scroller.scrollLeft>=width-1) return closeDrawer();
+  drawer.style.setProperty("--drawer-backdrop",String(1-Math.max(0,scroller.scrollLeft)/width));
+},{passive:true});
 drawerOpen.addEventListener("click",openDrawer);
 $("titleBtn").addEventListener("click",openDrawer);
 drawerClose.addEventListener("click",closeDrawer);
 drawer.addEventListener("click",e=>{ if(!sheet.contains(e.target)) closeDrawer(); });
 drawer.addEventListener("cancel",e=>{ if(e.cancelable){ e.preventDefault(); closeDrawer(); } });
 
+let pollTimer;
 function show(paired){
+  clearInterval(pollTimer);
+  if(paired) pollTimer=setInterval(()=>poll(false),2200);
   $("pairView").classList.toggle("hide", paired);
   $("topbar").classList.toggle("hide", !paired);
   $("feed").classList.toggle("hide", !paired);
@@ -599,7 +658,7 @@ function resetPairing(message){
   if($("diffDialog").open) $("diffDialog").close();
   $("feed").textContent="";
   $("drawerThreads").textContent="";
-  delete $("drawerThreads").dataset.sig;
+  for(const item of Array.from($("toastRegion").children)) item.dismissToast(false);
   $("transportBtn").classList.remove("off");
   show(false);
   $("otp").value="";
@@ -622,7 +681,10 @@ function showToast(msg, tone){
   const t=document.createElement("div"); t.className="toast"+(tone?" "+tone:"");
   const span=document.createElement("span"); span.textContent=msg;
   const closeBtn=document.createElement("button"); closeBtn.type="button"; closeBtn.className="mini-btn"; closeBtn.textContent=tr("Cerrar","Close");
+  let timer;
   const dismiss=(fromUser)=>{
+    clearTimeout(timer);
+    t.onfocusout=null;
     const wasFocused=fromUser && t.contains(document.activeElement);
     const next=t.nextElementSibling||t.previousElementSibling;
     t.remove();
@@ -630,12 +692,20 @@ function showToast(msg, tone){
     else if(wasFocused && next){ const btn=next.querySelector("button"); if(btn) btn.focus(); }
   };
   closeBtn.onclick=()=>dismiss(true);
+  t.dismissToast=dismiss;
+  // Protect keyboard focus while bounding the amount of visible and retained UI.
+  const limit=window.innerHeight<=540?1:3;
+  while(region.children.length>=limit){
+    const oldest=Array.from(region.children).find(node=>!node.contains(document.activeElement));
+    if(!oldest) break;
+    oldest.dismissToast(false);
+  }
   t.append(span,closeBtn); region.appendChild(t);
   if(canPop && !region.matches(":popover-open")){ try{ region.showPopover(); }catch{} }
   announce(msg);
-  let timer=setTimeout(()=>{ if(!t.contains(document.activeElement)) dismiss(false); }, 5500);
+  timer=setTimeout(()=>{ if(!t.contains(document.activeElement)) dismiss(false); }, 5500);
   t.addEventListener("focusin",()=>clearTimeout(timer));
-  t.addEventListener("focusout",()=>{ timer=setTimeout(()=>dismiss(false),3000); });
+  t.onfocusout=()=>{ timer=setTimeout(()=>dismiss(false),3000); };
 }
 
 function triggerAlert(title, body, tone){
@@ -762,12 +832,15 @@ function updateComposerButtons(){
   }
 }
 
+let diffRequest=0;
 async function loadDiff(){
+  const current=++diffRequest;
   const body=$("diffBody"), meta=$("diffMeta");
   meta.textContent=tr("Cargando cambios…","Loading changes…"); body.textContent="";
   const cur=currentThread();
   const q=cur&&cur.project_path?"?project="+encodeURIComponent(cur.project_path):"";
-  const r=await api("/v1/diff"+q, null, false);
+  const r=await api("/v1/diff"+q, null, false).catch(()=>null);
+  if(current!==diffRequest || !$("diffDialog").open) return;
   if(!r||!r.ok||!r.data){ meta.textContent=tr("No se pudo cargar /v1/diff","Could not load /v1/diff"); return; }
   const d=r.data, files=d.files||[], hunks=d.hunks||[];
   meta.textContent="";
@@ -823,14 +896,17 @@ if(!("closedBy" in HTMLDialogElement.prototype)){
   });
 }
 $("diffDialog").addEventListener("close",()=>{
+  if($("diffDialog").open) return;
+  diffRequest++;
   $("diffDialog").returnValue="";
+  $("diffBody").replaceChildren();
   if(pendingToast){ const p=pendingToast; pendingToast=null; showToast(p.msg,p.tone); }
 });
 
 $("diffBtn").onclick=()=>{ $("diffDialog").showModal(); loadDiff(); };
 $("diffRefresh").onclick=()=>loadDiff();
-$("transportBtn").onclick=()=>openDrawer();
-$("aiPill").onclick=()=>openDrawer();
+$("transportBtn").onclick=openDrawer;
+$("aiPill").onclick=openDrawer;
 $("micBtn").onclick=()=>showToast(tr("El dictado está disponible en las apps de Android e iOS.","Dictation is available in the Android and iOS apps."));
 $("bellBtn").onclick=()=>{
   if(!("Notification" in window)) return;
@@ -1004,6 +1080,7 @@ function updateText(id,text){
 }
 
 function checkTransitions(threads){
+  const busyNow={}, attentionNow={};
   threads.forEach(t=>{
     const wasBusy=prevBusyByThread[t.id], nowBusy=Boolean(t.running);
     const prevAttn=prevAttnByThread[t.id]||"", nowAttn=t.needs_attention||"";
@@ -1014,8 +1091,63 @@ function checkTransitions(threads){
     } else if(wasBusy===true && !nowBusy){
       triggerAlert(tr("Turno terminado","Turn complete"), name, "");
     }
-    prevBusyByThread[t.id]=nowBusy; prevAttnByThread[t.id]=nowAttn;
+    busyNow[t.id]=nowBusy; attentionNow[t.id]=nowAttn;
   });
+  prevBusyByThread=busyNow; prevAttnByThread=attentionNow;
+}
+
+function renderThreads(threads){
+  const list=$("drawerThreads");
+  const available=new Map(Array.from(list.children,btn=>[btn.threadId,btn]));
+  threads.forEach((thread,i)=>{
+    const id=thread.id;
+    let btn=available.get(id);
+    if(!btn){
+      btn=document.createElement("button"); btn.type="button"; btn.className="drw-item";
+      btn.threadId=id;
+      btn.appendChild(document.createElement("span"));
+      btn.onclick=selectThread;
+    }
+    available.delete(id);
+    const title=thread.title||"Chat";
+    if(btn.firstChild.textContent!==title) btn.firstChild.textContent=title;
+    if(btn.classList.toggle("active",id===tid)){
+      if(!btn.hasAttribute("aria-current")) btn.setAttribute("aria-current","true");
+    }else btn.removeAttribute("aria-current");
+    if(thread.needs_attention && btn.children.length===1){
+      const dot=document.createElement("i"); dot.className="drw-dot"; dot.style.background="var(--amb)";
+      btn.appendChild(dot);
+    }else if(!thread.needs_attention && btn.children.length>1) btn.lastElementChild.remove();
+    if(list.children[i]!==btn){
+      const focused=btn===document.activeElement;
+      list.insertBefore(btn,list.children[i]||null);
+      if(focused) btn.focus({preventScroll:true});
+    }
+  });
+  for(const btn of available.values()) btn.remove();
+}
+
+function selectThread(e){
+  tid=e.currentTarget.threadId;
+  closeDrawer();
+  render();
+}
+
+// Compare only fields rendered by this client. Keep a reference to the latest
+// immutable response instead of retaining another serialized copy of each turn.
+const turnFields=["id","user","is_user","text","error","model","thinking","steps","tokens","status"];
+function sameTurnContent(a,b){
+  if(a===b) return true;
+  if(!a || !b || turnFields.some(k=>a[k]!==b[k])) return false;
+  const aa=Array.isArray(a.activity)?a.activity:[], ba=Array.isArray(b.activity)?b.activity:[];
+  if(aa.length!==ba.length || aa.some((name,i)=>name!==ba[i])) return false;
+  const af=Array.isArray(a.modified_files)?a.modified_files:[], bf=Array.isArray(b.modified_files)?b.modified_files:[];
+  if(af.length!==bf.length) return false;
+  for(let i=0;i<Math.min(af.length,6);i++){
+    const x=af[i], y=bf[i];
+    if(x.name!==y.name||x.dir!==y.dir||x.path!==y.path||x.stat!==y.stat) return false;
+  }
+  return true;
 }
 
 function render(){
@@ -1031,38 +1163,24 @@ function render(){
   announceChatChanges(cur);
 
   /* Header — 1:1 with Android/iOS */
-  $("host").textContent=(cur&&cur.title)||state.host||"Cockpit";
+  updateText("host",(cur&&cur.title)||state.host||"Cockpit");
   const subParts=[];
   if(cur&&cur.project) subParts.push(cur.project);
   else if(state.host) subParts.push(state.host);
   if(busy) subParts.push(tr("Trabajando…","Working…"));
   if(cur&&cur.queued) subParts.push(cur.queued+tr(" en fila"," queued"));
-  $("sub").textContent=subParts.join(" · ");
+  updateText("sub",subParts.join(" · "));
   $("sub").classList.toggle("hide", subParts.length===0);
   const is4g=/4g|relay/i.test(state.host||"");
-  $("transportSvg").innerHTML=is4g?'<use href="#ic-signal"/>':'<use href="#ic-wifi"/>';
+  const signal=$("transportSvg").firstElementChild, icon=is4g?"#ic-signal":"#ic-wifi";
+  if(signal.getAttribute("href")!==icon) signal.setAttribute("href",icon);
 
-  /* Drawer thread list */
-  const dl=$("drawerThreads");
-  const sig=threads.map(t=>t.id+":"+(t.title||"")+(t.id===tid?"*":"")).join("|");
-  if(dl.dataset.sig!==sig){
-    dl.dataset.sig=sig; dl.textContent="";
-    threads.forEach(t=>{
-      const btn=document.createElement("button"); btn.type="button";
-      btn.className="drw-item"+(t.id===tid?" active":"");
-      if(t.id===tid) btn.setAttribute("aria-current","true");
-      const sp=document.createElement("span"); sp.textContent=t.title||"Chat";
-      btn.appendChild(sp);
-      if(t.needs_attention){ const d=document.createElement("i"); d.className="drw-dot"; d.style.background="var(--amb)"; btn.appendChild(d); }
-      btn.onclick=()=>{ tid=t.id; closeDrawer(); render(); };
-      dl.appendChild(btn);
-    });
-  }
+  if(drawer.open) renderThreads(threads);
 
   /* Composer pill */
   const modelPill=(state.active_model||(cur&&cur.model))||"Auto";
-  $("aiPillLabel").textContent=modelPill;
-  if(state.pace){ $("aiPillPace").textContent=state.pace; $("aiPillPace").classList.remove("hide"); }
+  updateText("aiPillLabel",modelPill);
+  if(state.pace){ updateText("aiPillPace",state.pace); $("aiPillPace").classList.remove("hide"); }
   else { $("aiPillPace").classList.add("hide"); }
   updateComposerButtons();
 
@@ -1111,21 +1229,32 @@ function render(){
   } else {
     const visibleTurns=turns.slice(-30);
     // Retain unchanged DOM nodes, including keyboard focus, while the last reply streams.
-    const ids=new Set(visibleTurns.map(m=>m.id));
+    // Drop the oldest turns before ordering the rest. Advancing the history
+    // window by one turn should not move every retained node through the DOM.
+    const retained=new Map(visibleTurns.map(m=>[m.id,null]));
     for(const node of Array.from(f.children)){
-      if(!node.turnId || !ids.has(node.turnId)) node.remove();
+      if(node.turnId && retained.has(node.turnId)) retained.set(node.turnId,node);
+      else node.remove();
     }
     visibleTurns.forEach((m,idx)=>{
       const isLast=idx===visibleTurns.length-1;
       const isUser=Boolean(m.user ?? m.is_user);
-      const old=f.children[idx], signature=JSON.stringify([m,isLast&&busy]);
-      if(old?.turnSignature===signature) return;
+      const old=retained.get(m.id), running=isLast && busy;
+      if(old && old!==f.children[idx]){
+        const focused=old.contains(document.activeElement)?document.activeElement:null;
+        f.insertBefore(old,f.children[idx]||null);
+        if(focused) focused.focus({preventScroll:true});
+      }
+      if(old?.turnRunning===running && sameTurnContent(old.turn,m)){
+        old.turn=m;
+        return;
+      }
       const sameTurn=old && old.turnId===m.id;
       const wasExpanded=sameTurn && old.querySelector(".a-steps[aria-expanded=true]");
       const focusIndex=sameTurn?Array.from(old.querySelectorAll("button")).indexOf(document.activeElement):-1;
       function insertTurn(node){
-        node.turnId=m.id; node.turnSignature=signature;
-        if(sameTurn) old.replaceWith(node); else f.insertBefore(node,old||null);
+        node.turnId=m.id; node.turn=m; node.turnRunning=running;
+        if(sameTurn) old.replaceWith(node); else f.insertBefore(node,f.children[idx]||null);
         if(focusIndex>=0) (node.querySelectorAll("button")[focusIndex]||f).focus({preventScroll:true});
       }
       if(isUser){
@@ -1161,7 +1290,6 @@ function render(){
             const expand=open=>{
               th.classList.toggle("hide",!open);
               btn.setAttribute("aria-expanded",String(open));
-              chev.innerHTML=open?'<use href="#ic-chev-d"/>':'<use href="#ic-chev-r"/>';
             };
             expand(Boolean(wasExpanded));
             btn.onclick=()=>expand(th.classList.contains("hide"));
@@ -1221,14 +1349,13 @@ async function poll(force){
   }catch{
     if(!token) return;
     if(!$("transportBtn").classList.contains("off")) announce(tr("Sin conexión.","Offline."));
-    $("sub").textContent=tr("Sin conexión","Offline");
+    updateText("sub",tr("Sin conexión","Offline"));
     $("sub").classList.remove("hide");
     $("transportBtn").classList.add("off");
   }
 }
 show(Boolean(token));
 if(token) poll(true);
-setInterval(()=>poll(false),2200);
 </script>
 </body>
 </html>

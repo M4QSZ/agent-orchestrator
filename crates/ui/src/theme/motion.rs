@@ -4,6 +4,10 @@ use gpui::{Animation, AnimationExt, ElementId, IntoElement, Styled, px};
 use std::time::Duration;
 
 pub(crate) fn configure(cx: &mut gpui::App) {
+    if std::env::var("COCKPIT_REDUCE_MOTION").as_deref() == Ok("1") {
+        cx.set_reduce_motion(true);
+        return;
+    }
     #[cfg(target_os = "macos")]
     cx.set_reduce_motion(
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
@@ -31,10 +35,29 @@ pub(crate) fn configure(cx: &mut gpui::App) {
             cx.set_reduce_motion(animate == 0);
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
-    if std::env::var("COCKPIT_REDUCE_MOTION").as_deref() == Ok("1") {
-        cx.set_reduce_motion(true);
-    }
+}
+
+// All three pane implementations animate in logical pixels. Critical damping
+// and an analytic step keep them in sync at 30, 60 and 120 Hz.
+pub(crate) fn panel_spring() -> gpui::SpringConfig {
+    gpui::spring(40. * 40., 80., 1.)
+}
+
+pub(crate) fn quick_spring() -> gpui::SpringConfig {
+    gpui::spring(48. * 48., 96., 1.)
+}
+
+// A short vertical settle on an infrequent dialog. At rest no offset remains.
+// Do not scale the text or change the measured height of a scrolling surface.
+pub(crate) fn card_offset(progress: f32) -> f32 {
+    7. * (1. - progress) * (1. - 2. * progress)
+}
+
+pub(crate) fn pressed(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    use gpui::StatefulInteractiveElement as _;
+    let p = super::current_palette();
+    // Feedback on pointer down, never displace the pointer target or keyboard ring.
+    button.active(move |s| s.bg(p.row_active).border_color(p.row_active_border))
 }
 
 fn ease_out(t: f32) -> f32 {
@@ -42,7 +65,7 @@ fn ease_out(t: f32) -> f32 {
 }
 
 pub(crate) fn entrance() -> Animation {
-    Animation::new(Duration::from_millis(180)).with_easing(ease_out)
+    Animation::new(Duration::from_millis(190)).with_easing(ease_out)
 }
 
 // A relative offset leaves the final height and the scroll anchor intact.
@@ -57,17 +80,29 @@ pub(crate) fn reveal<E: IntoElement + Styled + 'static>(
     )
 }
 
+pub(crate) fn dialog<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    element.with_animation(id, entrance(), |card, t| {
+        card.opacity(t).relative().top(px(card_offset(t)))
+    })
+}
+
 pub(crate) fn selection<E: IntoElement + Styled + 'static>(
     element: E,
     id: impl Into<ElementId>,
 ) -> impl IntoElement {
     element.with_animation(id, Animation::new(Duration::from_millis(210)), |el, t| {
-        el.relative().top(px(lift(t)))
+        let (x, y) = selection_offset(t);
+        el.relative().left(px(x)).top(px(y))
     })
 }
 
-fn lift(t: f32) -> f32 {
-    -3. * (4. * t * (1. - t)).powi(2)
+// The portrait travels in a small arc inside the fixed selection button.
+fn selection_offset(t: f32) -> (f32, f32) {
+    let lift = (4. * t * (1. - t)).powi(2);
+    (3. * lift * (2. * t - 1.), -3. * lift)
 }
 
 #[cfg(test)]
@@ -75,14 +110,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn surfaces_settle_without_overshoot_and_selections_return_to_their_slot() {
+    fn panes_and_feedback_rest_before_300_ms_without_overshooting() {
+        for (spring, limit) in [(panel_spring(), 265), (quick_spring(), 235)] {
+            for tick in [8, 16, 33, 40] {
+                let mut state = gpui::SpringState::default();
+                let mut elapsed = 0;
+                while elapsed < limit && !spring.is_settled(state, 1., 0.001) {
+                    let next = spring.step(state, 1., tick as f32 / 1000.);
+                    assert!((state.position..=1.).contains(&next.position));
+                    state = next;
+                    elapsed += tick;
+                }
+                assert!(elapsed <= limit && spring.is_settled(state, 1., 0.001));
+            }
+        }
+    }
+
+    #[test]
+    fn surfaces_and_portraits_settle_in_their_original_slot() {
         assert_eq!((ease_out(0.), ease_out(1.)), (0., 1.));
-        assert_eq!((lift(0.), lift(1.)), (0., 0.));
+        assert_eq!(selection_offset(0.), (0., 0.));
+        assert_eq!(selection_offset(1.), (0., 0.));
+        assert_eq!(selection_offset(0.5), (0., -3.));
+        assert_eq!((card_offset(0.), card_offset(1.)), (7., 0.));
         let mut last = 0.;
         for i in 0..=100 {
             let t = i as f32 / 100.;
             assert!((last..=1.).contains(&ease_out(t)));
-            assert!((-3.01..=0.).contains(&lift(t)));
+            let (x, y) = selection_offset(t);
+            assert!((-1.0..=1.).contains(&x));
+            assert!((-3.01..=0.).contains(&y));
+            assert!((-0.88..=7.).contains(&card_offset(ease_out(t))));
             last = ease_out(t);
         }
     }

@@ -122,6 +122,8 @@ pub(super) fn ask(
                 .bg(bg)
                 .text_color(fg)
                 .hover(move |s| s.bg(hover))
+                // Preserve the destructive button's foreground and background together.
+                .active(move |s| s.bg(hover).text_color(fg))
                 .child(label)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();

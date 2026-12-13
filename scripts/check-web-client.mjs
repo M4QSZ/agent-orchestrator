@@ -11,6 +11,8 @@ const runs = new Map();
 function setup() {
   // No persistence or native notifications, including on repeated test runs.
   const data = new Map();
+  data.set("cockpit_web_theme_v1", matchMedia("(prefers-color-scheme:light)").matches
+    ? "paper-light" : "cockpit-graphite");
   Object.defineProperty(window, "localStorage", {
     value: { getItem: key => data.get(key), setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) },
   });
@@ -46,15 +48,32 @@ async function verify() {
     if (!ok) throw new Error(name);
     result.checks.push(name);
   }
+  function checkRow(ids,name){
+    const boxes=ids.map(id=>el(id).getBoundingClientRect());
+    check(boxes.every((b,i)=>b.width>=44 && b.height>=44 && b.left>=0 && b.right<=innerWidth+.5 &&
+      (i===0 || boxes[i-1].right<=b.left+.5)),name);
+  }
+  function checkEntrance(node,name){
+    const css=getComputedStyle(node);
+    const motion=matchMedia("(prefers-reduced-motion:no-preference)").matches;
+    const ms=parseFloat(css.animationDuration)*1000;
+    check(motion?css.animationName!=="none" && ms>0 && ms<300 && css.animationIterationCount==="1":
+      css.animationName==="none",name);
+  }
   async function waitFor(ready) {
     for (let i=0; i<120 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 20));
     if (!ready()) throw new Error("Timed out after " + (result.checks.at(-1)||"startup"));
   }
   try {
     check(document.documentElement.lang===lang, "document language");
+    const light=matchMedia("(prefers-color-scheme:light)").matches;
+    check(document.documentElement.style.colorScheme===(light?"light":"dark") &&
+      getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()===(light?"#ffffff":"#0d0d0f"),
+      "selected Cockpit palette is applied");
     check(label("otp")===(en?"Pairing code":"Código de emparejamiento") &&
       label("lbl")===(en?"Browser name":"Nombre del navegador"), "pairing fields");
     const otp=el("otp"), pair=el("goPair"), error=el("perr");
+    check([otp,el("lbl"),pair].every(x=>x.offsetHeight>=44),"pairing touch targets");
     const realFetch=window.fetch;
     let attempts=0;
     try {
@@ -102,13 +121,49 @@ async function verify() {
     check(el("feed").tabIndex===0 && el("feed").querySelector("article").getAttribute("aria-label")===
       (en?"Agent reply":"Respuesta del agente"), "keyboard-accessible history and speaker");
     check(!say.length, "silent history");
+    checkRow(["drawerOpen","titleBtn","diffBtn","transportBtn"],"header touch targets");
+    checkRow(["aiPill","micBtn","primaryAction"],"composer touch targets");
+    check(el("feed").clientHeight>=60 && el("txt").offsetHeight>=44 &&
+      el("dock").getBoundingClientRect().bottom<=innerHeight+1,"composer and history fit");
+    const toggle=el("drawerOpen"), menu=el("drawer"), list=el("drawerThreads");
+    check(!list.children.length,"menu list built on demand");
+    toggle.focus();
+    toggle.click();
+    check(menu.open && toggle.getAttribute("aria-expanded")==="true" && document.activeElement===el("drawerClose"),
+      "drawer opens with keyboard focus");
+    checkEntrance(menu.querySelector(".Drawer-sheet"),"drawer motion policy");
+    const selected=list.querySelector("[aria-current=true]");
+    check(selected?.offsetHeight>=44 && el("drawerClose").offsetHeight>=44 && el("thm").offsetHeight>=44,"drawer touch targets");
+    selected.focus();
+    await poll(true);
+    check(document.activeElement===selected && list.children.length===1,"drawer focus preserved on refresh");
+    selected.click();
+    await waitFor(()=>!menu.open && toggle.getAttribute("aria-expanded")==="false");
+    check(document.activeElement===toggle,"drawer selection returns focus");
+    const diff=el("diffDialog");
+    el("diffBtn").focus();
+    el("diffBtn").click();
+    checkEntrance(diff,"diff motion policy");
+    await waitFor(()=>el("diffBody").children.length);
+    check(el("diffRefresh").offsetHeight>=44 && diff.querySelector("button[type=submit]").offsetHeight>=44,
+      "diff touch targets");
+    diff.querySelector("button[type=submit]").click();
+    await waitFor(()=>!diff.open && !el("diffBody").children.length);
+    check(document.activeElement===el("diffBtn"),"diff closed, focus restored and DOM released");
+    const watch=new MutationObserver(()=>{});
+    watch.observe(document.querySelector(".app"),{subtree:true,childList:true,characterData:true});
+    render();
+    check(watch.takeRecords().length===0,"unchanged snapshot reuses chat and toolbar nodes");
+    watch.disconnect();
     el("micBtn").click();
     check(label("micBtn")===(en?"Where to use dictation":"Dónde usar el dictado") &&
       say.at(-1).includes(en?"Dictation":"dictado"), "dictation availability");
     el("primaryAction").click();
     check(label("primaryAction")===(en?"Where to use live voice":"Dónde usar la voz en vivo") &&
       say.at(-1).includes(en?"Live voice":"voz en vivo"), "live voice availability");
+    checkEntrance(el("toastRegion").lastElementChild,"toast motion policy");
     const step=steps();
+    check(step.offsetHeight>=44,"activity touch target");
     step.click();
     step.focus();
     const detail=el(step.getAttribute("aria-controls"));
@@ -133,6 +188,7 @@ async function verify() {
     check(say.length===n && steps()===step && shown(detail.id), "no duplicate announcement");
     type("QA 2");
     check(shown("steer") && label("steer")===(en?"Guide the agent":"Guiar al agente"), "guidance control");
+    checkRow(["aiPill","micBtn","steer","primaryAction"],"running composer touch targets");
     el("steer").focus();
     await el("steer").onclick();
     check(!shown("steer") && document.activeElement===input, "guidance restores focus");
@@ -158,6 +214,24 @@ async function verify() {
       await poll(true);
       await poll(true);
       check(say.filter(s=>s===(en?"New reply.":"Nueva respuesta.")).length===1, "fast reply announced once");
+      const saved=el("feed").lastElementChild;
+      const updated=structuredClone(next);
+      const turns=updated.threads[0].turns;
+      turns.at(-1).text="QA 5";
+      turns.at(-1).modified_files=[{name:"example",path:"test/example"}];
+      updated.threads[0].model="A model name that cannot fit on a compact screen";
+      api=async()=>({ok:true,data:updated});
+      await poll(true);
+      check(el("feed").lastElementChild!==saved && el("feed").lastElementChild.textContent.includes("QA 5") &&
+        el("feed").lastElementChild.querySelector(".mod-name").textContent==="example","changed turn refreshed");
+      checkRow(["aiPill","micBtn","primaryAction"],"long model name fits");
+      const edited=structuredClone(updated);
+      edited.threads[0].turns.at(-1).modified_files[0].name="renamed";
+      edited.threads[0].turns.shift();
+      api=async()=>({ok:true,data:edited});
+      await poll(true);
+      check(steps()===step && shown(detail.id) && el("feed").children.length===turns.length-1 &&
+        el("feed").lastElementChild.querySelector(".mod-name").textContent==="renamed","rolling history retains expanded steps and updates metadata");
       Object.defineProperty(document, "ariaNotify", {value:undefined});
       el("micBtn").click();
       check(el("liveAnnounce").getAttribute("role")==="status" &&
@@ -169,12 +243,14 @@ async function verify() {
     el("bellBtn").click();
     await Promise.resolve();
     check(result.notificationRequests===1, "only explicit notification button prompts");
+    check(el("toastRegion").children.length<=(innerHeight<=540?1:3),"bounded toast stack");
     try {
       window.fetch=async()=>new Response(null,{status:401});
       await poll(true);
       check(shown("pairView") && !shown("dock") && !shown("feed") && document.activeElement===otp &&
         error.textContent===(en?"Session expired. Pair again with a new code.":"La sesión caducó. Empareja de nuevo con un código nuevo."),
         "expired session and focus");
+      check(!el("toastRegion").children.length && !list.children.length,"session overlays released");
       check(!localStorage.getItem("cockpit_web_token_v1:"+location.pathname) && !el("feed").children.length,
         "expired session cleared");
     } finally {
@@ -230,6 +306,7 @@ const server = http.createServer(async (req,res) => {
   if (req.headers.authorization!=="Bearer fixture-"+id) return json({},401);
   const thread=run.thread;
   if (path==="/v1/state" && req.method==="GET") return json({host:"QA",active:thread.id,threads:[thread]});
+  if (path==="/v1/diff" && req.method==="GET") return json({branch:"qa",files:[],hunks:[]});
   if (req.method!=="POST" || body.thread!==thread.id) return json({},400);
   if (path==="/v1/prompt" && body.text==="QA" && body.id) {
     run.counters.prompt++;

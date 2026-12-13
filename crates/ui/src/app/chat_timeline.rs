@@ -523,12 +523,7 @@ impl AgentCockpitApp {
             });
         }
 
-        let panels_sliding = self
-            .sidebar_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(640))
-            || self
-                .right_panel_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
+        let panels_sliding = self.sidebar_anim_at.is_some() || self.right_panel_anim_at.is_some();
         let (_, _, audio_active_now) = if self.game_mode || panels_sliding || cx.reduce_motion() || !self.window_active {
             (
                 [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],

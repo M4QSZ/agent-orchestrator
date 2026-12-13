@@ -313,15 +313,26 @@ impl Render for AgentCockpitApp {
                 self.view_anim_at = start;
             }
         }
-        let sidebar_closing = !self.sidebar_open
-            && self
-                .sidebar_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
+        // Share a last frame with the glass cutouts and the timeline. A fast
+        // reversal may settle the spring early, before the old panel is removed.
+        let moving = |since: Option<std::time::Instant>| {
+            !cx.reduce_motion() && window.is_window_active()
+                && since.is_some_and(|t| t.elapsed() < Duration::from_millis(235))
+        };
+        let sidebar_sliding = moving(self.sidebar_anim_at);
+        let right_panel_sliding = moving(self.right_panel_anim_at);
+        if sidebar_sliding || right_panel_sliding {
+            window.request_animation_frame();
+        }
+        if !sidebar_sliding {
+            self.sidebar_anim_at = None;
+        }
+        if !right_panel_sliding {
+            self.right_panel_anim_at = None;
+        }
+        let sidebar_closing = !self.sidebar_open && sidebar_sliding;
+        let right_panel_closing = !self.right_panel_open && right_panel_sliding;
         let show_sidebar_inner = self.sidebar_open || sidebar_closing;
-        let right_panel_closing = !self.right_panel_open
-            && self
-                .right_panel_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
         let (win_outer_radius, win_outer_ios_smooth) =
@@ -517,7 +528,7 @@ impl Render for AgentCockpitApp {
         let view_animating = !cx.reduce_motion() && window.is_window_active() && self.view_anim_seq > 0
             && self
                 .view_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(620));
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(205));
         let main_chat_el = if view_animating {
             div()
                 .size_full()
@@ -537,12 +548,6 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
         };
 
-        let sidebar_sliding = self
-            .sidebar_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
-        let right_panel_sliding = self
-            .right_panel_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
         let glass_panel_r = crate::theme::radius::PANEL;
         let sidebar_panel_hole: Vec<(f32, f32, f32, f32, f32)> =
             if docked_sidebar_open && !sidebar_sliding {

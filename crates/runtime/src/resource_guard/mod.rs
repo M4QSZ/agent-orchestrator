@@ -33,7 +33,7 @@ pub use queue::{
     reap_orphaned_agent_groups_from_dead_cockpit, register_active_agent_pgid, submit,
     terminal_status, try_permit, try_permit_detailed, wait_permit,
 };
-pub(crate) use queue::kill_process_tree;
+pub(crate) use queue::{kill_process_tree, read_job};
 pub use subagent::{
     SubagentAdmitOutcome, SubagentPermit, exclusive_bridges_for_spec,
     exclusive_bridges_for_spec_with_mode, is_heavy_local_task, is_heavy_local_task_for_spec,

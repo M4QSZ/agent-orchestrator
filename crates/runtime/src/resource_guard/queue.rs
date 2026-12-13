@@ -44,13 +44,14 @@ fn write_job(job: &QueuedCommand) -> Result<(), String> {
 
 /// Lista todos los trabajos registrados en `command_queue/` ordenados por identificador.
 pub fn jobs() -> Vec<QueuedCommand> {
-    let mut jobs = std::fs::read_dir(app_data_dir().join("command_queue"))
+    let root = app_data_dir();
+    let mut jobs = std::fs::read_dir(root.join("command_queue"))
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            serde_json::from_slice::<QueuedCommand>(&std::fs::read(e.path()).ok()?).ok()
+            read_job_in(&root, e.path().file_stem()?.to_str()?)
         })
         .collect::<Vec<_>>();
     jobs.sort_by(|a, b| a.id.cmp(&b.id));
@@ -100,12 +101,74 @@ pub fn prune_old_jobs(keep_finished: usize, max_age_secs: u64) -> usize {
 }
 
 // Job identifiers are never paths, including when supplied by a model.
-fn read_job(id: &str) -> Option<QueuedCommand> {
+pub(crate) fn read_job(id: &str) -> Option<QueuedCommand> {
+    read_job_in(&app_data_dir(), id)
+}
+
+fn read_job_in(root: &Path, id: &str) -> Option<QueuedCommand> {
     if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return None;
     }
-    let job: QueuedCommand = serde_json::from_slice(&std::fs::read(job_path(id)).ok()?).ok()?;
-    (job.id == id).then_some(job)
+    let path = root.join("command_queue").join(format!("{id}.json"));
+    let load = || {
+        let job: QueuedCommand = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        (job.id == id).then_some(job)
+    };
+    let job = load()?;
+    if job.state != "Ejecutando" {
+        return Some(job);
+    }
+    // The owner holds this lock through its final write, including while draining
+    // stdout after the child exits. Never race that write or replay a command.
+    let Ok(_permit) = try_lock_heavy_in(root) else { return Some(job) };
+    let mut job = load()?;
+    if job.state != "Ejecutando" || job.pid.is_some_and(|pid| queue_child_alive(pid, job.started_at)) {
+        return Some(job);
+    }
+    job.state = "Interrumpido".into();
+    job.exit_code = None;
+    for ext in ["out", "err"] {
+        if let Ok(tail) = log_tail(&path.with_extension(ext)) {
+            job.output.push_str(&tail);
+        }
+    }
+    job.output.push_str("\nCockpit perdió la conexión con el proceso. Comprueba el resultado antes de volver a ejecutar el comando.");
+    if let Err(error) = serde_json::to_vec(&job)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| atomic_write_bytes(&path, &bytes))
+    {
+        job.output.push_str(&format!("\nNo se pudo guardar el estado del comando ({error})."));
+    }
+    Some(job)
+}
+
+// Bound each stream even if another client left an oversized log on disk.
+fn log_tail(path: &Path) -> std::io::Result<String> {
+    use std::io::{Seek, SeekFrom};
+    const LIMIT: u64 = 8192;
+    let mut file = std::fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(LIMIT);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT).read_to_end(&mut bytes)?;
+    let prefix = if start > 0 { "[…] " } else { "" };
+    Ok(format!("{prefix}{}\n", String::from_utf8_lossy(&bytes)))
+}
+
+fn queue_child_alive(pid: u32, started_at: Option<i64>) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).is_some_and(|process| {
+        // A newer process can reuse a PID after a worker crashes. Allow clock
+        // granularity and startup time. Never send a signal to that process.
+        started_at.is_none_or(|t| process.start_time() <= (t.max(0) as u64).saturating_add(60))
+    })
 }
 
 /// Devuelve el estado y las últimas líneas de salida de los trabajos del proyecto.
@@ -130,8 +193,8 @@ pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_
                 let stderr = stdout.with_extension("err");
                 output = format!(
                     "{}\n{}",
-                    String::from_utf8_lossy(&std::fs::read(stdout).unwrap_or_default()),
-                    String::from_utf8_lossy(&std::fs::read(stderr).unwrap_or_default())
+                    log_tail(&stdout).unwrap_or_default(),
+                    log_tail(&stderr).unwrap_or_default()
                 );
             }
             let tail = output
@@ -194,10 +257,7 @@ pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, 
 
 /// Solicita la cancelación inmediata de un trabajo en espera o en ejecución.
 pub fn cancel(id: &str) -> Result<(), String> {
-    let mut job = jobs()
-        .into_iter()
-        .find(|j| j.id == id)
-        .ok_or("Comando no encontrado")?;
+    let mut job = read_job(id).ok_or("Comando no encontrado")?;
     atomic_write_bytes(&job_path(&job.id).with_extension("cancel"), b"1")?;
     if job.state == "En espera" {
         job.state = "Cancelado".into();
@@ -715,6 +775,49 @@ impl Drop for ActiveAgentPgidGuard {
 
 #[cfg(test)]
 mod output_tests {
+    #[test]
+    fn interrupted_jobs_keep_logs_and_never_replace_a_live_result() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("command_queue");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("test-id.json");
+        let mut job = super::QueuedCommand {
+            id: "test-id".into(), command: "fixture".into(), cwd: dir.clone(),
+            submitted_at: 1, started_at: Some(2), pid: None,
+            state: "Ejecutando".into(), output: String::new(), exit_code: None,
+            cancel: false, timeout_secs: 60,
+        };
+        let save = |job: &super::QueuedCommand| {
+            std::fs::write(&path, serde_json::to_vec(job).unwrap()).unwrap();
+        };
+        let read = || super::read_job_in(root.path(), "test-id").unwrap();
+        save(&job);
+        std::fs::write(path.with_extension("out"), format!("{}started", "x".repeat(24_000))).unwrap();
+        std::fs::write(path.with_extension("err"), "diagnostic").unwrap();
+        let permit = super::try_lock_heavy_in(root.path()).unwrap();
+        assert_eq!(read().state, "Ejecutando");
+        drop(permit);
+        job.pid = Some(std::process::id());
+        job.started_at = Some(chrono::Utc::now().timestamp());
+        save(&job);
+        assert_eq!(read().state, "Ejecutando");
+        job.pid = Some(i32::MAX as u32);
+        save(&job);
+        let recovered = read();
+        assert_eq!(recovered.state, "Interrumpido");
+        assert!(recovered.output.starts_with("[…] ") && recovered.output.len() < 9_000);
+        assert_eq!(recovered.exit_code, None);
+        assert!(recovered.output.contains("started") && recovered.output.contains("diagnostic"));
+        assert_eq!(read().output, recovered.output);
+        let persisted: super::QueuedCommand = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted.state, "Interrumpido");
+        job.state = "Listo".into();
+        job.exit_code = Some(0);
+        save(&job);
+        assert_eq!(read().exit_code, Some(0));
+        assert!(super::read_job_in(root.path(), "../test-id").is_none());
+    }
+
     #[test]
     fn gui_queue_keeps_the_original_path_and_locates_sibling_tools() {
         let root = tempfile::tempdir().unwrap();

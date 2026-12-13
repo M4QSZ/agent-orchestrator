@@ -657,7 +657,7 @@ impl AgentCockpitApp {
                     .with_animation(
                         ("floating-modal-card-in", modal_seq),
                         crate::theme::motion::entrance(),
-                        |card, t| card.relative().top(px(8. * (1. - t))),
+                        |card, t| card.relative().top(px(crate::theme::motion::card_offset(t))),
                     ),
             )
             .with_animation(

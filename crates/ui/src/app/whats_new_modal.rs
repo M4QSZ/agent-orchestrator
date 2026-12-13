@@ -41,6 +41,16 @@ impl AgentCockpitApp {
         v_flex()
             .w_full()
             .gap_3p5()
+            .child(
+                v_flex().w_full().gap_1()
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                        .child(tr(lang, "Faster panels · Dec 13, 2026", "Paneles más rápidos · 13 dic 2026")))
+                    .child(div().text_xs().whitespace_normal().text_color(muted)
+                        .child(tr(lang,
+                            "Panels settle sooner. Galleries load nearby thumbnails first, and the web chat keeps your place while replies arrive.",
+                            "Los paneles se abren antes. La galería da prioridad a las miniaturas cercanas y el chat web mantiene el foco mientras llegan las respuestas.",
+                        ))),
+            )
             .when_some(self.update_check_status.clone(), |col, text| {
                 col.child(div().text_xs().whitespace_normal().text_color(cx.theme().primary).child(text))
             })

@@ -25,7 +25,7 @@ pub(super) fn keyboard_button(
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
     use gpui::{BoxShadow, StatefulInteractiveElement, px, rgb_to_hsla};
-    control
+    crate::theme::motion::pressed(control)
         .focusable()
         .tab_stop(true)
         .role(gpui::Role::Button)

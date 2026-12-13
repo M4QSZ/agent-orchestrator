@@ -900,7 +900,9 @@ impl AgentCockpitApp {
                     }
                     if let Some(decoded) = image {
                         if let Some(prev) = this.cdp_frame_image.replace(decoded) {
-                            crate::thumb_cache::queue_gpu_drop(prev);
+                            // This async entity update holds no Window. Release the old
+                            // frame now, even if a minimized panel never repaints.
+                            cx.drop_image(prev, None);
                         }
                         this.cdp_last_seq = snap.frame_seq;
                     }

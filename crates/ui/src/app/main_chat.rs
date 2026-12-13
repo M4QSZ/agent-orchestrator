@@ -476,7 +476,7 @@ impl AgentCockpitApp {
                             && active.is_some_and(|thread| thread.turns.len() <= 2)
                             && self
                                 .composer_dock_anim_at
-                                .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(270));
                         let anim_seq = self.composer_dock_anim_seq;
                         let active_tasks_tid = active
                             .filter(|t| !t.is_assistant_bot)
@@ -533,7 +533,7 @@ impl AgentCockpitApp {
                                                 .from(0.0_f32),
                                             |el, t| {
                                                 let k = t.clamp(0.0, 1.0);
-                                                el.opacity(k).pt(px(14.0 * (1.0 - k)))
+                                                el.opacity(k).relative().top(px(6.0 * (1.0 - k)))
                                             },
                                         )
                                         .into_any_element()
@@ -607,7 +607,7 @@ impl AgentCockpitApp {
                                             .from(0.0_f32),
                                         |el, t| {
                                             let k = t.clamp(0.0, 1.0);
-                                            let lift = (1.0 - k) * 260.0;
+                                            let lift = (1.0 - k) * 18.0;
                                             el.bottom(px(lift)).opacity(0.86 + 0.14 * k)
                                         },
                                     )

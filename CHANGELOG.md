@@ -4,6 +4,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Speed up panels, trim composer travel and honor reduced motion. Limit thumbnail decoding to two concurrent files and release replaced browser frames as they arrive.
+- Keep chat controls and history in place during updates. Give web actions 44 px touch targets and animate the drawer, changes and notices only when motion is enabled.
+- Read a queued command by ID and flag interrupted jobs after their worker and process exit. Keep the last output without replaying a command.
 - Restore MCP startup in Codex CLI and delegated sessions. Look up tools by name without loading unrelated schemas. Reuse the catalog within each permission profile.
 - Add Firecrawl, Perplexity, PostHog and Composio to the bridge catalog. Detect local Chrome before falling back to the work profile. Locate command line tools when the build queue starts from the desktop.
 - Announce new replies, queue changes and delivery errors in the web chat. Keep drafts when a message fails and preserve focus during updates.
@@ -11,6 +14,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ### Español (2026-12-13)
 
+- Los paneles se abren más rápido y el editor se desplaza menos. Se respeta el movimiento reducido. La galería procesa un máximo de dos archivos a la vez y el navegador libera el fotograma anterior al recibir otro.
+- El chat web conserva el foco y el historial durante las actualizaciones. Las acciones táctiles miden al menos 44 px y el menú, los cambios y los avisos respetan la preferencia de movimiento.
+- La cola consulta cada comando por su identificador. Si desaparecen el coordinador y su proceso, conserva la última salida y marca la interrupción sin repetir el comando.
 - Se corrigió la conexión MCP de Codex y sus subagentes. La búsqueda por nombre devuelve solo la herramienta solicitada y reutiliza el catálogo según los permisos.
 - Puentes MCP incluye Firecrawl, Perplexity, PostHog y Composio. El navegador local comprueba primero Chrome principal. La cola encuentra las herramientas de desarrollo al abrir la app desde el escritorio.
 - El chat web anuncia respuestas, cambios de cola y errores de envío. Conserva el borrador cuando falla la entrega y mantiene el foco al actualizarse.
