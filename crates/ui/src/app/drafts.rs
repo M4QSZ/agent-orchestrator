@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Owner {
     Chat(ThreadId),
     New(PathBuf),
@@ -17,6 +17,30 @@ impl Owner {
         thread
             .map(Self::Chat)
             .unwrap_or_else(|| Self::New(dir.to_owned()))
+    }
+
+    pub(super) fn can_submit(&self, active: Option<ThreadId>, dir: &Path, threads: &[ChatThread]) -> bool {
+        match self {
+            Self::Chat(id) => active == Some(*id) && threads.iter().any(|t| t.id == *id && !t.is_trashed()),
+            Self::New(path) => active.is_none() && path == dir,
+        }
+    }
+
+    // A file picker, import or resize may finish after switching tabs.
+    pub(super) fn files_mut<'a>(
+        &self,
+        visible: &Self,
+        live: &'a mut Vec<AttachmentItem>,
+        threads: &'a mut [ChatThread],
+        projects: &'a mut HashMap<PathBuf, Vec<AttachmentItem>>,
+    ) -> Option<&'a mut Vec<AttachmentItem>> {
+        if self == visible {
+            return Some(live);
+        }
+        match self {
+            Self::Chat(id) => threads.iter_mut().find(|t| t.id == *id).map(|t| &mut t.draft_attachments),
+            Self::New(dir) => Some(projects.entry(dir.clone()).or_default()),
+        }
     }
 }
 
@@ -70,12 +94,32 @@ impl Index {
     }
 }
 
+#[derive(Default)]
+pub(super) struct QuoteDrafts(HashMap<Owner, Vec<attachments::CodeQuote>>);
+
+impl QuoteDrafts {
+    pub(super) fn switch(&mut self, from: &Owner, to: &Owner, live: &mut Vec<attachments::CodeQuote>) {
+        if from != to {
+            if !live.is_empty() {
+                self.0.insert(from.clone(), std::mem::take(live));
+            }
+            *live = self.0.remove(to).unwrap_or_default();
+        }
+    }
+
+    pub(super) fn forget(&mut self, id: ThreadId) {
+        self.0.remove(&Owner::Chat(id));
+    }
+}
+
 pub(super) struct Composers {
     pub(super) owner: Owner,
     pub(super) reload: Option<Owner>,
     pub(super) projects: BTreeMap<PathBuf, String>,
     pub(super) pending_rules: BTreeMap<PathBuf, Vec<String>>,
     pub(super) files: HashMap<PathBuf, Vec<AttachmentItem>>,
+    // Keep excerpts in memory only, just like the active code chips.
+    pub(super) quotes: QuoteDrafts,
     written: Arc<Mutex<u64>>,
     revision: u64,
 }
@@ -129,6 +173,7 @@ impl Composers {
             projects,
             pending_rules,
             files: HashMap::new(),
+            quotes: QuoteDrafts::default(),
             written: Default::default(),
             revision: 0,
         }
@@ -146,6 +191,12 @@ impl Composers {
 }
 
 impl AgentCockpitApp {
+    pub(super) fn can_submit_draft(&self) -> bool {
+        self.project_hub_dir.is_none()
+            && self.composers.reload.is_none()
+            && self.composers.owner.can_submit(self.active_thread, &self.working_dir, &self.threads)
+    }
+
     fn draft_index(&self) -> Index {
         Index {
             chats: self
@@ -446,6 +497,34 @@ mod tests {
         assert!(threads[1].draft_text.is_empty());
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[Path::new("A")], "A");
+    }
+
+    #[test]
+    fn draft_quotes_follow_only_their_chat_or_new_project() {
+        let a = Owner::Chat(ThreadId::new());
+        let b = Owner::Chat(ThreadId::new());
+        let hub_a = Owner::New("A".into());
+        let hub_b = Owner::New("B".into());
+        let quote = attachments::CodeQuote {
+            path: "demo.rs".into(), display_path: "demo.rs".into(), start_line: 1, end_line: 1,
+            content: "solo A".into(), hash: "test".into(), stale: false,
+        };
+        let mut live = vec![quote.clone()];
+        let mut stored = QuoteDrafts::default();
+        stored.switch(&a, &b, &mut live);
+        assert!(live.is_empty());
+        stored.switch(&b, &hub_a, &mut live);
+        assert!(live.is_empty());
+        live.push(attachments::CodeQuote { content: "proyecto".into(), ..quote.clone() });
+        stored.switch(&hub_a, &hub_b, &mut live);
+        assert!(live.is_empty());
+        stored.switch(&hub_b, &a, &mut live);
+        assert_eq!(live, [quote]);
+        live.clear();
+        stored.switch(&a, &hub_a, &mut live);
+        assert_eq!(live[0].content, "proyecto");
+        stored.switch(&hub_a, &a, &mut live);
+        assert!(live.is_empty());
     }
 
     #[test]

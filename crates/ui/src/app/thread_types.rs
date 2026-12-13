@@ -297,6 +297,15 @@ impl ChatThread {
         threads.iter().find(|t| t.id == id && !t.is_trashed()).map(|t| t.id)
     }
 
+    pub(super) fn matches_undo_target(&self, id: ThreadId, dir: &Path, turn_ids: &[usize]) -> bool {
+        self.id == id && self.working_dir == dir && !self.is_trashed() && !self.is_running()
+            && self.turns.iter().map(|turn| turn.id).eq(turn_ids.iter().copied())
+    }
+
+    pub(super) fn shortcut_target(threads: &[Self], one_based: usize) -> Option<ThreadId> {
+        threads.iter().filter(|t| !t.is_trashed()).nth(one_based.checked_sub(1)?).map(|t| t.id)
+    }
+
     pub(in crate::app) fn is_trashed(&self) -> bool {
         self.trashed_at.is_some()
     }
@@ -349,6 +358,16 @@ impl ChatThread {
 
     pub(in crate::app) fn should_enqueue_message(&self) -> bool {
         self.is_running() || self.auto_resume_at.is_some() || !self.queued_prompts.is_empty()
+    }
+
+    pub(super) fn update_queued_draft(&mut self, index: usize, text: String, files: &mut Vec<AttachmentItem>) -> bool {
+        if self.is_trashed() || text.trim().is_empty() {
+            return false;
+        }
+        let Some(item) = self.queued_prompts.get_mut(index) else { return false; };
+        item.text = text;
+        item.attachments = std::mem::take(files);
+        true
     }
 
     pub(in crate::app) fn take_next_queued(&mut self) -> Option<QueuedPrompt> {

@@ -4,6 +4,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Keep code quotes, pending attachments and project drafts in the chat or project where they started. An undo that finishes after you switch chats leaves the current draft intact.
+- Chat shortcuts skip Trash. If a queued message disappears while you edit it, the composer keeps your text and files.
+
 - The Cluster connector can read a task’s comments and status by task ID, separately from channel messages.
 
 - Forked chats keep the project and selected history. Each has separate private rules and a fresh provider session.
@@ -21,6 +24,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Ask for notification access only from the bell button. Isolate runtime test data so a simulated logout cannot overwrite paired devices or append events to the real audit log.
 
 ### Español (2026-12-13)
+
+- Las citas de código, los adjuntos en curso y los borradores se quedan en su chat o proyecto. Si cambias de chat mientras se deshace un cambio, se conserva el borrador actual.
+- Los atajos de chat omiten la papelera. Si un mensaje en cola desaparece mientras lo editas, se conservan el texto y los archivos.
 
 - El conector de Cluster permite consultar el estado y los comentarios de una tarea por su identificador, por separado de los mensajes de canal.
 

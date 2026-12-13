@@ -65,6 +65,9 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn rollback_and_edit_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit_draft() || self.pending_attachments != 0 {
+            return;
+        }
         let Some(thread) = self.active_thread_ref() else {
             self.attach_notice = Some(crate::i18n::t("No active chat to undo.", "No hay un chat activo para deshacer.").into());
             cx.notify();
@@ -107,6 +110,10 @@ impl AgentCockpitApp {
         let has_cp = orchestrator_runtime::checkpoints::has_pending(&thread_key);
 
         if has_cp {
+            let turn_ids: Vec<_> = thread.turns.iter().map(|turn| turn.id).collect();
+            let draft = self.prompt_input.read(cx).value().to_string();
+            let files: Vec<_> = self.attachments.iter().map(|file| file.path.clone()).collect();
+            let quotes = self.code_quotes.clone();
             self.attach_notice = Some(crate::i18n::t("Restoring the Git checkpoint and recovering the prompt…", "Restaurando checkpoint Git y recuperando prompt…").into());
             cx.notify();
             let window_handle = window.window_handle();
@@ -119,6 +126,22 @@ impl AgentCockpitApp {
                     let _ = weak.update(cx, |this, cx| {
                         match res {
                             Ok(msg) => {
+                                // The checkpoint operation already finished. Never truncate a
+                                // changed conversation or replace a different live draft.
+                                if !this.can_submit_draft()
+                                    || !this.active_thread_ref().is_some_and(|t| t.matches_undo_target(tid, &dir, &turn_ids))
+                                    || this.pending_attachments != 0
+                                    || this.prompt_input.read(cx).value().as_ref() != draft.as_str()
+                                    || !this.attachments.iter().map(|file| &file.path).eq(files.iter())
+                                    || this.code_quotes != quotes
+                                {
+                                    this.attach_notice = Some(crate::i18n::t(
+                                        "Checkpoint restored. The chat or draft changed, so the messages were kept.",
+                                        "Se restauró el punto de control. El chat o borrador cambió y se conservaron los mensajes.",
+                                    ).into());
+                                    cx.notify();
+                                    return;
+                                }
                                 let now_ts = chrono::Utc::now().timestamp();
                                 let df = orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
                                     ts_utc: now_ts,
@@ -231,13 +254,16 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.threads.iter().any(|t| t.id == tid && !t.is_trashed()) {
+            return;
+        }
         self.reset_timeline_hover();
         if self.active_thread != Some(tid) {
             self.timeline_selection.reset();
         }
         let was_in_hub = self.project_hub_dir.take().is_some();
-        if self.active_thread == Some(tid) {
-            if self.active_modal.is_some() || was_in_hub {
+        if self.active_thread == Some(tid) && !was_in_hub {
+            if self.active_modal.is_some() {
                 self.active_modal = None;
                 cx.notify();
             }
@@ -397,7 +423,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn submit_prompt(&mut self, interrupt: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_attachments != 0
+        if !self.can_submit_draft() || self.pending_attachments != 0
             || (interrupt && self.active_thread_ref().is_some_and(|thread| thread.interrupting))
         {
             return;
@@ -405,14 +431,15 @@ impl AgentCockpitApp {
         let text = self.prompt_input.read(cx).value().to_string();
         let trimmed = text.trim().to_string();
         if let Some((q_tid, q_ix)) = self.editing_queue_item {
-            if !trimmed.is_empty()
-                && let Some(t) = self.threads.iter_mut().find(|x| x.id == q_tid)
-                && let Some(item) = t.queued_prompts.get_mut(q_ix)
+            if self.active_thread != Some(q_tid) || trimmed.is_empty() {
+                return;
+            }
+            if !self.threads.iter_mut().find(|x| x.id == q_tid)
+                .is_some_and(|t| t.update_queued_draft(q_ix, trimmed, &mut self.attachments))
             {
-                item.text = trimmed;
-                if !self.attachments.is_empty() {
-                    item.attachments = std::mem::take(&mut self.attachments);
-                }
+                self.editing_queue_item = None;
+                cx.notify();
+                return;
             }
             self.editing_queue_item = None;
             self.draft_was_empty = true;
@@ -465,6 +492,16 @@ impl AgentCockpitApp {
                 .or_else(|| self.peers.peers.first())
                 .cloned()
         {
+            // Remote Game mode accepts plain text only. Keep local material
+            // in the original draft rather than submitting a partial request.
+            if !self.attachments.is_empty() || !self.code_quotes.is_empty() {
+                self.attach_notice = Some(crate::i18n::t(
+                    "Game mode only sends text. Turn it off to send files or code quotes.",
+                    "El modo Juego solo envía texto. Desactívalo para enviar archivos o citas de código.",
+                ).into());
+                cx.notify();
+                return;
+            }
             let project_name = self
                 .active_thread_ref()
                 .map(|t| t.working_dir.clone())
@@ -537,8 +574,8 @@ impl AgentCockpitApp {
             }
             let quotes_block = self
                 .code_quotes
-                .drain(..)
-                .map(|q| attachments::format_quote_for_prompt(&q))
+                .iter()
+                .map(attachments::format_quote_for_prompt)
                 .collect::<Vec<_>>()
                 .join("\n\n");
             final_text = format!("{quotes_block}\n\n{final_text}");

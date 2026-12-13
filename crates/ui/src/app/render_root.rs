@@ -160,7 +160,7 @@ impl Render for AgentCockpitApp {
         }
         // Archive, split panes, imports and remote focus can change the active
         // thread without going through switch_to_thread.
-        if self.composers.owner != drafts::Owner::at(self.active_thread, &self.working_dir) {
+        if self.composers.owner != self.rule_owner() {
             self.store_current_draft_before_switch(cx);
             self.restore_draft_into_input(window, cx);
         }

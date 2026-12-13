@@ -421,13 +421,22 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn restore_draft_into_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composers.owner = drafts::Owner::at(self.active_thread, &self.working_dir);
+        let owner = self.rule_owner();
+        if self.composers.owner != owner {
+            self.editing_queue_item = None;
+            self.attach_notice = None;
+        }
+        self.composers.quotes.switch(&self.composers.owner, &owner, &mut self.code_quotes);
+        self.composers.owner = owner;
         let target = self.composers.text(&self.threads).to_owned();
-        self.attachments = match self.active_thread {
-            Some(id) => self.threads.iter_mut().find(|t| t.id == id)
+        self.attachments = match &self.composers.owner {
+            drafts::Owner::Chat(id) => self.threads.iter_mut().find(|t| t.id == *id)
                 .map(|t| std::mem::take(&mut t.draft_attachments)).unwrap_or_default(),
-            None => self.composers.files.remove(&self.working_dir).unwrap_or_default(),
+            drafts::Owner::New(dir) => self.composers.files.remove(dir).unwrap_or_default(),
         };
+        if self.project_hub_dir.is_some() {
+            self.project_hub_prompt_input.update(cx, |i, cx| i.set_value(&target, window, cx));
+        }
         self.draft_was_empty = target.trim().is_empty();
         self.prompt_input.update(cx, |i, cx| {
             i.set_value(&target, window, cx);
@@ -444,7 +453,7 @@ impl AgentCockpitApp {
         let attention_ids: Vec<ThreadId> = self
             .threads
             .iter()
-            .filter(|t| t.needs_attention.is_some())
+            .filter(|t| !t.is_trashed() && t.needs_attention.is_some())
             .map(|t| t.id)
             .collect();
         if let Some(next_id) = attention_ids.first().copied() {
@@ -458,7 +467,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tid) = self.threads.get(one_based.saturating_sub(1)).map(|t| t.id) {
+        if let Some(tid) = ChatThread::shortcut_target(&self.threads, one_based) {
             self.switch_to_thread(tid, window, cx);
         }
     }

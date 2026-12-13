@@ -535,6 +535,86 @@ mod tests {
     }
 
     #[test]
+    fn draft_shortcuts_and_submission_skip_removed_and_inactive_chats() {
+        let mut a = example_thread();
+        let b = example_thread();
+        let saved = drafts::Owner::Chat(a.id);
+        let visible = drafts::Owner::Chat(b.id);
+        a.mark_trashed(1);
+        let chats = [a, b];
+        let active = Some(chats[1].id);
+        assert_eq!(ChatThread::shortcut_target(&chats, 1), active);
+        assert_eq!(ChatThread::shortcut_target(&chats, 2), None);
+        assert_eq!(ChatThread::shortcut_target(&chats, 0), None);
+        assert!(!saved.can_submit(Some(chats[0].id), Path::new("A"), &chats));
+        assert!(!saved.can_submit(active, Path::new("A"), &chats));
+        assert!(!saved.can_submit(Some(chats[0].id), Path::new("A"), &chats[1..]));
+        assert!(visible.can_submit(active, Path::new("B"), &chats));
+        assert_eq!(chats[0].draft_text, "Unsent");
+        let hub = drafts::Owner::New("B".into());
+        assert!(!hub.can_submit(active, Path::new("B"), &chats));
+        assert!(!hub.can_submit(None, Path::new("A"), &chats));
+        assert!(hub.can_submit(None, Path::new("B"), &chats));
+    }
+
+    #[test]
+    fn draft_async_imports_return_to_the_original_chat_or_project() {
+        let mut chats = [example_thread(), example_thread()];
+        let mut projects = HashMap::new();
+        let mut live = Vec::new();
+        let a = drafts::Owner::Chat(chats[0].id);
+        let b = drafts::Owner::Chat(chats[1].id);
+        let file = chats[0].draft_attachments[0].clone();
+        let hub = drafts::Owner::New("A".into());
+        for owner in [&a, &hub] {
+            owner.files_mut(&b, &mut live, &mut chats, &mut projects).unwrap().push(file.clone());
+        }
+        assert!(live.is_empty());
+        assert_eq!(chats[0].draft_attachments.len(), 2);
+        assert_eq!(chats[1].draft_attachments.len(), 1);
+        assert_eq!(projects[Path::new("A")].len(), 1);
+        assert!(a.files_mut(&b, &mut live, &mut chats[1..], &mut projects).is_none());
+        b.files_mut(&b, &mut live, &mut chats, &mut projects).unwrap().push(file);
+        assert_eq!(live.len(), 1);
+    }
+
+    #[test]
+    fn draft_stale_queue_edit_preserves_files_and_original_message() {
+        let mut thread = example_thread();
+        thread.queued_prompts.push(QueuedPrompt {
+            text: "Original".into(), attachments: vec![], model_kind: AgentKind::CodexCli,
+            model_id: String::new(), model_label: "Test".into(), effort: None, routing_reason: None,
+        });
+        let mut files = thread.draft_attachments.clone();
+        assert!(!thread.update_queued_draft(1, "Cambio".into(), &mut files));
+        assert!(!thread.update_queued_draft(0, " ".into(), &mut files));
+        assert_eq!(thread.queued_prompts[0].text, "Original");
+        assert_eq!(files.len(), 1);
+        assert!(thread.update_queued_draft(0, "Cambio".into(), &mut files));
+        assert!(files.is_empty());
+        assert_eq!(thread.queued_prompts[0].attachments[0].name, "unsent.txt");
+        thread.mark_trashed(1);
+        assert!(!thread.update_queued_draft(0, "Otro".into(), &mut files));
+        assert_eq!(thread.queued_prompts[0].text, "Cambio");
+        assert_eq!(thread.queued_prompts[0].attachments.len(), 1);
+    }
+
+    #[test]
+    fn draft_undo_rejects_changed_history_or_switched_chat() {
+        let mut thread = example_thread();
+        let ids: Vec<_> = thread.turns.iter().map(|t| t.id).collect();
+        let id = thread.id;
+        let dir = thread.working_dir.clone();
+        assert!(thread.matches_undo_target(id, &dir, &ids));
+        assert!(!example_thread().matches_undo_target(id, &dir, &ids));
+        assert!(!thread.matches_undo_target(id, Path::new("B"), &ids));
+        thread.turns.pop();
+        assert!(!thread.matches_undo_target(id, &dir, &ids));
+        thread.mark_trashed(1);
+        assert!(!thread.matches_undo_target(id, &dir, &ids[..7]));
+    }
+
+    #[test]
     fn trash_pauses_pending_work_and_never_redirects_a_timer() {
         let mut a = example_thread();
         let mut b = example_thread();

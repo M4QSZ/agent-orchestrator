@@ -10,6 +10,10 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.active_thread.is_some() && !self.can_submit_draft() {
+            return;
+        }
+        let original = self.active_thread.is_none().then(|| self.prompt_input.read(cx).value().to_string());
         let has_imgs = self.attachments.iter().any(|a| a.is_image);
         let (model, eff_override, auto_dec) = self.resolve_model_for_send(&trimmed, has_imgs);
         let auto_reason = auto_dec.map(|d| format!("Auto → {}", d.reason));
@@ -39,6 +43,7 @@ impl AgentCockpitApp {
                     effort: eff_override,
                     routing_reason: auto_reason,
                 });
+                self.code_quotes.clear();
                 if interrupt {
                     self.send_queued_now(thread_id, queue_index, cx);
                 } else {
@@ -51,10 +56,20 @@ impl AgentCockpitApp {
             thread.queue_paused = false;
         }
         self.dispatch_turn_with(trimmed, model, kind, slot, staged, eff_override, auto_reason, cx);
+        if self.active_thread.is_some() {
+            self.code_quotes.clear();
+        } else if let Some(text) = original {
+            // Saving first-turn rules failed. Restore the plain draft, not the
+            // expanded prompt that would duplicate the chips on the next send.
+            self.composers.reload = None;
+            self.draft_was_empty = text.trim().is_empty();
+            self.prompt_input.update(cx, |i, cx| i.set_value(&text, window, cx));
+            self.update_draft_text(text, cx);
+        }
     }
 
     pub(in crate::app) fn quick_send(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_attachments != 0 {
+        if !self.can_submit_draft() || self.pending_attachments != 0 {
             return;
         }
         let has_imgs = self.attachments.iter().any(|a| a.is_image);
@@ -103,7 +118,7 @@ impl AgentCockpitApp {
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {
             return;
         };
-        if !thread.prioritize_queued(queue_index) {
+        if thread.is_trashed() || !thread.prioritize_queued(queue_index) {
             return;
         }
         thread.queue_paused = false;

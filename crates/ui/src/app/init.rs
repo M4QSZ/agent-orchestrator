@@ -95,6 +95,17 @@ impl AgentCockpitApp {
                 "¿Cómo puedo ayudarte hoy en este proyecto?",
             ))
         });
+        // The hub edits the same per-project new-chat draft as the full composer.
+        // Also mirror programmatic edits such as inserting an autocomplete token.
+        cx.observe_in(&project_hub_prompt_input, window, |this, field, window, cx| {
+            if this.project_hub_dir.is_some() && this.composers.owner == this.rule_owner() {
+                let value = field.read(cx).value().to_string();
+                if this.prompt_input.read(cx).value().as_ref() != value.as_str() {
+                    this.prompt_input.update(cx, |i, cx| i.set_value(value, window, cx));
+                    cx.notify();
+                }
+            }
+        }).detach();
         let _project_hub_prompt_sub = cx.subscribe_in(
             &project_hub_prompt_input,
             window,

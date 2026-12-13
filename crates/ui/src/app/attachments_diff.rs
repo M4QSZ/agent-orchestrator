@@ -4,6 +4,7 @@ use super::*;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn attach_files_dialog(&mut self, cx: &mut Context<Self>) {
+        let owner = self.composers.owner.clone();
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -13,7 +14,7 @@ impl AgentCockpitApp {
         cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 let _ = weak.update(cx, |this, cx| {
-                    this.stage_attachments(paths.into_iter().map(AttachmentSource::Path).collect(), cx);
+                    this.stage_for_owner(owner, paths.into_iter().map(AttachmentSource::Path).collect(), cx);
                 });
             }
         }).detach();
@@ -57,11 +58,17 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn stage_attachments(&mut self, sources: Vec<AttachmentSource>, cx: &mut Context<Self>) {
+        self.stage_for_owner(self.composers.owner.clone(), sources, cx);
+    }
+
+    fn stage_for_owner(&mut self, owner: drafts::Owner, sources: Vec<AttachmentSource>, cx: &mut Context<Self>) {
         if sources.is_empty() {
             return;
         }
         self.pending_attachments += 1;
-        self.attach_notice = None;
+        if owner == self.composers.owner {
+            self.attach_notice = None;
+        }
         cx.notify();
         let work = cx.background_executor().spawn(async move {
             sources.into_iter().map(|source| match source {
@@ -74,10 +81,15 @@ impl AgentCockpitApp {
             let results = work.await;
             let _ = weak.update(cx, |this, cx| {
                 this.pending_attachments -= 1;
-                for result in results {
-                    match result {
-                        Ok(item) => this.attachments.push(item),
-                        Err(error) => this.attach_notice = Some(error),
+                if let Some(files) = owner.files_mut(
+                    &this.composers.owner, &mut this.attachments, &mut this.threads, &mut this.composers.files,
+                ) {
+                    for result in results {
+                        match result {
+                            Ok(item) => files.push(item),
+                            Err(error) if owner == this.composers.owner => this.attach_notice = Some(error),
+                            Err(_) => {}
+                        }
                     }
                 }
                 cx.notify();
@@ -89,6 +101,7 @@ impl AgentCockpitApp {
         let Some(item) = self.attachments.iter().find(|item| item.path == path).cloned() else {
             return;
         };
+        let owner = self.composers.owner.clone();
         self.pending_attachments += 1;
         self.attach_notice = None;
         cx.notify();
@@ -101,10 +114,13 @@ impl AgentCockpitApp {
                 this.pending_attachments -= 1;
                 match result {
                     Ok(Some(copy)) => {
-                        if let Some(item) = this.attachments.iter_mut().find(|item| item.path == original) {
+                        if let Some(files) = owner.files_mut(
+                            &this.composers.owner, &mut this.attachments, &mut this.threads, &mut this.composers.files,
+                        ) && let Some(item) = files.iter_mut().find(|item| item.path == original) {
                             *item = copy;
                         }
                     }
+                    _ if owner != this.composers.owner => {}
                     Ok(None) => this.attach_notice = Some(crate::i18n::t("The image is already 1600 px or smaller.", "La imagen ya tiene 1600 px o menos.").into()),
                     Err(error) => this.attach_notice = Some(error),
                 }

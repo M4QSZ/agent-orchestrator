@@ -213,7 +213,9 @@ impl AgentCockpitApp {
                 turn.evict_heavy_ui_state();
             }
         }
+        self.store_current_draft_before_switch(cx);
         self.project_hub_dir = Some(dir.clone());
+        self.restore_draft_into_input(window, cx);
         self.refresh_project_hub_files(&dir);
         self.save_workspace_snapshot();
         cx.notify();
@@ -295,18 +297,18 @@ impl AgentCockpitApp {
             .value()
             .trim()
             .to_string();
-        if text.is_empty() && self.attachments.is_empty() {
+        if self.pending_attachments != 0 || self.composers.owner != drafts::Owner::New(dir.clone())
+            || (text.is_empty() && self.attachments.is_empty() && self.code_quotes.is_empty())
+        {
             return;
         }
-        let pending_attachments = std::mem::take(&mut self.attachments);
-        self.project_hub_prompt_input
-            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.prompt_input.update(cx, |i, cx| i.set_value(text, window, cx));
         self.new_chat_in_folder(dir, window, cx);
-        self.attachments = pending_attachments;
-        self.prompt_input
-            .update(cx, |i, cx| i.set_value(text, window, cx));
-        self.draft_was_empty = false;
-        self.submit_prompt(false, window, cx);
+        // The compact hub does not display code excerpts. Show them in the
+        // full composer for review instead of silently sending hidden content.
+        if self.code_quotes.is_empty() {
+            self.submit_prompt(false, window, cx);
+        }
     }
 
     pub(in crate::app) fn submit_project_hub_memory(
@@ -496,7 +498,8 @@ impl AgentCockpitApp {
             .value()
             .trim()
             .is_empty()
-            || !self.attachments.is_empty();
+            || !self.attachments.is_empty()
+            || !self.code_quotes.is_empty();
         let hub_compact = chat_area_width < 560.0;
         let hub_composer_bg = pal.glass_composer_bg();
         let hub_composer_border: gpui::Hsla = if recording {
