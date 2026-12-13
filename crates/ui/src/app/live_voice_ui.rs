@@ -17,6 +17,8 @@ pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = crate::duotone_icons::SPEAKER_
 pub(in crate::app) struct LiveVoiceUiState {
     pub config: LiveVoiceConfig,
     pub state: LiveVoiceState,
+    // Disconnected also describes startup and dismissing an error without a session.
+    pub(super) session_ended: bool,
     pub mic_active: bool,
     pub speaker_muted: bool,
     pub collapsed: bool,
@@ -47,6 +49,7 @@ impl LiveVoiceUiState {
         Self {
             config,
             state: LiveVoiceState::Disconnected,
+            session_ended: false,
             mic_active: false,
             speaker_muted: false,
             collapsed: false,
@@ -110,6 +113,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn start_live_voice(&mut self, cx: &mut Context<Self>) {
         self.stop_live_voice(cx);
+        self.live_voice.session_ended = false;
         let ctx = LiveVoiceContext {
             thread_id: self.active_thread.map(|id| id.to_string()),
             working_dir: self.current_project(),
@@ -173,6 +177,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn stop_live_voice(&mut self, cx: &mut Context<Self>) {
+        self.live_voice.session_ended = self.live_voice.handle.is_some();
         if let Some(h) = self.live_voice.handle.take() {
             h.stop();
         }
@@ -198,6 +203,7 @@ impl AgentCockpitApp {
                     self.live_voice.input_turn_done = true;
                 }
                 if matches!(st, LiveVoiceState::Disconnected) {
+                    self.live_voice.session_ended = self.live_voice.handle.is_some();
                     self.live_voice.handle = None;
                     self.live_voice.timer_task = None;
                     self.live_voice.started_at = None;
@@ -321,6 +327,11 @@ impl AgentCockpitApp {
 
         div()
             .id("comp-action-voice")
+            .map(|b| cockpit_button::keyboard_button(b, if active {
+                crate::i18n::tr(lang, "End Live Voice", "Finalizar Voz en Vivo")
+            } else {
+                crate::i18n::tr(lang, "Start Live Voice", "Iniciar Voz en Vivo")
+            }))
             .flex_shrink_0()
             .size(px(26.))
             .rounded_full()

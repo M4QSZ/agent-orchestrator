@@ -38,7 +38,9 @@ internal fun CockpitActivity.openChatsDrawer() {
 
     val outer = android.widget.FrameLayout(this).apply {
         setBackgroundColor(Color.TRANSPARENT)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         setOnClickListener { dialog.dismiss() }
+        isFocusable = false
     }
 
     val screenWidth = resources.displayMetrics.widthPixels
@@ -48,8 +50,11 @@ internal fun CockpitActivity.openChatsDrawer() {
         setBackgroundColor(CockpitTheme.sidebarBg)
         setPadding(dp(16), dp(18), dp(16), dp(18))
         isClickable = true
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        isFocusable = false
     }
 
+    lateinit var expandBtn: LinearLayout
     lateinit var expandIcon: android.widget.ImageView
     lateinit var closeFullBtn: View
     var widthAnimation: android.animation.ValueAnimator? = null
@@ -65,6 +70,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 CockpitTheme.ink,
             ),
         )
+        expandBtn.contentDescription = if (full) uiText("Narrow sidebar", "Reducir barra lateral") else uiText("Expand sidebar", "Ampliar barra lateral")
         closeFullBtn.visibility = if (full) View.VISIBLE else View.GONE
         val lp = panel.layoutParams ?: return
         if (!animate || !panel.isShown || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -128,10 +134,11 @@ internal fun CockpitActivity.openChatsDrawer() {
     )
 
     expandIcon = iconView(CockpitIcon.CHEVRON_RIGHT, 15, CockpitTheme.ink)
-    val expandBtn = row().apply {
+    expandBtn = row().apply {
         gravity = Gravity.CENTER
         background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 17)
-        contentDescription = uiText("Toggle full width", "Alternar ancho completo")
+        isFocusable = true
+        contentDescription = uiText("Expand sidebar", "Ampliar barra lateral")
         addView(expandIcon, LinearLayout.LayoutParams(dp(15), dp(15)))
         setOnClickListener { setDrawerExpanded(!expandedFull) }
     }
@@ -695,6 +702,8 @@ internal fun CockpitActivity.openChatsDrawer() {
         addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         setDimAmount(0.60f)
     }
+    dialog.setTitle(uiText("Chats and projects", "Chats y proyectos"))
     dialog.show()
+    expandBtn.requestFocus()
     outer.requestApplyInsets()
 }

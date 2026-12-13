@@ -4,6 +4,83 @@ use super::*;
 use super::live_voice_ui::{SPEAKER_OFF_SVG, SPEAKER_ON_SVG};
 use orchestrator_runtime::live_voice::{LiveVoiceMode, LiveVoiceState};
 
+// Keep the clock and transcript outside the live region. Only meaningful
+// changes to the voice session should be spoken automatically.
+fn voice_status(lang: crate::i18n::UiLanguage, state: LiveVoiceState, mic: bool) -> &'static str {
+    use crate::i18n::tr;
+    match state {
+        LiveVoiceState::Connecting => tr(lang, "Connecting Live Voice", "Conectando Voz en Vivo"),
+        LiveVoiceState::Listening if !mic => tr(lang, "Microphone muted", "Micrófono silenciado"),
+        LiveVoiceState::Listening => tr(lang, "Listening", "Escuchando"),
+        LiveVoiceState::Speaking => tr(lang, "Speaking", "Hablando"),
+        LiveVoiceState::ExecutingTool => tr(lang, "Sending instructions", "Enviando instrucciones"),
+        LiveVoiceState::Disconnected => tr(lang, "Live Voice ended", "Voz en Vivo finalizada"),
+        LiveVoiceState::Error => tr(lang, "Live Voice error", "Error de Voz en Vivo"),
+    }
+}
+
+pub(super) fn status_region(
+    lang: crate::i18n::UiLanguage,
+    state: LiveVoiceState,
+    mic: bool,
+    session_ended: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("voice-session-status")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(1.))
+        .role(gpui::Role::Status)
+        .when(state != LiveVoiceState::Disconnected || session_ended, |region| {
+            region.aria_label(voice_status(lang, state, mic))
+        })
+        .aria_live(gpui::accesskit::Live::Polite)
+        .aria_live_atomic(true)
+}
+
+#[cfg(test)]
+#[test]
+fn voice_status_is_polite_and_bilingual() {
+    use crate::i18n::UiLanguage::{En, Es};
+    use gpui::{Element, accesskit};
+    for (lang, state, mic, text) in [
+        (Es, LiveVoiceState::Listening, false, "Micrófono silenciado"),
+        (En, LiveVoiceState::Listening, true, "Listening"),
+        (Es, LiveVoiceState::Speaking, false, "Hablando"),
+        (En, LiveVoiceState::Error, false, "Live Voice error"),
+    ] {
+        let status = status_region(lang, state, mic, false);
+        let mut node = accesskit::Node::new(status.a11y_role().unwrap());
+        status.write_a11y_info(&mut node);
+        assert_eq!(node.role(), gpui::Role::Status);
+        assert_eq!(node.label(), Some(text));
+        assert_eq!(node.live(), Some(accesskit::Live::Polite));
+        assert!(node.is_live_atomic());
+        assert!(!node.supports_action(accesskit::Action::Focus));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn voice_status_announces_session_end_but_not_initial_disconnect() {
+    use crate::i18n::UiLanguage::{En, Es};
+    use gpui::{Element, accesskit};
+    for (lang, expected) in [(Es, "Voz en Vivo finalizada"), (En, "Live Voice ended")] {
+        let active = status_region(lang, LiveVoiceState::Listening, true, false);
+        for (ended, label) in [(false, None), (true, Some(expected))] {
+            let status = status_region(lang, LiveVoiceState::Disconnected, false, ended);
+            assert_eq!(Element::id(&status), Element::id(&active));
+            let mut node = accesskit::Node::new(status.a11y_role().unwrap());
+            status.write_a11y_info(&mut node);
+            assert_eq!(node.label(), label);
+            assert_eq!(node.live(), Some(accesskit::Live::Polite));
+            assert!(node.is_live_atomic());
+            assert!(!node.supports_action(accesskit::Action::Focus));
+        }
+    }
+}
+
 impl AgentCockpitApp {
     /// Panel acoplado sobre el compositor mientras Voz en Vivo está activa o reportando aviso/error.
     pub(in crate::app) fn render_live_voice_dock_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -186,7 +263,7 @@ impl AgentCockpitApp {
         };
 
         let mode_str = if ptt {
-            "Push-to-Talk"
+            crate::i18n::tr(lang, "Push-to-Talk", "Pulsar para hablar")
         } else {
             crate::i18n::tr(lang, "Continuous", "Continuo")
         };
@@ -314,6 +391,9 @@ impl AgentCockpitApp {
                                     // Mic toggle circle
                                     div()
                                         .id("lv-mic-toggle")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Microphone", "Micrófono")))
+                                        .aria_toggled(mic_on.into())
+                                        .aria_description(mic_tip.clone())
                                         .flex_shrink_0()
                                         .size(px(30.))
                                         .rounded_full()
@@ -350,6 +430,9 @@ impl AgentCockpitApp {
                                     // Speaker mute toggle circle
                                     div()
                                         .id("lv-speaker-toggle")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Assistant audio", "Audio del asistente")))
+                                        .aria_toggled((!speaker_muted).into())
+                                        .aria_description(speaker_tip.clone())
                                         .flex_shrink_0()
                                         .size(px(30.))
                                         .rounded_full()
@@ -388,6 +471,7 @@ impl AgentCockpitApp {
                                 // Voice & audio settings pill
                                 h_flex()
                                     .id("lv-settings-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Live Voice settings", "Ajustes de Voz en Vivo")))
                                     .flex_shrink_0()
                                     .h(px(30.))
                                     .px_2p5()
@@ -418,6 +502,8 @@ impl AgentCockpitApp {
                                 // Expand / collapse transcript drawer
                                 div()
                                     .id("lv-collapse-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, collapse_tip.clone()))
+                                    .aria_expanded(!collapsed)
                                     .flex_shrink_0()
                                     .size(px(28.))
                                     .rounded_full()
@@ -445,6 +531,7 @@ impl AgentCockpitApp {
                                 // Solid coral-red End pill button
                                 h_flex()
                                     .id("lv-close-btn")
+                                    .map(|b| cockpit_button::keyboard_button(b, end_tip.clone()))
                                     .flex_shrink_0()
                                     .h(px(30.))
                                     .px_3()

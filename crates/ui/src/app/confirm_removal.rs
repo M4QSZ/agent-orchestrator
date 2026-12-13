@@ -1,11 +1,11 @@
 //! Confirmation belongs to the selected item. Closing or cancelling never changes preferences.
-use super::{AgentCockpitApp, ThreadId};
-use gpui::{App, Context, ParentElement, Window, px};
-use gpui_kit::component::{WindowExt, button::ButtonVariant, checkbox::Checkbox};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+use super::{AgentCockpitApp, ThreadId, cockpit_button::keyboard_button};
+use gpui::{
+    App, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
+use gpui_kit::component::{ActiveTheme, WindowExt, dialog::DialogFooter, h_flex};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Policy {
@@ -22,6 +22,15 @@ fn policy(protected: bool, skip: bool) -> Policy {
     }
 }
 
+fn next_control(index: Option<usize>, backwards: bool, count: usize) -> usize {
+    match (index, backwards) {
+        (None, _) => 0,
+        (Some(0), true) => count - 1,
+        (Some(i), true) => i - 1,
+        (Some(i), false) => (i + 1) % count,
+    }
+}
+
 pub(super) fn ask(
     description: String,
     protected: bool,
@@ -35,48 +44,176 @@ pub(super) fn ask(
     }
     let mode = policy(protected, skip);
     if mode == Policy::Skip {
-        commit(false, window, cx);
+        // The caller still holds the owner in its click listener. Re-enter after it returns.
+        window.defer(cx, move |window, cx| commit(false, window, cx));
         return;
     }
+
     let remember = Rc::new(Cell::new(false));
-    let pending = Rc::new(RefCell::new(Some(commit)));
-    window.open_alert_dialog(cx, move |dialog, window, _| {
+    let pending = Rc::new(Cell::new(Some(commit)));
+    let no = cx.focus_handle().tab_stop(true);
+    let yes = cx.focus_handle().tab_stop(true);
+    let option = (mode == Policy::Ask).then(|| cx.focus_handle().tab_stop(true));
+    let first = no.clone();
+    let mut order = vec![no.clone(), yes.clone()];
+    order.extend(option.clone());
+    let owner = window.window_handle();
+    let cancel = pending.clone();
+    // The dialog's built-in Confirm action binds Return regardless of focus.
+    // Use focused click handlers instead, and keep navigation local to this window.
+    let keys = cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() != owner {
+            return;
+        }
+        let stroke = &event.keystroke;
+        let index = order.iter().position(|f| f.is_focused(window));
+        match stroke.key.as_str() {
+            "escape" if !stroke.modifiers.modified() => {
+                cancel.take();
+                window.close_dialog(cx);
+            }
+            "tab" if stroke.modifiers.number_of_modifiers() == u8::from(stroke.modifiers.shift) => {
+                let next = next_control(index, stroke.modifiers.shift, order.len());
+                window.focus(&order[next], cx);
+            }
+            _ if index.is_none() => window.focus(&order[0], cx),
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    });
+
+    window.open_alert_dialog(cx, move |dialog, window, cx| {
+        let _subscription = &keys;
         let width = (window.viewport_size().width.as_f32() - 32.).clamp(160., 372.);
-        let mut dialog = dialog
-            .confirm()
+        let decision = |id: &'static str, label: &'static str, accept: bool| {
+            let pending = pending.clone();
+            let remember = remember.clone();
+            let theme = cx.theme();
+            let (bg, fg, hover) = if accept {
+                (
+                    theme.button_danger,
+                    theme.button_danger_foreground,
+                    theme.button_danger_hover,
+                )
+            } else {
+                (theme.button, theme.button_foreground, theme.button_hover)
+            };
+            let accessible = if accept {
+                text("Sí, eliminar", "Yes, delete")
+            } else {
+                text("No, cancelar", "No, cancel")
+            };
+            keyboard_button(h_flex().id(id), accessible)
+                .track_focus(if accept { &yes } else { &no })
+                .capture_key_down(|event, window, cx| {
+                    if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .aria_description(description.clone())
+                .justify_center()
+                .min_w(px(56.))
+                .h(px(32.))
+                .px_3()
+                .rounded_full()
+                .cursor_pointer()
+                .bg(bg)
+                .text_color(fg)
+                .hover(move |s| s.bg(hover))
+                .child(label)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let Some(operation) = pending.take() else {
+                        return;
+                    };
+                    window.close_dialog(cx);
+                    if accept {
+                        operation(mode == Policy::Ask && remember.get(), window, cx);
+                    }
+                })
+        };
+        // The component's focus trap does not forward its dialog role to AccessKit.
+        // Put the accessible name, warning and all interactive controls on one group.
+        let title = text("¿Eliminar?", "Delete?");
+        let mut controls = div()
+            .id("removal-alert")
+            .role(gpui::Role::AlertDialog)
+            .aria_modal(true)
+            .aria_label(title)
+            .aria_description(description.clone())
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3();
+        let dialog = dialog
+            .keyboard(false)
+            .on_ok(|_, _, _| false)
             .width(px(width))
-            .title(text("¿Eliminar?", "Delete?"))
-            .description(description.clone())
-            .cancel_text(text("No", "No"))
-            .ok_text(text("Sí", "Yes"))
-            .ok_variant(ButtonVariant::Danger);
-        if mode == Policy::Ask {
+            .title(title)
+            .description(description.clone());
+        if let Some(focus) = &option {
             let flag = remember.clone();
-            dialog = dialog.child(
-                Checkbox::new("remember-removal")
-                    .label(text("No volver a preguntar", "Don't ask again"))
-                    .checked(remember.get())
-                    .on_change(move |value, w, _| {
-                        flag.set(*value);
-                        w.refresh();
+            let label = text("No volver a preguntar", "Don't ask again");
+            let checked = flag.get();
+            let border = cx.theme().foreground;
+            controls = controls.child(
+                keyboard_button(h_flex().id("remember-removal"), label)
+                    .track_focus(focus)
+                    .role(gpui::Role::CheckBox)
+                    .aria_toggled(checked.into())
+                    .gap_2()
+                    .p_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(border)
+                            .child(if checked { "✓" } else { "" }),
+                    )
+                    .child(label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        flag.set(!flag.get());
+                        window.refresh();
                     }),
             );
         }
-        let flag = remember.clone();
-        let action = pending.clone();
-        dialog.on_ok(move |_, w, cx| {
-            let selected = action.borrow_mut().take();
-            if let Some(run) = selected {
-                run(mode == Policy::Ask && flag.get(), w, cx);
-            }
-            true
-        })
+        dialog.footer(
+            controls.child(
+                DialogFooter::new()
+                    .child(decision("keep-item", text("No", "No"), false))
+                    .child(decision("delete-item", text("Sí", "Yes"), true)),
+            ),
+        )
     });
+    window.focus(&first, cx);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_dialog_returns_to_no_and_cycles_only_available_controls() {
+        for count in [2, 3] {
+            assert_eq!(next_control(None, false, count), 0);
+            assert_eq!(next_control(None, true, count), 0);
+            assert_eq!(next_control(Some(0), true, count), count - 1);
+            for index in 0..count {
+                let next = next_control(Some(index), false, count);
+                assert!(next < count);
+                assert_eq!(next_control(Some(next), true, count), index);
+            }
+        }
+    }
 
     #[test]
     fn protected_actions_always_ask_even_when_reversible_actions_were_disabled() {

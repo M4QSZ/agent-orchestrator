@@ -148,11 +148,9 @@ impl AgentCockpitApp {
             let close_modal_on_action = in_modal && dismiss_after && target_modal.is_none();
             div()
                 .id((id, id_scope))
-                .role(gpui::Role::Button)
-                .aria_label(label.clone())
-                .aria_selected(is_active_row)
-                .tab_stop(true)
-                .focus_visible(move |s| s.bg(row_hover))
+                .map(|b| cockpit_button::keyboard_button(b, label.clone()))
+                .when(target_modal.is_some() && in_modal, |b| b.aria_toggled(is_active_row.into()))
+                .when(!badge.is_empty(), |b| b.aria_description(badge.clone()))
                 .w_full()
                 .px_2p5()
                 .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
@@ -244,11 +242,8 @@ impl AgentCockpitApp {
             let v_grp = view.clone();
             div()
                 .id((id, id_scope))
-                .role(gpui::Role::Button)
-                .aria_label(label.clone())
+                .map(|b| cockpit_button::keyboard_button(b, label.clone()))
                 .aria_expanded(is_open)
-                .tab_stop(true)
-                .focus_visible(move |s| s.bg(row_hover))
                 .w_full()
                 .px_2p5()
                 .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
@@ -396,6 +391,8 @@ impl AgentCockpitApp {
                 // 1. Tarjeta de perfil (única: el pie inferior desaparece mientras el menú está abierto)
                 div()
                     .id(("opt-profile-card", id_scope))
+                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Profile and account", "Perfil y cuenta")))
+                    .aria_toggled(profile_active.into())
                     .w_full()
                     .flex_shrink_0()
                     .rounded_full()
@@ -436,6 +433,8 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .id(("opt-appearance-quick", id_scope))
+                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Appearance", "Apariencia")))
+                            .aria_toggled(appearance_active.into())
                             .flex_1()
                             .min_w_0()
                             .h(px(28.))
@@ -509,6 +508,11 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .id(("opt-theme-flip-quick", id_scope))
+                            .map(|b| cockpit_button::keyboard_button(b, if dark_now {
+                                crate::i18n::tr(ui_language, "Switch to light theme", "Cambiar a tema claro")
+                            } else {
+                                crate::i18n::tr(ui_language, "Switch to dark theme", "Cambiar a tema oscuro")
+                            }))
                             .flex_shrink_0()
                             .size(px(28.))
                             .rounded_full()
@@ -550,6 +554,7 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .id(("opt-language-quick", id_scope))
+                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Switch to Spanish", "Cambiar a inglés")))
                             .flex_shrink_0()
                             .h(px(28.))
                             .px_2p5()
@@ -586,6 +591,9 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .id(("opt-fullscreen-quick", id_scope))
+                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Fullscreen", "Pantalla completa")))
+                            .aria_toggled(is_fullscreen.into())
+                            .aria_keyshortcuts("F11")
                             .flex_shrink_0()
                             .size(px(28.))
                             .rounded_full()

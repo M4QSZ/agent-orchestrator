@@ -165,7 +165,9 @@ internal fun CockpitActivity.iconCircleButton(
     fill: Int,
     stroke: Int,
     action: () -> Unit,
-) = ImageView(this).apply {
+) = android.widget.ImageButton(this).apply {
+    setPadding(0, 0, 0, 0)
+    isFocusable = true
     setImageDrawable(CockpitIcons.drawable(icon, dp(18), fg))
     scaleType = ImageView.ScaleType.CENTER
     background = GradientDrawable().apply {

@@ -123,12 +123,16 @@ internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: 
                 if (bmp != null && !isDestroyed) {
                     imgView.setImageBitmap(bmp)
                     imgView.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                    imgView.contentDescription = uiText("Open attached image", "Abrir imagen adjunta")
+                    imgView.isFocusable = true
                     imgView.setOnClickListener {
                         val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
                         val full = ImageView(this).apply {
                             setBackgroundColor(Color.BLACK)
                             setImageBitmap(bmp)
                             scaleType = ImageView.ScaleType.FIT_CENTER
+                            contentDescription = uiText("Close image", "Cerrar imagen")
+                            isFocusable = true
                             setOnClickListener { dlg.dismiss() }
                         }
                         dlg.setContentView(full)

@@ -70,6 +70,16 @@ internal data class LiveVoiceSnapshot(
     val hasHud: Boolean
         get() = isActive || !error.isNullOrBlank() || !notice.isNullOrBlank()
 
+    // No transcript, device, error detail, timer or audio level belongs in a live region.
+    fun spokenStatus(): String = when (state) {
+        LiveVoiceState.DISCONNECTED -> uiText("Live Voice ended", "Voz en Vivo finalizada")
+        LiveVoiceState.CONNECTING -> uiText("Connecting Live Voice", "Conectando Voz en Vivo")
+        LiveVoiceState.LISTENING -> if (micActive) uiText("Listening", "Escuchando") else uiText("Microphone muted", "Micrófono silenciado")
+        LiveVoiceState.SPEAKING -> uiText("Speaking", "Hablando")
+        LiveVoiceState.EXECUTING_TOOL -> uiText("Sending instructions", "Enviando instrucciones")
+        LiveVoiceState.ERROR -> uiText("Live Voice error", "Error de Voz en Vivo")
+    }
+
     fun elapsedLabel(): String? {
         if (!isActive || startedAtMs <= 0L) return null
         val secs = ((SystemClock.elapsedRealtime() - startedAtMs) / 1000L).coerceAtLeast(0L)

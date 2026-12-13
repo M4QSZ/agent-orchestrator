@@ -32,6 +32,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .id("sidebar-account-options-btn")
+                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Profile and account", "Perfil y cuenta")))
                     .child(crate::pet_surfaces::edge("sidebar-account-options-btn"))
                     .w_full()
                     .h(px(44.))

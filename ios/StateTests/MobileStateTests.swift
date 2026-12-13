@@ -2,6 +2,55 @@ import XCTest
 @testable import Cockpit
 
 final class MobileStateTests: XCTestCase {
+    @MainActor func testChatAnnouncementsOnlyFollowTheSameDeviceAndThread() throws {
+        try requireTestHost()
+        let saved = UserDefaults.standard.string(forKey: "mobile_ui_language")
+        defer { UserDefaults.standard.set(saved, forKey: "mobile_ui_language") }
+        let busy = ChatProgress(server: "one", thread: "a", running: true, queued: 2, connected: true)
+        let idle = ChatProgress(server: "one", thread: "a", running: false, queued: 0, connected: true)
+        let offline = ChatProgress(server: "one", thread: "a", running: true, queued: 2, connected: false)
+        for other in [
+            ChatProgress(server: "two", thread: "a", running: false, queued: 0, connected: true),
+            ChatProgress(server: "one", thread: "b", running: false, queued: 0, connected: true),
+            ChatProgress(server: "one", thread: nil, running: false, queued: 0, connected: true)
+        ] {
+            XCTAssertFalse(other.finished(since: busy))
+            XCTAssertNil(other.announcement(since: busy))
+        }
+        XCTAssertNil(busy.announcement(since: nil))
+        XCTAssertNil(busy.announcement(since: busy))
+        XCTAssertNil(offline.announcement(since: offline))
+        XCTAssertFalse(offline.finished(since: busy))
+        XCTAssertTrue(idle.finished(since: busy))
+        MobileLanguage.current = .es
+        XCTAssertEqual(offline.announcement(since: busy), "Se perdió la conexión")
+        XCTAssertEqual(busy.announcement(since: idle), "Trabajando. 2 en fila")
+        XCTAssertEqual(idle.announcement(since: offline), "Conexión restablecida. Turno completado. Fila vacía")
+        MobileLanguage.current = .en
+        XCTAssertEqual(idle.announcement(since: busy), "Turn complete. Queue empty")
+        XCTAssertEqual(busy.announcement(since: idle), "Working. 2 queued")
+    }
+
+    @MainActor func testVoiceStatusDoesNotAnnounceTranscriptsOrErrors() throws {
+        try requireTestHost()
+        let saved = UserDefaults.standard.string(forKey: "mobile_ui_language")
+        defer { UserDefaults.standard.set(saved, forKey: "mobile_ui_language") }
+        let voice = LiveVoiceManager()
+        voice.inputTranscript = "Private QA input"
+        voice.outputTranscript = "Private QA output"
+        voice.state = .listening
+        MobileLanguage.current = .es
+        XCTAssertEqual(voice.spokenStatus, "Micrófono silenciado")
+        voice.micActive = true
+        XCTAssertEqual(voice.spokenStatus, "Escuchando")
+        XCTAssertTrue(LiveVoiceManager.permissionNotice.contains("Micrófono"))
+        MobileLanguage.current = .en
+        XCTAssertEqual(voice.spokenStatus, "Listening")
+        voice.state = .error
+        XCTAssertEqual(voice.spokenStatus, "Live Voice error")
+        XCTAssertTrue(LiveVoiceManager.permissionNotice.contains("microphone"))
+    }
+
     func testLanguagePriority() {
         XCTAssertEqual(MobileLanguage.resolve(saved: "en", preferred: ["es-MX"]), .en)
         XCTAssertEqual(MobileLanguage.resolve(saved: nil, preferred: ["it", "es-AR", "en"]), .es)

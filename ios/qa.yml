@@ -5,6 +5,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cockpit.qa.client
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COCKPIT_MOBILE_QA"
   CockpitStateTests:
     type: bundle.unit-test
     platform: iOS

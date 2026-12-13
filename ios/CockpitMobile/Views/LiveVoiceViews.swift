@@ -145,12 +145,16 @@ struct LiveVoiceHudView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: liveVoice.audioLevel)
 
                 Text("Cockpit")
+                    .accessibilityLabel(uiText("Live Voice", "Voz en Vivo"))
+                    .accessibilityValue(liveVoice.spokenStatus)
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
                     .lineLimit(1)
 
                 if let clk = liveVoice.elapsedLabel {
                     Text(clk)
+                        .accessibilityLabel(uiText("Elapsed time", "Tiempo transcurrido"))
+                        .accessibilityValue(clk)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(CockpitTheme.muted)
                         .lineLimit(1)
@@ -158,6 +162,7 @@ struct LiveVoiceHudView: View {
 
                 if !statusSuffix.isEmpty {
                     Text(statusSuffix)
+                        .accessibilityHidden(!liveVoice.collapsed)
                         .font(.system(size: 11))
                         .foregroundColor(liveVoice.state == .error ? CockpitTheme.dangerRed : CockpitTheme.muted)
                         .lineLimit(1)

@@ -25,6 +25,7 @@ final class VoiceDictationManager: ObservableObject {
             stopRecording()
             return
         }
+        errorMessage = nil
         requestPermissionsAndStart(onTranscript: onTranscript)
     }
 

@@ -70,8 +70,7 @@ internal fun CockpitActivity.ensureVoiceControllers() {
                     if (err == "fallback_intent") {
                         launchLegacyVoiceIntent()
                     } else {
-                        statusLine.text = err
-                        statusLine.visibility = View.VISIBLE
+                        showNotice(err)
                     }
                 }
             },
@@ -113,8 +112,7 @@ internal fun CockpitActivity.launchLegacyVoiceIntent() {
     }
     runCatching { startActivityForResult(intent, 7041) }
         .onFailure {
-            statusLine.text = uiText("Dictation is not available on this device", "Dictado de voz no disponible en este equipo")
-            statusLine.visibility = View.VISIBLE
+            showNotice(uiText("Dictation is not available on this device", "Dictado de voz no disponible en este equipo"))
         }
 }
 
@@ -150,6 +148,7 @@ internal fun CockpitActivity.buildDictationStrip(): LinearLayout {
     dictationDot = View(this).apply { background = circle(CockpitTheme.dangerRed) }
     dictationStrip.addView(dictationDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
     dictationLabel = text(uiText("Listening for dictation…", "Escuchando dictado…"), 12, CockpitTheme.ink, bold = true).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
@@ -217,7 +216,10 @@ internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
     header.addView(dotRow, LinearLayout.LayoutParams(-2, dp(16)).apply { rightMargin = dp(6) })
 
     val titleBlock = row().apply { gravity = Gravity.CENTER_VERTICAL }
-    lvHeaderTitle = text("Cockpit", 13, CockpitTheme.ink, bold = true).apply { maxLines = 1 }
+    lvHeaderTitle = text("Cockpit", 13, CockpitTheme.ink, bold = true).apply {
+        maxLines = 1
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     lvHeaderTimer = text("", 11, CockpitTheme.muted).apply {
         typeface = Typeface.MONOSPACE
         maxLines = 1
@@ -318,6 +320,9 @@ internal fun CockpitActivity.renderLiveVoiceHud(snap: LiveVoiceSnapshot) {
     if (!show) return
 
     val active = snap.isActive
+    val status = uiText("Live Voice", "Voz en Vivo") + ", " + snap.spokenStatus()
+    if (lvHeaderTitle.contentDescription != status) lvHeaderTitle.contentDescription = status
+    lvHeaderStatus.importantForAccessibility = if (snap.collapsed) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO
     lvMicBtn.contentDescription = if (snap.micActive) uiText("Mute microphone", "Silenciar micrófono") else uiText("Unmute microphone", "Activar micrófono")
     lvSpeakerBtn.contentDescription = if (snap.speakerMuted) uiText("Unmute speaker", "Activar altavoz") else uiText("Mute speaker", "Silenciar altavoz")
     lvCollapseBtn.contentDescription = if (snap.collapsed) uiText("Expand transcript", "Mostrar transcripción") else uiText("Collapse transcript", "Ocultar transcripción")

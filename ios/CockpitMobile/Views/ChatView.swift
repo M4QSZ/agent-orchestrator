@@ -49,6 +49,7 @@ struct ChatView: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(uiText("Attached image", "Imagen adjunta"))
                         .onTapGesture { fullscreenImage = nil }
                     Button {
                         fullscreenImage = nil
@@ -60,6 +61,7 @@ struct ChatView: View {
                             .background(Color.black.opacity(0.6))
                             .clipShape(Circle())
                     }
+                    .accessibilityLabel(uiText("Close image", "Cerrar imagen"))
                     .padding()
                 }
             }
@@ -476,6 +478,8 @@ private struct RemoteAttachmentImage: View {
                     .cornerRadius(10)
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
                     .onTapGesture { onTap(image) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(uiText("Open attached image", "Abrir imagen adjunta"))
             } else if !loaded {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(CockpitTheme.codeBg)

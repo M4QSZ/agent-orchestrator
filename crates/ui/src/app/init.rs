@@ -800,6 +800,14 @@ impl AgentCockpitApp {
                 initial_pinned_projects.insert(p.clone());
             }
         }
+        let timeline_focus = cx.focus_handle().tab_stop(true);
+        cx.on_focus_out(&timeline_focus, window, |this, _, _, cx| {
+            if !this.timeline_hovered && !this.timeline_menu_hovered && this.timeline_hover_slot.is_some() {
+                this.reset_timeline_hover();
+                cx.notify();
+            }
+        }).detach();
+
         let mut app = Self {
             orchestrator,
             threads: restored_threads,
@@ -1060,6 +1068,9 @@ impl AgentCockpitApp {
             rendered_thread: None,
             theme_group: None,
             active_modal: None,
+            modal_focus: cx.focus_handle().tab_index(isize::MIN),
+            modal_end: cx.focus_handle().tab_index(isize::MAX),
+            modal_return_focus: None,
             account_tab: AgentKind::ClaudeCode,
             account_busy: None,
             account_choice: [None, None, None, None],
@@ -1241,6 +1252,8 @@ impl AgentCockpitApp {
             timeline_selection: Default::default(),
             timeline_hovered: false,
             timeline_hover_slot: None,
+            timeline_focus,
+            timeline_keyboard_turn: None,
             timeline_menu_hovered: false,
             timeline_close_task: None,
             failover_attempted_turns: HashSet::new(),

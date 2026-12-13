@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+@MainActor
+func announceStatus(_ text: String) {
+    guard UIAccessibility.isVoiceOverRunning, UIApplication.shared.applicationState == .active else { return }
+    UIAccessibility.post(notification: .announcement, argument: text)
+}
 
 /// Pantalla raíz de Cockpit Mobile iOS en paridad 1:1 con Cockpit Android:
 /// sin barra superior en bienvenida, indicador de transporte monocromo adaptativo
@@ -7,6 +14,7 @@ struct ContentView: View {
     @EnvironmentObject var store: CockpitStore
     @StateObject private var voice = VoiceDictationManager()
     @StateObject private var liveVoice = LiveVoiceManager()
+    @AccessibilityFocusState private var menuFocused: Bool
     @State private var playingThread: String?
     @State private var petPointer = PetPointer()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,6 +40,10 @@ struct ContentView: View {
                         ComposerDockView(voice: voice, liveVoice: liveVoice, isLandscape: isLandscape)
                     }
                 }
+                .disabled(store.showDrawer)
+                .accessibilityElement(children: .contain)
+                .accessibilityHidden(store.showDrawer)
+                .allowsHitTesting(!store.showDrawer)
                 .coordinateSpace(name: PetPointer.space)
                 .onContinuousHover(coordinateSpace: .named(PetPointer.space)) { phase in
                     guard !reduceMotion, !store.localAiMode, !store.showDrawer,
@@ -48,13 +60,17 @@ struct ContentView: View {
 
                 if store.showDrawer {
                     Color.black.opacity(0.60)
+                        .accessibilityHidden(true)
                         .ignoresSafeArea()
                         .onTapGesture { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = false } }
                     SidebarDrawerView()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { store.showDrawer = false }
                         .transition(.move(edge: .leading))
                 }
 
-                if let toast = store.toastMessage {
+                if !store.showDrawer, let toast = store.toastMessage {
                     VStack {
                         Spacer()
                         Button { store.toastMessage = nil } label: {
@@ -75,6 +91,9 @@ struct ContentView: View {
                     .transition(.opacity)
                 }
             }
+        }
+        .onChange(of: store.showDrawer) { open in
+            if !open { menuFocused = true }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.showDrawer)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.toastMessage)
@@ -163,6 +182,7 @@ struct ContentView: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel(uiText("Open menu", "Abrir menú"))
+            .accessibilityFocused($menuFocused)
 
             let assistant = store.localAiMode ? nil : store.activeThread.flatMap { $0.assistant == nil ? nil : $0 }
             let heading = isLandscape ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 0))

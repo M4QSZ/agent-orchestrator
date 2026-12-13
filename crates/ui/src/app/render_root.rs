@@ -1,6 +1,41 @@
 //! Implementación raíz `Render` de `AgentCockpitApp`: layout principal, redimensionado y atajos.
 
 use super::*;
+use gpui_kit::component::{FocusTrapElement as _, WindowExt as _};
+
+fn workspace_layer(covered: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("cockpit-workspace")
+        .size_full()
+        .when(covered, |layer| layer.aria_hidden())
+}
+
+fn cycle_modal_focus(
+    start: &gpui::FocusHandle,
+    end: &gpui::FocusHandle,
+    reverse: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let step = |window: &mut Window, cx: &mut gpui::App| {
+        if reverse {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    };
+    step(window, cx);
+    if !start.contains_focused(window, cx) {
+        // Jump over the thread list in one step, regardless of how many rows it has.
+        window.focus(if reverse { end } else { start }, cx);
+        step(window, cx);
+        if !start.contains_focused(window, cx) {
+            window.focus(start, cx);
+        }
+    }
+    window.prevent_default();
+    cx.stop_propagation();
+}
 
 pub(in crate::app) const SIDEBAR_MIN_W: f32 = 260.0;
 pub(in crate::app) const RIGHT_PANEL_MIN_W: f32 = 260.0;
@@ -193,6 +228,32 @@ impl Render for AgentCockpitApp {
             self.sidebar_auto_collapsed = false;
         }
         self.last_viewport_w = vp_w;
+        if self.active_modal.is_none() && self.prev_active_modal.is_none() {
+            self.modal_return_focus = window.focused(cx).map(|f| f.downgrade());
+        } else if self.active_modal != self.prev_active_modal {
+            let view = cx.weak_entity();
+            let opening = self.active_modal.is_some();
+            let handle = self.modal_focus.clone();
+            let previous = self.modal_return_focus.clone();
+            let restore = !opening
+                && (handle.contains_focused(window, cx) || window.focused(cx).is_none());
+            // Wait for the new focus tree. Search and the command palette may
+            // have already moved focus directly into their own text fields.
+            window.on_next_frame(move |window, cx| {
+                if window.has_active_dialog(cx) {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    if opening && this.active_modal.is_some() && !handle.contains_focused(window, cx) {
+                        window.focus(&handle, cx);
+                    } else if restore && this.active_modal.is_none() {
+                        let target = previous.and_then(|f| f.upgrade())
+                            .unwrap_or_else(|| this.prompt_input.read(cx).focus_handle(cx));
+                        window.focus(&target, cx);
+                    }
+                });
+            });
+        }
         if self.active_modal != self.prev_active_modal || vp_w >= extras_overlay::HUB_INLINE_WIDTH {
             self.compact_modal_menu_open = false;
         }
@@ -1172,6 +1233,7 @@ impl Render for AgentCockpitApp {
 
         let root_el = div()
             .id("cockpit-root-drop")
+            .when(window.has_active_dialog(cx), |root| root.aria_hidden())
             .relative()
             .size_full()
             .when(round_content, |root| {
@@ -1181,6 +1243,29 @@ impl Render for AgentCockpitApp {
             })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let mods = ev.keystroke.modifiers;
+                // An overlay gets first refusal before Escape can change a draft.
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
+                    if this.compact_modal_menu_open {
+                        this.compact_modal_menu_open = false;
+                    } else {
+                        this.active_modal = None;
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.active_modal.is_some() {
+                    if ev.keystroke.key.eq_ignore_ascii_case("tab")
+                        && !mods.control && !mods.platform && !mods.alt
+                        && !window.has_active_dialog(cx)
+                    {
+                        cycle_modal_focus(&this.modal_focus, &this.modal_end, mods.shift, window, cx);
+                        return;
+                    }
+                    if ev.keystroke.key.eq_ignore_ascii_case("n") && (mods.alt || mods.platform || mods.control) {
+                        return;
+                    }
+                }
                 // Alt+N -> jump to next thread requiring attention.
                 if mods.alt && !mods.control && !mods.platform && ev.keystroke.key.eq_ignore_ascii_case("n") {
                     this.jump_next_attention_thread(window, cx);
@@ -1276,17 +1361,7 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                // Escape -> close any open floating modal, sidebar menu, or worktree drawer.
-                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
-                    if this.compact_modal_menu_open {
-                        this.compact_modal_menu_open = false;
-                    } else {
-                        this.active_modal = None;
-                    }
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
+                // Escape closes the current menu or drawer.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.sidebar_menu_open {
                     this.sidebar_menu_open = false;
                     cx.notify();
@@ -1299,7 +1374,13 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                if ev.keystroke.key.eq_ignore_ascii_case("escape") && !this.timeline_selection.is_empty() {
+                if ev.keystroke.key.eq_ignore_ascii_case("escape")
+                    && !this.timeline_selection.is_empty()
+                    && !(this.timeline_hover_slot.is_some() && this.timeline_focus.contains_focused(window, cx))
+                {
+                    if this.timeline_focus.contains_focused(window, cx) {
+                        window.focus(&this.timeline_focus, cx);
+                    }
                     this.reset_timeline_selection();
                     cx.notify();
                     cx.stop_propagation();
@@ -1321,7 +1402,7 @@ impl Render for AgentCockpitApp {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_external_paths(paths, cx);
             }))
-            .child(div().size_full().child(body))
+            .child(workspace_layer(self.active_modal.is_some()).child(body))
             .map(|root| {
                 #[cfg(target_os = "linux")]
                 let root = root.children(self.embedded_pet_view());
@@ -1335,7 +1416,11 @@ impl Render for AgentCockpitApp {
                     div()
                         .absolute()
                         .inset_0()
-                        .child(self.render_floating_modal_overlay(modal, is_fullscreen, cx)),
+                        .id("cockpit-floating-modal")
+                        .tab_group()
+                        .focus_trap("cockpit-modal-trap", &self.modal_focus)
+                        .child(self.render_floating_modal_overlay(modal, is_fullscreen, cx))
+                        .child(div().absolute().size(px(0.)).track_focus(&self.modal_end)),
                 )
             })
             .when_some(self.render_todo_undo(cx), |root, notice| root.child(notice))
@@ -1374,6 +1459,14 @@ impl Render for AgentCockpitApp {
 #[cfg(test)]
 mod responsive_layout_tests {
     use super::*;
+
+    #[test]
+    fn an_open_modal_hides_the_workspace_from_screen_readers_until_dismissal() {
+        use gpui::Element;
+        for covered in [false, true, false] {
+            assert_eq!(workspace_layer(covered).is_a11y_hidden(), covered);
+        }
+    }
 
     #[test]
     fn phone_layout_uses_the_actual_width_for_composer_controls() {

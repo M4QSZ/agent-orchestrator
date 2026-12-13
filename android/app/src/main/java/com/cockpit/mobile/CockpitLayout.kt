@@ -289,9 +289,19 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     sendBtn = iconCircleButton(CockpitIcon.LIVE_VOICE_WAVE, CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg) {
         toggleLiveVoiceFromAdaptiveButton()
     }.apply {
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                if (host.isLongClickable) {
+                    info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK,
+                        uiText("Live Voice settings", "Ajustes de Voz en Vivo"),
+                    ))
+                }
+            }
+        }
         setOnLongClickListener {
-            val hasText = isInputReady() && !input.text.isNullOrBlank()
-            if (!hasText && !isRunning) {
+            if (it.isLongClickable) {
                 openLiveVoiceSettingsSheet(autoStartAfterSave = false)
                 true
             } else {

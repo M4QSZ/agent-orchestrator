@@ -8,6 +8,26 @@ impl AgentCockpitApp {
         has_content_behind: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        // Keep the status in the dock even after the voice controls disappear.
+        // Anonymous layout wrappers preserve its AccessKit id across both paths.
+        let voice = &self.live_voice;
+        let status = super::live_voice_banner::status_region(
+            self.ui_language,
+            voice.state,
+            voice.mic_active,
+            voice.session_ended,
+        );
+        let Some(tray) = self.render_continuity_tray(has_content_behind, cx) else {
+            return Some(status.into_any_element());
+        };
+        Some(v_flex().w_full().min_w_0().child(status).child(tray).into_any_element())
+    }
+
+    fn render_continuity_tray(
+        &self,
+        has_content_behind: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
         let active_th = self.active_thread_ref();

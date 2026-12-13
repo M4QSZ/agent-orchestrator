@@ -151,6 +151,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .id("dismiss-voice-err")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Dismiss notice", "Cerrar aviso")))
                                     .flex_shrink_0()
                                     .cursor_pointer()
                                     .px_1()
@@ -211,6 +212,7 @@ impl AgentCockpitApp {
                                 .when(attachments::can_reduce_image(att), |chip| {
                                     chip.child(Button::new(("reduce-att", ix)).xsmall().ghost()
                                         .icon(LucideIconName::Minimize2)
+                                        .accessibility_label(format!("{}: {}", crate::i18n::t("Resize image", "Reducir imagen"), att.name))
                                         .disabled(preparing_attachments)
                                         .tooltip(crate::i18n::t(
                                             "Resize to 1600 px to send less detail",
@@ -221,6 +223,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("rm-att", ix))
+                                        .map(|b| cockpit_button::keyboard_button(b, format!("{}: {}", crate::i18n::t("Remove attachment", "Quitar adjunto"), att.name)))
                                         .cursor_pointer()
                                         .text_size(px(11.))
                                         .text_color(muted)
@@ -282,6 +285,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .label(crate::i18n::t("Refresh", "Actualizar"))
+                                            .accessibility_label(format!("{}: {}", crate::i18n::t("Refresh code quote", "Actualizar cita de código"), quote.label()))
                                             .tooltip(crate::i18n::t(
                                                 "Reload updated lines from disk",
                                                 "Releer líneas actualizadas desde disco",
@@ -294,6 +298,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("rm-quote", q_ix))
+                                        .map(|b| cockpit_button::keyboard_button(b, format!("{}: {}", crate::i18n::t("Remove code quote", "Quitar cita de código"), quote.label())))
                                         .cursor_pointer()
                                         .text_size(px(11.))
                                         .text_color(muted)
@@ -415,6 +420,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id("dismiss-prompt-opt-notice")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Dismiss notice", "Cerrar aviso")))
                                         .cursor_pointer()
                                         .text_size(px(11.))
                                         .text_color(muted)

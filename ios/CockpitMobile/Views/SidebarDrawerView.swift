@@ -8,6 +8,8 @@ import UIKit
 struct SidebarDrawerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
+    @AccessibilityFocusState private var drawerFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var pendingChatDeletion: LocalAiChat?
     @State private var draftsOpen = false
     @State private var query = ""
@@ -52,14 +54,16 @@ struct SidebarDrawerView: View {
         let themeSpec = CockpitTheme.currentSpec
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 CockpitLogoShape()
                     .fill(CockpitTheme.ink)
                     .frame(width: 20, height: 20)
                 Text("Cockpit")
                     .font(.system(size: 17, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundColor(CockpitTheme.ink)
-                Spacer()
+                Spacer(minLength: 0)
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
                         expandedFull.toggle()
@@ -74,7 +78,9 @@ struct SidebarDrawerView: View {
                         .clipShape(Circle())
                 }
                 .accessibilityLabel(expandedFull ? uiText("Narrow sidebar", "Reducir barra lateral") : uiText("Expand sidebar", "Ampliar barra lateral"))
-                if expandedFull {
+                .accessibilityFocused($drawerFocused)
+                .onAppear { drawerFocused = true }
+                if expandedFull || voiceOver {
                     Button {
                         store.showDrawer = false
                     } label: {
@@ -97,14 +103,18 @@ struct SidebarDrawerView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                        Text(uiText("New", "Nuevo")).font(.system(size: 12, weight: .bold))
+                        Text(uiText("New", "Nuevo"))
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                     .foregroundColor(CockpitTheme.primaryFg)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .frame(height: 34)
                     .background(CockpitTheme.primaryBg)
                     .clipShape(Capsule())
                 }
+                .accessibilityLabel(uiText("New chat", "Nuevo chat"))
             }
 
             HStack(spacing: 8) {
@@ -134,6 +144,7 @@ struct SidebarDrawerView: View {
                         .font(.system(size: 14, weight: .medium)).foregroundColor(CockpitTheme.ink)
                         .padding(.horizontal, 12).frame(minHeight: 42).background(CockpitTheme.elevated).clipShape(Capsule())
                     }
+                    .accessibilityValue(draftsOpen ? uiText("Expanded", "Expandido") : uiText("Collapsed", "Contraído"))
                     if draftsOpen {
                         if store.visibleDrafts.isEmpty {
                             Text(uiText("No drafts", "No tienes borradores")).font(.caption).foregroundColor(CockpitTheme.muted).padding(10)

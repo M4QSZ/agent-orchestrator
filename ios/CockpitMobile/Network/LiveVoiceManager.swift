@@ -39,6 +39,24 @@ final class LiveVoiceManager: ObservableObject {
     static let keyEcho = "live_voice_echo_guard"
 
     @Published var state: LiveVoiceState = .disconnected
+    private var microphoneDenied = false
+
+    /// Keep transcripts, server errors, audio samples and elapsed time out of announcements.
+    var spokenStatus: String {
+        switch state {
+        case .disconnected: return uiText("Live Voice ended", "Voz en Vivo finalizada")
+        case .connecting: return uiText("Connecting Live Voice", "Conectando Voz en Vivo")
+        case .listening: return micActive ? uiText("Listening", "Escuchando") : uiText("Microphone muted", "Micrófono silenciado")
+        case .speaking: return uiText("Speaking", "Hablando")
+        case .executingTool: return uiText("Sending instructions", "Enviando instrucciones")
+        case .error:
+            return microphoneDenied ? Self.permissionNotice : uiText("Live Voice error", "Error de Voz en Vivo")
+        }
+    }
+
+    static var permissionNotice: String {
+        uiText("Allow microphone access in Settings to use Live Voice.", "Activa el permiso de Micrófono en Ajustes para Voz en Vivo.")
+    }
     @Published var micActive = false
     @Published var speakerMuted = false
     @Published var collapsed = false
@@ -167,6 +185,7 @@ final class LiveVoiceManager: ObservableObject {
     }
 
     func start() {
+        microphoneDenied = false
         stop(clearBanner: true)
         let key = resolvedApiKey()
         guard !key.isEmpty else {
@@ -178,8 +197,9 @@ final class LiveVoiceManager: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 guard granted else {
+                    self.microphoneDenied = true
                     self.state = .error
-                    self.errorMessage = uiText("Allow microphone access in Settings to use Live Voice.", "Activa el permiso de Micrófono en Ajustes para Voz en Vivo.")
+                    self.errorMessage = Self.permissionNotice
                     return
                 }
                 self.beginSession(apiKey: key)

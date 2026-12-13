@@ -13,6 +13,7 @@ import UIKit
 struct ComposerDockView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
+    @FocusState private var editingMessage: Bool
     @ObservedObject var voice: VoiceDictationManager
     @ObservedObject var liveVoice: LiveVoiceManager
     let isLandscape: Bool
@@ -77,6 +78,8 @@ struct ComposerDockView: View {
 
             VStack(spacing: 8) {
                 TextField(placeholder, text: $store.composerText, axis: .vertical)
+                    .focused($editingMessage)
+                    .accessibilityLabel(uiText("Message", "Mensaje"))
                     .lineLimit(1...5)
                     .font(.system(size: 15))
                     .foregroundColor(CockpitTheme.ink)
@@ -175,6 +178,7 @@ struct ComposerDockView: View {
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
                             .cornerRadius(18)
                         }
+                        .accessibilityLabel(uiText("Guide the running agent", "Guiar al agente en ejecución"))
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
 
@@ -195,9 +199,27 @@ struct ComposerDockView: View {
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: adaptiveMode)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: showSteer)
-        .onChange(of: voice.errorMessage) { err in
-            if let err { store.statusBanner = err }
+        .onChange(of: store.showDrawer) { open in
+            if open { editingMessage = false }
         }
+        .onChange(of: voice.errorMessage) { err in
+            if let err {
+                store.showToast(err)
+                announceStatus(err)
+            }
+        }
+        .onChange(of: voice.isRecording) { recording in
+            if recording { announceStatus(uiText("Listening for dictation", "Escuchando dictado")) }
+        }
+        .onChange(of: liveVoice.spokenStatus) { status in
+            if !store.showDrawer { announceStatus(status) }
+        }
+    }
+
+    private func openVoiceSettings() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.liveVoiceAutoStartAfterSave = false
+        store.showLiveVoiceSettingsSheet = true
     }
 
     @ViewBuilder
@@ -235,7 +257,7 @@ struct ComposerDockView: View {
             .opacity(canSend ? 1 : 0.35)
             .disabled(!canSend)
             .transition(.scale(scale: 0.82).combined(with: .opacity))
-            .accessibilityLabel(uiText("Send message", "Enviar mensaje"))
+            .accessibilityLabel(showSteer ? uiText("Queue message", "Poner mensaje en fila") : uiText("Send message", "Enviar mensaje"))
 
         case .liveActive(let lvState):
             let activeBg: Color = {
@@ -257,11 +279,9 @@ struct ComposerDockView: View {
             .onTapGesture {
                 liveVoice.stop(clearBanner: true)
             }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                store.liveVoiceAutoStartAfterSave = false
-                store.showLiveVoiceSettingsSheet = true
-            }
+            .onLongPressGesture(minimumDuration: 0.45, perform: openVoiceSettings)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAction(named: Text(uiText("Live Voice settings", "Ajustes de Voz en Vivo")), openVoiceSettings)
             .transition(.scale(scale: 0.82).combined(with: .opacity))
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(uiText("End Live Voice", "Finalizar Voz en Vivo"))
@@ -286,11 +306,9 @@ struct ComposerDockView: View {
                     liveVoice.start()
                 }
             }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                store.liveVoiceAutoStartAfterSave = false
-                store.showLiveVoiceSettingsSheet = true
-            }
+            .onLongPressGesture(minimumDuration: 0.45, perform: openVoiceSettings)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAction(named: Text(uiText("Live Voice settings", "Ajustes de Voz en Vivo")), openVoiceSettings)
             .transition(.scale(scale: 0.82).combined(with: .opacity))
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(uiText("Start Live Voice", "Iniciar Voz en Vivo"))

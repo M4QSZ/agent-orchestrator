@@ -95,6 +95,7 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .id("modal-hub-quit-btn")
+                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Quit Cockpit completely", "Salir completamente de Cockpit")))
                             .px_2p5()
                             .py(px(3.))
                             .rounded_full()
@@ -355,6 +356,13 @@ impl AgentCockpitApp {
                 h_flex()
                     .items_stretch()
                     .id("floating-modal-card")
+                    .role(gpui::Role::Dialog)
+                    .aria_modal(true)
+                    .aria_label(if menu_visible {
+                        crate::i18n::tr(lang, "Settings", "Ajustes").to_owned()
+                    } else {
+                        title.clone()
+                    })
                     .occlude()
                     .w_full()
                     .max_w(px(modal_max_w))
@@ -416,6 +424,7 @@ impl AgentCockpitApp {
                                                                 LucideIconName::List
                                                             })
                                                             .tooltip(label)
+                                                            .tab_stop(true)
                                                             .accessibility_label(label)
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 if compact_hub {
@@ -512,9 +521,7 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .id("close-modal-btn")
-                                            .role(gpui::Role::Button)
-                                            .aria_label(crate::i18n::tr(lang, "Close", "Cerrar"))
-                                            .tab_stop(true)
+                                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
                                             .size(px(30.))
                                             .flex_shrink_0()
                                             .bg(pal.pill_bg)
@@ -524,7 +531,6 @@ impl AgentCockpitApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(move |s| s.bg(row_hover))
-                                            .focus_visible(move |s| s.bg(row_hover))
                                             .tooltip(move |w, cx| {
                                                 make_wrapped_tooltip(
                                                     crate::i18n::tr(lang, "Close", "Cerrar").into(),

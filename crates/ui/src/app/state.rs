@@ -252,6 +252,9 @@ pub struct AgentCockpitApp {
 
     // Accounts, Plan Quotas, Bridges, Skills, Models, History modals
     pub(in crate::app) active_modal: Option<ActiveModal>,
+    pub(in crate::app) modal_focus: gpui::FocusHandle,
+    pub(in crate::app) modal_end: gpui::FocusHandle,
+    pub(in crate::app) modal_return_focus: Option<gpui::WeakFocusHandle>,
     pub(in crate::app) account_tab: AgentKind,
     pub(in crate::app) account_busy: Option<AgentKind>,
     pub(in crate::app) account_choice: [Option<String>; 4],
@@ -429,6 +432,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) timeline_selection: chat_history::TimelineSelection,
     pub(in crate::app) timeline_hovered: bool,
     pub(in crate::app) timeline_hover_slot: Option<usize>,
+    pub(in crate::app) timeline_focus: gpui::FocusHandle,
+    pub(in crate::app) timeline_keyboard_turn: Option<usize>,
     pub(in crate::app) timeline_menu_hovered: bool,
     pub(in crate::app) timeline_close_task: Option<Task<()>>,
     pub(in crate::app) failover_attempted_turns: HashSet<usize>,

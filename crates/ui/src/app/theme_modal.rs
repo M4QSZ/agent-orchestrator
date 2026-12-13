@@ -279,6 +279,8 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("theme-mono-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Monochrome", "Monocromático")))
+                                    .aria_toggled(mono_now.into())
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
@@ -327,6 +329,8 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("theme-hc-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "High contrast", "Alto contraste")))
+                                    .aria_toggled(hc_now.into())
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
@@ -376,6 +380,8 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("theme-glass-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Glass", "Vidrio")))
+                                    .aria_toggled(glass_now.into())
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
@@ -435,6 +441,7 @@ impl AgentCockpitApp {
                                 let is_en = lang_now == crate::i18n::UiLanguage::En;
                                 h_flex()
                                     .id("theme-lang-toggle")
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Switch to Spanish", "Cambiar a inglés")))
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
@@ -587,6 +594,8 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .id("theme-glass-balanced-reset")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Balanced (75%)", "Equilibrado (75%)")))
+                                        .aria_toggled((current_pct > 65 && current_pct < 85).into())
                                         .items_center()
                                         .gap_1p5()
                                         .px_2p5()
@@ -651,6 +660,8 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .id("theme-glass-soft-btn")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Soft frost (55%)", "Suave (55%)")))
+                                        .aria_toggled((current_pct <= 65).into())
                                         .flex_shrink_0()
                                         .items_center()
                                         .gap_1p5()
@@ -892,6 +903,8 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .id("theme-glass-frosted-btn")
+                                        .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Dense frosted (95%)", "Esmerilado (95%)")))
+                                        .aria_toggled((current_pct >= 85).into())
                                         .flex_shrink_0()
                                         .items_center()
                                         .gap_1p5()

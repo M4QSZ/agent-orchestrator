@@ -9,6 +9,46 @@ mod menu;
 
 pub(super) const MIN_CHAT_WIDTH: f32 = 520.;
 
+// Keyboard previews describe one exchange, even when the pointer groups
+// multiple exchanges into one of the 22 visual slots.
+fn keyboard_position(key: &str, rail_focused: bool, current: usize, total: usize) -> Option<usize> {
+    let last = total.checked_sub(1)?;
+    let current = current.min(last);
+    match key {
+        "enter" | "return" | "space" if rail_focused => Some(current),
+        "up" => Some(current.saturating_sub(1)),
+        "down" => Some((current + 1).min(last)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
+}
+
+// Inverse of the integer division used by the visual buckets below.
+fn slot_for_exchange(position: usize, total: usize, count: usize) -> usize {
+    ((position + 1) * count).div_ceil(total) - 1
+}
+
+#[cfg(test)]
+#[test]
+fn keyboard_previews_reach_every_exchange_even_in_dense_chats() {
+    for total in [1, 22, 23, 65, 201] {
+        let count = total.min(22);
+        for pos in 0..total {
+            let slot = slot_for_exchange(pos, total, count);
+            assert!((slot * total / count..(slot + 1) * total / count).contains(&pos));
+            assert_eq!(keyboard_position("up", false, pos, total), Some(pos.saturating_sub(1)));
+            assert_eq!(keyboard_position("down", true, pos, total), Some((pos + 1).min(total - 1)));
+        }
+    }
+    for key in ["enter", "return", "space"] {
+        assert_eq!(keyboard_position(key, true, 3, 9), Some(3));
+        assert_eq!(keyboard_position(key, false, 3, 9), None);
+    }
+    assert_eq!(keyboard_position("down", true, 0, 0), None);
+    assert_eq!(keyboard_position("tab", true, 3, 9), None);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct TimelineBarSpec {
     slot_key: usize,
@@ -398,7 +438,16 @@ impl AgentCockpitApp {
 
         let selection = self.timeline_selection.ids_for(thread.id);
         let slot_count = slots.len().max(1);
-        let hover_slot = self.timeline_hover_slot.filter(|idx| *idx < slots.len());
+        let keyboard_pos = self.timeline_keyboard_turn
+            .and_then(|id| markers.iter().position(|(_, turn)| turn.id == id));
+        let hover_slot = keyboard_pos
+            .map(|pos| slot_for_exchange(pos, total, slot_count))
+            .or_else(|| self.timeline_hover_slot.filter(|idx| *idx < slots.len()));
+        let current_ix = hover_slot.map(|idx| slots[idx].target_turn_ix).or(selected);
+        let current_pos = keyboard_pos.or_else(|| {
+            markers.iter().position(|(index, _)| Some(*index) == current_ix)
+        }).unwrap_or(0);
+        let thread_id = thread.id;
         let thread_salt = {
             use std::hash::{Hash as _, Hasher as _};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -542,19 +591,25 @@ impl AgentCockpitApp {
         let menu = hover_slot.map(|idx| {
             let slot = &slots[idx];
             let mid = rail_height * 0.5 + (idx as f32 + 0.5 - slot_count as f32 * 0.5) * fixed_slot_h;
+            let (positions, kind, mods, tools) = if let Some(pos) = keyboard_pos {
+                let (kind, _, mods, tools) = classify_turn(markers[pos].0);
+                (pos..pos + 1, kind, mods, tools)
+            } else {
+                (slot.range_lo..slot.range_hi, slot.kind, slot.mod_count, slot.tool_count)
+            };
             let mut tags = Vec::new();
-            if slot.kind == SlotKind::Running {
+            if kind == SlotKind::Running {
                 tags.push(crate::i18n::t("Running", "En curso").to_string());
-            } else if slot.kind == SlotKind::Error {
+            } else if kind == SlotKind::Error {
                 tags.push("Error".to_owned());
-            } else if slot.mod_count > 0 {
-                tags.push(format!("{} {}", slot.mod_count, crate::i18n::t("files", "arch.")));
+            } else if mods > 0 {
+                tags.push(format!("{} {}", mods, crate::i18n::t("files", "arch.")));
             }
-            if slot.tool_count > 0 {
-                tags.push(format!("{} {}", slot.tool_count, crate::i18n::t("steps", "pasos")));
+            if tools > 0 {
+                tags.push(format!("{} {}", tools, crate::i18n::t("steps", "pasos")));
             }
             self.timeline_menu(thread, &markers, menu::PreviewRange {
-                positions: slot.range_lo..slot.range_hi,
+                positions,
                 anchor: mid,
                 left: rail_width,
                 max_height: rail_height,
@@ -564,6 +619,48 @@ impl AgentCockpitApp {
 
         v_flex()
             .id("chat-timeline-rail")
+            .track_focus(&self.timeline_focus)
+            .role(gpui::Role::Group)
+            .aria_label(crate::i18n::t("Conversation timeline", "Línea de tiempo de la conversación"))
+            .aria_expanded(hover_slot.is_some())
+            .aria_description(crate::i18n::t(
+                "Enter shows options. Use Up and Down to browse exchanges, Tab for actions and Escape to close.",
+                "Enter muestra las opciones. Usa las flechas arriba y abajo para recorrer intercambios, Tab para las acciones y Escape para cerrar.",
+            ))
+            .focus_visible(move |style| {
+                style.shadow(vec![gpui::BoxShadow::new(
+                    px(0.), px(0.), gpui::rgb_to_hsla(primary_rgb),
+                ).spread_radius(px(2.))])
+            })
+            .capture_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.modifiers.modified() || this.active_modal.is_some()
+                    || this.active_thread != Some(thread_id)
+                {
+                    return;
+                }
+                if key.key == "escape" && this.timeline_hover_slot.is_some() {
+                    this.reset_timeline_hover();
+                } else if let Some(pos) = keyboard_position(
+                    &key.key, this.timeline_focus.is_focused(window), current_pos, total,
+                ) {
+                    let Some(turn_id) = this.active_thread_ref()
+                        .and_then(|thread| thread.turns.iter().filter(|t| t.is_user).nth(pos))
+                        .map(|turn| turn.id)
+                    else {
+                        return;
+                    };
+                    this.timeline_close_task = None;
+                    this.timeline_keyboard_turn = Some(turn_id);
+                    this.timeline_hover_slot = Some(slot_for_exchange(pos, total, slot_count));
+                } else {
+                    return;
+                }
+                window.focus(&this.timeline_focus, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .absolute()
             .left(px(8.))
             .top(px(56.))
@@ -578,8 +675,8 @@ impl AgentCockpitApp {
                     .relative()
                     .w_full()
                     .py_2p5()
-                    .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-                        this.timeline_pointer(false, *inside, cx);
+                    .on_hover(cx.listener(|this, inside: &bool, window, cx| {
+                        this.timeline_pointer(false, *inside, window, cx);
                     }))
                     // Visual bars layer (inline during panel slide / idle so it tracks sidebar spring 1:1).
                     .child(bars_layer)
@@ -602,8 +699,10 @@ impl AgentCockpitApp {
                                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                         if *hovered {
                                             if !this.timeline_hovered
+                                                || this.timeline_keyboard_turn.is_some()
                                                 || this.timeline_hover_slot != Some(idx)
                                             {
+                                                this.timeline_keyboard_turn = None;
                                                 this.timeline_hovered = true;
                                                 this.timeline_hover_slot = Some(idx);
                                                 cx.notify();
@@ -613,6 +712,7 @@ impl AgentCockpitApp {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
+                                            this.timeline_keyboard_turn = None;
                                             this.timeline_hover_slot = Some(idx);
                                             this.jump_to_turn(target_ix, cx);
                                         }),
@@ -622,6 +722,7 @@ impl AgentCockpitApp {
                                             if ev.pressed_button == Some(MouseButton::Left)
                                                 && this.timeline_hover_slot != Some(idx)
                                             {
+                                                this.timeline_keyboard_turn = None;
                                                 this.timeline_hover_slot = Some(idx);
                                                 this.jump_to_turn(target_ix, cx);
                                             }

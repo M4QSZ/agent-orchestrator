@@ -123,6 +123,10 @@ class CockpitActivity : Activity() {
     internal var isTrustedDevice: Boolean? = null
 
     internal var node: Node? = null
+        set(value) {
+            if (field != value) previousProgress = null
+            field = value
+        }
     internal var activeEndpoint: String = ""
     internal var activeTransportTag: String = ""
     internal var lastLanProbeMs: Long = 0L
@@ -134,7 +138,7 @@ class CockpitActivity : Activity() {
     internal var visibleThread: String? = null
     internal var isConnected = false
     internal var isRunning = false
-    private var prevRunning = false
+    private var previousProgress: ChatProgress? = null
     private var pushRegisteredFor: String? = null
     private var started = false
     private var loading = false
@@ -355,8 +359,13 @@ class CockpitActivity : Activity() {
         if (requestCode == REQUEST_AUDIO_FOR_DICTATION) {
             if (granted) {
                 startVoice()
-            } else {
-                launchLegacyVoiceIntent()
+            } else if (!isFinishing && !isDestroyed) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(uiText("Microphone access denied", "Acceso al micrófono denegado"))
+                    .setMessage(uiText("Allow access in Settings to dictate in Cockpit, or use your device’s speech recognition.", "Permite el acceso en Ajustes para dictar en Cockpit o usa el reconocimiento de voz del dispositivo."))
+                    .setNegativeButton(uiText("Cancel", "Cancelar"), null)
+                    .setPositiveButton(uiText("Use device", "Usar dispositivo")) { _, _ -> launchLegacyVoiceIntent() }
+                    .show()
             }
         } else if (requestCode == REQUEST_AUDIO_FOR_LIVE_VOICE) {
             if (granted) {
@@ -526,6 +535,7 @@ class CockpitActivity : Activity() {
         }
         val modeChanged = adaptiveActionMode.isNotEmpty() && adaptiveActionMode != nextMode
         adaptiveActionMode = nextMode
+        sendBtn.isLongClickable = !hasText && !showStop
 
         when {
             showStop -> {
@@ -549,7 +559,7 @@ class CockpitActivity : Activity() {
                 }
                 sendBtn.isEnabled = canSend
                 sendBtn.alpha = if (canSend) 1f else 0.35f
-                sendBtn.contentDescription = uiText("Send message", "Enviar mensaje")
+                sendBtn.contentDescription = if (showSteer) uiText("Queue message", "Poner mensaje en fila") else uiText("Send message", "Enviar mensaje")
                 sendBtn.setOnClickListener { send() }
             }
             lvActive -> {
@@ -693,6 +703,30 @@ class CockpitActivity : Activity() {
         }
     }
 
+    private fun updateChatProgress(target: Node) {
+        if (localAiMode) {
+            previousProgress = null
+            return
+        }
+        val thread = threads().find { it.optString("id") == selected }
+        val current = ChatProgress(
+            server = target.url, thread = thread?.optString("id"),
+            running = thread?.optBoolean("running") == true,
+            queued = (thread?.optInt("queued") ?: 0).coerceAtLeast(0), connected = isConnected,
+        )
+        if (current.finished(previousProgress)) {
+            val title = thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
+            postLocalAlert(uiText("Turn complete", "Turno completado"), title, 9011)
+        }
+        // The visible subtitle can include project names and changing resource counters.
+        // Only announce the transition itself, and never interrupt a dialog or another app.
+        if (started && hasWindowFocus()) {
+            @Suppress("DEPRECATION")
+            current.announcement(previousProgress)?.let { hostTitle.announceForAccessibility(it) }
+        }
+        previousProgress = current
+    }
+
     internal fun refresh() {
         val target = node ?: run {
             updateLayoutForConnection()
@@ -727,11 +761,7 @@ class CockpitActivity : Activity() {
                             }
                         }
                         renderState()
-                        if (prevRunning && !isRunning) {
-                            val title = threads().find { it.optString("id") == selected }?.optString("title").orEmpty().ifBlank { "Cockpit" }
-                            postLocalAlert(uiText("Turn complete", "Turno completado"), title, 9011)
-                        }
-                        prevRunning = isRunning
+                        updateChatProgress(target)
                         if (pushRegisteredFor != target.url) {
                             pushRegisteredFor = target.url
                             worker.execute {
@@ -757,6 +787,7 @@ class CockpitActivity : Activity() {
                         }
                     }.onFailure { err ->
                         isConnected = false
+                        updateChatProgress(target)
                         updateTransportIndicator()
                         statusLine.text = shortNetError(err)
                         statusLine.visibility = View.VISIBLE

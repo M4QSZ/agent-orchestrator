@@ -40,7 +40,12 @@ final class CockpitStore: ObservableObject {
     let transport = CockpitTransport()
 
     @Published var savedNodes: [Node] = []
-    @Published var node: Node? { didSet { bindDraft() } }
+    @Published var node: Node? {
+        didSet {
+            if oldValue != node { previousProgress = nil }
+            bindDraft()
+        }
+    }
     @Published var snapshot = ParsedSnapshot()
     @Published var selectedThreadId: String? { didSet { bindDraft() } }
     @Published var selectedProjectFilter: String?
@@ -134,6 +139,10 @@ final class CockpitStore: ObservableObject {
     func flushDrafts() {
         draftWrite?.cancel()
         draftWrite = nil
+        #if COCKPIT_MOBILE_QA && targetEnvironment(simulator)
+        // Keep the connected fixture's drafts in this launch only.
+        if ProcessInfo.processInfo.arguments.contains("-fixture-chat") { return }
+        #endif
         if let data = try? JSONEncoder().encode(drafts), let raw = String(data: data, encoding: .utf8) {
             store.put(Self.draftsKey, value: raw)
         }
@@ -194,7 +203,7 @@ final class CockpitStore: ObservableObject {
     }
 
     private var shownDeviceReqId: String?
-    private var prevRunning = false
+    private var previousProgress: ChatProgress?
     private var pushRegisteredFor: String?
     private var pollingTask: Task<Void, Never>?
     private var isRefreshing = false
@@ -525,6 +534,12 @@ final class CockpitStore: ObservableObject {
 
     func startPolling() {
         stopPolling()
+        #if COCKPIT_MOBILE_QA && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-fixture-chat") {
+            loadChatFixture()
+            return
+        }
+        #endif
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshNow()
@@ -647,6 +662,26 @@ final class CockpitStore: ObservableObject {
         }
     }
 
+    private func updateChatProgress(for target: Node) {
+        guard !localAiMode else {
+            previousProgress = nil
+            return
+        }
+        let thread = activeThread
+        let current = ChatProgress(server: target.url, thread: thread?.id, running: thread?.running == true,
+                                   queued: max(0, thread?.queued ?? 0), connected: isConnected)
+        if current.finished(since: previousProgress) {
+            postLocalNotification(
+                title: uiText("Turn complete", "Turno completado"),
+                body: thread?.title ?? uiText("The agent on your PC has finished.", "Tu agente en la PC terminó.")
+            )
+        }
+        if !showDrawer, let text = current.announcement(since: previousProgress) {
+            announceStatus(text)
+        }
+        previousProgress = current
+    }
+
     func refreshNow() async {
         guard let target = node, !isRefreshing else { return }
         isRefreshing = true
@@ -657,7 +692,7 @@ final class CockpitStore: ObservableObject {
             let rawState = try await transport.callNode(target: target, path: "/v1/state")
             let rawPending = try? await transport.callNode(target: target, path: "/v1/device/pending")
 
-            guard node?.url == target.url else { return }
+            guard node == target else { return }
             isConnected = true
             activeTransportTag = transport.activeTransportTag
             activeEndpoint = transport.activeEndpoint
@@ -679,13 +714,7 @@ final class CockpitStore: ObservableObject {
                 selectedThreadId = resolved
                 store.put("last_thread:\(target.url)", value: resolved)
             }
-            if prevRunning && !isRunning {
-                postLocalNotification(
-                    title: uiText("Turn complete", "Turno completado"),
-                    body: activeThread?.title ?? uiText("The agent on your PC has finished.", "Tu agente en la PC terminó.")
-                )
-            }
-            prevRunning = isRunning
+            updateChatProgress(for: target)
             if pushRegisteredFor != target.url {
                 pushRegisteredFor = target.url
                 requestNotificationPermissionIfNeeded()
@@ -706,8 +735,9 @@ final class CockpitStore: ObservableObject {
                 )
             }
         } catch {
-            guard node?.url == target.url else { return }
+            guard node == target else { return }
             isConnected = false
+            updateChatProgress(for: target)
             statusBanner = CockpitTransport.shortNetError(error)
         }
     }

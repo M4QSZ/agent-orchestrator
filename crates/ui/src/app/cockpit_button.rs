@@ -18,6 +18,42 @@ use gpui_kit::component::{
 
 use super::tooltips_hover::make_wrapped_tooltip;
 
+/// Custom icon buttons need both a focus handle and a place in the tab order.
+/// GPUI sends Enter and Space through the same click listener as the pointer.
+pub(super) fn keyboard_button(
+    control: gpui::Stateful<gpui::Div>,
+    label: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{BoxShadow, StatefulInteractiveElement, px, rgb_to_hsla};
+    control
+        .focusable()
+        .tab_stop(true)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .focus_visible(|style| {
+            let ink = rgb_to_hsla(crate::theme::current_palette().fg);
+            style.shadow(vec![BoxShadow::new(px(0.), px(0.), ink).spread_radius(px(2.))])
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn custom_buttons_support_focus_click_and_state_in_both_languages() {
+    use gpui::{Element, StatefulInteractiveElement, accesskit, div};
+    for (label, state) in [("Micrófono", true), ("Microphone", false)] {
+        let button = keyboard_button(div().id("voice-control"), label)
+            .aria_toggled(state.into())
+            .on_click(|_, _, _| {});
+        let mut node = accesskit::Node::new(button.a11y_role().unwrap());
+        button.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some(label));
+        assert_eq!(node.role(), gpui::Role::Button);
+        assert!(node.supports_action(accesskit::Action::Focus));
+        assert!(node.supports_action(accesskit::Action::Click));
+        assert_eq!(node.toggled(), Some(state.into()));
+    }
+}
+
 /// Drop-in replacement for `gpui_kit::component::button::Button` whose `.tooltip(...)`
 /// renders Cockpit's sleek rounded hover tooltip (`make_wrapped_tooltip`) instead of the
 /// legacy flat `Tooltip::new` box.
