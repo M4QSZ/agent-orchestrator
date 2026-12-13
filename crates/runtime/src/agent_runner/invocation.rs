@@ -157,6 +157,12 @@ fn prepare_expanded_prompt(
             "measuring".to_string()
         };
         if spec.pc_control {
+            if !is_subagent {
+                expanded_prompt.push_str("\n\n[Suite] For Cockpit Suite version checks use cockpit_suite_releases(repo: agent-orchestrator or Agenda-Equipo, perPage: 16) via local gh. A GitHub bridge 404 can mean private repo access is missing. Never infer up-to-date from a failed lookup.");
+                if cfg!(target_os = "windows") && spec.kind == AgentKind::CodexCli {
+                    expanded_prompt.push_str("\n[Windows] Prefer pc_ui_tree for supported native apps. For cua_repl obtain a live windowId from listApps() or listWindows() before cua.getApp({ windowId }). Never pass a name. If the native pipe is unavailable, reconnect once, then use a permitted read-only connector or pc_ui_tree. Never bypass a restriction or replay input.");
+                }
+            }
             if spec.kind == AgentKind::CodexCli
                 && !is_subagent
                 && spec.resume_id.as_deref().is_none_or(str::is_empty)

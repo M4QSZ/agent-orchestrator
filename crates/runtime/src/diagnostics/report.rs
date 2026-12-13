@@ -169,6 +169,15 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
+    if tool == "github/list_releases" && msg_low.contains("404")
+        && (msg_low.contains("/releases") || msg_low.contains("not found"))
+    {
+        return HumanSummary {
+            tag: "GitHub · Versiones",
+            title: "GitHub no encontró las versiones con la sesión del puente".into(),
+            hint: "Un repositorio privado puede devolver 404 sin acceso. Comprueba la cuenta y el repositorio. Para Cockpit Suite usa cockpit_suite_releases con la sesión local de GitHub CLI.",
+        };
+    }
     if matches!(tool.as_str(), "cockpit/pc_ui_tree" | "cockpit/pc_act")
         && msg_low.starts_with("macos denegó")
         && (msg_low.contains("(-25211)") || msg_low.contains("(-1743)"))
@@ -193,6 +202,20 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     if tool == "cua_repl/js" {
+        if msg_low.contains("windows getapp requires") && msg_low.contains("windowid") {
+            return HumanSummary {
+                tag: "Computer Use · Ventana",
+                title: "Windows necesita el identificador de la ventana".into(),
+                hint: "Busca la ventana con listApps() o listWindows() y usa cua.getApp({ windowId }) con el identificador actual.",
+            };
+        }
+        if msg_low.contains("native pipe is unavailable") || msg_low.contains("failed to connect native pipe") {
+            return HumanSummary {
+                tag: "Computer Use · Canal nativo",
+                title: "El canal de escritorio de Windows no está disponible".into(),
+                hint: "Recupera la sesión una vez. Si sigue sin conectar, consulta el estado con pc_ui_tree en una app permitida. No repitas clics ni escrituras.",
+            };
+        }
         if msg_low.contains("transport closed") {
             return HumanSummary {
                 tag: "Computer Use · Conexión",

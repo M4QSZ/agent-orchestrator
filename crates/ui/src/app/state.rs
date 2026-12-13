@@ -376,6 +376,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) live_voice: live_voice_ui::LiveVoiceUiState,
 
     // Captured non-billing errors + per-model usage tracking
+    pub(in crate::app) inbox: super::incident_inbox::Inbox,
     pub(in crate::app) bug_logs: Vec<BugReportEntry>,
     pub(in crate::app) bug_copied: bool,
     pub(in crate::app) bug_copied_id: Option<usize>,

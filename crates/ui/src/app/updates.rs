@@ -49,6 +49,9 @@ impl AgentCockpitApp {
                 .spawn(async { check_github_release() })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if result.is_err() {
+                    orchestrator_runtime::incident_inbox::update_failed();
+                }
                 let requested = this.checking_update.finish();
                 if this.disk_binary_updated || this.update_installing {
                     cx.notify();
@@ -182,6 +185,7 @@ impl AgentCockpitApp {
                         }
                     }
                     Err(err) => {
+                        orchestrator_runtime::incident_inbox::update_failed();
                         this.update_check_status = Some(format!(
                             "{}: {err}",
                             tr(lang, "Update failed", "Error al actualizar"),
@@ -218,6 +222,7 @@ impl AgentCockpitApp {
                 cx.quit();
             }
             Err(err) => {
+                orchestrator_runtime::incident_inbox::update_failed();
                 self.staged_update = None;
                 self.active_modal = Some(ActiveModal::WhatsNew);
                 self.update_check_status = Some(format!(
@@ -273,6 +278,7 @@ impl AgentCockpitApp {
                 cx.quit();
             }
             Err(err) => {
+                orchestrator_runtime::incident_inbox::update_failed();
                 self.staged_update = None;
                 self.active_modal = Some(ActiveModal::WhatsNew);
                 self.update_check_status = Some(format!(

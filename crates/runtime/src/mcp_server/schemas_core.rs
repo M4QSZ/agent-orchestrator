@@ -460,6 +460,8 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
                 "since":{"type":"string","description":"Previous revision"}
             }}
         }));
+        tools.push(json!({"name":"cockpit_suite_releases","description":"List Cockpit Suite releases using local GitHub CLI authorization, including the private suite repository. Never returns credentials.","annotations":{"readOnlyHint":true},
+            "inputSchema":{"type":"object","properties":{"repo":{"enum":["agent-orchestrator","Agenda-Equipo"]},"perPage":{"type":"integer","minimum":1,"maximum":100}},"required":["repo"],"additionalProperties":false}}));
         tools.push(json!({"name":"pc_run_command_queued", "description":"Manage the machine's FIFO for heavy local development commands. Use instead of launching builds or scripts directly. Returns a job ID immediately.",
             "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","status","cancel"]},"command":{"type":"string"},"working_dir":{"type":"string"},"id":{"type":"string"},"timeout_secs":{"type":"integer"}},"required":["action"]}}));
         tools.push(json!({"name":"cockpit_git_bisect", "description":"Run automated `git bisect` inside a temporary detached worktree (zero LLM tokens, leaves main repo clean) to find the exact commit causing a regression.",

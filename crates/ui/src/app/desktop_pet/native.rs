@@ -292,21 +292,41 @@ mod os {
         }
         w.bounds().map(|v| v * w.scale_factor())
     }
-    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App, global: bool) -> bool {
+    // SetWindowPos can synchronously send WM_MOVE, WM_SIZE and
+    // WM_DPICHANGED. Run it outside GPUI's borrowed App and only after
+    // checking that the original WindowId still owns the native handle.
+    thread_local! {
+        static MOVES: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, [i32; 4]>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    pub fn place(w: &Window, r: Bounds<Pixels>, cx: &gpui::App, global: bool) -> bool {
+        use gpui::AppContext as _;
         let Some(h) = hwnd(w) else { return false };
         let scale = if global { 1. } else { w.scale_factor() };
         let dev = |p: Pixels| (p.as_f32() * scale).round() as i32;
-        unsafe {
-            SetWindowPos(
-                h,
-                0,
-                dev(r.origin.x),
-                dev(r.origin.y),
-                dev(r.size.width),
-                dev(r.size.height),
-                0x14,
-            ) != 0
+        let target = [dev(r.left()), dev(r.top()), dev(r.size.width), dev(r.size.height)];
+        if target[2] <= 0 || target[3] <= 0 { return false; }
+        let handle = w.window_handle();
+        let id = handle.window_id();
+        if MOVES.with(|moves| moves.borrow_mut().insert(id, target).is_some()) {
+            return true;
         }
+        let mut app = cx.to_async();
+        cx.foreground_executor().spawn(async move {
+            let Some([x, y, width, height]) = MOVES.with(|moves| moves.borrow_mut().remove(&id))
+                else { return };
+            if app.update_window(handle, |_, w, _| hwnd(w)).ok().flatten() != Some(h) {
+                return;
+            }
+            unsafe {
+                let mut old = Rect::default();
+                if GetWindowRect(h, &mut old) == 0 { return; }
+                let same_size = old.right - old.left == width && old.bottom - old.top == height;
+                if same_size && old.left == x && old.top == y { return; }
+                SetWindowPos(h, 0, x, y, width, height, 0x14 | u32::from(same_size));
+            }
+        }).detach();
+        true
     }
     pub fn left_down() -> bool {
         unsafe { GetAsyncKeyState(1) < 0 }

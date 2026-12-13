@@ -49,9 +49,18 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn toggle_share_crash_reports(&mut self, cx: &mut Context<Self>) {
-        self.privacy_config.share_crash_reports = !self.privacy_config.share_crash_reports;
-        self.privacy_config.consent_reviewed = true;
-        let _ = tel_share::save_privacy_config(&self.privacy_config);
+        let mut cfg = self.privacy_config.clone();
+        cfg.share_crash_reports = !cfg.share_crash_reports;
+        if !cfg.share_crash_reports {
+            cfg.suite_crash_since = 0;
+        }
+        cfg.consent_reviewed = true;
+        if let Err(err) = tel_share::save_privacy_config(&cfg) {
+            self.privacy_notice = Some(err);
+            cx.notify();
+            return;
+        }
+        self.privacy_config = cfg;
         self.refresh_privacy_json_preview();
         self.privacy_notice = Some(if self.privacy_config.share_crash_reports {
             crate::i18n::t(
@@ -1222,8 +1231,8 @@ impl AgentCockpitApp {
                             .text_color(muted)
                             .whitespace_normal()
                             .child(crate::i18n::t(
-                                "You decide exactly what to share. Sends only ultra-compact new deltas (~200–450 B) aggregated into daily rollups (no raw per-user rows), anonymous and auditable.",
-                                "Tú decides exactamente qué compartir. Envía solo deltas nuevos ultracompactos (~200-450 B) agregados en rollups diarios (sin filas crudas por usuario), anónimo y auditable.",
+                                "Choose what to share. Usage is aggregated separately from individual error reports.",
+                                "Elige qué compartir. Las métricas de uso se agrupan por separado de los reportes de errores.",
                             )),
                     ),
             )
@@ -1234,12 +1243,34 @@ impl AgentCockpitApp {
                     "Reportes anónimos de crashes y fallos CLI",
                 ),
                 crate::i18n::t(
-                    "Shares only version, OS, engine (AGY/Claude/Codex/OpenCode), failure type (watchdog, timeout, exit_code), and count. Zero paths, zero prompts.",
-                    "Comparte solo versión, OS, motor (AGY/Claude/Codex/OpenCode), tipo de fallo (watchdog, timeout, exit_code) y conteo. Cero rutas, cero prompts.",
+                    "Share failure counts and send each incident to the private Cockpit inbox with app, OS, version, time, component, error code, exit code and line number. No chat text or paths.",
+                    "Comparte conteos y envía cada fallo a la bandeja privada de Cockpit con app, sistema, versión, hora, componente, código, salida y línea. Sin texto de chats ni rutas.",
                 ),
                 crash_on,
                 Box::new(|this, _, _, cx| this.toggle_share_crash_reports(cx)),
             ))
+            .when(crash_on, |column| column.child(toggle_row(
+                if compact_onboarding { "onboard-toggle-suite" } else { "profile-toggle-suite" },
+                crate::i18n::t("Other Cockpit Suite crashes", "Cierres de otras apps de Cockpit Suite"),
+                crate::i18n::t(
+                    "Include new system crash records for Cluster, Kepler, Tess and Obliterate. No files or memory dumps are uploaded.",
+                    "Incluye nuevos cierres de Cluster, Kepler, Tess y Obliterate registrados por el sistema. No se envían archivos ni volcados de memoria.",
+                ),
+                self.privacy_config.suite_crash_since > 0,
+                Box::new(|this, _, _, cx| {
+                    let mut cfg = this.privacy_config.clone();
+                    cfg.suite_crash_since = if cfg.suite_crash_since > 0 { 0 } else { chrono::Utc::now().timestamp() };
+                    match tel_share::save_privacy_config(&cfg) {
+                        Ok(()) => {
+                            this.privacy_config = cfg;
+                            this.refresh_privacy_json_preview();
+                            this.privacy_notice = None;
+                        }
+                        Err(err) => this.privacy_notice = Some(err),
+                    }
+                    cx.notify();
+                }),
+            )))
             .child(toggle_row(
                 if compact_onboarding { "onboard-toggle-usage" } else { "profile-toggle-usage" },
                 crate::i18n::t(

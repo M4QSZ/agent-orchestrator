@@ -56,6 +56,8 @@ pub struct TelemetryPrivacyConfig {
     #[serde(default)]
     pub share_crash_reports: bool,
     #[serde(default)]
+    pub suite_crash_since: i64,
+    #[serde(default)]
     pub share_usage_metrics: bool,
     #[serde(default = "new_install_id")]
     pub install_id: String,
@@ -71,6 +73,7 @@ impl Default for TelemetryPrivacyConfig {
         Self {
             consent_reviewed: false,
             share_crash_reports: false,
+            suite_crash_since: 0,
             share_usage_metrics: false,
             install_id: new_install_id(),
             last_sent_at: 0,
@@ -112,7 +115,11 @@ pub fn save_privacy_config(cfg: &TelemetryPrivacyConfig) -> Result<(), String> {
 
 pub fn save_privacy_config_in(base: &Path, cfg: &TelemetryPrivacyConfig) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
-    atomic_write_bytes(&privacy_path_in(base), &bytes)
+    atomic_write_bytes(&privacy_path_in(base), &bytes)?;
+    if !cfg.share_crash_reports || !cfg.consent_reviewed {
+        crate::incident_inbox::revoke(base);
+    }
+    Ok(())
 }
 
 /// Hash unidireccional compacto de 16 caracteres hex (8 bytes binarios en Postgres, nunca reversible).
@@ -606,12 +613,16 @@ pub fn build_preview(
     load_inputs_and_build(cfg, features_used).0
 }
 
-/// JSON exacto compacto que se muestra en «Ver JSON exacto» y se envía a `ingest_cockpit_telemetry`.
+/// Preview both independent requests. The background sender can drain the queue at any time.
 pub fn preview_json(cfg: &TelemetryPrivacyConfig, features_used: &[String]) -> String {
-    match build_preview(cfg, features_used) {
-        Some(payload) => serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()),
-        None => "{}".into(),
+    let compact = build_preview(cfg, features_used);
+    if cfg.share_crash_reports && cfg.consent_reviewed {
+        return serde_json::to_string_pretty(&serde_json::json!({
+            "ingest_cockpit_telemetry": compact,
+            "cockpit_inbox_pending": crate::incident_inbox::preview(&app_data_dir()),
+        })).unwrap_or_else(|_| "{}".into());
     }
+    compact.and_then(|p| serde_json::to_string_pretty(&p).ok()).unwrap_or_else(|| "{}".into())
 }
 
 /// Tamaño exacto en bytes del payload compacto minificado (0 si está apagado o sin cambios nuevos).
@@ -865,6 +876,7 @@ pub fn submit_bug_report(req: &UserBugReportRequest) -> Result<usize, String> {
             resp.text_lossy()
         ));
     }
+    crate::incident_inbox::capture("ui", "report", None);
     Ok(bytes)
 }
 
@@ -972,6 +984,7 @@ mod tests {
         let mut cfg = TelemetryPrivacyConfig {
             consent_reviewed: true,
             share_crash_reports: true,
+            suite_crash_since: 0,
             share_usage_metrics: true,
             install_id: "install-test-12345".into(),
             last_sent_at: 0,

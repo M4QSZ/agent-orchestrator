@@ -13,6 +13,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Añade una entrada saneada al final del archivo manteniendo un máximo de `KEEP` registros.
 pub fn append(entry: &Entry) -> Result<(), String> {
+    crate::incident_inbox::diagnostic(entry);
     let _guard = WRITE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut all = load_recent(KEEP - 1);
     all.push(redact_entry(entry));

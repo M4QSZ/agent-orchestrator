@@ -413,6 +413,10 @@ pub(super) fn handle_request_with_depth(
             maybe_record_mcp_call(name, &args, &result, elapsed_ms);
             if !cfg!(test) && !name.is_empty() {
                 let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                // Chat sessions already record the diagnostic with the precise tool cause.
+                if is_err && std::env::var_os("COCKPIT_THREAD_ID").is_none() {
+                    crate::incident_inbox::capture("mcp", "tool", None);
+                }
                 crate::telemetry::append_event(&crate::telemetry::TelemetryEvent::ToolRun {
                     ts_utc: chrono::Utc::now().timestamp(),
                     tool: format!("mcp_cockpit_{name}"),

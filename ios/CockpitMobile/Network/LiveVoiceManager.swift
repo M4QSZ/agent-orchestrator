@@ -49,7 +49,9 @@ final class LiveVoiceManager: ObservableObject {
     @Published var inputTranscript: String = ""
     @Published var outputTranscript: String = ""
     @Published var notice: String?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if errorMessage != nil { IncidentReports.shared.record(.voice) } }
+    }
     @Published var audioLevel: CGFloat = 0
 
     var isActive: Bool {

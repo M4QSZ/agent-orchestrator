@@ -3,7 +3,7 @@
 const issuer = 'https://token.actions.githubusercontent.com'
 const repo = 'M4QSZ/agent-orchestrator'
 export const apps = ['Cockpit', 'Cluster', 'Obliterate', 'Kepler', 'Tess']
-export const platforms = ['windows', 'macos', 'linux', 'ios', 'android', 'web']
+export const platforms = ['windows', 'macos', 'linux', 'ios', 'android', 'web', 'unknown']
 const codes = new Set([
   'panic', 'unexpected_exit', 'session_crash', 'pet_window', 'agent', 'permission',
   'delegation', 'supabase', 'github_releases_404', 'github_auth', 'cua_window_id',
@@ -38,13 +38,17 @@ export function permits(c, ids, now) {
     ids.split(',').includes(c.actor_id) && ok(c.aud, /^cockpit-inbox-[0-9a-f]{64}$/) &&
     int(c.exp, now + 1, now + 900) && int(c.nbf, 0, now) && int(c.iat, now - 600, now + 30)
 }
-export async function authorize(token, ids, get = fetch) {
+export async function authorize(token, ids, get = (url,opts) => globalThis.fetch(url,opts)) {
   try {
     const parts = token.split('.')
     if (parts.length !== 3) return null
     const [a,b,sig] = parts, head = parse(a), claims = parse(b)
-    if (head.alg !== 'RS256' || !head.kid || !permits(claims,ids,Math.floor(Date.now()/1000))) return null
-    const jwks = await (await get(issuer + '/.well-known/jwks', {redirect:'error'})).json()
+    if (head.alg !== 'RS256' || !head.kid || !permits(claims,ids,Math.floor(Date.now()/1000))) {
+      return null
+    }
+    const response = await get(issuer + '/.well-known/jwks', {redirect:'manual',headers:{accept:'application/json'}})
+    if (!response.ok) return null
+    const jwks = await response.json()
     const jwk = jwks.keys.find(k => k.kid === head.kid && k.kty === 'RSA')
     if (!jwk) return null
     const algo = {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'}

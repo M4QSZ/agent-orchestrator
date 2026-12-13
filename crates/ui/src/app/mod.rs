@@ -71,6 +71,7 @@ mod attachments_diff;
 mod autocomplete;
 mod bridges_actions;
 mod bug_modal;
+mod incident_inbox;
 mod bug_modal_entries;
 mod changes_panel;
 mod changes_panel_diff;

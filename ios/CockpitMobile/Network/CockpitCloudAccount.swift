@@ -280,11 +280,25 @@ struct CloudAccountSheetView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.dismiss) private var dismiss
 
+    @AppStorage(IncidentReports.consent) private var reportsEnabled = false
+
     var body: some View {
-        if let email = store.cloudEmail {
-            CloudDevicesSheetView(email: email)
-        } else {
-            CloudSignInSheetView()
+        VStack(spacing: 0) {
+            if let email = store.cloudEmail {
+                CloudDevicesSheetView(email: email)
+            } else {
+                CloudSignInSheetView()
+            }
+            Divider()
+            Toggle(isOn: $reportsEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Enviar errores a Cockpit").font(.subheadline.weight(.medium))
+                    Text("Solo app, plataforma, versión, hora y tipo de fallo. Sin mensajes ni datos de cuenta.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding()
+            .onChange(of: reportsEnabled) { _ in IncidentReports.shared.configure() }
         }
     }
 }

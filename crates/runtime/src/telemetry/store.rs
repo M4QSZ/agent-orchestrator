@@ -23,6 +23,7 @@ pub fn trace_log_path() -> PathBuf {
 
 /// Añade un evento de telemetría a `telemetry.jsonl` (compactando automáticamente si supera 1.5 MB).
 pub fn append_event(ev: &TelemetryEvent) {
+    crate::incident_inbox::telemetry(ev);
     append_jsonl_capped(&telemetry_path(), ev, 1_500_000, 2_500);
 }
 

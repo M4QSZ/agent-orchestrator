@@ -182,7 +182,9 @@ final class CockpitStore: ObservableObject {
     @Published var isLoadingDiff = false
     @Published var toastMessage: String?
     private var toastExpiry: Task<Void, Never>?
-    @Published var errorAlert: (title: String, message: String)?
+    @Published var errorAlert: (title: String, message: String)? {
+        didSet { if errorAlert != nil { IncidentReports.shared.record(.ui) } }
+    }
 
     private var shownDeviceReqId: String?
     private var prevRunning = false
@@ -629,6 +631,7 @@ final class CockpitStore: ObservableObject {
             statusBanner = nil
             return .success(connected)
         } catch {
+            IncidentReports.shared.record(.pairing)
             statusBanner = CockpitTransport.friendlyPairError(error)
             return .failure(error)
         }

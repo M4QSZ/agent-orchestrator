@@ -545,6 +545,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn open_bug_detector(&mut self, cx: &mut Context<Self>) {
         self.bug_copied = false;
         self.bug_copied_id = None;
+        self.inbox.reset();
         self.unseen_bug_count = 0;
         self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::BugReport);

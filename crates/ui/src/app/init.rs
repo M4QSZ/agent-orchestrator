@@ -1192,6 +1192,7 @@ impl AgentCockpitApp {
                 .collect(),
             bug_copied: false,
             bug_copied_id: None,
+            inbox: Default::default(),
             bug_notice: None,
             bug_sending: false,
             bug_sent_ok: false,

@@ -22,6 +22,9 @@ fn read_recent_crash_log_preview() -> Option<(String, String)> {
 impl AgentCockpitApp {
     pub(in crate::app) fn render_bug_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use orchestrator_runtime::diagnostics::{Category, humanize_entry, sanitize_error_snippet};
+        if self.inbox.open {
+            return self.render_inbox(cx).into_any_element();
+        }
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let theme_pal = crate::theme::current_palette();
@@ -138,6 +141,7 @@ impl AgentCockpitApp {
             .min_w_0()
             .overflow_hidden()
             .gap_3()
+            .child(h_flex().flex_wrap().gap_2().child(self.inbox_button(cx)))
             .child(
                 v_flex()
                     .id("diag-now")
@@ -603,7 +607,7 @@ impl AgentCockpitApp {
                     } else {
                         crate::i18n::t("No errors match the search filter.", "Sin errores que coincidan con el filtro de búsqueda.")
                     }),
-            );
+            ).into_any_element();
         }
 
         let hover_bg = row_hover;
@@ -611,6 +615,6 @@ impl AgentCockpitApp {
         for (ix, (entry, repeat_count)) in grouped.into_iter().enumerate() {
             column = column.child(self.render_bug_entry_card(ix, entry, repeat_count, is_dark, muted, hover_bg, cx));
         }
-        column
+        column.into_any_element()
     }
 }

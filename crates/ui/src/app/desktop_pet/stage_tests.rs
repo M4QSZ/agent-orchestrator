@@ -161,3 +161,45 @@ fn first_frame_after_walk_or_climb_has_sprite_size_even_before_resize() {
         assert_eq!(super::sprite_bounds(closed,stage.side()),closed);
     }
 }
+
+#[test]
+fn several_pets_bound_refresh_work_but_keep_input_responsive() {
+    use super::clock::budget;
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    assert_eq!(budget(1, false, ms(8)), ms(8));
+    assert_eq!(budget(3, false, ms(8)), ms(16));
+    assert_eq!(budget(6, false, ms(8)), ms(25));
+    assert_eq!(budget(40, false, ms(8)), ms(33));
+    assert_eq!(budget(40, true, ms(8)), ms(8));
+    assert_eq!(budget(40, false, ms(120)), ms(120));
+}
+
+#[test]
+fn meetings_are_consumed_once_and_do_not_pair_stale_or_hidden_pets() {
+    use super::{Social, Spot, motion::Hello};
+    use std::time::{Instant, Duration};
+    let here = Spot {
+        display: 1u64.into(),
+        rect: Bounds::new(point(px(20.), px(20.)), size(px(96.), px(96.))),
+        roof: None,
+        at: Instant::now(),
+    };
+    let mut bob = Social::default();
+    let mut first = Hello::default();
+    assert!(!bob.offer(here, &mut first));
+    for there in [
+        Spot { display: 2u64.into(), ..here },
+        Spot { at: here.at - Duration::from_secs(1), ..here },
+        Spot { roof: Some(5), ..here },
+    ] {
+        bob.spot = Some(there);
+        assert!(!bob.offer(here, &mut first));
+    }
+    bob.spot = Some(here);
+    assert!(bob.offer(here, &mut first));
+    assert!(!bob.offer(here, &mut Hello::default()));
+    assert_eq!(first.pose(), Some("greet"));
+    assert_eq!(bob.incoming.take().unwrap().pose(), Some("greet-left"));
+    assert!(bob.spot.is_none());
+}

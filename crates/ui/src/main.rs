@@ -64,6 +64,11 @@ pub(crate) fn window_title() -> &'static str {
 fn install_panic_logger() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if let Some(at) = info.location() {
+            orchestrator_runtime::incident_inbox::panic_at(at.file(), at.line());
+        } else {
+            orchestrator_runtime::incident_inbox::panic_at("", 0);
+        }
         let log_path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
         let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
         let thread_name = std::thread::current()
@@ -182,6 +187,9 @@ fn main() {
         return;
     }
 
+    let _incident_session = std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_none()
+        .then(orchestrator_runtime::incident_inbox::start);
+
     // Reap any agent/MCP process groups left orphaned by a prior crashed/SIGKILLed Cockpit PID.
     std::thread::spawn(|| {
         orchestrator_runtime::resource_guard::reap_orphaned_agent_groups_from_dead_cockpit();
@@ -269,6 +277,9 @@ fn main() {
                 let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
                 let app_for_quit = app_entity.clone();
                 cx.on_app_quit(move |cx| {
+                    if std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_none() {
+                        orchestrator_runtime::incident_inbox::clean_shutdown();
+                    }
                     app_for_quit.update(cx, |this, cx| {
                         this.save_workspace_on_close(cx);
                         this.release_runtime_resources_on_exit();

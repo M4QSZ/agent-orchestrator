@@ -219,7 +219,6 @@ impl AgentCockpitApp {
             return;
         }
         let Some(thread) = self.ensure_bot_thread(profile) else { return };
-        self.save_workspace_snapshot();
         self.desktop_pets
             .retain(|_, binding| binding.view.upgrade().is_some());
         if let Some(binding) = self.desktop_pets.get(&thread) {
@@ -233,7 +232,11 @@ impl AgentCockpitApp {
         let main = window.window_handle();
         window.defer(cx, move |window, cx| {
             let pets = &owner.read(cx).desktop_pets;
-            if pets.contains_key(&thread) { return; }
+            if pets.get(&thread).is_some_and(|b| b.view.upgrade().is_some()) { return; }
+            let app = owner.read(cx);
+            if !app.bot_for_thread(thread).is_some_and(|bot| bot.profile_id == profile && bot.enabled)
+                || !app.threads.iter().any(|item| item.id == thread && !item.is_trashed()) { return; }
+            app.save_workspace_snapshot();
             let slot = (0..).find(|i| !pets.values().any(|binding| binding.slot == *i)).unwrap_or_default();
             let options = stage::options(window, cx, slot);
             let mut view = None;
@@ -242,7 +245,7 @@ impl AgentCockpitApp {
                 let input =
                     cx.new(|cx| InputState::new(window, cx).placeholder(t("Message…", "Mensaje…")));
                 let panel = cx.new(|cx: &mut Context<DesktopPet>| {
-                    DesktopPet::start(window, cx);
+                    DesktopPet::start(window, main, cx);
                     cx.observe(&owner, |this, owner, cx| {
                         let app = owner.read(cx);
                         let pending = !app.pending_approvals.is_empty();
@@ -294,6 +297,7 @@ impl AgentCockpitApp {
                         app.active_modal = None;
                     }
                     (Err(error), _) => {
+                        orchestrator_runtime::incident_inbox::pet_window_failed();
                         app.open_bot_editor(Some(profile), window, cx);
                         app.bot_notice = Some(error.to_string());
                     }

@@ -257,6 +257,7 @@ internal class CockpitLiveVoiceManager(
                 }
             },
             onFailure = { err ->
+                IncidentReports.record(IncidentReports.Code.voice)
                 if (running.get()) {
                     val clean = LiveVoiceDefaults.redactKey(err.message ?: "Error de conexión WebSocket", activeKey)
                     stopInternal(errorMsg = clean)

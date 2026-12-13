@@ -71,6 +71,17 @@ internal fun transportLabel(endpoint: String, target: Node): String {
  * usando cifrado AES-256-GCM (`/v1/mesh`) automáticamente si hay clave compartida.
  */
 internal fun CockpitActivity.callNode(target: Node, path: String, body: JSONObject? = null): JSONObject {
+    return try {
+        callWithFailover(target, path, body)
+    } catch (error: Exception) {
+        if (error !is InterruptedException && error !is java.util.concurrent.CancellationException) {
+            IncidentReports.record(IncidentReports.Code.transport)
+        }
+        throw error
+    }
+}
+
+private fun CockpitActivity.callWithFailover(target: Node, path: String, body: JSONObject?): JSONObject {
     val hasRelay = target.remoteUrl.isNotBlank() && !target.remoteUrl.equals(target.url, ignoreCase = true)
     val now = System.currentTimeMillis()
     val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (now - lastLanProbeMs) < 20_000L

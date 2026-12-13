@@ -282,6 +282,28 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.97",
+        date: "2026-12-12",
+        headline_es: "Mascotas de escritorio y diagnóstico de errores",
+        headline_en: "Desktop pets and error reports",
+        items: &[ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Varias mascotas a la vez", title_en: "Multiple pets at once",
+            detail_es: "Las mascotas comparten posiciones sin interrumpir otras ventanas y ajustan la animación al tamaño del grupo.",
+            detail_en: "Pets share positions without interrupting other windows and adapt their animation rate to the size of the group.",
+        }, ReleaseHighlight {
+            badge_es: "Errores", badge_en: "Errors",
+            title_es: "Bandeja privada de Cockpit", title_en: "Private Cockpit inbox",
+            detail_es: "Los reportes opcionales se agrupan por app, plataforma y versión. Los moderadores acceden con GitHub desde el visor de errores.",
+            detail_en: "Optional reports are grouped by app, platform and version. Moderators sign in with GitHub from the error viewer.",
+        }, ReleaseHighlight {
+            badge_es: "Conexiones", badge_en: "Connections",
+            title_es: "GitHub y Windows", title_en: "GitHub and Windows",
+            detail_es: "Consulta versiones con GitHub CLI e identifica cuándo falta el canal nativo o el identificador de una ventana.",
+            detail_en: "Check releases with GitHub CLI and tell a missing native connection apart from a missing window ID.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.96",
         date: "2026-12-12",
         headline_es: "Mascotas en todas tus pantallas",

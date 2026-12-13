@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.97] - 2026-12-12
+
+- Keep desktop pet greetings and pinning independent of live peer windows. Coalesce native Windows moves and limit animation work for groups.
+- Add a private GitHub-verified Cockpit inbox with app and platform filters, opt-in reporting, and offline retry.
+- Query suite releases with local GitHub CLI access. Distinguish a missing window ID from an unavailable Windows native pipe.
+
 ## [0.2.96] - 2026-12-12
 
 - Desktop pets move between connected monitors and recover when a display disconnects.

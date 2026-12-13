@@ -409,6 +409,11 @@ internal fun CockpitActivity.showSheet(
 
 /** Muestra un diálogo de error uniforme en formato hoja inferior. */
 internal fun CockpitActivity.showErrorDialog(title: String, message: String) {
+    IncidentReports.record(when (title) {
+        "No se pudo emparejar", "Escáner QR no disponible", "QR no reconocido" -> IncidentReports.Code.pairing
+        "No se pudo iniciar sesión" -> IncidentReports.Code.auth
+        else -> IncidentReports.Code.ui
+    })
     showSheet(title) { dialog, body ->
         val msgBox = row().apply {
             gravity = Gravity.CENTER_VERTICAL

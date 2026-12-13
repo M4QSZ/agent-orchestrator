@@ -166,6 +166,7 @@ class CockpitActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        IncidentReports.start(this)
         store = PrivateStore(this)
         proMode = store.get("mobile_pro_mode") == "1"
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"

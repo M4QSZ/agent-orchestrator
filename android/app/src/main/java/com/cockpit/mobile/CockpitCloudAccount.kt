@@ -135,6 +135,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
         "Conecta tus PCs sin escanear QR",
         hasInput = true,
     ) { dialog, body ->
+        body.addView(IncidentReports.toggle(this@showCloudAccountSheet))
         // Contenedor dinámico de proveedores OAuth (solo muestra los habilitados en Supabase)
         val oauthBox = column().apply { visibility = View.GONE }
         val oauthNote = text("Cargando métodos de acceso…", 11, CockpitTheme.dim).apply {
@@ -420,6 +421,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
 
 private fun CockpitActivity.showCloudDevicesSheet(email: String) {
     showSheet("Mi sesión Cockpit", email) { dialog, body ->
+        body.addView(IncidentReports.toggle(this@showCloudDevicesSheet))
         val listBox = column()
         val statusMsg = text("Buscando tus PCs conectadas…", 13, CockpitTheme.muted).apply {
             setPadding(dp(2), dp(6), dp(2), dp(10))

@@ -438,6 +438,13 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_app_status" => handle_app_status(args),
         "cockpit_tool_search" => handle_tool_search(args, allow_pc_control, depth),
         "cockpit_batch" => handle_batch(args, allow_pc_control, depth),
+        "cockpit_suite_releases" if allow_pc_control && !is_remote_run_session() => {
+            match crate::incident_inbox::suite_releases(args["repo"].as_str().unwrap_or(""), args["perPage"].as_u64().unwrap_or(16)) {
+                Ok(out) => ok_text(out),
+                Err(err) => err_text(err),
+            }
+        }
+        "cockpit_suite_releases" => err_text("Esta consulta requiere una sesión local con acceso al equipo.".into()),
         "cockpit_resources" => {
             use crate::resource_guard as guard;
             let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());

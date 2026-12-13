@@ -13,18 +13,28 @@ pub(super) fn cadence(hint_ms: u64, refresh: impl FnOnce() -> Option<Duration>) 
         .clamp(Duration::from_millis(1), Duration::from_millis(50))
 }
 
+// Leave headroom for the main window on high refresh displays. The movement
+// integrator uses elapsed time, so speed is independent of the paint budget.
+pub(super) fn budget(count: usize, dragging: bool, delay: Duration) -> Duration {
+    if dragging || count < 2 { return delay; }
+    delay.max(Duration::from_millis(match count {
+        2..=3 => 16,
+        4..=7 => 25,
+        _ => 33,
+    }))
+}
+
 impl DesktopPet {
-    pub(in super::super) fn start(w: &Window, cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        let id = view.entity_id();
+    pub(in super::super) fn start(w: &Window, main: AnyWindowHandle, cx: &mut Context<Self>) {
+        let id = cx.entity_id();
         let panel = windows::Screen::for_window(w, cx).map(|screen| screen.pet);
         let group = cx.default_global::<Companions>();
-        group.pets.push((view, panel));
+        group.pets.push(Member { id, panel, main, pinned: None, social: Social::default() });
         let samples = group.samples.clone();
         cx.on_release(move |_, cx| {
             if cx.has_global::<Companions>() {
                 let group = cx.global_mut::<Companions>();
-                group.pets.retain(|(other, _)| other.entity_id() != id);
+                group.pets.retain(|m| m.id != id);
                 if group.pets.is_empty() {
                     group.samples = Default::default();
                 }
@@ -68,7 +78,7 @@ impl DesktopPet {
                             let area = work_area(w, cx);
                             let pets = &cx.global::<Companions>().pets;
                             frames.retain(|(id, r)| {
-                                r.intersects(&area) && !pets.iter().any(|(_, panel)| *panel == Some(*id))
+                                r.intersects(&area) && !pets.iter().any(|m| m.panel == Some(*id))
                             });
                             let display = w.display(cx).map(|d| d.id());
                             if let Ok(Some((host, edges))) = cx.update_window(this.main, |_, main, cx| {
@@ -107,6 +117,8 @@ impl DesktopPet {
             let mut blocked_steps = 0;
             let mut resize_ticks = 0;
             let mut last = Instant::now();
+            let mut group_size = 1;
+            let mut dragging = false;
             loop {
                 cx.background_executor()
                     .timer(delay)
@@ -115,6 +127,15 @@ impl DesktopPet {
                 last = Instant::now();
                 let Ok(next_delay) = weak.update_in(cx, |this, w, cx| {
                     let s = &mut this.stage;
+                    let group = cx.global_mut::<Companions>();
+                    group_size = group.pets.len();
+                    dragging = s.dragging || s.pressed.is_some();
+                    if let Some(me) = group.pets.iter_mut().find(|m| m.id == id) {
+                        me.pinned = s.perched.then(|| s.side());
+                        if !s.sociable() || s.desktop.crossing() || s.desktop.settling() {
+                            me.social = Social::default();
+                        }
+                    }
                     if last >= next_stack_check {
                         native::maintain(w);
                         next_stack_check = last + Duration::from_millis(1250);
@@ -257,15 +278,9 @@ impl DesktopPet {
                             if !main.is_visible() { return None; }
                             Some((main.bounds(), main.display(cx)?.id()))
                         }) && let Some(screen) = s.desktop.screen(display) {
-                            let pets = cx.global::<Companions>().pets.iter().filter_map(|(view, _)| {
-                                if view.entity_id() == cx.entity_id() {
-                                    return Some((true, s.side()));
-                                }
-                                let other = view.upgrade()?;
-                                let other = other.read(cx);
-                                (other.main == this.main && other.stage.perched)
-                                    .then(|| (false, other.stage.side()))
-                            });
+                            let pets = cx.global::<Companions>().pets.iter()
+                                .filter(|m| m.main == this.main)
+                                .filter_map(|m| m.pinned.map(|side| (m.id == id, side)));
                             if let Some(rect) = pinned_bounds(main, screen.area(), pets) {
                                 let rect = screen.global(inside(rect, screen.area()));
                                 if needs_move(native::global_bounds(w), rect) {
@@ -341,8 +356,8 @@ impl DesktopPet {
                             && (!above_floor || s.ledges.attached())
                         {
                             s.position = w.display(cx).map(|d| (d.id(), current));
-                            changed |= s.greet(this.main, cx);
                         }
+                        if group_size > 1 { changed |= s.greet(this.main, cx); }
                     }
                     let mut greeting = s.hello.hold(&mut s.play);
                     let recovering = matches!(s.reaction, Some(("dizzy", _)));
@@ -429,7 +444,9 @@ impl DesktopPet {
                 }) else {
                     break;
                 };
-                delay = next_delay.saturating_sub(last.elapsed()).max(Duration::from_millis(1));
+                let budget = budget(group_size, dragging, next_delay);
+                // Under load never spin trying to make up missed frames.
+                delay = budget.saturating_sub(last.elapsed()).max(budget / 4);
             }
         })
         .detach();

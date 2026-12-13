@@ -68,14 +68,52 @@ pub(super) fn options(w: &Window, cx: &App, slot: usize) -> WindowOptions {
     }
 }
 
-// The registry contains only weak views, never conversation state. Coordinate
-// greetings within one main window, on the UI thread, without polling other apps.
+// Only copy geometry across clocks. Reading or updating another GPUI entity
+// here can attempt a second lease while a native move dispatches callbacks.
 #[derive(Default)]
 struct Companions {
-    pets: Vec<(WeakEntity<DesktopPet>, Option<u64>)>,
+    pets: Vec<Member>,
     samples: std::sync::Arc<windows::Samples>,
 }
 impl Global for Companions {}
+
+struct Member {
+    id: EntityId,
+    panel: Option<u64>,
+    main: AnyWindowHandle,
+    pinned: Option<Pixels>,
+    social: Social,
+}
+
+#[derive(Clone, Copy)]
+struct Spot {
+    display: DisplayId,
+    rect: Bounds<Pixels>,
+    roof: Option<u64>,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct Social {
+    spot: Option<Spot>,
+    incoming: Option<motion::Hello>,
+}
+
+impl Social {
+    fn offer(&mut self, here: Spot, hello: &mut motion::Hello) -> bool {
+        let Some(there) = self.spot else { return false };
+        if self.incoming.is_some() || here.display != there.display || here.roof != there.roof
+            || here.at.saturating_duration_since(there.at) > Duration::from_millis(300)
+        {
+            return false;
+        }
+        let mut incoming = motion::Hello::default();
+        if !hello.meet(here.rect, &mut incoming, there.rect) { return false }
+        self.spot = None;
+        self.incoming = Some(incoming);
+        true
+    }
+}
 
 // Pack right to left in registration order. Reserve a sprite's space while its
 // chat is open, and align mixed sizes by their feet. Clamp the group as a unit
@@ -296,29 +334,25 @@ impl Stage {
     }
 
     fn greet(&mut self, main: AnyWindowHandle, cx: &mut Context<DesktopPet>) -> bool {
-        let Some((display, here)) = self.position else { return false };
-        if !self.sociable() { return false; }
-        let pets = &cx.global::<Companions>().pets;
-        if pets.len() < 2 { return false; }
-        for (pet, _) in pets.clone() {
-            if pet.entity_id() == cx.entity_id() { continue; }
-            if pet.update(cx, |other, cx| {
-                let s = &mut other.stage;
-                if other.main == main && s.sociable()
-                    && let Some((screen, there)) = s.position
-                    && screen == display
-                    && self.ledges.support() == s.ledges.support()
-                    && self.hello.meet(here, &mut s.hello, there)
-                {
-                    self.joy = (self.joy + 4).min(100);
-                    s.joy = (s.joy + 4).min(100);
-                    cx.notify();
-                    return true;
-                }
-                false
-            }).unwrap_or(false) { return true; }
+        let id = cx.entity_id();
+        let pets = &mut cx.global_mut::<Companions>().pets;
+        let Some(me) = pets.iter_mut().find(|m| m.id == id) else { return false };
+        let incoming = me.social.incoming.take();
+        me.social.spot = None;
+        let Some((display, rect)) = self.position.filter(|_| self.sociable()) else { return false };
+        if let Some(hello) = incoming.filter(|g| g.pose().is_some()) {
+            self.hello = hello;
+        } else {
+            let spot = Spot { display, rect, roof: self.ledges.support(), at: Instant::now() };
+            me.social.spot = Some(spot);
+            if !pets.iter_mut().any(|m| m.id != id && m.main == main
+                && m.social.offer(spot, &mut self.hello)) {
+                return false;
+            }
+            if let Some(me) = pets.iter_mut().find(|m| m.id == id) { me.social.spot = None; }
         }
-        false
+        self.joy = (self.joy + 4).min(100);
+        true
     }
 
     // Keep the pet under the pointer even when the bubble opens against a screen edge.

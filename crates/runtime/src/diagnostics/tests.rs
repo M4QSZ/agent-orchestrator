@@ -375,3 +375,21 @@ fn tool_incidents_keep_raw_causes_and_offer_safe_next_actions() {
     d.arguments = None;
     assert_ne!(humanize_entry(&d).tag, "Canva · Celdas");
 }
+
+#[test]
+fn windows_native_errors_win_over_network_words_in_api_documentation() {
+    let mut d = sample_entry();
+    d.category = Category::Agent;
+    for (tool, message, tag) in [
+        ("github/list_releases", "failed to list releases: GET https://api.github.com/repos/M4QSZ/Agenda-Equipo/releases?page=1&per_page=16: 404 Not Found []", "GitHub · Versiones"),
+        ("cua_repl/js", "Computer Use native pipe is unavailable: failed to connect native pipe: El sistema no puede encontrar el archivo especificado. (os error 2)", "Computer Use · Canal nativo"),
+        ("cua_repl/js", "windows getApp requires { windowId } from listApps() or listWindows(). ## Computer Use Control native apps and browsers. network connection", "Computer Use · Ventana"),
+    ] {
+        d.tool = Some(tool.into());
+        d.message = message.into();
+        assert_eq!(humanize_entry(&d).tag, tag);
+        assert_eq!(reclassify(&d), Some(Category::Agent));
+    }
+    d.tool = Some("other/js".into());
+    assert_ne!(humanize_entry(&d).tag, "Computer Use · Ventana");
+}

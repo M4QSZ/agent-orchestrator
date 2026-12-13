@@ -126,6 +126,17 @@ final class CockpitTransport {
     }
 
     func callNode(target: Node, path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        do {
+            return try await callWithFailover(target: target, path: path, body: body)
+        } catch {
+            if !Task.isCancelled && (error as? URLError)?.code != .cancelled {
+                IncidentReports.shared.record(.transport)
+            }
+            throw error
+        }
+    }
+
+    private func callWithFailover(target: Node, path: String, body: [String: Any]?) async throws -> [String: Any] {
         let hasRelay = !target.remoteUrl.isEmpty && target.remoteUrl.lowercased() != target.url.lowercased()
         let now = Date()
         let preferRelay = hasRelay

@@ -26,6 +26,7 @@ struct CockpitMobileApp: App {
                     }
                 }
                 .onAppear {
+                    IncidentReports.shared.configure()
                     store.startPolling()
                 }
         }

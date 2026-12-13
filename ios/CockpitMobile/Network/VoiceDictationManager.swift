@@ -9,7 +9,9 @@ import UIKit
 final class VoiceDictationManager: ObservableObject {
     @Published var isRecording = false
     @Published var audioLevel: CGFloat = 0
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if errorMessage != nil { IncidentReports.shared.record(.voice) } }
+    }
 
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?

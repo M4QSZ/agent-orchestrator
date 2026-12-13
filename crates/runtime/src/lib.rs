@@ -43,6 +43,7 @@ pub mod cdp_browser;
 #[cfg(any(target_os = "linux", test))]
 pub mod linux_headless_browser;
 pub mod diagnostics;
+pub mod incident_inbox;
 pub mod hooks;
 pub mod timers;
 pub mod worktree;
