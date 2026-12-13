@@ -208,6 +208,13 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         session.as_ref().filter(|(tid, _)| tid == &thread)
             .map(|(_, plan)| plan.clone()).unwrap_or_default()
     };
+    // Reject stale patches before touching the in-memory plan or its journal.
+    if matches!(action.as_str(), "complete" | "update")
+        && let Some(id) = req_id
+        && !plan.contains_id(id)
+    {
+        return err_text("Unknown task ID. Read the plan with cockpit_tasks(get).".into());
+    }
     let mut mutated = false;
     match action.as_str() {
         "get" => {}
@@ -218,14 +225,15 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if !plan.complete_and_advance(target) {
-                if let Some((incoming, _)) = TaskPlan::from_tool_input("cockpit_tasks", args) {
-                    plan.merge_update(incoming, false);
-                }
+                return err_text("Task not found. Read the plan with cockpit_tasks(get).".into());
             }
             mutated = true;
         }
         "add" => {
             let parent_id = args.get("parent_id").and_then(Value::as_str);
+            if parent_id.is_some_and(|id| !id.trim().is_empty() && !plan.contains_id(id)) {
+                return err_text("Unknown parent task ID.".into());
+            }
             let title = args
                 .get("title")
                 .or_else(|| args.get("content"))
@@ -349,6 +357,25 @@ mod plan_tests {
             send(json!({"action":"complete","id":"one"}));
             assert_eq!(send(json!({"action":"get"}))["done"], 1);
             assert!(is_readonly_blocked_tool("fs_patch", &json!({})));
+            send(json!({"action":"set","tasks":[
+                {"id":"p","title":"Parent","children":[{"id":"x","title":"Child"}]},
+                {"id":"q","title":"Next"}
+            ]}));
+            let updated = send(json!({"action":"update","id":"x","status":"in_progress"}));
+            assert_eq!(updated["total"], 2);
+            assert_eq!(updated["active"], "Child");
+            for args in [
+                json!({"action":"update","id":"missing","status":"pending"}),
+                json!({"action":"complete","id":"missing"}),
+                json!({"action":"add","parent_id":"missing","title":"Invalid"}),
+            ] {
+                let r = dispatch_tool_with_depth("cockpit_tasks", &args, false, 0);
+                assert_eq!(r["isError"], true);
+                assert_eq!(send(json!({"action":"get"}))["plan"], updated["plan"]);
+            }
+            let completed = send(json!({"action":"complete","id":"x"}));
+            assert_eq!(completed["done"], 1);
+            assert_eq!(completed["active"], "Next");
         });
     }
 

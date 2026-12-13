@@ -497,6 +497,73 @@ mod tests {
     use super::HistoryTarget::*;
     use super::*;
 
+    #[test]
+    fn forks_share_project_rules_but_reopen_without_parent_pins_or_sessions() {
+        use orchestrator_runtime::pinned_rules as rules;
+        let mut parent = example_thread();
+        let dir = std::env::temp_dir().join(format!("cockpit-fork-{}", parent.id));
+        std::fs::create_dir_all(&dir).unwrap();
+        parent.working_dir = dir.clone();
+        parent.pinned_rules = vec!["Solo para la conversación A".into()];
+        parent.cli_sessions[0] = Some("sesion-ficticia".into());
+        parent.cli_synced_turns[0] = 8;
+        parent.draft_text = "Borrador original".into();
+        rules::add_project_learned_rule(&dir, "Compartida por el proyecto").unwrap();
+        let reopen = |t: &ChatThread| {
+            rules::restore_thread_rules_in(&dir, &t.id.to_string(), &t.pinned_rules).unwrap()
+        };
+        assert_eq!(reopen(&parent), parent.pinned_rules);
+        for count in [0, 3, 8] {
+            let turns = example_thread().turns.into_iter().take(count).collect();
+            let mut fork = parent.fork_with_turns("Rama".into(), turns);
+            assert_ne!(parent.id, fork.id);
+            assert_eq!(fork.turns.len(), count);
+            assert_eq!(fork.working_dir, dir);
+            assert_eq!(rules::load_project_learned_rules(&fork.working_dir), ["Compartida por el proyecto"]);
+            assert!(fork.cli_sessions.iter().all(Option::is_none));
+            assert_eq!(fork.cli_synced_turns, [0; 4]);
+            assert!(fork.draft_text.is_empty());
+            assert!(reopen(&fork).is_empty());
+            rules::save_thread_rules_in(&dir, &fork.id.to_string(), &["Solo para B".into()]).unwrap();
+            fork.pinned_rules.clear();
+            assert_eq!(reopen(&fork), ["Solo para B"]);
+            assert_eq!(reopen(&parent), ["Solo para la conversación A"]);
+        }
+        assert_eq!(parent.draft_text, "Borrador original");
+        assert_eq!(parent.cli_sessions[0].as_deref(), Some("sesion-ficticia"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn trash_pauses_pending_work_and_never_redirects_a_timer() {
+        let mut a = example_thread();
+        let mut b = example_thread();
+        b.working_dir = "proyecto-b".into();
+        let active = Some(b.id);
+        let target = a.id.to_string();
+        a.auto_resume_at = Some(2);
+        a.auto_resume_prompt = Some("Reanudar".into());
+        a.pinned_rules.push("Privada".into());
+        a.draft_text = "Borrador".into();
+        a.queued_prompts.push(QueuedPrompt {
+            text: "En cola".into(), attachments: vec![], model_kind: AgentKind::CodexCli,
+            model_id: String::new(), model_label: "Test".into(), effort: None, routing_reason: None,
+        });
+        assert_eq!(ChatThread::timer_target(std::slice::from_ref(&a), active, &target), Some(a.id));
+        a.mark_trashed(1);
+        assert!(a.auto_resume_at.is_none() && a.auto_resume_prompt.is_none());
+        assert!(a.queue_paused && a.take_next_queued().is_none());
+        assert_eq!(a.queued_prompts[0].text, "En cola");
+        assert_eq!(a.draft_text, "Borrador");
+        assert_eq!(a.pinned_rules, ["Private rule", "Privada"]);
+        let chats = [a, b];
+        assert_eq!(ChatThread::timer_target(&chats, active, &target), None);
+        assert_eq!(ChatThread::timer_target(&chats[1..], active, &target), None);
+        assert_eq!(ChatThread::timer_target(&chats, active, "invalid"), None);
+        assert_eq!(ChatThread::timer_target(&chats, active, "active"), active);
+        assert_eq!(ChatThread::timer_target(&chats, Some(chats[0].id), "active"), None);
+    }
+
     fn example_thread() -> ChatThread {
         let mut th = ChatThread::blank(
             ThreadId::new(), "Example".into(), Default::default(),

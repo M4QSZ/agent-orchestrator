@@ -214,7 +214,7 @@ pub(in crate::app) fn restore_saved_workspace(
                 let active_long_run = orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string())
                     .filter(|r| r.active);
                 let now_ts = chrono::Utc::now().timestamp();
-                let stale_or_crash_resume = st.auto_resume_at.is_some_and(|ts| ts <= now_ts || unclean_shutdown_turns > 0);
+                let stale_or_crash_resume = st.trashed_at.is_some() || st.auto_resume_at.is_some_and(|ts| ts <= now_ts || unclean_shutdown_turns > 0);
                 let (restored_auto_resume_at, restored_auto_resume_prompt) = if stale_or_crash_resume {
                     (None, None)
                 } else {

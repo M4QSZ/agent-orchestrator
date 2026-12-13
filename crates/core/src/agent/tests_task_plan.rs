@@ -13,6 +13,33 @@ fn polling_a_delegate_does_not_create_a_task() {
 }
 
 #[test]
+fn incremental_subtasks_stay_under_their_parent_even_with_repeated_titles() {
+    let parse = |input| TaskPlan::from_tool_input("cockpit_tasks", &input).unwrap();
+    let (mut plan, _) = parse(serde_json::json!({"action":"set","tasks":[
+        {"id":"p","title":"Phase","children":[{"id":"x","title":"Review"}]},
+        {"id":"q","title":"Review"}
+    ]}));
+    for input in [
+        serde_json::json!({"action":"update","id":"x","status":"in_progress"}),
+        serde_json::json!({"action":"update","id":"x","title":"Review","status":"in_progress"}),
+    ] {
+        let (incoming, replace) = parse(input);
+        plan.merge_update(incoming, replace);
+        assert_eq!(plan.tasks.len(), 2);
+        assert_eq!(plan.tasks[0].children[0].status, TaskStatus::InProgress);
+        assert_eq!(plan.tasks[1].status, TaskStatus::Pending);
+        assert_eq!(plan.active_task_label().as_deref(), Some("Review"));
+    }
+    let before = plan.clone();
+    let (incoming, replace) = parse(serde_json::json!({"action":"complete","id":"missing"}));
+    plan.merge_update(incoming, replace);
+    assert_eq!(plan, before);
+    assert!(plan.complete_and_advance("x"));
+    assert_eq!(plan.leaf_counts(), (1, 2));
+    assert_eq!(plan.tasks[1].status, TaskStatus::InProgress);
+}
+
+#[test]
 fn nested_phases_roll_up_and_advance_in_order() {
     let mut plan = TaskPlan {
         title: Some("Refactor grande".into()),

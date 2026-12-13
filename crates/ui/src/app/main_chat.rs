@@ -10,12 +10,12 @@ impl AgentCockpitApp {
         let Some(orig_ix) = self.threads.iter().position(|t| t.id == orig_id) else {
             return;
         };
-        let fork_id = AgentId::new();
         let mut cloned_turns = Vec::with_capacity(self.threads[orig_ix].turns.len());
         for t in &self.threads[orig_ix].turns {
+            let id = self.next_turn_uid;
             self.next_turn_uid += 1;
             cloned_turns.push(ChatTurn {
-                id: self.next_turn_uid,
+                id,
                 is_user: t.is_user,
                 user_text: t.user_text.clone(),
                 attachments: t.attachments.clone(),
@@ -55,57 +55,9 @@ impl AgentCockpitApp {
         let orig = &self.threads[orig_ix];
         let base_title = orig.title.trim_end_matches(" · Rama").trim();
         let fork_title = format!("{base_title} · Rama");
-        let forked = ChatThread {
-            id: fork_id,
-            title: fork_title,
-            working_dir: orig.working_dir.clone(),
-            turns: cloned_turns,
-            active_run_id: None,
-            active_turn_ix: None,
-            interrupting: false,
-            last_kind: orig.last_kind,
-            last_model_label: orig.last_model_label.clone(),
-            model_selection: orig.model_selection.clone(),
-            permission_profile: orig.permission_profile,
-            cli_sessions: [None, None, None, None],
-            cli_synced_turns: [0, 0, 0, 0],
-            cli_epoch_start: [0, 0, 0, 0],
-            cli_epoch_lean: [false; 4],
-            compact_pending: false,
-            draft_text: String::new(),
-            draft_attachments: Vec::new(),
-            cached_images: orig.cached_images.clone(),
-            queue_paused: false,
-            queued_prompts: Vec::new(),
-            auto_resume_at: None,
-            auto_resume_prompt: None,
-            usage: UsageTotals::default(),
-            quota: None,
-            pinned: false,
-            archived: false,
-            archived_at: None,
-            trashed_at: None,
-            // Explicit forks are regular chats, never a second owner of an assistant profile.
-            is_assistant_bot: false,
-            assistant_context: None,
-            pinned_rules: orig.pinned_rules.clone(),
-            worktree: None,
-            needs_attention: None,
-            attention_dismissed_turns: None,
-            action_plan: None,
-            action_plan_collapsed: false,
-            marathon: None,
-            compaction_anchor: orig.compaction_anchor.clone(),
-            epoch_base_sha: orig.epoch_base_sha.clone(),
-            anchor_refresh_in_flight: false,
-        };
-        if !forked.pinned_rules.is_empty() {
-            if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
-                &fork_id.to_string(), &forked.pinned_rules,
-            ) {
-                self.attach_notice = Some(e);
-            }
-        }
+        let mut forked = orig.fork_with_turns(fork_title, cloned_turns);
+        forked.cached_images = orig.cached_images.clone();
+        let fork_id = forked.id;
         self.threads.insert(orig_ix + 1, forked);
         self.split_thread = Some(orig_id);
         self.active_thread = Some(fork_id);

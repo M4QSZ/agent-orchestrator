@@ -4,6 +4,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Forked chats keep the project and selected history. Each has separate private rules and a fresh provider session.
+- Updating a subtask keeps it under its parent. Unknown task IDs no longer add empty rows.
+- Moving a chat or project to Trash pauses queued work. A timer for a removed conversation cannot run in the active chat.
 - On iPhone, the chat, menu and welcome screen follow your text size. The chat title stays out of the way while the menu is open. On Mac, system permission prompts explain access in English or Spanish.
 - On iOS and Android, ignore stale refreshes when leaving the app. Screen readers can announce the ten assistant colors by name in English and Spanish. Message and search hints now use the active palette for contrast.
 - Keep queue and terminal status valid JSON for long build logs. The job ID, status and exit code stay readable even when the output is shortened.
@@ -17,6 +20,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ### Español (2026-12-13)
 
+- Las ramas conservan el proyecto y el historial elegido. Cada chat tiene sus propias reglas privadas y una sesión nueva.
+- Las subtareas conservan su posición al actualizarlas. Los identificadores inexistentes ya no crean filas vacías.
+- Al enviar un chat o proyecto a la papelera, se pausa la cola. El temporizador de una conversación eliminada ya no se ejecuta en el chat activo.
 - En iPhone, el chat, el menú y la bienvenida respetan el tamaño de texto que elijas. El título del chat deja de estar activo mientras el menú está abierto. En Mac, las solicitudes de permisos explican el acceso en español o inglés.
 - En iOS y Android, las respuestas pendientes al suspender la app ya no cambian la vista al volver. El lector reconoce diez colores del asistente y el texto de ayuda usa la paleta activa.
 - La cola y la terminal conservan el identificador, el estado y el código de salida al acortar registros largos.

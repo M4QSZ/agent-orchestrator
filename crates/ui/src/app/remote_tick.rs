@@ -21,7 +21,11 @@ impl AgentCockpitApp {
         for req in requests {
             let inherited_model = self.new_chat_selection();
             let inherited_access = self.current_access();
-            let existing = self.threads.iter().any(|t| t.id == req.thread_id);
+            let existing = self.threads.iter().find(|t| t.id == req.thread_id);
+            if existing.is_some_and(|t| t.is_trashed()) {
+                continue;
+            }
+            let existing = existing.is_some();
             if !existing {
                 let folder = req
                     .project
@@ -594,7 +598,7 @@ impl AgentCockpitApp {
                         self.threads.insert(0, thread);
                         self.save_workspace_snapshot();
                     }
-                    let Some(thread) = self.threads.iter().find(|thread| thread.id == prompt.thread) else {
+                    let Some(thread) = self.threads.iter().find(|thread| thread.id == prompt.thread && !thread.is_trashed()) else {
                         let _ = remote.acknowledge(prompt.id); continue;
                     };
                     if thread.turns.iter().any(|turn| turn.is_user && turn.user_text.starts_with(&marker)) {

@@ -15,8 +15,14 @@ impl AgentCockpitApp {
         status_hint: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // A late response for a removed chat must not create a new chat in the active project.
+        if let Some(id) = target_thread
+            && !self.threads.iter().any(|t| t.id == id && !t.is_trashed())
+        {
+            return;
+        }
         orchestrator_runtime::pc_overlay::clear_pc_control_abort();
-        let thread_id = if let Some(existing) = target_thread.filter(|id| self.threads.iter().any(|t| t.id == *id)) {
+        let thread_id = if let Some(existing) = target_thread {
             self.promote_thread_to_top(existing);
             existing
         } else {

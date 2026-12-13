@@ -268,6 +268,35 @@ impl ChatThread {
         }
     }
 
+    // A fork shares the project and selected history. The original CLI session,
+    // private instructions, summaries and pending work belong to its thread ID.
+    pub(super) fn fork_with_turns(&self, title: String, turns: Vec<ChatTurn>) -> Self {
+        let mut fork = Self::blank(
+            ThreadId::new(), title, self.working_dir.clone(),
+            self.last_kind, self.last_model_label.clone(),
+        );
+        fork.model_selection = self.model_selection.clone();
+        fork.permission_profile = self.permission_profile;
+        fork.turns = turns;
+        fork
+    }
+
+    pub(super) fn mark_trashed(&mut self, timestamp: i64) {
+        self.trashed_at = Some(timestamp);
+        self.pinned = false;
+        self.needs_attention = None;
+        self.interrupting = false;
+        self.active_turn_ix = None;
+        self.auto_resume_at = None;
+        self.auto_resume_prompt = None;
+        self.queue_paused = true;
+    }
+
+    pub(super) fn timer_target(threads: &[Self], active: Option<ThreadId>, target: &str) -> Option<ThreadId> {
+        let id = if target == "active" { active? } else { AgentId::from_uuid_str(target)? };
+        threads.iter().find(|t| t.id == id && !t.is_trashed()).map(|t| t.id)
+    }
+
     pub(in crate::app) fn is_trashed(&self) -> bool {
         self.trashed_at.is_some()
     }
@@ -323,7 +352,7 @@ impl ChatThread {
     }
 
     pub(in crate::app) fn take_next_queued(&mut self) -> Option<QueuedPrompt> {
-        if self.is_running() || self.auto_resume_at.is_some() || self.queued_prompts.is_empty() {
+        if self.is_trashed() || self.is_running() || self.auto_resume_at.is_some() || self.queued_prompts.is_empty() {
             return None;
         }
         self.queue_paused = false;

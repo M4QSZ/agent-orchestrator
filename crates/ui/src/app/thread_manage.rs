@@ -347,11 +347,7 @@ impl AgentCockpitApp {
             .unwrap_or(0);
         let wd = self.threads[pos].working_dir.clone();
         let _ = orchestrator_runtime::long_run::stop_run(&wd, &thread_id.to_string());
-        self.threads[pos].trashed_at = Some(now);
-        self.threads[pos].pinned = false;
-        self.threads[pos].needs_attention = None;
-        self.threads[pos].interrupting = false;
-        self.threads[pos].active_turn_ix = None;
+        self.threads[pos].mark_trashed(now);
         if self.active_thread == Some(thread_id) {
             self.active_thread = self
                 .threads

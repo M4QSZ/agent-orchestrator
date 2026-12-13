@@ -55,34 +55,18 @@ impl AgentCockpitApp {
                     .ok()
                     .map(|n| n.min(self.threads[src_ix].turns.len()))
                     .unwrap_or(self.threads[src_ix].turns.len());
-                let new_id = ThreadId::new();
-                let mut forked = ChatThread::blank(
-                    new_id,
-                    format!("{} [fork@{}]", self.threads[src_ix].title, keep),
-                    self.threads[src_ix].working_dir.clone(),
-                    self.threads[src_ix].last_kind,
-                    self.threads[src_ix].last_model_label.clone(),
-                );
-                forked.turns = self.threads[src_ix].turns[..keep]
+                let source = &self.threads[src_ix];
+                let turns = source.turns[..keep]
                     .iter()
-                    .map(|t| t.clone_for_fork(cx))
+                    .map(|t| {
+                        let mut turn = t.clone_for_fork(cx);
+                        turn.id = self.next_turn_uid;
+                        self.next_turn_uid += 1;
+                        turn
+                    })
                     .collect();
-                forked.model_selection = self.threads[src_ix].model_selection.clone();
-                forked.permission_profile = self.threads[src_ix].permission_profile;
-                forked.pinned_rules = self.threads[src_ix].pinned_rules.clone();
-                if !forked.pinned_rules.is_empty() {
-                    if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
-                        &new_id.to_string(), &forked.pinned_rules,
-                    ) {
-                        self.attach_notice = Some(e);
-                    }
-                }
-                if keep == self.threads[src_ix].turns.len() {
-                    forked.cli_sessions = self.threads[src_ix].cli_sessions.clone();
-                    forked.cli_synced_turns = self.threads[src_ix].cli_synced_turns;
-                    forked.cli_epoch_start = self.threads[src_ix].cli_epoch_start;
-                    forked.cli_epoch_lean = self.threads[src_ix].cli_epoch_lean;
-                }
+                let forked = source.fork_with_turns(format!("{} [fork@{}]", source.title, keep), turns);
+                let new_id = forked.id;
                 self.threads.insert(0, forked);
                 self.active_thread = Some(new_id);
                 self.command_result(

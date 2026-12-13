@@ -23,7 +23,7 @@ impl AgentCockpitApp {
         prompt_override: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.threads.iter().find(|t| t.id == thread_id)
+        if !self.threads.iter().find(|t| t.id == thread_id && !t.is_trashed())
             .and_then(|t| t.model_selection.as_ref()).is_some_and(routing::auto_enabled)
         {
             return false;
@@ -199,6 +199,9 @@ impl AgentCockpitApp {
         kind: AgentKind,
         err_text: &str,
     ) -> bool {
+        if !self.threads.iter().any(|t| t.id == thread_id && !t.is_trashed()) {
+            return false;
+        }
         let windows = self.account_telemetry[kind_slot(kind)]
             .as_ref()
             .map(|t| t.windows.as_slice())
@@ -300,7 +303,7 @@ impl AgentCockpitApp {
         let mut due: Vec<ThreadId> = Vec::new();
         let mut active_waiting = false;
         for t in &self.threads {
-            if let Some(ts) = t.auto_resume_at {
+            if !t.is_trashed() && let Some(ts) = t.auto_resume_at {
                 if self.active_thread == Some(t.id) {
                     active_waiting = true;
                 }
@@ -321,7 +324,7 @@ impl AgentCockpitApp {
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {
             return;
         };
-        if thread.is_running() {
+        if thread.is_trashed() || thread.is_running() {
             return;
         }
         let prompt = thread.auto_resume_prompt.take().unwrap_or_else(|| {
@@ -360,12 +363,7 @@ impl AgentCockpitApp {
         timer: orchestrator_runtime::timers::AgentTimer,
         cx: &mut Context<Self>,
     ) {
-        let target_tid = self
-            .threads
-            .iter()
-            .find(|t| t.id.to_string() == timer.thread_id)
-            .map(|t| t.id)
-            .or(self.active_thread);
+        let target_tid = ChatThread::timer_target(&self.threads, self.active_thread, &timer.thread_id);
         let Some(thread_id) = target_tid else {
             return;
         };

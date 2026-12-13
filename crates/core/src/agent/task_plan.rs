@@ -213,7 +213,7 @@ impl TaskPlan {
         if incoming.tasks.is_empty() {
             return;
         }
-        if replace || self.tasks.is_empty() {
+        if replace {
             self.tasks = incoming.tasks;
         } else {
             Self::merge_nodes(&mut self.tasks, incoming.tasks);
@@ -225,14 +225,37 @@ impl TaskPlan {
         s.trim().to_ascii_lowercase()
     }
 
+    fn find_id_mut<'a>(nodes: &'a mut [TaskNode], id: &str) -> Option<&'a mut TaskNode> {
+        for node in nodes {
+            if node.id.trim().eq_ignore_ascii_case(id) {
+                return Some(node);
+            }
+            if let Some(found) = Self::find_id_mut(&mut node.children, id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn contains_id(&self, id: &str) -> bool {
+        fn contains(nodes: &[TaskNode], id: &str) -> bool {
+            nodes.iter().any(|n| n.id.trim().eq_ignore_ascii_case(id) || contains(&n.children, id))
+        }
+        !id.trim().is_empty() && contains(&self.tasks, id.trim())
+    }
+
     fn merge_nodes(existing: &mut Vec<TaskNode>, incoming: Vec<TaskNode>) {
         for inc in incoming {
             let inc_id = Self::normalize_key(&inc.id);
             let inc_title = Self::normalize_key(&inc.title);
-            if let Some(slot) = existing.iter_mut().find(|e| {
-                (!inc_id.is_empty() && Self::normalize_key(&e.id) == inc_id)
-                    || (!inc_title.is_empty() && Self::normalize_key(&e.title) == inc_title)
-            }) {
+            // Direct tool updates carry the leaf ID, without its parent chain.
+            // A repeated label elsewhere must never redirect an explicit ID.
+            let slot = if inc_id.is_empty() {
+                existing.iter_mut().find(|e| !inc_title.is_empty() && Self::normalize_key(&e.title) == inc_title)
+            } else {
+                Self::find_id_mut(existing, &inc_id)
+            };
+            if let Some(slot) = slot {
                 if !inc.title.trim().is_empty() {
                     slot.title = inc.title;
                 }
@@ -243,7 +266,7 @@ impl TaskPlan {
                 if !inc.children.is_empty() {
                     Self::merge_nodes(&mut slot.children, inc.children);
                 }
-            } else {
+            } else if !inc_title.is_empty() {
                 existing.push(inc);
             }
         }
@@ -287,22 +310,16 @@ impl TaskPlan {
                 mark_all_done(c);
             }
         }
-        fn mark_done(nodes: &mut [TaskNode], needle: &str) -> bool {
-            for n in nodes.iter_mut() {
-                if TaskPlan::normalize_key(&n.id) == needle
-                    || TaskPlan::normalize_key(&n.title) == needle
-                {
-                    n.status = TaskStatus::Completed;
-                    for c in &mut n.children {
-                        mark_all_done(c);
-                    }
-                    return true;
+        fn by_title<'a>(nodes: &'a mut [TaskNode], needle: &str) -> Option<&'a mut TaskNode> {
+            for node in nodes {
+                if node.title.trim().eq_ignore_ascii_case(needle) {
+                    return Some(node);
                 }
-                if mark_done(&mut n.children, needle) {
-                    return true;
+                if let Some(found) = by_title(&mut node.children, needle) {
+                    return Some(found);
                 }
             }
-            false
+            None
         }
         fn has_active_leaf(nodes: &[TaskNode]) -> bool {
             nodes.iter().any(|n| {
@@ -326,9 +343,13 @@ impl TaskPlan {
             }
             false
         }
-        if !mark_done(&mut self.tasks, &needle) {
-            return false;
-        }
+        let target = if self.contains_id(&needle) {
+            Self::find_id_mut(&mut self.tasks, &needle)
+        } else {
+            by_title(&mut self.tasks, &needle)
+        };
+        let Some(target) = target else { return false };
+        mark_all_done(target);
         self.normalize_and_enforce_order();
         if !has_active_leaf(&self.tasks) {
             promote_first_pending(&mut self.tasks);

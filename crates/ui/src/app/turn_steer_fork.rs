@@ -313,13 +313,6 @@ impl AgentCockpitApp {
         };
 
         let base_title = self.threads[src_idx].title.clone();
-        let cwd = self.threads[src_idx].working_dir.clone();
-        let last_kind = self.threads[src_idx].last_kind;
-        let last_model_label = self.threads[src_idx].last_model_label.clone();
-        let model_selection = self.threads[src_idx].model_selection.clone();
-        let permission_profile = self.threads[src_idx].permission_profile;
-        let pinned_rules = self.threads[src_idx].pinned_rules.clone();
-
         // Snapshot cloned turn payloads before mutating self.alloc_turn_id().
         let snapshots: Vec<(bool, String, String, AgentKind, String, PathBuf, Vec<ModifiedFileEntry>)> =
             self.threads[src_idx].turns[..=cut_ix]
@@ -376,66 +369,14 @@ impl AgentCockpitApp {
             });
         }
 
-        let new_tid = ThreadId::new();
         let fork_title = if base_title.ends_with("(fork)") {
             base_title
         } else {
             format!("{base_title} (fork)")
         };
-        self.threads.insert(
-            0,
-            ChatThread {
-                id: new_tid,
-                title: fork_title,
-                working_dir: cwd.clone(),
-                turns: forked_turns,
-                active_run_id: None,
-                active_turn_ix: None,
-                interrupting: false,
-                last_kind,
-                last_model_label,
-                model_selection,
-                permission_profile,
-                // Fresh CLI sessions so next turn runs with clean context handoff from the forked history.
-                cli_sessions: [None, None, None, None],
-                cli_synced_turns: [0, 0, 0, 0],
-                cli_epoch_start: [0, 0, 0, 0],
-                cli_epoch_lean: [false; 4],
-                compact_pending: false,
-                draft_text: String::new(),
-                draft_attachments: Vec::new(),
-                cached_images: Vec::new(),
-                queue_paused: false,
-                queued_prompts: Vec::new(),
-                auto_resume_at: None,
-                auto_resume_prompt: None,
-                usage: UsageTotals::default(),
-                quota: None,
-                pinned: false,
-                archived: false,
-                archived_at: None,
-                trashed_at: None,
-                is_assistant_bot: false,
-                assistant_context: None,
-                pinned_rules: pinned_rules.clone(),
-                worktree: None,
-                needs_attention: None,
-                attention_dismissed_turns: None,
-                action_plan: None,
-                action_plan_collapsed: false,
-                marathon: None,
-                compaction_anchor: None,
-                epoch_base_sha: None,
-                anchor_refresh_in_flight: false,
-            },
-        );
-        if !pinned_rules.is_empty() {
-            if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
-                &new_tid.to_string(), &pinned_rules,
-            ) {
-                self.attach_notice = Some(e);
-            }
-        }
+        let forked = self.threads[src_idx].fork_with_turns(fork_title, forked_turns);
+        let new_tid = forked.id;
+        self.threads.insert(0, forked);
         self.switch_to_thread(new_tid, window, cx);
         self.save_workspace_snapshot();
         self.scroll_chat_to_bottom();

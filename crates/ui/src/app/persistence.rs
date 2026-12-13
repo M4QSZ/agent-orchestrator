@@ -384,26 +384,15 @@ impl AgentCockpitApp {
                 trashed_at: now,
             },
         );
-        // Move any active threads belonging to this project to Trash too so they recover together.
-        for t in &mut self.threads {
-            if !t.is_assistant_bot && !t.is_trashed() && t.working_dir == dir {
-                t.trashed_at = Some(now);
-                t.pinned = false;
-                t.needs_attention = None;
-            }
+        // Use the same stop and pause path as individual chat removal.
+        let ids: Vec<_> = self.threads.iter()
+            .filter(|t| !t.is_assistant_bot && !t.is_trashed() && t.working_dir == dir)
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            self.trash_thread_without_snapshot(id);
         }
-        if let Some(active_id) = self.active_thread
-            && self
-                .threads
-                .iter()
-                .any(|t| t.id == active_id && t.is_trashed())
-        {
-            self.active_thread = self
-                .threads
-                .iter()
-                .find(|t| !t.is_trashed() && !t.archived && !t.is_assistant_bot)
-                .map(|t| t.id);
-        }
+        self.sync_tray_attention_badge();
         self.open_projects.retain(|p| p != dir);
         self.collapsed_folders.remove(dir);
         if self.working_dir == dir
