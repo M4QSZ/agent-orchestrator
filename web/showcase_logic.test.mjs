@@ -105,11 +105,11 @@ test("suite navigation, dialogs and gallery controls have unique targets", () =>
   const ids = Array.from(page.matchAll(/\bid="([^"]+)"/g), m => m[1]);
   const targets = new Set(ids);
   assert.equal(targets.size, ids.length);
-  for (const anchor of ["cockpit", "cluster", "kepler", "tess", "code", "planes", "descargar", "vista-real", "demo", "ios"]) {
+  for (const anchor of ["cockpit", "cluster", "kepler", "tess", "code", "developers", "planes", "descargar", "vista-real", "demo", "ios"]) {
     assert.ok(targets.has(anchor), anchor);
   }
-  for (const [, id] of page.matchAll(/(?:href="#|aria-controls="|aria-labelledby=")([^"]+)"/g)) {
-    assert.ok(targets.has(id), "Missing target #" + id);
+  for (const [, refs] of page.matchAll(/(?:href="#|aria-controls="|aria-labelledby="|aria-describedby=")([^"]+)"/g)) {
+    for (const id of refs.split(/\s+/)) assert.ok(targets.has(id), "Missing target #" + id);
   }
 });
 
@@ -201,7 +201,11 @@ test("Each orbit keeps its logo between two synchronized halves", () => {
 
 test("Full-size gallery assets and presentation films are deferred", () => {
   const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /<(?:img|video) [^>]*\bsrc="[^"]+\.(?:png|jpg|webp|mp4)"/i);
+  // Only the two native lazy-loaded portraits can appear as raster sources in the markup.
+  for (const [tag, src] of html.matchAll(/<(?:img|video) [^>]*\bsrc="([^"]+\.(?:png|jpg|webp|mp4))"[^>]*>/gi)) {
+    assert.match(tag, /^<img [^>]*loading="lazy"/);
+    assert.match(src, /^\/images\/(?:miguel-quevedo|emelie-rowland)\.webp$/);
+  }
   assert.match(html, /<video [^>]*preload="none"/);
   const shots = [...html.matchAll(/data-shot="([^"]+)"(?: data-preview="([^"]+)")?/g)];
   assert.equal(shots.length, 8);

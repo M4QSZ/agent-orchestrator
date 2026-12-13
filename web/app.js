@@ -629,7 +629,7 @@ function setupFinder() {
   const opener = document.querySelector(".search-trigger");
   const normalize = value => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
   const label = item => item.querySelector("summary span, .feature-title, h2").textContent;
-  const items = [...document.querySelectorAll(".topic-grid details, .studios details, [data-shot], #descargar, #planes")];
+  const items = [...document.querySelectorAll(".topic-grid details, .studios details, [data-shot], #developers, #descargar, #planes")];
   let entries;
 
   function reveal() {
@@ -675,9 +675,9 @@ function setupFinder() {
     if (document.querySelector("dialog[open]")) return;
     entries = items.map(item => {
       const section = item.closest(".product");
-      const group = section?.querySelector("h2").textContent || "Cockpit";
+      const group = item.id === "developers" ? t("developers") : section?.querySelector("h2").textContent || "Cockpit";
       const title = label(item);
-      const body = item.querySelector("p, .feature-copy")?.textContent || "";
+      const body = item.querySelector(".developer-list, p, .feature-copy")?.textContent || "";
       const context = item.id === "descargar" ? Object.values(t("platformNotes")).join(" ") : "";
       const suggested = item.matches(".topic-grid details:first-child, #descargar, #planes");
       return { item, group, title, suggested, index: normalize([group, title, body, context].join(" ")) };
