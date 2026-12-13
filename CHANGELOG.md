@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.98] - 2026-12-12
+
+- Recover a missing Coordinator folder from the same chat's open project. Keep delegation inside that project.
+- Save plans in the project folder, isolate them by conversation and report failed writes.
+- Scroll task lists independently of chat. All agents can track progress without desktop control. Read-only sessions keep the checklist in memory.
+
 ## [0.2.97] - 2026-12-12
 
 - Keep desktop pet greetings and pinning independent of live peer windows. Coalesce native Windows moves and limit animation work for groups.

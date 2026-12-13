@@ -458,7 +458,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) last_viewport_w: f32,
     pub(in crate::app) right_panel_width: f32,
     pub(in crate::app) right_panel_drag_preview: Option<f32>,
-    pub(in crate::app) tasks_jsonl_mtimes: HashMap<PathBuf, std::time::SystemTime>,
+    pub(in crate::app) tasks_jsonl_mtimes: HashMap<(ThreadId, PathBuf), std::time::SystemTime>,
     pub(in crate::app) cockpit_repo_root: Option<PathBuf>,
     pub(in crate::app) pending_md_break: HashSet<AgentId>,
     pub(in crate::app) pending_steer_attachments: HashMap<ThreadId, Vec<AttachmentItem>>,

@@ -61,7 +61,7 @@ impl AgentCockpitApp {
                     None
                 };
                 if let Some(tid) = task_sync_tid {
-                    self.sync_thread_plan_from_tasks_jsonl(tid, true);
+                    self.sync_thread_plan_from_tasks_jsonl(tid);
                 }
                 let tool_ev = orchestrator_runtime::telemetry::TelemetryEvent::ToolRun {
                     ts_utc: chrono::Utc::now().timestamp(),

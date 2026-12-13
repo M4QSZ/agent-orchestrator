@@ -164,6 +164,9 @@ impl TaskPlan {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
+                if matches!(action.as_str(), "get" | "list" | "delegate_status" | "delegates" | "delegate") {
+                    return None;
+                }
                 let title = input
                     .get("title")
                     .and_then(|v| v.as_str())

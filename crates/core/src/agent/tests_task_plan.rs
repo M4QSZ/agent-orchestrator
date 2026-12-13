@@ -5,6 +5,14 @@ use chrono::Utc;
 use super::*;
 
 #[test]
+fn polling_a_delegate_does_not_create_a_task() {
+    for action in ["get", "delegate_status"] {
+        let args = serde_json::json!({"action": action, "id": "bg-demo"});
+        assert!(TaskPlan::from_tool_input("cockpit_tasks", &args).is_none());
+    }
+}
+
+#[test]
 fn nested_phases_roll_up_and_advance_in_order() {
     let mut plan = TaskPlan {
         title: Some("Refactor grande".into()),

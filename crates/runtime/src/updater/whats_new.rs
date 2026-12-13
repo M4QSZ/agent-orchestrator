@@ -282,6 +282,28 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.98",
+        date: "2026-12-12",
+        headline_es: "El Coordinador y tus tareas en el mismo proyecto",
+        headline_en: "Keep the Coordinator and your tasks in the same project",
+        items: &[ReleaseHighlight {
+            badge_es: "Coordinador", badge_en: "Coordinator",
+            title_es: "Recupera la carpeta de este chat", title_en: "Recover this chat's folder",
+            detail_es: "Si desaparece la carpeta original, Cockpit comprueba la ruta actual del mismo chat antes de delegar.",
+            detail_en: "When the original folder disappears, Cockpit checks the current folder for the same chat before delegating.",
+        }, ReleaseHighlight {
+            badge_es: "Tareas", badge_en: "Tasks",
+            title_es: "Cada conversación conserva su plan", title_en: "Each conversation keeps its plan",
+            detail_es: "Cockpit guarda el plan en el proyecto y te avisa si no puede escribir el archivo.",
+            detail_en: "Cockpit stores the plan in the project and tells you if it cannot write the file.",
+        }, ReleaseHighlight {
+            badge_es: "Progreso", badge_en: "Progress",
+            title_es: "Tareas sin control de la PC", title_en: "Tasks without desktop control",
+            detail_es: "Cada IA muestra su progreso en una lista con desplazamiento propio. En solo lectura el plan vive en la sesión.",
+            detail_en: "Every AI shows progress in a list that scrolls independently. Read-only plans stay in the session.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.97",
         date: "2026-12-12",
         headline_es: "Mascotas de escritorio y diagnóstico de errores",

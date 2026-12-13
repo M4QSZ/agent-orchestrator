@@ -332,6 +332,8 @@ pub(super) fn push_claude_args(
                     "mcp__cockpit__fs_skeleton".to_string(),
                     "mcp__cockpit__fs_blast_radius".to_string(),
                     "mcp__cockpit__cockpit_app_status".to_string(),
+                    "mcp__cockpit__cockpit_tasks".to_string(),
+                    "mcp__cockpit__cluster".to_string(),
                     "mcp__cockpit__cockpit_list_connections".to_string(),
                     "mcp__cockpit__cockpit_terminal_status".to_string(),
                     "mcp__cockpit__cockpit_tool_search".to_string(),
@@ -459,7 +461,7 @@ pub(super) fn push_antigravity_args(
     is_remote: bool,
     strip_offline_roblox: bool,
 ) {
-    if !effective_lean && !is_subagent && !is_remote {
+    if !cfg!(test) && !effective_lean && !is_subagent && !is_remote {
         let _ = crate::bridges::regenerate_mcp_file(
             &crate::bridges::load_state(),
             &crate::bridges::load_custom_bridges(),

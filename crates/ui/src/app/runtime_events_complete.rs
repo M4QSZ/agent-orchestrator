@@ -298,7 +298,7 @@ impl AgentCockpitApp {
                     turn_err_short,
                 )) = meta
                 {
-                    self.sync_thread_plan_from_tasks_jsonl(t_id, true);
+                    self.sync_thread_plan_from_tasks_jsonl(t_id);
                     let is_active = self.active_thread == Some(t_id);
                     let started_opt = self.turn_started_at.remove(&agent_id);
                     let first_delta_opt = self.first_delta_at.remove(&agent_id);

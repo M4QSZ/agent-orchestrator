@@ -521,6 +521,10 @@ impl AgentCockpitApp {
                     }
                     let turn = &mut thread.turns[turn_ix];
                     let first_plan = turn.task_plan.is_none();
+                    if first_plan && !replace {
+                        // An ID-only update must retain the rest of this conversation's checklist.
+                        turn.task_plan = thread.action_plan.clone();
+                    }
                     let target = turn
                         .task_plan
                         .get_or_insert_with(orchestrator_core::TaskPlan::default);

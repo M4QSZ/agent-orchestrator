@@ -286,11 +286,46 @@ fn strip_windows_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf
     path
 }
 
+// A Drive folder can disappear during a turn. Only the folder explicitly
+// assigned to this same chat in Cockpit may replace a missing launch root.
+fn relocated_project(index: &Value, thread: &str, write: bool) -> Option<std::path::PathBuf> {
+    if thread.is_empty() { return None; }
+    let mut matches = index["threads"].as_array()?.iter()
+        .filter(|t| t["id"].as_str() == Some(thread));
+    let chat = matches.next()?;
+    if matches.next().is_some() || (write && !matches!(
+        chat["permission_profile"].as_str(), Some("AcceptEdits" | "FullAutoBypass")
+    )) { return None; }
+    let path = std::path::PathBuf::from(chat["working_dir"].as_str()?);
+    if !path.is_absolute() || !path.is_dir() || !index["open_projects"].as_array()?.contains(&chat["working_dir"]) {
+        return None;
+    }
+    Some(path)
+}
+
+pub(super) fn coordinator_root(scope: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    match std::fs::metadata(scope) {
+        Ok(meta) if meta.is_dir() => return Ok(scope.to_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(format!("No se puede abrir la carpeta del proyecto: {}", scope.display())),
+    }
+    let thread = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+    let write = std::env::var("COCKPIT_COORD_WRITE").as_deref() == Ok("1");
+    std::fs::read(crate::workspace_state::workspace_index_path()).ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|index| relocated_project(&index, &thread, write))
+        .ok_or_else(|| format!("La carpeta {} ya no está disponible. Selecciona la carpeta de este chat en Cockpit para continuar.", scope.display()))
+}
+
 pub(super) fn delegate_project(scope: &std::path::Path, requested: Option<&str>) -> Result<std::path::PathBuf, String> {
-    let project = scope.canonicalize().map_err(|_| "La carpeta activa del Coordinador no está disponible.".to_string())?;
+    let original = scope;
+    let scope = coordinator_root(scope)?;
+    let project = scope.canonicalize().map_err(|e| format!("{}: {e}", scope.display()))?;
     if !project.is_dir() { return Err("La carpeta activa del Coordinador no es un directorio.".into()); }
     if let Some(path) = requested {
-        let candidate = scope.join(path).canonicalize().map_err(|_| "La carpeta solicitada para el subagente no existe.".to_string())?;
+        let requested = std::path::Path::new(path);
+        let relative = requested.strip_prefix(original).unwrap_or(requested);
+        let candidate = scope.join(relative).canonicalize().map_err(|_| "La carpeta solicitada para el subagente no existe.".to_string())?;
         if !candidate.is_dir() { return Err("La carpeta solicitada para el subagente no es un directorio.".into()); }
         if !candidate.starts_with(&project) {
             return Err("El subagente solo puede trabajar en la carpeta activa del Coordinador.".into());
@@ -391,5 +426,31 @@ fn turbo_inheritance_never_raises_a_restricted_parent() {
         assert_eq!(resolve_subagent_permission_profile(Some(full), true, None), SafeReadOnly);
         assert_eq!(resolve_subagent_permission_profile(Some("edit"), false, Some(full)), AcceptEdits);
         assert_eq!(resolve_subagent_permission_profile(Some("read_only"), false, Some(full)), SafeReadOnly);
+    }
+}
+
+#[cfg(test)]
+mod relocation_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_same_open_thread_can_restore_a_missing_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Nueva carpeta de Drive");
+        std::fs::create_dir(&path).unwrap();
+        let mut index = json!({"threads":[{"id":"chat","working_dir":path,"permission_profile":"AcceptEdits"}],
+            "active_thread_id":"other", "open_projects":[path]});
+        assert_eq!(relocated_project(&index, "chat", true), Some(path.clone()));
+        assert!(relocated_project(&index, "other", false).is_none());
+        index["threads"][0]["permission_profile"] = json!("SafeReadOnly");
+        assert!(relocated_project(&index, "chat", true).is_none());
+        assert_eq!(relocated_project(&index, "chat", false), Some(path.clone()));
+        index["open_projects"] = json!([]);
+        assert!(relocated_project(&index, "chat", false).is_none());
+        assert!(delegate_project(&path, Some("..")).is_err());
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(dir.path(), path.join("outside")).unwrap();
+            assert!(delegate_project(&path, Some("outside")).is_err());
+        }
     }
 }

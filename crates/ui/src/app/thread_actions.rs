@@ -272,7 +272,7 @@ impl AgentCockpitApp {
             }
         }
         self.ensure_thread_images_indexed_async(tid, cx);
-        self.sync_thread_plan_from_tasks_jsonl(tid, false);
+        self.sync_thread_plan_from_tasks_jsonl(tid);
         self.sync_tray_attention_badge();
         self.restore_draft_into_input(window, cx);
         self.save_workspace_snapshot();
@@ -281,7 +281,7 @@ impl AgentCockpitApp {
 
     /// Syncs a thread's living floating Action Plan from `<working_dir>/.cockpit/tasks.jsonl`
     /// whenever the file's mtime changed (zero per-frame disk I/O).
-    pub(in crate::app) fn sync_thread_plan_from_tasks_jsonl(&mut self, tid: ThreadId, allow_untagged: bool) -> bool {
+    pub(in crate::app) fn sync_thread_plan_from_tasks_jsonl(&mut self, tid: ThreadId) -> bool {
         let Some(working_dir) = self
             .threads
             .iter()
@@ -290,6 +290,9 @@ impl AgentCockpitApp {
         else {
             return false;
         };
+        if self.threads.iter().any(|t| t.id == tid && t.permission_profile == PermissionProfile::SafeReadOnly) {
+            return false;
+        }
         let path = working_dir.join(".cockpit").join("tasks.jsonl");
         let Ok(meta) = std::fs::metadata(&path) else {
             return false;
@@ -297,7 +300,8 @@ impl AgentCockpitApp {
         let Ok(mtime) = meta.modified() else {
             return false;
         };
-        if self.tasks_jsonl_mtimes.get(&path).copied() == Some(mtime)
+        let key = (tid, path);
+        if self.tasks_jsonl_mtimes.get(&key).copied() == Some(mtime)
             && self
                 .threads
                 .iter()
@@ -306,9 +310,8 @@ impl AgentCockpitApp {
         {
             return false;
         }
-        self.tasks_jsonl_mtimes.insert(path, mtime);
-        let allow_untagged_effective = allow_untagged && !is_general_chat_dir(&working_dir);
-        let Some(disk_plan) = read_tasks_jsonl_for_thread(&working_dir, tid, allow_untagged_effective) else {
+        self.tasks_jsonl_mtimes.insert(key, mtime);
+        let Some(disk_plan) = read_tasks_jsonl_for_thread(&working_dir, tid) else {
             return false;
         };
         if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {

@@ -1130,6 +1130,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .id("chat-tasks-list-scroll")
+                                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                 .w_full()
                                 .max_h(px(156.))
                                 .overflow_y_scroll()

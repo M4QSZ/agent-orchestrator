@@ -438,6 +438,20 @@ fn claude_blocks_native_workers_only_for_restricted_turns() {
 }
 
 #[test]
+fn every_chat_engine_requests_progress_without_pc_control() {
+    for kind in [AgentKind::ClaudeCode, AgentKind::CodexCli, AgentKind::Antigravity, AgentKind::OpenCode] {
+        let mut spec = AgentLaunchSpec::new(kind, "example", std::env::temp_dir());
+        spec.pc_control = false;
+        spec.lean_mcp = true;
+        spec.permission_profile = PermissionProfile::SafeReadOnly;
+        spec.env.push(("COCKPIT_THREAD_ID".into(), "demo".into()));
+        let args = build_headless_invocation(&spec).unwrap().1.join(" ");
+        assert!(args.contains("[Progress]") && args.contains("cockpit_tasks"), "{kind:?}");
+        assert!(!args.contains("--pc-control"));
+    }
+}
+
+#[test]
 fn approval_only_covers_scoped_coordinator_tools() {
     use crate::bridges::{ServerSpec, ServerTransport};
     let servers = || {

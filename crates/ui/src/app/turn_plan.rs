@@ -10,6 +10,35 @@ pub(in crate::app) struct ResolvedTurnPlan<'a> {
     pub(in crate::app) is_last_assistant: bool,
 }
 
+/// Temporary progress for engines without tool support. Never merge these
+/// rows into a user plan or mark the actual request complete on process exit.
+pub(in crate::app) fn live_progress(working: bool, responding: bool) -> orchestrator_core::TaskPlan {
+    use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
+    let phase = if responding { 2 } else { usize::from(working) };
+    let labels = [
+        crate::i18n::t("Review the request", "Revisar la solicitud"),
+        crate::i18n::t("Work on the request", "Trabajar en la solicitud"),
+        crate::i18n::t("Prepare the reply", "Preparar la respuesta"),
+    ];
+    TaskPlan {
+        title: None,
+        tasks: labels.into_iter().enumerate()
+            .filter(|(i, _)| *i != 1 || working)
+            .map(|(i, label)| TaskNode {
+                id: format!("live-{i}"),
+                title: label.into(),
+                status: match i.cmp(&phase) {
+                    std::cmp::Ordering::Less => TaskStatus::Completed,
+                    std::cmp::Ordering::Equal => TaskStatus::InProgress,
+                    std::cmp::Ordering::Greater => TaskStatus::Pending,
+                },
+                active_label: None,
+                blocked_by: Vec::new(),
+                children: Vec::new(),
+            }).collect(),
+    }
+}
+
 /// Pure helper that decides whether a turn inherits the thread's living `action_plan`.
 pub(in crate::app) fn should_inherit_thread_plan(
     has_own_plan: bool,
@@ -225,19 +254,6 @@ impl AgentCockpitApp {
                 .contains(&(thread_id, node.id.clone()));
             if toggled { !default_open } else { default_open }
         };
-
-        fn count_visible_rows(nodes: &[TaskNode], is_open: &dyn Fn(&TaskNode) -> bool) -> usize {
-            nodes
-                .iter()
-                .map(|n| {
-                    if !n.children.is_empty() && !is_open(n) {
-                        1
-                    } else {
-                        1 + count_visible_rows(&n.children, is_open)
-                    }
-                })
-                .sum()
-        }
 
         #[allow(clippy::too_many_arguments)]
         fn render_nodes(
@@ -755,10 +771,11 @@ impl AgentCockpitApp {
                     &is_part_expanded,
                     cx,
                 );
-                let total_rows = count_visible_rows(&plan.tasks, &is_part_expanded);
-                let list_col = v_flex().w_full().gap(px(2.)).children(items);
-                if total_rows > 8 {
-                    section.child(
+                // The inner viewport consumes the gesture first. Catch residual
+                // wheel/trackpad events at both edges before the chat List sees them.
+                section
+                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                    .child(
                         div()
                             .id(("turn-plan-scroll", turn_id))
                             .w_full()
@@ -768,19 +785,8 @@ impl AgentCockpitApp {
                             .border_color(pal.hairline)
                             .px_2()
                             .py_1p5()
-                            .child(list_col),
+                            .child(v_flex().w_full().flex_shrink_0().gap(px(2.)).children(items)),
                     )
-                } else {
-                    section.child(
-                        div()
-                            .w_full()
-                            .border_t_1()
-                            .border_color(pal.hairline)
-                            .px_2()
-                            .py_1p5()
-                            .child(list_col),
-                    )
-                }
             })
             .into_any_element()
     }
@@ -824,7 +830,19 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod tests {
-    use super::should_inherit_thread_plan;
+    use super::{live_progress, should_inherit_thread_plan};
+
+    #[test]
+    fn progress_stays_active_until_a_real_plan_or_reply_arrives() {
+        for (work, reply, counts) in [
+            (false, false, (0, 2)), (true, false, (1, 3)),
+            (false, true, (1, 2)), (true, true, (2, 3)),
+        ] {
+            let plan = live_progress(work, reply);
+            assert_eq!(plan.leaf_counts(), counts);
+            assert!(plan.active_task_label().is_some());
+        }
+    }
 
     #[test]
     fn latest_turn_inherits_unfinished_thread_plan() {

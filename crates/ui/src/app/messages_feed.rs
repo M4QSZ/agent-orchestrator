@@ -182,7 +182,21 @@ impl AgentCockpitApp {
                             };
                             let fg = cx.theme().foreground;
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
-                            let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
+                            let existing = Self::resolve_turn_plan(thread, turn_ix);
+                            let live = (existing.is_none() && is_active).then(|| {
+                                super::turn_plan::live_progress(
+                                    has_activity_entries || !turn.modified_files.is_empty(),
+                                    !turn.markdown_text.trim().is_empty() && !has_activity_entries,
+                                )
+                            });
+                            let resolved_plan = existing.or_else(|| live.as_ref().map(|plan| {
+                                super::turn_plan::ResolvedTurnPlan {
+                                    plan,
+                                    expanded: turn.show_tasks,
+                                    uses_thread_plan: false,
+                                    is_last_assistant: false,
+                                }
+                            }));
                             let has_exec_card = resolved_plan.is_some() || has_activity_entries;
 
                             v_flex()

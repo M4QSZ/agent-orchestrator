@@ -71,9 +71,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.cockpit.desktop</string>
   <key>CFBundleVersion</key>
-  <string>0.2.97</string>
+  <string>0.2.98</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.2.97</string>
+  <string>0.2.98</string>
   <key>CFBundleExecutable</key>
   <string>Cockpit</string>
   <key>CFBundlePackageType</key>

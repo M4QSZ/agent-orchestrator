@@ -2,48 +2,58 @@
 
 use super::*;
 
-pub(super) fn tasks_jsonl_path() -> std::path::PathBuf {
-    let root = std::env::var("COCKPIT_PROJECT_ROOT")
-        .ok()
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_dir())
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
-    root.join(".cockpit").join("tasks.jsonl")
+fn tasks_jsonl_path() -> Result<std::path::PathBuf, String> {
+    let root = if let Some(scope) = std::env::var_os("COCKPIT_COORD_PROJECT")
+        .filter(|s| !s.is_empty() && std::env::var("COCKPIT_COORDINATOR").as_deref() == Ok("1"))
+    {
+        coordinator_root(std::path::Path::new(&scope))?
+    } else if let Some(root) = std::env::var_os("COCKPIT_PROJECT_ROOT").filter(|s| !s.is_empty()) {
+        let root = std::path::PathBuf::from(root);
+        if !root.is_dir() { return Err(format!("Carpeta de tareas no disponible: {}", root.display())); }
+        root
+    } else {
+        std::env::current_dir().map_err(|e| e.to_string())?
+    };
+    Ok(root.join(".cockpit").join("tasks.jsonl"))
 }
 
-pub(super) fn load_persisted_task_plan(path: &std::path::Path) -> Option<orchestrator_core::TaskPlan> {
-    let raw = std::fs::read_to_string(path).ok()?;
+fn load_persisted_task_plan(path: &std::path::Path, thread: &str) -> std::io::Result<orchestrator_core::TaskPlan> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(e),
+    };
     for line in raw.lines().rev() {
         let t = line.trim();
         if t.is_empty() {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(t)
+            && v["thread_id"].as_str().unwrap_or_default() == thread
             && let Some(plan_val) = v.get("plan")
             && let Ok(plan) = serde_json::from_value::<orchestrator_core::TaskPlan>(plan_val.clone())
         {
-            return Some(plan);
+            return Ok(plan);
         }
     }
-    None
+    Ok(Default::default())
 }
 
-pub(super) fn append_persisted_task_plan(path: &std::path::Path, plan: &orchestrator_core::TaskPlan) {
+fn append_persisted_task_plan(path: &std::path::Path, tid: &str, plan: &orchestrator_core::TaskPlan) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
     let rec = json!({
         "ts": chrono::Utc::now().to_rfc3339(),
         "thread_id": tid,
         "plan": plan,
     });
-    if let Ok(line) = serde_json::to_string(&rec)
-        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
-    {
-        use std::io::Write as _;
-        let _ = writeln!(f, "{line}");
-    }
+    use std::io::Write as _;
+    let mut line = serde_json::to_vec(&rec)?;
+    line.push(b'\n');
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(&line)?;
+    file.sync_data()
 }
 
 fn bg_job_detail_json(job: &BackgroundDelegateJob) -> Value {
@@ -142,7 +152,7 @@ pub(super) fn handle_bg_delegate_lookup(
 
 pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
     use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::Mutex;
 
     let action = args
         .get("action")
@@ -171,13 +181,29 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
         return handle_bg_delegate_lookup(req_id, &req_ids, wait_secs);
     }
 
-    let persist_path = tasks_jsonl_path();
-    static SESSION_PLAN: OnceLock<Mutex<TaskPlan>> = OnceLock::new();
-    let mutex = SESSION_PLAN.get_or_init(|| {
-        Mutex::new(load_persisted_task_plan(&persist_path).unwrap_or_default())
-    });
-    let mut plan = mutex.lock().unwrap_or_else(|e| e.into_inner());
-
+    // Read-only chats have an MCP session checklist. The UI receives normal
+    // TaskPlanUpdated events, but this process must never write project files.
+    let read_only = current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly;
+    let thread = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+    let persist_path = if read_only {
+        None
+    } else {
+        match tasks_jsonl_path() {
+            Ok(path) => Some(path),
+            Err(e) => return err_text(e),
+        }
+    };
+    static PLAN_IO: Mutex<Option<(String, TaskPlan)>> = Mutex::new(None);
+    let mut session = PLAN_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut plan = if let Some(path) = &persist_path {
+        match load_persisted_task_plan(path, &thread) {
+            Ok(plan) => plan,
+            Err(e) => return err_text(format!("{}: {e}", path.display())),
+        }
+    } else {
+        session.as_ref().filter(|(tid, _)| tid == &thread)
+            .map(|(_, plan)| plan.clone()).unwrap_or_default()
+    };
     let mut mutated = false;
     match action.as_str() {
         "get" => {}
@@ -253,8 +279,15 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
     }
 
     if mutated {
-        append_persisted_task_plan(&persist_path, &plan);
+        if let Some(path) = &persist_path {
+            if let Err(e) = append_persisted_task_plan(path, &thread, &plan) {
+                return err_text(format!("No se guardó el plan en {}: {e}", path.display()));
+            }
+        } else {
+            *session = Some((thread, plan.clone()));
+        }
     }
+    drop(session);
 
     let (done, total) = plan.leaf_counts();
     let active = plan.active_task_label();
@@ -280,9 +313,9 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
         "done": done,
         "total": total,
         "active": active,
-        "persisted_to": persist_path.to_string_lossy(),
+        "persisted_to": persist_path.as_ref().map(|p| p.to_string_lossy()),
         "unresolved_blockers": unresolved_blockers,
-        "plan": *plan,
+        "plan": plan,
     });
     if !bg_summary.is_empty()
         && let Some(obj) = resp.as_object_mut()
@@ -290,4 +323,43 @@ pub(super) fn handle_cockpit_tasks(args: &Value) -> Value {
         obj.insert("background_delegates".into(), Value::Array(bg_summary));
     }
     ok_text(resp.to_string())
+}
+
+#[cfg(test)]
+mod plan_tests {
+    #[test]
+    fn progress_without_desktop_or_project_writes() {
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            for mode in ["full", "lazy", "code"] {
+                let tools = apply_mcp_mode(tool_definitions_for_depth_full(false, 0), mode);
+                assert!(tools.iter().any(|t| t["name"] == "cockpit_tasks"));
+                assert!(!tools.iter().any(|t| t["name"] == "pc_run_command_queued"));
+            }
+            let send = |args: Value| -> Value {
+                let r = dispatch_tool_with_depth("cockpit_tasks", &args, false, 0);
+                serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+            };
+            let r = send(json!({"action":"set","tasks":[{"id":"one","title":"Demo"}]}));
+            assert_eq!(r["total"], 1);
+            assert!(r["persisted_to"].is_null());
+            send(json!({"action":"complete","id":"one"}));
+            assert_eq!(send(json!({"action":"get"}))["done"], 1);
+            assert!(is_readonly_blocked_tool("fs_patch", &json!({})));
+        });
+    }
+
+    use super::*;
+
+    #[test]
+    fn plans_survive_reopen_and_stay_with_their_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".cockpit/tasks.jsonl");
+        let (plan, _) = orchestrator_core::TaskPlan::from_tool_input("cockpit_tasks",
+            &json!({"tasks":[{"id":"demo","title":"Prueba","status":"pending"}]})).unwrap();
+        append_persisted_task_plan(&file, "one", &plan).unwrap();
+        assert!(load_persisted_task_plan(&file, "two").unwrap().is_empty());
+        append_persisted_task_plan(&file, "two", &Default::default()).unwrap();
+        assert_eq!(load_persisted_task_plan(&file, "one").unwrap().leaf_counts(), (0, 1));
+        assert!(append_persisted_task_plan(dir.path(), "one", &plan).is_err());
+    }
 }

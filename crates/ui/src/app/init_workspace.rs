@@ -209,7 +209,7 @@ pub(in crate::app) fn restore_saved_workspace(
                         .rev()
                         .find_map(|tu| tu.task_plan.clone().filter(|p| !p.is_empty()))
                 }).or_else(|| {
-                    read_tasks_jsonl_for_thread(&tdir, tid, false)
+                    read_tasks_jsonl_for_thread(&tdir, tid)
                 });
                 let active_long_run = orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string())
                     .filter(|r| r.active);

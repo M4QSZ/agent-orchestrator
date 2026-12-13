@@ -5,11 +5,9 @@ use super::*;
 pub(in crate::app) fn read_tasks_jsonl_for_thread(
     working_dir: &Path,
     tid: ThreadId,
-    allow_untagged: bool,
 ) -> Option<orchestrator_core::TaskPlan> {
     let raw = std::fs::read_to_string(working_dir.join(".cockpit").join("tasks.jsonl")).ok()?;
     let target_tid = tid.to_string();
-    let mut fallback: Option<orchestrator_core::TaskPlan> = None;
     for line in raw.lines().rev() {
         let t = line.trim();
         if t.is_empty() {
@@ -32,11 +30,8 @@ pub(in crate::app) fn read_tasks_jsonl_for_thread(
         if rec_tid == target_tid {
             return Some(plan);
         }
-        if allow_untagged && rec_tid.is_empty() && fallback.is_none() {
-            fallback = Some(plan);
-        }
     }
-    fallback
+    None
 }
 
 pub(in crate::app) fn make_wrapped_tooltip(

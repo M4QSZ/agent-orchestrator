@@ -264,7 +264,7 @@ fn prepare_expanded_prompt(
         && (is_fresh || request.to_ascii_lowercase().contains("cluster"))
         && crate::skills::app_data_dir().join("cluster-link-v1").is_file()
     {
-        expanded_prompt.push_str("\n[Cluster] Use cluster(action:projects|tasks|chats) via cockpit_batch. Discover other actions with cockpit_tool_search(query:cluster).");
+        expanded_prompt.push_str("\n[Cluster] Use the cluster tool directly for Cluster projects and tasks, including create, edit and stage. No PC control needed. Respect chat permissions and confirm the active workspace before changes.");
     }
     if let Some(cli_hint) = crate::bridges::cli_anything_prompt_hint(request) {
         expanded_prompt.push_str("\n\n");
@@ -333,6 +333,9 @@ fn prepare_expanded_prompt(
         orchestrator_core::PermissionProfile::FullAutoBypass => {}
     }
 
+    if !is_subagent && spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
+        expanded_prompt.push_str("\n\n[Progress] Before reporting progress, create or resume the Cockpit task list. Keep one step active, update each milestone, and only complete verified work. Use cockpit_tasks (get, set, update, complete) without desktop control. If unavailable, use your native plan or a Markdown checklist. Preserve unfinished tasks and avoid duplicates.");
+    }
     if super::scoped_turn(spec) {
         if !super::coordinator_enabled(spec) {
             expanded_prompt.push_str("\n\n[Single agent] Use only the selected model and effort. Work directly. No Auto routing, subagents, delegation, teams, peer dispatch, orchestration or other model calls, even if earlier turns suggested them.");

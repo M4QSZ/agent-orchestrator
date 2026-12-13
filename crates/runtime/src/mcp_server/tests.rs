@@ -93,10 +93,15 @@ fn mcp_modes_skeleton_search_and_batch_respect_security_guards() {
     let full = tool_definitions_for_depth_full(true, 0);
     let code_tools = apply_mcp_mode(full.clone(), "code");
     let code_names: Vec<&str> = code_tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(code_names, vec!["cockpit_tool_search", "cockpit_batch"]);
+    assert_eq!(code_names.len(), 4);
+    for name in ["cockpit_tool_search", "cockpit_batch", "cockpit_tasks", "cluster"] {
+        assert!(code_names.contains(&name));
+    }
 
     let lazy_tools = apply_mcp_mode(full, "lazy");
-    assert!(lazy_tools.len() <= 10);
+    assert!(lazy_tools.len() <= 12);
+    assert!(lazy_tools.iter().any(|t| t["name"] == "cluster"));
+    assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_tasks"));
     assert!(lazy_tools.iter().any(|t| t["name"] == "fs_skeleton"));
     assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_settings"));
 
