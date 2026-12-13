@@ -3,6 +3,44 @@
 use super::*;
 
 #[test]
+fn long_job_logs_keep_queue_and_terminal_responses_parseable() {
+    let output = format!("Compiling prueba\n{}\nEND", "á🐸\t\"\\\r\n".repeat(2_000));
+    for (tool, key) in [("pc_run_command_queued", "output"), ("cockpit_terminal_status", "tail")] {
+        let row = json!({"id":"qa-1","state":"Error","exit_code":101,"command":"cargo test",(key):output});
+        let input = if key == "tail" { json!({"jobs":[row]}) } else { json!([row]) };
+        let text = crate::cli_filter::job_status_text(input.clone(), tool);
+        assert!(text.len() < input.to_string().len());
+        let decoded: Value = serde_json::from_str(&text).unwrap();
+        let job = if key == "tail" { &decoded["jobs"][0] } else { &decoded[0] };
+        assert_eq!(job["id"], "qa-1");
+        assert_eq!(job["exit_code"], 101);
+        assert_eq!(job["state"], "Error");
+        assert!(job[key].as_str().unwrap().ends_with("END"));
+    }
+}
+
+#[test]
+fn job_lists_keep_all_ids_and_leave_short_results_intact() {
+    let short = json!([{"id":"qa", "state":"Ejecutando", "exit_code":null, "output":"A\nB"}]);
+    assert_eq!(crate::cli_filter::job_status_text(short.clone(), "queue"), short.to_string());
+    let rows: Vec<_> = (0..12).map(|n| json!({
+        "id":format!("qa-{n}"), "command":"a".repeat(5000), "output":format!("{}END", "b".repeat(5000)),
+        "exit_code": n, "state":"Terminado",
+    })).collect();
+    let text = crate::cli_filter::job_status_text(json!(rows), "queue");
+    let parsed: Vec<Value> = serde_json::from_str(&text).unwrap();
+    assert_eq!(parsed.len(), 12);
+    for (n, job) in parsed.iter().enumerate() {
+        assert_eq!(job["id"], format!("qa-{n}"));
+        assert_eq!(job["exit_code"], n);
+        assert!(job["command"].as_str().unwrap().len() < 5000);
+        let output = job["output"].as_str().unwrap();
+        assert!(output.len() < 5000);
+        assert!(output.ends_with("END"));
+    }
+}
+
+#[test]
 fn default_status_is_small_and_detail_is_opt_in() {
     let compact = handle_app_status(&json!({"include_live_usage": false}));
     let full = handle_app_status(&json!({"include_live_usage": false, "detail": true}));

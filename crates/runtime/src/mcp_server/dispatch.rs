@@ -471,10 +471,10 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         }
         "cockpit_terminal_status" => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let raw = crate::resource_guard::terminal_status(&cwd, args["id"].as_str(), args["lines"].as_u64().unwrap_or(12) as usize).to_string();
-            let filtered = crate::cli_filter::filter_cli_output(None, &raw, Some(3_500));
-            crate::telemetry::record_token_saving("cli_filter", raw.len(), filtered.text.len(), "cockpit_terminal_status");
-            ok_text(filtered.text)
+            let status = crate::resource_guard::terminal_status(
+                &cwd, args["id"].as_str(), args["lines"].as_u64().unwrap_or(12) as usize,
+            );
+            ok_text(crate::cli_filter::job_status_text(status, name))
         }
         "cockpit_decide" => {
             let task = args["task"].as_str().unwrap_or_default();
@@ -569,14 +569,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                     } else {
                         resource_guard::read_job(id).into_iter().collect()
                     };
-                    let raw = json!(selected).to_string();
-                    if raw.len() > 3_500 {
-                        let filtered = crate::cli_filter::filter_cli_output(Some("pc_run_command_queued"), &raw, Some(3_500));
-                        crate::telemetry::record_token_saving("cli_filter", raw.len(), filtered.text.len(), "pc_run_command_queued");
-                        ok_text(filtered.text)
-                    } else {
-                        ok_text(raw)
-                    }
+                    ok_text(crate::cli_filter::job_status_text(json!(selected), name))
                 }
                 Some("cancel") => resource_guard::cancel(id).map(|_| ok_text("Cancelación solicitada".into())).unwrap_or_else(err_text),
                 _ => err_text("Usa submit, status o cancel".into()),

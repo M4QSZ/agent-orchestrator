@@ -4,6 +4,7 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- Keep queue and terminal status valid JSON for long build logs. The job ID, status and exit code stay readable even when the output is shortened.
 - Speed up panels, trim composer travel and honor reduced motion. Limit thumbnail decoding to two concurrent files and release replaced browser frames as they arrive.
 - Keep chat controls and history in place during updates. Give web actions 44 px touch targets and animate the drawer, changes and notices only when motion is enabled.
 - Read a queued command by ID and flag interrupted jobs after their worker and process exit. Keep the last output without replaying a command.

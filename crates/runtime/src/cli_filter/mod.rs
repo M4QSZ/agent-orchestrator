@@ -27,3 +27,44 @@ pub use shims::{
     resolve_real_program_excluding_dir, run_cli_filter_exec, should_filter_cli_command,
 };
 pub use spill::{resolve_spill_path, save_spill_ticket};
+
+/// Preserve the MCP response shape and every job's completion fields. Cutting a
+/// serialized JSON document can strand clients in a polling loop after exit.
+pub(crate) fn job_status_text(mut status: serde_json::Value, tool: &str) -> String {
+    let raw = status.to_string();
+    const BUDGET: usize = 3_500;
+    if raw.len() <= BUDGET {
+        return raw;
+    }
+    let list = if status.is_array() {
+        &mut status
+    } else {
+        &mut status["jobs"]
+    };
+    let Some(jobs) = list.as_array_mut() else {
+        return raw;
+    };
+    // Metadata can exceed the target for a full list. Keep every ID and state.
+    let per_job = (BUDGET / jobs.len().max(1)).saturating_sub(260).max(320);
+    for job in jobs {
+        let mut remaining = per_job;
+        for key in ["command", "output", "tail"] {
+            let Some(serde_json::Value::String(text)) = job.get_mut(key) else {
+                continue;
+            };
+            let limit = if key == "command" {
+                (per_job / 3).max(160)
+            } else {
+                // Leave room for the end of the log after the spill link.
+                remaining.max(320)
+            };
+            if text.len() > limit {
+                *text = spill::cap_text(text, limit);
+            }
+            remaining = remaining.saturating_sub(text.len());
+        }
+    }
+    let result = status.to_string();
+    crate::telemetry::record_token_saving("cli_filter", raw.len(), result.len(), tool);
+    result
+}
