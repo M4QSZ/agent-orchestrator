@@ -10,6 +10,9 @@ struct SidebarDrawerView: View {
     @EnvironmentObject var store: CockpitStore
     @AccessibilityFocusState private var drawerFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    let availableWidth: CGFloat
     @State private var pendingChatDeletion: LocalAiChat?
     @State private var draftsOpen = false
     @State private var query = ""
@@ -51,18 +54,22 @@ struct SidebarDrawerView: View {
 
     var body: some View {
         let _ = store.themeRevision
-        let themeSpec = CockpitTheme.currentSpec
+        let largeText = textSize >= .xxLarge
+        let scrollFooter = largeText || verticalSizeClass == .compact
+        let width = expandedFull ? availableWidth : min(availableWidth * (largeText ? 0.9 : 0.76), 360)
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 CockpitLogoShape()
                     .fill(CockpitTheme.ink)
                     .frame(width: 20, height: 20)
-                Text("Cockpit")
-                    .font(.system(size: 17, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundColor(CockpitTheme.ink)
+                if !textSize.isAccessibilitySize && (width >= 312 || !voiceOver) {
+                    Text("Cockpit")
+                        .font(.body.weight(.bold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(CockpitTheme.ink)
+                }
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
@@ -76,11 +83,13 @@ struct SidebarDrawerView: View {
                         .background(CockpitTheme.elevated)
                         .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
                         .clipShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(expandedFull ? uiText("Narrow sidebar", "Reducir barra lateral") : uiText("Expand sidebar", "Ampliar barra lateral"))
                 .accessibilityFocused($drawerFocused)
                 .onAppear { drawerFocused = true }
-                if expandedFull || voiceOver {
+                if expandedFull || voiceOver || textSize.isAccessibilitySize {
                     Button {
                         store.showDrawer = false
                     } label: {
@@ -91,6 +100,8 @@ struct SidebarDrawerView: View {
                             .background(CockpitTheme.elevated)
                             .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
                             .clipShape(Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
                 }
@@ -103,16 +114,20 @@ struct SidebarDrawerView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                        Text(uiText("New", "Nuevo"))
-                            .font(.system(size: 12, weight: .bold))
-                            .lineLimit(1)
-                            .fixedSize()
+                        if !largeText && width >= 265 {
+                            Text(uiText("New", "Nuevo"))
+                                .font(.caption.weight(.bold))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                     .foregroundColor(CockpitTheme.primaryFg)
                     .padding(.horizontal, 10)
-                    .frame(height: 34)
+                    .frame(minWidth: 34, minHeight: 34)
                     .background(CockpitTheme.primaryBg)
                     .clipShape(Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel(uiText("New chat", "Nuevo chat"))
             }
@@ -120,10 +135,13 @@ struct SidebarDrawerView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim).frame(width: 18, height: 18)
                 let searchHint = uiText("Search chats…", "Buscar chats…")
+                let prompt = largeText ? uiText("Search", "Buscar") : searchHint
                 TextField(searchHint, text: $query,
-                          prompt: Text(searchHint).foregroundColor(CockpitTheme.fieldHint))
-                    .font(.system(size: 14))
+                          prompt: Text(prompt).foregroundColor(CockpitTheme.fieldHint))
+                    .accessibilityLabel(searchHint)
+                    .font(.subheadline)
                     .foregroundColor(CockpitTheme.ink)
+                    .frame(minHeight: 34)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -143,8 +161,12 @@ struct SidebarDrawerView: View {
                             Text("\(store.visibleDrafts.count)").monospacedDigit()
                             Image(systemName: draftsOpen ? "chevron.down" : "chevron.right")
                         }
-                        .font(.system(size: 14, weight: .medium)).foregroundColor(CockpitTheme.ink)
-                        .padding(.horizontal, 12).frame(minHeight: 42).background(CockpitTheme.elevated).clipShape(Capsule())
+                        .font(.subheadline.weight(.medium)).foregroundColor(CockpitTheme.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .frame(minHeight: 44)
+                        .background(CockpitTheme.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
                     }
                     .accessibilityValue(draftsOpen ? uiText("Expanded", "Expandido") : uiText("Collapsed", "Contraído"))
                     if draftsOpen {
@@ -168,80 +190,15 @@ struct SidebarDrawerView: View {
                     } else {
                         remoteDrawerList
                     }
+                    if scrollFooter { preferences.padding(.top, 8) }
                 }
             }
 
-            Rectangle().fill(CockpitTheme.border).frame(height: 1)
-
-            // Selector de Apariencia (23 paletas)
-            Button {
-                store.showDrawer = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    store.showThemePickerSheet = true
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    HStack(spacing: 3) {
-                        ForEach([themeSpec.bg, themeSpec.card, store.monochromeAccent ? themeSpec.fg : themeSpec.primary], id: \.self) { colHex in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(hex: colHex))
-                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(CockpitTheme.border, lineWidth: 0.5))
-                                .frame(width: 9, height: 9)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(uiText("Appearance · \(themeSpec.shortName)", "Apariencia · \(themeSpec.shortName)"))
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(CockpitTheme.ink)
-                            .lineLimit(1)
-                        Text(store.themeSyncWithDesktop ? uiText("\(CockpitTheme.presets.count) palettes · Synced with PC", "\(CockpitTheme.presets.count) paletas · Igualada con PC") : uiText("\(CockpitTheme.presets.count) palettes · Manual", "\(CockpitTheme.presets.count) paletas · Manual"))
-                            .font(.system(size: 11))
-                            .foregroundColor(CockpitTheme.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12))
-                        .foregroundColor(CockpitTheme.muted)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(CockpitTheme.elevated)
-                .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
-                .clipShape(Capsule())
-            }
-
-            Button {
-                store.toggleProMode()
-                store.showDrawer = false
-            } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.proMode ? uiText("Developer", "Programador") : uiText("Simple", "Sencillo"))
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(CockpitTheme.ink)
-                        Text(store.proMode ? uiText("Technical controls", "Controles técnicos") : uiText("Simple interface", "Interfaz limpia"))
-                            .font(.system(size: 11))
-                            .foregroundColor(CockpitTheme.muted)
-                    }
-                    Spacer()
-                    ZStack(alignment: store.proMode ? .trailing : .leading) {
-                        Capsule()
-                            .fill(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.elevated)
-                            .overlay(Capsule().stroke(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.hairlineStrong, lineWidth: 1))
-                            .frame(width: 38, height: 22)
-                        Circle()
-                            .fill(store.proMode ? CockpitTheme.primaryFg : CockpitTheme.muted)
-                            .frame(width: 16, height: 16)
-                            .padding(3)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 4)
-            }
+            if !scrollFooter { preferences }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 16)
-        .frame(width: expandedFull ? UIScreen.main.bounds.width : min(UIScreen.main.bounds.width * 0.76, 320))
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .background(CockpitTheme.sidebarBg.ignoresSafeArea())
         .alert(item: $pendingChatDeletion) { chat in
@@ -279,6 +236,77 @@ struct SidebarDrawerView: View {
         )
     }
 
+    private var preferences: some View {
+        let themeSpec = CockpitTheme.currentSpec
+        return VStack(spacing: 12) {
+            // Selector de Apariencia (23 paletas)
+            Button {
+                store.showDrawer = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    store.showThemePickerSheet = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    HStack(spacing: 3) {
+                        ForEach([themeSpec.bg, themeSpec.card, store.monochromeAccent ? themeSpec.fg : themeSpec.primary], id: \.self) { colHex in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(hex: colHex))
+                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(CockpitTheme.border, lineWidth: 0.5))
+                                .frame(width: 9, height: 9)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(uiText("Appearance · \(themeSpec.shortName)", "Apariencia · \(themeSpec.shortName)"))
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(store.themeSyncWithDesktop ? uiText("\(CockpitTheme.presets.count) palettes · Synced with PC", "\(CockpitTheme.presets.count) paletas · Igualada con PC") : uiText("\(CockpitTheme.presets.count) palettes · Manual", "\(CockpitTheme.presets.count) paletas · Manual"))
+                            .font(.caption)
+                            .foregroundColor(CockpitTheme.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12))
+                        .foregroundColor(CockpitTheme.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(CockpitTheme.elevated)
+                .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+            }
+
+            Button {
+                store.toggleProMode()
+                store.showDrawer = false
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.proMode ? uiText("Developer", "Programador") : uiText("Simple", "Sencillo"))
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(CockpitTheme.ink)
+                        Text(store.proMode ? uiText("Technical controls", "Controles técnicos") : uiText("Simple interface", "Interfaz limpia"))
+                            .font(.caption)
+                            .foregroundColor(CockpitTheme.muted)
+                    }
+                    Spacer()
+                    ZStack(alignment: store.proMode ? .trailing : .leading) {
+                        Capsule()
+                            .fill(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.elevated)
+                            .overlay(Capsule().stroke(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.hairlineStrong, lineWidth: 1))
+                            .frame(width: 38, height: 22)
+                        Circle()
+                            .fill(store.proMode ? CockpitTheme.primaryFg : CockpitTheme.muted)
+                            .frame(width: 16, height: 16)
+                            .padding(3)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
     @ViewBuilder
     private var localAiDrawerList: some View {
         Button {
@@ -287,7 +315,7 @@ struct SidebarDrawerView: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink).frame(width: 18, height: 18)
                 Text(store.node != nil ? uiText("Back to my PC", "Volver a mi PC") : uiText("Exit local AI", "Salir de IA local"))
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.footnote.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
                 Spacer()
             }
@@ -303,7 +331,7 @@ struct SidebarDrawerView: View {
         sectionHeader(uiText("Chats on this phone", "Chats en teléfono"), badge: "\(matching.count)")
         if matching.isEmpty {
             Text(uiText("Tap + New or type to start a chat.", "Pulsa + Nuevo o escribe para empezar un chat."))
-                .font(.system(size: 12))
+                .font(.caption)
                 .foregroundColor(CockpitTheme.muted)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
@@ -317,13 +345,13 @@ struct SidebarDrawerView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text(name)
-                                .font(.system(size: 14, weight: isCur ? .bold : .regular))
+                                .font(.subheadline.weight(isCur ? .bold : .regular))
                                 .foregroundColor(CockpitTheme.ink)
                                 .lineLimit(1)
                             Spacer()
                             if !lc.turns.isEmpty {
                                 Text("\(lc.turns.count)")
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundColor(CockpitTheme.dim)
                             }
                         }
@@ -361,7 +389,7 @@ struct SidebarDrawerView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "keyboard").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
-                Text(uiText("Change API key", "Cambiar API key")).font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                Text(uiText("Change API key", "Cambiar API key")).font(.footnote).foregroundColor(CockpitTheme.ink)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -377,7 +405,7 @@ struct SidebarDrawerView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
-                    Text(uiText("Connect a PC", "Conectar una PC")).font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                    Text(uiText("Connect a PC", "Conectar una PC")).font(.footnote).foregroundColor(CockpitTheme.ink)
                     Spacer()
                 }
                 .padding(.horizontal, 10)
@@ -415,7 +443,7 @@ struct SidebarDrawerView: View {
                             Text("+\(assistants.count - 1)").monospacedDigit()
                             Image(systemName: "chevron.down").font(.caption)
                         }
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundColor(CockpitTheme.ink)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
@@ -485,13 +513,13 @@ struct SidebarDrawerView: View {
                             filled: isExpanded
                         )
                         Text(item.name)
-                            .font(.system(size: 14, weight: isExpanded ? .bold : .regular))
+                            .font(.subheadline.weight(isExpanded ? .bold : .regular))
                             .foregroundColor(CockpitTheme.ink)
-                            .lineLimit(1)
+                            .lineLimit(textSize >= .xxLarge ? 3 : 1)
                         Spacer()
                         if item.count > 0 {
                             Text("\(item.count)")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.caption.weight(.bold))
                                 .foregroundColor(CockpitTheme.muted)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
@@ -502,6 +530,7 @@ struct SidebarDrawerView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
+                    .frame(minHeight: 44)
                     .background(isExpanded ? CockpitTheme.card : Color.clear)
                     .clipShape(Capsule())
                 }
@@ -514,7 +543,7 @@ struct SidebarDrawerView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "plus").font(.system(size: 12)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
                                 Text(uiText("New chat in \(item.name)", "Nuevo chat en \(item.name)"))
-                                    .font(.system(size: 13))
+                                    .font(.footnote)
                                     .foregroundColor(CockpitTheme.muted)
                                     .lineLimit(1)
                                 Spacer()
@@ -528,7 +557,7 @@ struct SidebarDrawerView: View {
                         }
                         if projThreads.isEmpty {
                             Text(uiText("No chats in this folder.", "Sin chats en esta carpeta."))
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(CockpitTheme.dim)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
@@ -543,7 +572,7 @@ struct SidebarDrawerView: View {
                                             Circle().fill(CockpitTheme.workingAmber).frame(width: 6, height: 6)
                                         }
                                         Text(pt.title)
-                                            .font(.system(size: 13, weight: ptCur ? .bold : .regular))
+                                            .font(.footnote.weight(ptCur ? .bold : .regular))
                                             .foregroundColor(CockpitTheme.ink)
                                             .lineLimit(1)
                                         Spacer()
@@ -570,7 +599,7 @@ struct SidebarDrawerView: View {
             ForEach(recents.prefix(24)) { t in threadRow(t, showProject: true) }
         } else if visible.isEmpty {
             Text(uiText("No chats yet.", "Sin chats todavía."))
-                .font(.system(size: 13))
+                .font(.footnote)
                 .foregroundColor(CockpitTheme.muted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 16)
@@ -595,11 +624,11 @@ struct SidebarDrawerView: View {
                             .fill(isCur && store.isConnected ? CockpitTheme.connectedGreen : CockpitTheme.dim)
                             .frame(width: 7, height: 7)
                         Text(n.displayHost)
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundColor(CockpitTheme.ink)
                             .lineLimit(1)
                         Spacer()
-                        Text(meta).font(.system(size: 11)).foregroundColor(CockpitTheme.dim)
+                        Text(meta).font(.caption).foregroundColor(CockpitTheme.dim)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
@@ -614,7 +643,7 @@ struct SidebarDrawerView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkles").font(.system(size: 13)).foregroundColor(CockpitTheme.accent).frame(width: 18, height: 18)
                     Text(uiText("AI on your phone (no PC)", "IA en Teléfono (sin PC)"))
-                        .font(.system(size: 13))
+                        .font(.footnote)
                         .foregroundColor(CockpitTheme.ink)
                     Spacer()
                 }
@@ -646,33 +675,38 @@ struct SidebarDrawerView: View {
             if showProject && !t.project.isEmpty { return String(t.project.prefix(12)) }
             return ""
         }()
+        let row = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 8))
         return Button {
             store.selectThread(t.id)
         } label: {
-            HStack(spacing: 8) {
+            row {
                 if t.assistant != nil {
                     assistantGlyph(t)
                 } else if t.running {
                     Circle().fill(CockpitTheme.workingAmber).frame(width: 7, height: 7)
                 }
                 Text(t.assistant ?? t.title)
-                    .font(.system(size: 14, weight: isCur ? .bold : .regular))
+                    .font(.subheadline.weight(isCur ? .bold : .regular))
                     .foregroundColor(CockpitTheme.ink)
-                    .lineLimit(1)
-                Spacer()
+                    .lineLimit(textSize >= .xxLarge ? 3 : 1)
+                if textSize < .xxLarge { Spacer() }
                 if !meta.isEmpty {
                     Text(meta)
-                        .font(.system(size: 11))
-                        .foregroundColor(t.running ? CockpitTheme.workingAmber : CockpitTheme.dim)
+                        .font(.caption)
+                        .foregroundColor(t.running ? CockpitTheme.workingAmber : CockpitTheme.fieldHint)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
+            .padding(.vertical, textSize.isAccessibilitySize ? 6 : 0)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .background {
                 if isCur && t.assistant == nil {
-                    Capsule().fill(CockpitTheme.elevated)
-                        .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                    RoundedRectangle(cornerRadius: 22).fill(CockpitTheme.elevated)
+                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
                 }
             }
         }
@@ -681,13 +715,13 @@ struct SidebarDrawerView: View {
     private func sectionHeader(_ title: String, badge: String? = nil) -> some View {
         HStack {
             Text(title.uppercased())
-                .font(.system(size: 11, weight: .bold))
+                .font(.caption.weight(.bold))
                 .tracking(0.6)
                 .foregroundColor(CockpitTheme.muted)
             Spacer()
             if let badge {
                 Text(badge)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundColor(CockpitTheme.muted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)

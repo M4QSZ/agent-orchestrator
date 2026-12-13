@@ -83,10 +83,10 @@ struct ChatView: View {
                     .frame(width: 34, height: 34)
                     .padding(.bottom, 6)
                 Text(uiText("Local AI on your phone", "IA local en el teléfono"))
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.headline.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
                 Text(uiText("Use ☰ to start or switch chats, or ✕ at the top right to exit.", "Usa ☰ para crear o cambiar de chat, o ✕ arriba a la derecha para salir."))
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundColor(CockpitTheme.muted)
                     .multilineTextAlignment(.center)
             }
@@ -127,10 +127,10 @@ struct ChatView: View {
         if turns.isEmpty {
             VStack(spacing: 6) {
                 Text(store.isPendingNewThread ? uiText("How can I help?", "¿En qué te ayudo?") : uiText("Ready to start", "Listo para empezar"))
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.headline.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
                 Text(uiText("Type below or open ☰ to see your chats and projects.", "Escribe abajo o abre ☰ para ver tus chats y proyectos."))
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundColor(CockpitTheme.muted)
                     .multilineTextAlignment(.center)
             }
@@ -160,7 +160,7 @@ struct ChatView: View {
             HStack {
                 Spacer(minLength: 48)
                 Text(text)
-                    .font(.system(size: 15))
+                    .font(.subheadline)
                     .foregroundColor(CockpitTheme.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
@@ -193,7 +193,7 @@ private struct AssistantTurnCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles").font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
                     Text(PairingHelpers.shortModelDisplayName(model))
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundColor(CockpitTheme.muted)
                 }
             }
@@ -221,7 +221,7 @@ private struct AssistantTurnCard: View {
                 if bodyEmpty {
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.7).tint(CockpitTheme.muted)
-                        Text(info).font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                        Text(info).font(.footnote).foregroundColor(CockpitTheme.muted)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -236,7 +236,7 @@ private struct AssistantTurnCard: View {
                             Image(systemName: showThinking ? "chevron.down" : "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
                             Text(thinkingSummary)
-                                .font(.system(size: 12))
+                                .font(.caption)
                         }
                         .foregroundColor(CockpitTheme.muted)
                         .padding(.horizontal, 10)
@@ -247,7 +247,7 @@ private struct AssistantTurnCard: View {
                     }
                     if showThinking {
                         Text(info)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundColor(CockpitTheme.muted)
                             .textSelection(.enabled)
                             .padding(.horizontal, 10)
@@ -286,7 +286,7 @@ private struct AssistantTurnCard: View {
                     if !choices.after.isEmpty { MarkdownProseText(raw: choices.after) }
                 }
             } else if thinkingOrStatus == nil && turn.error == nil {
-                Text(uiText("Thinking…", "Pensando…")).font(.system(size: 14)).foregroundColor(CockpitTheme.muted)
+                Text(uiText("Thinking…", "Pensando…")).font(.subheadline).foregroundColor(CockpitTheme.muted)
             }
 
             if !turn.subagents.isEmpty {
@@ -299,7 +299,7 @@ private struct AssistantTurnCard: View {
 
             if let err = turn.error, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundColor(CockpitTheme.dangerRed)
                     .textSelection(.enabled)
                     .padding(10)
@@ -328,7 +328,7 @@ private struct AssistantTurnCard: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 12))
-                    Text(label).font(.system(size: 12))
+                    Text(label).font(.caption)
                     Image(systemName: showSubagents ? "chevron.down" : "chevron.right").font(.system(size: 11))
                 }
                 .foregroundColor(CockpitTheme.muted)
@@ -343,11 +343,11 @@ private struct AssistantTurnCard: View {
                     ForEach(turn.subagents) { s in
                         HStack {
                             Text([s.model, String(s.title.prefix(48))].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(CockpitTheme.ink)
                                 .lineLimit(1)
                             Spacer()
-                            Text(s.status).font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
+                            Text(s.status).font(.caption2).foregroundColor(CockpitTheme.muted)
                         }
                     }
                 }
@@ -364,17 +364,17 @@ private struct AssistantTurnCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
                 Text(uiText("Modified files · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
             }
             ForEach(turn.modifiedFiles.prefix(6)) { mf in
                 HStack(spacing: 8) {
                     Text(mf.name)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(.caption, design: .monospaced))
                         .foregroundColor(CockpitTheme.ink)
                         .lineLimit(1)
                     Text(mf.path)
-                        .font(.system(size: 11))
+                        .font(.caption2)
                         .foregroundColor(CockpitTheme.dim)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -395,13 +395,13 @@ private struct MarkdownProseText: View {
         let cleaned = PairingHelpers.cleanMarkdownLinks(raw)
         if let attr = try? AttributedString(markdown: cleaned, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
             Text(attr)
-                .font(.system(size: 15))
+                .font(.subheadline)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)
         } else {
             Text(cleaned)
-                .font(.system(size: 15))
+                .font(.subheadline)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -418,13 +418,13 @@ private struct CodeBlockCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(lang.isEmpty ? uiText("code", "código") : lang)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(CockpitTheme.dim)
                 Spacer()
                 Button(action: onCopy) {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.doc").font(.system(size: 11))
-                        Text(uiText("Copy", "Copiar")).font(.system(size: 11, weight: .medium))
+                        Text(uiText("Copy", "Copiar")).font(.caption2.weight(.medium))
                     }
                     .foregroundColor(CockpitTheme.accent)
                 }
@@ -434,7 +434,7 @@ private struct CodeBlockCard: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(.footnote, design: .monospaced))
                     .foregroundColor(CockpitTheme.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)

@@ -15,6 +15,7 @@ struct ContentView: View {
     @StateObject private var voice = VoiceDictationManager()
     @StateObject private var liveVoice = LiveVoiceManager()
     @AccessibilityFocusState private var menuFocused: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var playingThread: String?
     @State private var petPointer = PetPointer()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,7 +42,7 @@ struct ContentView: View {
                     }
                 }
                 .disabled(store.showDrawer)
-                .accessibilityElement(children: .contain)
+                .accessibilityElement(children: store.showDrawer ? .ignore : .contain)
                 .accessibilityHidden(store.showDrawer)
                 .allowsHitTesting(!store.showDrawer)
                 .coordinateSpace(name: PetPointer.space)
@@ -63,7 +64,7 @@ struct ContentView: View {
                         .accessibilityHidden(true)
                         .ignoresSafeArea()
                         .onTapGesture { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = false } }
-                    SidebarDrawerView()
+                    SidebarDrawerView(availableWidth: geo.size.width)
                         .accessibilityElement(children: .contain)
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { store.showDrawer = false }
@@ -78,7 +79,7 @@ struct ContentView: View {
                         }
                             .accessibilityHint(uiText("Tap to dismiss", "Toca para cerrar"))
                             .buttonStyle(.plain)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
                             .foregroundColor(CockpitTheme.ink)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
@@ -192,27 +193,34 @@ struct ContentView: View {
                                pointer: petPointer, playingThread: $playingThread)
                         .id(assistant.id)
                 }
-                Button {
-                    if store.proMode && store.node != nil && !store.localAiMode {
-                        store.showUsageSheet = true
-                    } else {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
-                    }
-                } label: {
-                    VStack(spacing: 1) {
-                        Text(assistant?.assistant ?? store.headerTitle)
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(CockpitTheme.ink)
-                            .lineLimit(1)
-                        if let sub = store.headerStatusLine {
-                            Text(sub)
-                                .font(.system(size: 11))
-                                .foregroundColor(CockpitTheme.muted)
-                                .lineLimit(1)
+                // Remove the covered action from the control tree while the drawer is modal.
+                if !store.showDrawer {
+                    Button {
+                        if store.proMode && store.node != nil && !store.localAiMode {
+                            store.showUsageSheet = true
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
                         }
+                    } label: {
+                        VStack(spacing: 1) {
+                            Text(assistant?.assistant ?? store.headerTitle)
+                                .font(.callout.weight(.bold))
+                                .foregroundColor(CockpitTheme.ink)
+                                .lineLimit(1)
+                            if let sub = store.headerStatusLine {
+                                Text(sub)
+                                    .font(.caption)
+                                    .foregroundColor(CockpitTheme.muted)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
 
@@ -263,12 +271,12 @@ struct ContentView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(iconColor)
                     Text(labelText)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundColor(iconColor)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
-                .frame(height: 32)
+                .frame(minHeight: 32)
                 .background(CockpitTheme.card)
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(CockpitTheme.border, lineWidth: 1))
                 .cornerRadius(16)

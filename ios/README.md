@@ -31,6 +31,8 @@ xcodebuild -project CockpitMobile.xcodeproj \
 
 ## Language and state checks
 
+On iOS 17 or later the QA scheme runs every XCTest accessibility audit on the welcome screen, idle chat, drawer and queued draft in both languages. Keep the system keyboard closed for these audits. A separate step types a draft, opens the drawer, then checks focus and draft recovery. The tests do not use the microphone or confirm spoken VoiceOver output.
+
 Choose English or Spanish in Appearance. The saved choice takes precedence over the device language. The app keeps user-entered text, model identifiers and theme IDs unchanged.
 
 Run `python3 scripts/check-mobile-i18n.py` from the repository root to check display strings in both mobile clients. To run the iOS tests, generate the QA scheme in a temporary directory. Use a fresh simulator with no accounts. The QA app uses a separate bundle identifier. The tests use fictitious chats, device records and voice settings.

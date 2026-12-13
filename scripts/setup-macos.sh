@@ -80,15 +80,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
   <string>APPL</string>
   <key>NSHighResolutionCapable</key>
   <true/>
-  <key>NSMicrophoneUsageDescription</key>
-  <string>Cockpit usa el micrófono para grabar notas de voz y transcribir instrucciones.</string>
-  <key>NSAudioCaptureUsageDescription</key>
-  <string>Cockpit analiza el nivel de audio del equipo para animar la línea de tiempo del chat.</string>
-  <key>NSLocalNetworkUsageDescription</key>
-  <string>Cockpit descubre equipos y sincroniza chats en tu red local Wi-Fi (TCP 47823 / UDP 47824).</string>
 </dict>
 </plist>
 EOF
+bash "$SCRIPT_DIR/localize-macos.sh" "$APP_BUNDLE/Contents"
 
 if [ -x "$SCRIPT_DIR/sign-macos-app.sh" ]; then
   "$SCRIPT_DIR/sign-macos-app.sh" "$APP_BUNDLE"

@@ -14,6 +14,7 @@ struct ComposerDockView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
     @FocusState private var editingMessage: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @ObservedObject var voice: VoiceDictationManager
     @ObservedObject var liveVoice: LiveVoiceManager
     let isLandscape: Bool
@@ -76,23 +77,25 @@ struct ComposerDockView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 3) {
                 TextField(placeholder, text: $store.composerText,
                           prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
                           axis: .vertical)
                     .focused($editingMessage)
                     .accessibilityLabel(uiText("Message", "Mensaje"))
-                    .lineLimit(1...5)
-                    .font(.system(size: 15))
+                    .lineLimit(1...(textSize.isAccessibilitySize || isLandscape ? 2 : 5))
+                    .font(.subheadline)
                     .foregroundColor(CockpitTheme.ink)
                     .padding(.horizontal, 4)
-                    .padding(.top, 4)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editingMessage = true }
 
                 Rectangle()
                     .fill(CockpitTheme.border)
                     .frame(height: 1)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             Button {
@@ -107,12 +110,12 @@ struct ComposerDockView: View {
                                         .font(.system(size: 12))
                                         .foregroundColor((isAutoModel || store.localAiMode) ? CockpitTheme.ink : CockpitTheme.muted)
                                     Text(pillLabel)
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.caption.weight(.bold))
                                         .foregroundColor(CockpitTheme.ink)
                                         .lineLimit(1)
                                     if !pillMeta.isEmpty {
                                         Text(pillMeta)
-                                            .font(.system(size: 11))
+                                            .font(.caption)
                                             .foregroundColor(CockpitTheme.muted)
                                             .lineLimit(1)
                                     }
@@ -121,13 +124,15 @@ struct ComposerDockView: View {
                                         .foregroundColor(CockpitTheme.muted)
                                 }
                                 .padding(.horizontal, 10)
-                                .frame(height: 32)
+                                .frame(minHeight: 32)
                                 .background(CockpitTheme.elevated)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 16)
                                         .stroke(CockpitTheme.border, lineWidth: 1)
                                 )
                                 .cornerRadius(16)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                         }
                     }
@@ -154,6 +159,8 @@ struct ComposerDockView: View {
                                 )
                             )
                             .clipShape(Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                             .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
                     }
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: voice.audioLevel)
@@ -168,17 +175,19 @@ struct ComposerDockView: View {
                                 Image(systemName: "safari")
                                     .font(.system(size: 15))
                                     .foregroundColor(CockpitTheme.ink)
-                                if isLandscape {
+                                if isLandscape && !textSize.isAccessibilitySize {
                                     Text(uiText("Guide", "Guiar"))
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.caption.weight(.bold))
                                         .foregroundColor(CockpitTheme.ink)
                                 }
                             }
                             .padding(.horizontal, isLandscape ? 11 : 0)
-                            .frame(width: isLandscape ? nil : 36, height: 36)
+                            .frame(minWidth: 36, minHeight: 36)
                             .background(CockpitTheme.elevated)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
                             .cornerRadius(18)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .accessibilityLabel(uiText("Guide the running agent", "Guiar al agente en ejecución"))
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
@@ -188,7 +197,7 @@ struct ComposerDockView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.vertical, 4)
             .background(CockpitTheme.card)
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
             .cornerRadius(22)
@@ -239,6 +248,8 @@ struct ComposerDockView: View {
                     .background(CockpitTheme.dangerTint)
                     .overlay(Circle().stroke(CockpitTheme.dangerRed, lineWidth: 1))
                     .clipShape(Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .transition(.scale(scale: 0.82).combined(with: .opacity))
             .accessibilityLabel(uiText("Stop turn", "Detener turno"))
@@ -255,6 +266,8 @@ struct ComposerDockView: View {
                     .frame(width: 36, height: 36)
                     .background(CockpitTheme.primaryBg)
                     .clipShape(Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .opacity(canSend ? 1 : 0.35)
             .disabled(!canSend)
@@ -277,7 +290,8 @@ struct ComposerDockView: View {
             .frame(width: 36, height: 36)
             .background(activeBg)
             .clipShape(Circle())
-            .contentShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
             .onTapGesture {
                 liveVoice.stop(clearBanner: true)
             }
@@ -297,7 +311,8 @@ struct ComposerDockView: View {
             .frame(width: 36, height: 36)
             .background(CockpitTheme.primaryBg)
             .clipShape(Circle())
-            .contentShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
             .onTapGesture {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 if voice.isRecording { voice.stopRecording() }

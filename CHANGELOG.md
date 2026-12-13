@@ -4,6 +4,7 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## Unreleased (2026-12-13)
 
+- On iPhone, the chat, menu and welcome screen follow your text size. The chat title stays out of the way while the menu is open. On Mac, system permission prompts explain access in English or Spanish.
 - On iOS and Android, ignore stale refreshes when leaving the app. Screen readers can announce the ten assistant colors by name in English and Spanish. Message and search hints now use the active palette for contrast.
 - Keep queue and terminal status valid JSON for long build logs. The job ID, status and exit code stay readable even when the output is shortened.
 - Speed up panels, trim composer travel and honor reduced motion. Limit thumbnail decoding to two concurrent files and release replaced browser frames as they arrive.
@@ -16,6 +17,9 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ### Español (2026-12-13)
 
+- En iPhone, el chat, el menú y la bienvenida respetan el tamaño de texto que elijas. El título del chat deja de estar activo mientras el menú está abierto. En Mac, las solicitudes de permisos explican el acceso en español o inglés.
+- En iOS y Android, las respuestas pendientes al suspender la app ya no cambian la vista al volver. El lector reconoce diez colores del asistente y el texto de ayuda usa la paleta activa.
+- La cola y la terminal conservan el identificador, el estado y el código de salida al acortar registros largos.
 - Los paneles se abren más rápido y el editor se desplaza menos. Se respeta el movimiento reducido. La galería procesa un máximo de dos archivos a la vez y el navegador libera el fotograma anterior al recibir otro.
 - El chat web conserva el foco y el historial durante las actualizaciones. Las acciones táctiles miden al menos 44 px y el menú, los cambios y los avisos respetan la preferencia de movimiento.
 - La cola consulta cada comando por su identificador. Si desaparecen el coordinador y su proceso, conserva la última salida y marca la interrupción sin repetir el comando.

@@ -15,7 +15,7 @@ final class ChatAccessibilityTests: XCTestCase {
                 capture.lifetime = .keepAlways
                 add(capture)
                 if #available(iOS 17.0, *) {
-                    try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait])
+                    try app.performAccessibilityAudit(for: .all)
                 }
             }
             app.launchArguments = ["-fixture-chat", "-mobile_ui_language", label("en", "es")]
@@ -32,6 +32,7 @@ final class ChatAccessibilityTests: XCTestCase {
             // Check that it is inert, including for keyboard and switch activation.
             let drawer = app.alerts.containing(.button, identifier: label("Expand sidebar", "Ampliar barra lateral")).firstMatch
             XCTAssertTrue(drawer.exists, app.debugDescription)
+            XCTAssertFalse(app.buttons["Prueba QA"].exists, app.debugDescription)
             for behind in [menu, button("Dictate", "Dictar por voz"), button("Start Live Voice", "Iniciar Voz en Vivo")] {
                 if behind.exists { XCTAssertFalse(behind.isEnabled, app.debugDescription) }
             }
@@ -41,6 +42,7 @@ final class ChatAccessibilityTests: XCTestCase {
             button("Close sidebar", "Cerrar cajón").tap()
             XCTAssertTrue(menu.waitForExistence(timeout: 5))
             XCTAssertTrue(menu.isEnabled && menu.isHittable)
+            XCTAssertTrue(app.buttons["Prueba QA"].waitForExistence(timeout: 3))
             app.terminate()
 
             app.launchArguments.append("-fixture-running")

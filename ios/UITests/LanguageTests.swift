@@ -2,7 +2,7 @@ import XCTest
 
 // Run on a fresh simulator. No account, PC, microphone, or network is required.
 final class LanguageTests: XCTestCase {
-    @MainActor func testLanguageAndPaletteSurviveRelaunch() {
+    @MainActor func testLanguageAndPaletteSurviveRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.cockpit.qa.client")
         app.launchArguments = ["-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
@@ -24,6 +24,7 @@ final class LanguageTests: XCTestCase {
         app.launch()
         XCTAssertTrue(button("Apariencia").waitForExistence(timeout: 10), app.debugDescription)
         capture("WelcomeES")
+        if #available(iOS 17.0, *) { try app.performAccessibilityAudit(for: .all) }
         tap("Apariencia")
         tap("English")
         XCTAssertTrue(button("Match Cockpit Desktop").waitForExistence(timeout: 4), app.debugDescription)
@@ -38,6 +39,7 @@ final class LanguageTests: XCTestCase {
         XCTAssertTrue(button("Luna").exists, app.debugDescription)
         XCTAssertFalse(button("Apariencia").exists)
         capture("WelcomeEN")
+        if #available(iOS 17.0, *) { try app.performAccessibilityAudit(for: .all) }
         tap("Code")
         XCTAssertTrue(app.staticTexts["Device address"].waitForExistence(timeout: 4))
         tap("Pair")

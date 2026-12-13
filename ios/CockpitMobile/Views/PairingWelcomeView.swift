@@ -4,6 +4,7 @@ import SwiftUI
 /// en paridad 1:1 con `CockpitLayout.kt` (Android), más hojas de ingreso manual y confirmación QR.
 struct PairingWelcomeView: View {
     @EnvironmentObject var store: CockpitStore
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let _ = store.themeRevision
@@ -20,13 +21,14 @@ struct PairingWelcomeView: View {
                             .padding(.bottom, 16)
 
                         Text("Cockpit")
-                            .font(.system(size: 26, weight: .bold))
+                            .font(.title.weight(.bold))
                             .tracking(-0.5)
                             .foregroundColor(CockpitTheme.ink)
 
                         Text(uiText("Connect your PC or start here", "Conecta tu PC o empieza aquí"))
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundColor(CockpitTheme.muted)
+                            .multilineTextAlignment(.center)
                             .padding(.top, 5)
                     }
                     .frame(maxWidth: .infinity)
@@ -35,7 +37,7 @@ struct PairingWelcomeView: View {
                     // Resultados de descubrimiento Wi-Fi inline
                     if let hint = store.discoveryHint {
                         Text(hint)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundColor(CockpitTheme.muted)
                             .multilineTextAlignment(.center)
                             .padding(.vertical, 6)
@@ -51,15 +53,15 @@ struct PairingWelcomeView: View {
                                         Circle().fill(CockpitTheme.connectedGreen).frame(width: 8, height: 8)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(item.host)
-                                                .font(.system(size: 14, weight: .bold))
+                                                .font(.subheadline.weight(.bold))
                                                 .foregroundColor(CockpitTheme.ink)
                                             Text(item.url)
-                                                .font(.system(size: 11, design: .monospaced))
+                                                .font(.system(.caption2, design: .monospaced))
                                                 .foregroundColor(CockpitTheme.muted)
                                         }
                                         Spacer()
                                         Text(uiText("Connect", "Conectar"))
-                                            .font(.system(size: 12, weight: .bold))
+                                            .font(.caption.weight(.bold))
                                             .foregroundColor(CockpitTheme.ink)
                                     }
                                     .padding(12)
@@ -85,28 +87,33 @@ struct PairingWelcomeView: View {
                                 Image(systemName: "wifi").font(.system(size: 15, weight: .semibold))
                             }
                             Text(store.isScanningLan ? uiText("Searching Wi-Fi…", "Buscando en Wi-Fi…") : uiText("Find PC on Wi-Fi", "Buscar PC en Wi-Fi"))
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.subheadline.weight(.bold))
                         }
                         .foregroundColor(CockpitTheme.primaryFg)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 52)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 52)
                         .background(CockpitTheme.primaryBg)
                         .clipShape(Capsule())
                     }
                     .disabled(store.isScanningLan)
                     .padding(.bottom, 10)
 
-                    HStack(spacing: 8) {
+                    let pairingLayout = textSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                    pairingLayout {
                         Button {
                             store.showQrScanner = true
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "qrcode.viewfinder").font(.system(size: 14))
-                                Text(uiText("Scan QR", "Escanear QR")).font(.system(size: 13, weight: .bold))
+                                Text(uiText("Scan QR", "Escanear QR")).font(.footnote.weight(.bold))
                             }
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 46)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 46)
                             .background(CockpitTheme.elevated)
                             .clipShape(Capsule())
                         }
@@ -116,11 +123,12 @@ struct PairingWelcomeView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "keyboard").font(.system(size: 14))
-                                Text(uiText("Code", "Código")).font(.system(size: 13, weight: .medium))
+                                Text(uiText("Code", "Código")).font(.footnote.weight(.medium))
                             }
                             .foregroundColor(CockpitTheme.ink)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 46)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 46)
                             .background(CockpitTheme.elevated)
                             .clipShape(Capsule())
                         }
@@ -173,19 +181,24 @@ struct PairingWelcomeView: View {
                     .font(.system(size: 15))
                     .foregroundColor(CockpitTheme.muted)
                     .frame(width: 20)
-                Text(title)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(CockpitTheme.ink)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Spacer(minLength: 8)
-                if let trailing, !trailing.isEmpty {
-                    Text(trailing)
-                        .font(.system(size: 12))
-                        .foregroundColor(CockpitTheme.dim)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                let details = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                details {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(CockpitTheme.ink)
+                        .layoutPriority(1)
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if let trailing, !trailing.isEmpty {
+                        Text(trailing)
+                            .font(.caption)
+                            .foregroundColor(CockpitTheme.fieldHint)
+                            .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+                    }
                 }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(CockpitTheme.dim)
