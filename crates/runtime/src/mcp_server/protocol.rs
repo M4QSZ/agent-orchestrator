@@ -483,7 +483,7 @@ pub(super) fn handle_request_with_depth(
     response
 }
 
-const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 40_000;
+const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 16_000;
 
 /// Caps oversized plain-text MCP tool responses so giant logs/outputs never bloat
 /// model context windows or process RAM (preserves valid JSON payloads untouched).

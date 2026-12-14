@@ -680,64 +680,6 @@ impl Render for AgentCockpitApp {
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
-                        .when(chat_translucent || (pal.glass && pal.high_contrast), |col| {
-                            let rp_holes = if chat_translucent {
-                                right_panel_hole.clone()
-                            } else {
-                                Vec::new()
-                            };
-                            col.child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h1)),
-                                glass_top_fade_1,
-                                rp_holes.clone(),
-                            ))
-                            .child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top(ui_px(glass_top_h1))
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h2)),
-                                glass_top_fade_2,
-                                rp_holes.clone(),
-                            ))
-                            .child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top(ui_px(glass_top_h1 + glass_top_h2))
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h3)),
-                                glass_top_fade_3,
-                                rp_holes,
-                            ))
-                        })
-                        .when(
-                            has_chat_bottom_fade
-                                && (chat_translucent || (pal.glass && pal.high_contrast)),
-                            |col| {
-                                let rp_holes = if chat_translucent {
-                                    right_panel_hole.clone()
-                                } else {
-                                    Vec::new()
-                                };
-                                col.child(self.with_panel_cutout_scrim(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(ui_px(bottom_fade_h)),
-                                    bottom_fade,
-                                    rp_holes,
-                                ))
-                            },
-                        )
                         .child(
                             div()
                                 .relative()
@@ -833,64 +775,6 @@ impl Render for AgentCockpitApp {
                         .h_full()
                         .min_h_0()
                         .overflow_hidden()
-                        .when(chat_translucent || (pal.glass && pal.high_contrast), |col| {
-                            let sb_holes = if chat_translucent {
-                                sidebar_panel_hole.clone()
-                            } else {
-                                Vec::new()
-                            };
-                            col.child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h1)),
-                                glass_top_fade_1,
-                                sb_holes.clone(),
-                            ))
-                            .child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top(ui_px(glass_top_h1))
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h2)),
-                                glass_top_fade_2,
-                                sb_holes.clone(),
-                            ))
-                            .child(self.with_panel_cutout_scrim(
-                                div()
-                                    .absolute()
-                                    .top(ui_px(glass_top_h1 + glass_top_h2))
-                                    .left_0()
-                                    .right_0()
-                                    .h(ui_px(glass_top_h3)),
-                                glass_top_fade_3,
-                                sb_holes,
-                            ))
-                        })
-                        .when(
-                            has_chat_bottom_fade
-                                && (chat_translucent || (pal.glass && pal.high_contrast)),
-                            |col| {
-                                let sb_holes = if chat_translucent {
-                                    sidebar_panel_hole.clone()
-                                } else {
-                                    Vec::new()
-                                };
-                                col.child(self.with_panel_cutout_scrim(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(ui_px(bottom_fade_h)),
-                                    bottom_fade,
-                                    sb_holes,
-                                ))
-                            },
-                        )
                         .child(
                             div()
                                 .relative()

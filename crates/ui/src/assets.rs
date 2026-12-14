@@ -62,7 +62,8 @@ icon_assets!(
         Gamepad2,
         Box,
         ArrowUpRight,
-        Send
+        Send,
+        SquareTerminal
     ]
 );
 

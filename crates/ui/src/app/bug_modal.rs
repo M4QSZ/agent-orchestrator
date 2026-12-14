@@ -438,6 +438,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
+                                    .font_family(crate::theme::SHORTCUT_FONT)
                                     .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(if cfg!(target_os = "macos") {

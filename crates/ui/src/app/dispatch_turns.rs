@@ -609,7 +609,11 @@ impl AgentCockpitApp {
                     }
                     if caveman_mode {
                         cli_base.push_str(
-                            "\n[Caveman] Reply concisely. Keep code, paths, and errors verbatim.",
+                            "\n[Caveman] Ultra-terse output only: short bullets, zero filler, no recap. Keep code, paths, and errors verbatim.",
+                        );
+                    } else {
+                        cli_base.push_str(
+                            "\n[Concise] Be direct and economical. Lead with the result, avoid repetitive narration or multi-option padding, and keep code, paths, and errors exact.",
                         );
                     }
                     if let Some(plan_ctx) = plan_ctx_opt {

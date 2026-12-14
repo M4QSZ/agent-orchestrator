@@ -649,11 +649,6 @@ impl AgentCockpitApp {
         let simulated_glass =
             !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
         let panel_r = crate::theme::radius::PANEL;
-        let top_sheen_color = if theme_pal.is_dark {
-            rgba(0xffffff3a)
-        } else {
-            rgba(0xffffffd4)
-        };
         div()
             .size_full()
             .min_w_0()
@@ -677,17 +672,7 @@ impl AgentCockpitApp {
                         card.border_1().border_color(card_border)
                     })
                     .overflow_hidden()
-                    .when(simulated_glass, |card| {
-                        card.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(ui_px(16.))
-                                .right(ui_px(16.))
-                                .h(px(1.))
-                                .bg(top_sheen_color),
-                        )
-                    })
+
                     .child(inner_el),
             )
             .into_any_element()

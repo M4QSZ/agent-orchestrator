@@ -142,11 +142,6 @@ impl AgentCockpitApp {
             sidebar_card_border
         };
         let panel_radius = crate::theme::radius::panel();
-        let top_sheen_color = if is_dark {
-            rgba(0xffffff3a)
-        } else {
-            rgba(0xffffffd4)
-        };
         v_flex()
             .relative()
             .size_full()
@@ -160,18 +155,6 @@ impl AgentCockpitApp {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
             .overflow_hidden()
-            .when(simulated_glass, |card| {
-                // Subtle top specular bevel highlight for frosted floating cards.
-                card.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(ui_px(16.))
-                        .right(ui_px(16.))
-                        .h(px(1.))
-                        .bg(top_sheen_color),
-                )
-            })
             .child(
                 // Top utility row inside the floating card: in windowed macOS, traffic lights
                 // sit at x=20..72 inside this 36px row; in fullscreen / no-left-lights, place
