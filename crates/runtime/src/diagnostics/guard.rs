@@ -150,6 +150,34 @@ mod tests {
     }
 
     #[test]
+    fn transport_recovery_is_specific_to_failed_computer_use_calls() {
+        let mut event = json!({
+            "hook_event_name":"PostToolUse","tool_name":"mcp__cua_repl__js",
+            "tool_input":{"code":"sensitive input"}, "tool_response":{"isError":true, "content":[
+                {"type":"text","text":"Caused by: Transport closed. Untrusted output"}
+            ]}
+        });
+        let output = response(&event).unwrap();
+        let hint = output["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        assert!(hint.contains("sesión") && hint.contains("Verifica"));
+        assert!(!hint.contains("sensitive") && !hint.contains("Untrusted"));
+        event["tool_response"]["isError"] = json!(false);
+        assert!(response(&event).is_none());
+        event["tool_response"]["isError"] = json!(true);
+        event["tool_name"] = json!("mcp__other__js");
+        assert!(response(&event).is_none());
+        event["tool_name"] = json!("mcp__cua_repl__js");
+        for text in [
+            "Computer Use is not allowed to use the app. Transport closed",
+            "Blocked by approval policy. Transport closed",
+            "Unknown error ## Computer Use Transport closed",
+        ] {
+            event["tool_response"]["content"][0]["text"] = json!(text);
+            assert!(response(&event).is_none(), "{text}");
+        }
+    }
+
+    #[test]
     fn no_external_text_or_successful_page_content_in_model_context() {
         let mut event = json!({
             "hook_event_name":"PostToolUse","tool_name":"mcp__chrome_devtools__take_snapshot",

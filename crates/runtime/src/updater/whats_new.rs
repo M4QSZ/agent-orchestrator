@@ -282,6 +282,18 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.103",
+        date: "2026-12-13",
+        headline_es: "Recuperación de Computer Use",
+        headline_en: "Computer Use recovery",
+        items: &[ReleaseHighlight {
+            badge_es: "Conexión", badge_en: "Connection",
+            title_es: "Sesiones interrumpidas", title_en: "Interrupted sessions",
+            detail_es: "Si se corta la conexión, Cockpit indica cómo recuperar la sesión y comprobar la última acción. No repite clics ni escrituras.",
+            detail_en: "If the connection drops, Cockpit explains how to reconnect and check the last action. It never repeats clicks or typing.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.102",
         date: "2026-12-13",
         headline_es: "Avisos de los chats",

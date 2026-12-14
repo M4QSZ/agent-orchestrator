@@ -192,13 +192,6 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     if tool == "cua_repl/js" {
-        if msg_low.contains("transport closed") {
-            return HumanSummary {
-                tag: "Computer Use · Conexión",
-                title: "Se interrumpió la conexión con Computer Use".into(),
-                hint: "Recupera la sesión y localiza la app y sus controles. Verifica el resultado antes de repetir clics o escrituras.",
-            };
-        }
         if msg_low.ends_with("computer use server error -10005: app quit")
             && entry.arguments.as_deref().is_some_and(|args| {
                 let code = args.to_ascii_lowercase().replace([' ', '\'', '"', '\\'], "");

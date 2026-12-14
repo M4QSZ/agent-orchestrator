@@ -365,6 +365,10 @@ fn tool_incidents_keep_raw_causes_and_offer_safe_next_actions() {
     d.category = Category::Agent;
     d.message = "Caused by: Transport closed".into();
     assert_eq!(humanize_entry(&d).tag, "Computer Use · Conexión");
+    assert_eq!(recovery::for_entry(&d), Some(recovery::Recovery::TransportClosed));
+    d.category = Category::Permission;
+    assert!(recovery::for_entry(&d).is_none());
+    d.category = Category::Agent;
     d.message = "Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3811".into();
     let report = format_compact_report(&[d.clone(), d.clone()]);
     assert!(report.contains("x2 ·") && report.contains("solo con el árbol") && report.contains("-3811"));

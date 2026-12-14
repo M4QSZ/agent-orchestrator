@@ -9,8 +9,8 @@ android {
         applicationId = "com.cockpit.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.2.102"
+        versionCode = 31
+        versionName = "0.2.103"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

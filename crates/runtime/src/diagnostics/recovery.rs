@@ -12,6 +12,7 @@ pub(crate) enum Recovery {
     ChromeUpload,
     Capture,
     Reset,
+    TransportClosed,
     WindowState,
     Control,
     Modifier,
@@ -84,6 +85,12 @@ impl Recovery {
                     || cause.contains("axerror.notimplemented") =>
             {
                 Some(Self::Control)
+            }
+            "cua_repl/js" if cause.contains("transport closed")
+                && !cause.contains("not allowed to use the app")
+                && !cause.contains("blocked by approval policy") =>
+            {
+                Some(Self::TransportClosed)
             }
             "cua_repl/js" if cause.contains(r#"keynotfound("shift")"#) => Some(Self::Modifier),
             "cua_repl/js" | "node_repl/js" => {
@@ -165,6 +172,11 @@ impl Recovery {
                 "Computer Use · Sesión",
                 "Se agotó el tiempo y se reinició el entorno JavaScript",
                 "Recupera la sesión, la app y sus controles. Comprueba el estado actual antes de enviar otra entrada. Las variables anteriores ya no existen.",
+            ),
+            Self::TransportClosed => (
+                "Computer Use · Conexión",
+                "Se interrumpió la conexión con Computer Use",
+                "Recupera la sesión, la app y sus controles. Verifica el resultado de la última acción antes de repetir clics o escrituras.",
             ),
             Self::WindowState => (
                 "Computer Use · Ventana",

@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.103 (2026-12-13)
+
+- When Computer Use reports a closed connection, Cockpit now queues a reminder to reconnect and check the last action before trying again. It never replays the input.
+
 ## 0.2.102 (2026-12-13)
 
 - Dismiss an individual alert from the keyboard. The accessible button name includes the chat title.
