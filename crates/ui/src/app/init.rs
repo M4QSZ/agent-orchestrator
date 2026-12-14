@@ -146,10 +146,7 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_memory_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::i18n::t(
-                "Save a fact or decision to project memory…",
-                "Guardar dato o decisión en memoria del proyecto…",
-            ))
+            InputState::new(window, cx).placeholder(project_hub::memory_hint(crate::i18n::current()))
         });
         let _project_hub_memory_sub = cx.subscribe_in(
             &project_hub_memory_input,

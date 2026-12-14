@@ -168,6 +168,10 @@ impl AgentCockpitApp {
             "Write a rule…",
             "Escribe una regla…",
         );
+        let memory_hint = project_hub::memory_hint(self.ui_language);
+        self.project_hub_memory_input.update(cx, |field, cx| {
+            field.set_placeholder(memory_hint, window, cx);
+        });
         let task_fields = [&self.todo_title_input, &self.project_hub_todo_input, &self.chat_todo_input];
         for (field, hint) in task_fields.into_iter().zip(Self::task_placeholders(self.ui_language)) {
             field.update(cx, |s, cx| s.set_placeholder(hint, window, cx));

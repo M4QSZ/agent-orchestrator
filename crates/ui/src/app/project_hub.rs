@@ -4,6 +4,26 @@
 
 use super::*;
 use orchestrator_runtime::memory_db;
+use crate::i18n::{UiLanguage, tr};
+
+pub(super) fn memory_hint(lang: UiLanguage) -> &'static str {
+    tr(lang, "Add a note…", "Añadir una nota…")
+}
+
+fn memory_counts(lang: UiLanguage, notes: usize, rules: usize) -> String {
+    let note = if notes == 1 { tr(lang, "memory", "nota") } else { tr(lang, "memories", "notas") };
+    let rule = if rules == 1 { tr(lang, "rule", "regla") } else { tr(lang, "rules", "reglas") };
+    format!("{notes} {note} · {rules} {rule}")
+}
+
+#[test]
+fn project_memory_counts_agree_in_each_language() {
+    assert_eq!(memory_counts(UiLanguage::En, 1, 0), "1 memory · 0 rules");
+    assert_eq!(memory_counts(UiLanguage::Es, 1, 0), "1 nota · 0 reglas");
+    assert_eq!(memory_counts(UiLanguage::En, 2, 1), "2 memories · 1 rule");
+    assert_eq!(memory_counts(UiLanguage::Es, 2, 1), "2 notas · 1 regla");
+}
+
 use orchestrator_runtime::project_config::{
     ProjectCloudLink, ProjectConfig, load_project_config, save_project_config,
 };
@@ -1422,13 +1442,7 @@ impl AgentCockpitApp {
                                 )
                                 .to_string()
                             } else {
-                                format!(
-                                    "{} {} · {} {}",
-                                    project_memories.len(),
-                                    crate::i18n::tr(lang, "memories", "memorias"),
-                                    learned_rules.len(),
-                                    crate::i18n::tr(lang, "rules", "reglas")
-                                )
+                                memory_counts(lang, project_memories.len(), learned_rules.len())
                             }),
                     )
                     .when(self.project_hub_memory_expanded, |col| {
@@ -1450,6 +1464,8 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             Button::new("hub-add-memory-btn")
+                                                .tab_stop(true)
+                                                .rounded_full()
                                                 .small()
                                                 .ghost()
                                                 .icon(LucideIconName::Plus)
@@ -1478,14 +1494,16 @@ impl AgentCockpitApp {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap(px(2.))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(11.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(fg)
-                                                        .truncate()
-                                                        .child(mem.title),
-                                                )
+                                                .when(!mem.title.trim().is_empty() && mem.title.trim() != mem.content.trim(), |col| {
+                                                    col.child(
+                                                        div()
+                                                            .text_size(px(11.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(fg)
+                                                            .truncate()
+                                                            .child(mem.title),
+                                                    )
+                                                })
                                                 .child(
                                                     div()
                                                         .text_size(px(11.))
