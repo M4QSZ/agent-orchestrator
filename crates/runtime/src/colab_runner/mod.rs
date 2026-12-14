@@ -73,7 +73,22 @@ pub fn load_state() -> ColabRunnerState {
     let Ok(raw) = std::fs::read_to_string(state_path()) else {
         return ColabRunnerState::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    parse_saved_state(&raw)
+}
+
+fn parse_saved_state(raw: &str) -> ColabRunnerState {
+    let mut state: ColabRunnerState = serde_json::from_str(raw).unwrap_or_default();
+    // Prior desktop versions saved the brackets printed by 'colab sessions'.
+    if let Some(id) = state
+        .session_id
+        .as_deref()
+        .and_then(|id| id.strip_prefix('['))
+        .and_then(|id| id.strip_suffix(']'))
+        && id.starts_with("cockpit-")
+    {
+        state.session_id = Some(id.to_owned());
+    }
+    state
 }
 
 /// Guarda el estado del runner de forma atómica.

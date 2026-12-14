@@ -423,6 +423,8 @@ fn parses_ccu_info_eligible_gpus_and_adapts_llm_sizes_globally() {
     assert!(ollama_cmd.contains("OLLAMA_MODELS=/content/ollama"));
     assert!(ollama_cmd.contains("127.0.0.1:8090"));
     assert!(ollama_cmd.contains("ollama cp"));
+    assert!(ollama_cmd.contains("/api/generate"));
+    assert!(ollama_cmd.contains("eval_count"));
 }
 
 #[test]
@@ -502,4 +504,16 @@ fn invalid_media_inputs_fail_before_allocation() {
     let f = original.to_str().unwrap();
     assert!(run_media_job("upscale", f, Some(f), None, None).is_err());
     assert_eq!(std::fs::read(original).unwrap(), b"original");
+}
+
+#[test]
+fn restores_legacy_cockpit_session_names() {
+    let saved = ColabRunnerState {
+        session_id: Some("[cockpit-media-123]".into()),
+        idle_timeout_mins: 29,
+        ..Default::default()
+    };
+    let state = parse_saved_state(&serde_json::to_string(&saved).unwrap());
+    assert_eq!(state.session_id.as_deref(), Some("cockpit-media-123"));
+    assert_eq!(state.idle_timeout_mins, 29);
 }

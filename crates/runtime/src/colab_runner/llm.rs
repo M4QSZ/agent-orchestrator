@@ -59,6 +59,14 @@ pub fn build_glm53_remote_bootstrap_cmd(tier: Glm53Tier, ctx: u32) -> String {
 pub fn build_ollama_remote_bootstrap_cmd(ollama_tag: &str, model_alias: &str, ctx: u32) -> String {
     let tag_q = sh_quote(ollama_tag);
     let alias_q = sh_quote(model_alias);
+    // /v1/models lists models before the GPU has completed its first inference.
+    let probe = sh_quote(
+        &serde_json::json!({
+            "model": model_alias, "prompt": "1", "stream": false,
+            "options": {"num_predict": 1}
+        })
+        .to_string(),
+    );
     format!(
         r#"set -euo pipefail
 mkdir -p /content/ollama
@@ -77,7 +85,9 @@ for i in $(seq 1 30); do
     sleep 1
 done
 ollama pull {tag_q} >/content/ollama/pull.log 2>&1 || {{ tail -c 400 /content/ollama/pull.log; exit 1; }}
-ollama cp {tag_q} {alias_q}"#
+ollama cp {tag_q} {alias_q}
+curl -fsS --max-time 420 -H 'Content-Type: application/json' --data-binary {probe} "http://$OLLAMA_HOST/api/generate" |
+    python3 -c 'import sys, json; r = json.load(sys.stdin); sys.exit(0 if r.get("done") and r.get("eval_count", 0) > 0 else 1)'"#
     )
 }
 
