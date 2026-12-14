@@ -282,6 +282,23 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.105",
+        date: "2026-12-13",
+        headline_es: "Lectura y procesos en paralelo",
+        headline_en: "Readability and parallel processes",
+        items: &[ReleaseHighlight {
+            badge_es: "Accesibilidad", badge_en: "Accessibility",
+            title_es: "Vista previa en Apariencia", title_en: "Live preview in Appearance",
+            detail_es: "Ajusta tamaño de texto, enlaces, densidad, mensajes, espacio y zoom en el escritorio.",
+            detail_en: "Adjust desktop text size, links, density, messages, spacing and zoom.",
+        }, ReleaseHighlight {
+            badge_es: "Rendimiento", badge_en: "Performance",
+            title_es: "Procesos de dos chats", title_en: "Processes from two chats",
+            detail_es: "En Uso, abre Rendimiento para ejecutar dos comandos en paralelo cuando haya recursos. Se respeta el orden de cada chat.",
+            detail_en: "Under Usage, open Performance to run two queued commands at once when resources allow. Each chat keeps its order.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.104",
         date: "2026-12-13",
         headline_es: "Google Colab en Cockpit",

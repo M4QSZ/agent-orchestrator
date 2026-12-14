@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.105 (2026-12-13)
+
+- Desktop accessibility settings offer live previews, text size, link underlining, list density, compact chat, group spacing and zoom.
+- Opt in to two queued processes from separate chats under Usage > Performance. Each chat stays ordered and resource limits still apply.
+
 ## 0.2.104 (2026-12-13)
 
 - Run Colab jobs for proportional image enlargement, background removal, SRT transcription and video processing from chat or MCP.

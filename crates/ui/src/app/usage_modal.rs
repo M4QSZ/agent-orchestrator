@@ -515,7 +515,27 @@ impl AgentCockpitApp {
             })
             // --- SECCIÓN 3: RENDIMIENTO, LATENCIAS Y DESGLOSE POR PERÍODO ---
             .when(active_tab == UsageModalTab::Performance, |col| {
-                col.child(self.render_usage_stats_section(
+                let parallel = orchestrator_runtime::resource_guard::parallel_chats();
+                let title = crate::i18n::tr(lang, "Parallel chat processes", "Procesos paralelos entre chats");
+                col.child(
+                    h_flex().w_full().flex_wrap().items_center().gap_2().p_3()
+                        .rounded(crate::theme::radius::surface()).border_1().border_color(border)
+                        .child(v_flex().flex_1().min_w(px(148.)).gap_1()
+                            .child(div().text_sm().child(title))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(crate::i18n::tr(lang,
+                                "Run queued commands from two chats at once when resources allow. Each chat keeps its order. Turning this off lets active jobs finish.",
+                                "Ejecuta comandos de dos chats a la vez si hay recursos. Cada chat mantiene su orden. Al desactivar la opción, los procesos activos siguen hasta terminar."
+                            ))))
+                        .child(Button::new("parallel-chat-queue").small().tab_stop(true)
+                            .rounded_full().accessibility_label(title).toggled(parallel)
+                            .label(if parallel {crate::i18n::tr(lang,"On","Activado")} else {crate::i18n::tr(lang,"Off","Desactivado")})
+                            .on_click(cx.listener(move|this,_,_,cx|{
+                                if orchestrator_runtime::resource_guard::set_parallel_chats(!parallel).is_err(){
+                                    this.prompt_opt_notice=Some(crate::i18n::t("Could not save. Try again.","No se pudo guardar. Inténtalo de nuevo.").into());
+                                }
+                                cx.notify();
+                            })))
+                ).child(self.render_usage_stats_section(
                     &period_summary,
                     persisted_total,
                     persisted_cost,

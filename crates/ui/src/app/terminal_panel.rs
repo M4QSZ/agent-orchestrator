@@ -849,6 +849,7 @@ impl AgentCockpitApp {
                                 .xsmall()
                                 .outline()
                                 .label(format!("{} {url}", crate::i18n::t("Open", "Abrir")))
+                                        .when(crate::readability::underline(), |b| b.underline())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_url_in_native_browser(url_open.clone(), window, cx);
                                 }))

@@ -16,6 +16,7 @@ pub static NvOptimusEnablement: u32 = 1;
 pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
 
 mod app;
+mod readability;
 mod assets;
 mod bridge_icons;
 mod catalog;
@@ -238,6 +239,7 @@ fn main() {
     app.run(move |cx| {
         let launch_ui = move |cx: &mut gpui::App| {
             gpui_kit::init(cx);
+            readability::init(orchestrator_runtime::skills::app_data_dir().join("readability.json"));
             theme::motion::configure(cx);
             install_app_menus(cx);
             #[cfg(target_os = "macos")]

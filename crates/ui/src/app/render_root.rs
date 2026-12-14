@@ -126,6 +126,7 @@ impl AgentCockpitApp {
 
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::readability::apply(window);
         let has_pet = self.desktop_pets.values().any(|b| b.view.upgrade().is_some());
         #[cfg(target_os = "linux")]
         let has_pet = has_pet || (!self.embedded_profiles.is_empty() && window.is_window_active());
@@ -1247,6 +1248,7 @@ impl Render for AgentCockpitApp {
                     .overflow_hidden()
             })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                if crate::readability::shortcut(ev, window, cx) { return; }
                 let mods = ev.keystroke.modifiers;
                 // An overlay gets first refusal before Escape can change a draft.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {

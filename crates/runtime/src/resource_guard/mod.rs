@@ -28,6 +28,7 @@ pub use processes::{
     active_terminal_processes_scoped, active_threads_with_child_work, stop_terminal_process,
 };
 pub use queue::{
+    parallel_chats, set_parallel_chats,
     ActiveAgentPgidGuard, HeavyPermit, PermitDenied, QueuedCommand, cancel, jobs, kill_pid_tree,
     prune_old_jobs, reap_agent_pgid, reap_all_active_agent_groups,
     reap_orphaned_agent_groups_from_dead_cockpit, register_active_agent_pgid, submit,

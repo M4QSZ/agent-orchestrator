@@ -18,6 +18,9 @@ pub struct QueuedCommand {
     pub command: String,
     pub cwd: PathBuf,
     pub submitted_at: i64,
+    /// Missing on legacy jobs and commands outside a chat. These stay exclusive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
     #[serde(default)]
     pub started_at: Option<i64>,
     #[serde(default)]
@@ -242,6 +245,9 @@ pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, 
         command: command.into(),
         cwd,
         submitted_at: now.timestamp(),
+        thread_id: std::env::var("COCKPIT_THREAD_ID").ok()
+            .filter(|s| orchestrator_core::AgentId::from_uuid_str(s).is_some())
+            .map(|s| s.to_ascii_lowercase()),
         started_at: None,
         pid: None,
         state: "En espera".into(),
@@ -306,15 +312,33 @@ fn freshest_snapshot() -> super::metrics::Resources {
     }
 }
 
+const PARALLEL_FILE: &str = "parallel-chats.json";
+
+pub fn parallel_chats() -> bool {
+    std::fs::read(app_data_dir().join(PARALLEL_FILE)).is_ok_and(|b| b == b"true")
+}
+
+pub fn set_parallel_chats(enabled: bool) -> Result<(), String> {
+    let root = app_data_dir();
+    let _claim = lock_in(&root, "queue-claim.lock", false)
+        .map_err(|_| "Cola ocupada. Inténtalo de nuevo.".to_owned())?;
+    atomic_write_bytes(&root.join(PARALLEL_FILE), if enabled { b"true" } else { b"false" })
+}
+
 pub(super) fn try_lock_heavy_in(dir: &Path) -> Result<HeavyPermit, PermitDenied> {
+    lock_in(dir, "heavy-work.lock", false)
+}
+
+fn lock_in(dir: &Path, name: &str, shared: bool) -> Result<HeavyPermit, PermitDenied> {
     std::fs::create_dir_all(dir).map_err(|e| PermitDenied::Io(e.to_string()))?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
+        .read(true)
         .write(true)
-        .open(dir.join("heavy-work.lock"))
+        .open(dir.join(name))
         .map_err(|e| PermitDenied::Io(e.to_string()))?;
-    match file.try_lock() {
+    match if shared { file.try_lock_shared() } else { file.try_lock() } {
         Ok(()) => Ok(HeavyPermit { _lock: file }),
         Err(std::fs::TryLockError::WouldBlock) => Err(PermitDenied::LockBusy),
         Err(std::fs::TryLockError::Error(e)) => Err(PermitDenied::Io(e.to_string())),
@@ -424,6 +448,7 @@ static STDIO_JOBS: std::sync::LazyLock<Option<std::sync::Mutex<HashSet<String>>>
 
 fn next_pending(
     local: Option<&std::sync::Mutex<HashSet<String>>>,
+    parallel: bool,
     read: impl FnOnce() -> Vec<QueuedCommand>,
 ) -> Option<QueuedCommand> {
     let mut owned = local.map(|ids| ids.lock().unwrap_or_else(|e| e.into_inner()));
@@ -437,16 +462,52 @@ fn next_pending(
             return None;
         }
     }
-    queue.into_iter().find(|j| j.state == "En espera")
+    select_waiting(&queue, parallel, owned.as_deref())
+}
+
+// A single short claim lock protects selection and the transition to Running
+// across desktop workers and MCP processes. The heavy-work lock below is held
+// through the final result. Legacy heavy work always takes it exclusively.
+fn select_waiting(queue: &[QueuedCommand], parallel: bool, owned: Option<&HashSet<String>>) -> Option<QueuedCommand> {
+    let active: Vec<_> = queue.iter().filter(|j| j.state == "Ejecutando").collect();
+    if active.len() >= 2 || !active.is_empty() && (!parallel || active[0].thread_id.is_none()) {
+        return None;
+    }
+    for job in queue.iter().filter(|j| j.state == "En espera") {
+        if !active.is_empty() {
+            // Unattributed commands are an exclusive barrier. Older messages of the
+            // currently running chat remain queued in their original order.
+            job.thread_id.as_ref()?;
+            if job.thread_id == active[0].thread_id { continue }
+        }
+        if parallel && owned.is_some_and(|ids| !ids.contains(&job.id)) {
+            return None;
+        }
+        return Some(job.clone());
+    }
+    None
 }
 
 pub(super) fn run_next() -> Result<bool, String> {
-    let Some(mut job) = next_pending(STDIO_JOBS.as_ref(), jobs) else {
+    let root = app_data_dir();
+    let Ok(claim) = lock_in(&root, "queue-claim.lock", false) else { return Ok(true) };
+    let Some(mut job) = next_pending(STDIO_JOBS.as_ref(), parallel_chats(), jobs) else {
         return Ok(false);
     };
-    let Some(_permit) = try_permit(&job.cwd) else {
+    let resources = for_path(freshest_snapshot(), &job.cwd);
+    if resources.heavy_blocked(&limits()) { return Ok(true); }
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let slots = resources.build_slots(cores);
+    let parallel = parallel_chats() && job.thread_id.is_some() && slots >= 2;
+    let Ok(_permit) = lock_in(&root, "heavy-work.lock", parallel) else {
         return Ok(true);
     };
+    // Independent OS locks also cap concurrency if a status file cannot be read.
+    let _lane = if parallel {
+        let Ok(lane) = lock_in(&root, "queue-0.lock", false)
+            .or_else(|_| lock_in(&root, "queue-1.lock", false)) else { return Ok(true) };
+        Some(lane)
+    } else { None };
     job = serde_json::from_slice(&std::fs::read(job_path(&job.id)).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if job.state != "En espera" || job.cancel {
@@ -460,6 +521,7 @@ pub(super) fn run_next() -> Result<bool, String> {
     job.state = "Ejecutando".into();
     job.started_at = Some(chrono::Utc::now().timestamp());
     write_job(&job)?;
+    drop(claim);
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new("powershell.exe");
@@ -476,8 +538,12 @@ pub(super) fn run_next() -> Result<bool, String> {
     };
     prepare_job_path(&mut cmd, std::env::var_os("PATH").as_deref());
     // Preserve explicit user settings and command-line flags.
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let slots = freshest_snapshot().build_slots(cores).to_string();
+    let slots = if parallel { slots / 2 } else { slots }.max(1).to_string();
+    if let Some(id) = &job.thread_id {
+        cmd.env("COCKPIT_THREAD_ID", id);
+    } else {
+        cmd.env_remove("COCKPIT_THREAD_ID");
+    }
     for key in ["CARGO_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"] {
         if std::env::var_os(key).is_none() {
             cmd.env(key, &slots);
@@ -817,21 +883,56 @@ impl Drop for ActiveAgentPgidGuard {
 #[cfg(test)]
 mod output_tests {
     #[test]
+    fn parallel_is_opt_in_ordered_and_bounded() {
+        let f = |id: &str, chat: Option<&str>, state: &str| super::QueuedCommand {
+            id: id.into(), thread_id: chat.map(str::to_owned), state: state.into(),
+            cwd: Default::default(), submitted_at: 0, started_at: None, pid: None,
+            command: String::new(), output: String::new(), exit_code: None,
+            cancel: false, timeout_secs: 10,
+        };
+        let mut queue = vec![
+            f("1",Some("a"),"Ejecutando"), f("2",Some("a"),"En espera"),
+            f("3",Some("b"),"En espera"), f("4",Some("c"),"En espera")
+        ];
+        let next = |q: &[super::QueuedCommand], on| super::select_waiting(q,on,None).map(|j|j.id);
+        assert_eq!(next(&queue,false),None);
+        assert_eq!(next(&queue,true).as_deref(),Some("3"));
+        queue[2].state="Ejecutando".into();
+        assert_eq!(next(&queue,true),None);
+        queue[0].state="Listo".into();
+        assert_eq!(next(&queue,true).as_deref(),Some("2"));
+        queue[1].thread_id=None;
+        assert_eq!(next(&queue,true),None);
+        queue[2].state="Listo".into();
+        assert_eq!(next(&queue,false).as_deref(),Some("2"));
+        let root=tempfile::tempdir().unwrap();
+        let a=super::lock_in(root.path(),"heavy-work.lock",true).unwrap();
+        let b=super::lock_in(root.path(),"heavy-work.lock",true).unwrap();
+        drop(a);
+        assert!(super::try_lock_heavy_in(root.path()).is_err());
+        drop(b);
+        assert!(super::try_lock_heavy_in(root.path()).is_ok());
+    }
+
+    #[test]
     fn stdio_worker_stops_before_claiming_the_next_clients_job() {
         let job = |id: &str, state: &str| super::QueuedCommand {
             id: id.into(), command: String::new(), cwd: Default::default(),
-            submitted_at: 0, started_at: None, pid: None, state: state.into(),
+            thread_id: None, submitted_at: 0, started_at: None, pid: None, state: state.into(),
             output: String::new(), exit_code: None, cancel: false, timeout_secs: 60,
         };
         let owned = std::sync::Mutex::new(super::HashSet::from(["mine".to_owned()]));
-        let first = super::next_pending(Some(&owned), || {
+        assert!(super::next_pending(Some(&owned), true, || {
+            vec![job("older", "En espera"), job("mine", "En espera")]
+        }).is_none());
+        let first = super::next_pending(Some(&owned), false, || {
             vec![job("older", "En espera"), job("mine", "En espera")]
         });
         assert_eq!(first.unwrap().id, "older");
         let queue = || vec![job("mine", "Listo"), job("later", "En espera")];
-        assert!(super::next_pending(Some(&owned), queue).is_none());
-        assert!(super::next_pending(Some(&owned), || panic!("empty scope")).is_none());
-        assert_eq!(super::next_pending(None, queue).unwrap().id, "later");
+        assert!(super::next_pending(Some(&owned), false, queue).is_none());
+        assert!(super::next_pending(Some(&owned), false, || panic!("empty scope")).is_none());
+        assert_eq!(super::next_pending(None, false, queue).unwrap().id, "later");
     }
 
     #[test]
@@ -842,7 +943,7 @@ mod output_tests {
         let path = dir.join("test-id.json");
         let mut job = super::QueuedCommand {
             id: "test-id".into(), command: "fixture".into(), cwd: dir.clone(),
-            submitted_at: 1, started_at: Some(2), pid: None,
+            thread_id: None, submitted_at: 1, started_at: Some(2), pid: None,
             state: "Ejecutando".into(), output: String::new(), exit_code: None,
             cancel: false, timeout_secs: 60,
         };

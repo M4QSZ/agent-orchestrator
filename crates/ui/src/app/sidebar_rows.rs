@@ -307,7 +307,7 @@ impl AgentCockpitApp {
         let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
         let nested_in_folder = section == 1;
-        let row_h = px(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H });
+        let row_h = px(crate::readability::density(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H }).max(24.));
         let text_px = if nested_in_folder { px(11.5) } else { px(12.) };
         let row_grp: gpui::SharedString = format!("sb-row-{row_id_key}").into();
         let is_hovered = self.hovered_sidebar_row == Some(row_id_key);

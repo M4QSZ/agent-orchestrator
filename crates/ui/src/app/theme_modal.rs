@@ -220,6 +220,7 @@ impl AgentCockpitApp {
             .w_full()
             .gap_4()
             .child(picker)
+            .child(crate::readability::panel(lang == crate::i18n::UiLanguage::En, cx))
             .child(
                 // Barra superior: resumen de tema activo + toggle "Acento monocromo" + restaurar base.
                 h_flex()

@@ -100,7 +100,10 @@ impl AgentCockpitApp {
             .when(turn_ix == 0, |row| {
                 row.pt(px(if has_top_tasks_bar { 10. } else { 62. }))
             })
-            .when(turn_ix + 1 < total_turns, |row| row.pb_5())
+            .when(turn_ix + 1 < total_turns, |row| {
+                let base = if crate::readability::compact() { 6. } else { 20. };
+                row.pb(px(if turn.is_user && crate::readability::compact() { 4. } else { crate::readability::group_gap(base) }))
+            })
             .when(turn_ix + 1 == total_turns, |row| row.pb(px(last_turn_pb)))
             .child(
                 div()
@@ -336,6 +339,7 @@ impl AgentCockpitApp {
                                                 .overflow_x_hidden()
                                                 .child(
                                                     Self::chat_markdown_view(md_state, cx)
+                                                        .text_size(px(crate::readability::text(16.)))
                                                         .w_full()
                                                         .min_w_0()
                                                         .overflow_x_hidden()

@@ -91,14 +91,14 @@ impl AgentCockpitApp {
                                                 .min_w_0()
                                                 .overflow_x_hidden()
                                                 .px_4()
-                                                .py_2p5()
+                                                .py(px(if crate::readability::compact() { 4. } else { 10. }))
                                                 .gap_2()
                                                 .rounded(crate::theme::radius::surface())
                                                 .rounded_smoothing_ios()
                                                 .border_1()
                                                 .border_color(bubble_border)
                                                 .bg(bubble_bg)
-                                                .text_sm()
+                                                .text_size(px(crate::readability::text(14.)))
                                                 .when(!turn.attachments.is_empty(), |bubble| {
                                                     let total_atts = turn.attachments.len();
                                                     let max_inline = 6usize;

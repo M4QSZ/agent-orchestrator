@@ -203,6 +203,16 @@ pub fn start() {
                 std::thread::sleep(std::time::Duration::from_secs(3));
             }
         });
+        // The second desktop worker sleeps unless cross-chat processing is enabled.
+        // Each stdio bridge already has its own worker and may exit with its client.
+        if !std::env::args_os().any(|arg| arg == "--mcp-bridge") {
+            std::thread::spawn(|| loop {
+                if super::queue::parallel_chats() {
+                    let _ = run_next();
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            });
+        }
         std::thread::spawn(|| {
             let queue_dir = app_data_dir().join("command_queue");
             let mut last_dir_mtime: Option<std::time::SystemTime> = None;
