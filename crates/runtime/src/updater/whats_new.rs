@@ -282,6 +282,18 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.104",
+        date: "2026-12-13",
+        headline_es: "Google Colab en Cockpit",
+        headline_en: "Google Colab in Cockpit",
+        items: &[ReleaseHighlight {
+            badge_es: "Colab", badge_en: "Colab",
+            title_es: "Procesa archivos desde el chat", title_en: "Process files from chat",
+            detail_es: "Escribe /colab para ampliar fotos, quitar fondos, transcribir o procesar video. Los trabajos conservan el original y cierran su propia sesión. Se corrigen los scripts de audio y 3D y la conexión del modelo de código.",
+            detail_en: "Type /colab to resize photos, remove backgrounds, transcribe or process video. Jobs keep the original and close their own session. This update fixes the audio and 3D scripts and the code model connection.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.103",
         date: "2026-12-13",
         headline_es: "Recuperación de Computer Use",

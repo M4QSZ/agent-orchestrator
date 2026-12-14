@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.104 (2026-12-13)
+
+- Run Colab jobs for proportional image enlargement, background removal, SRT transcription and video processing from chat or MCP.
+- Preserve Python indentation in 3D and audio jobs. Keep existing output files and support quoted paths.
+- Use the selected SSH identity for the Colab model and its proxy. An automatic request can retry on T4 after an HTTP 503. Stop only the selected session, including after a failed download.
+
 ## 0.2.103 (2026-12-13)
 
 - When Computer Use reports a closed connection, Cockpit now queues a reminder to reconnect and check the last action before trying again. It never replays the input.
