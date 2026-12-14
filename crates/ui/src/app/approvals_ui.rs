@@ -1,5 +1,6 @@
 //! Banner interactivo de aprobación por comando (PC de escritorio + sincronizado con móvil 4G).
 
+use crate::readability::ui_px;
 use orchestrator_runtime::approvals::{self, ApprovalDecision, CommandRisk};
 
 use super::*;
@@ -92,7 +93,7 @@ impl AgentCockpitApp {
                                 .min_w_0()
                                 .child(
                                     Icon::new(LucideIconName::ShieldAlert)
-                                        .size(px(14.))
+                                        .size(ui_px(14.))
                                         .text_color(accent),
                                 )
                                 .child(
@@ -121,7 +122,7 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .truncate()
                                 .child(meta_line),
@@ -137,7 +138,7 @@ impl AgentCockpitApp {
                         .border_1()
                         .border_color(pal.hairline)
                         .font_family(crate::theme::MONO_FONT)
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(fg)
                         .whitespace_normal()
                         .child(clip_chars(&req.command, 320)),
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .child(crate::i18n::t(
                                     "You can also approve from your phone (Wi-Fi / 4G).",

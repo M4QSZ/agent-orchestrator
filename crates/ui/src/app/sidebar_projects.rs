@@ -1,6 +1,7 @@
 //! Secciones editables de proyectos (estilo ChatGPT / Slack), carpetas de proyecto
 //! y soporte de arrastrar y soltar (chats dentro/fuera de proyectos y proyectos entre secciones).
 
+use crate::readability::ui_px;
 use super::*;
 use super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
 use super::sidebar::{ICON_GAP, ICON_PAD, NAV_ICON, ROW_H};
@@ -23,10 +24,10 @@ impl gpui::Render for DraggedThreadPreview {
             .shadow(floating_card_shadow(cx.theme().is_dark(), false))
             .items_center()
             .gap_1p5()
-            .max_w(px(220.))
+            .max_w(ui_px(220.))
             .child(
                 Icon::new(LucideIconName::MessageSquare)
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .text_color(cx.theme().primary),
             )
             .child(
@@ -58,11 +59,11 @@ impl gpui::Render for DraggedProjectFolderPreview {
             .shadow(floating_card_shadow(cx.theme().is_dark(), false))
             .items_center()
             .gap_1p5()
-            .max_w(px(220.))
+            .max_w(ui_px(220.))
             .child(
                 gpui::svg()
                     .data(SIDEBAR_FOLDER_CLOSED_SVG)
-                    .size(px(13.))
+                    .size(ui_px(13.))
                     .text_color(cx.theme().primary),
             )
             .child(
@@ -94,10 +95,10 @@ impl gpui::Render for DraggedProjectSectionPreview {
             .shadow(floating_card_shadow(cx.theme().is_dark(), false))
             .items_center()
             .gap_1p5()
-            .max_w(px(220.))
+            .max_w(ui_px(220.))
             .child(
                 Icon::new(LucideIconName::List)
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .text_color(cx.theme().primary),
             )
             .child(
@@ -546,16 +547,16 @@ impl AgentCockpitApp {
         let section_label_col = gpui::Hsla { alpha: 0.78, ..muted };
 
         v_flex()
-            .gap(px(crate::theme::controls::ROW_GAP))
-            .mt(px(3.))
+            .gap(ui_px(crate::theme::controls::ROW_GAP))
+            .mt(ui_px(3.))
             .child(
                 h_flex()
                     .id(("proj-sec-hdr", s_ix))
                     .child(crate::pet_surfaces::edge(("proj-sec-hdr", s_ix)))
                     .group(grp_name.clone())
                     .relative()
-                    .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
-                    .pl(px(ICON_PAD)).pr(px(ACTION_PAD))
+                    .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
+                    .pl(ui_px(ICON_PAD)).pr(ui_px(ACTION_PAD))
                     .rounded_full()
                     .items_center()
                     .justify_between()
@@ -607,14 +608,14 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(ICON_GAP))
+                            .gap(ui_px(ICON_GAP))
                             .child(
                                 Icon::new(if is_collapsed {
                                     LucideIconName::ChevronRight
                                 } else {
                                     LucideIconName::ChevronDown
                                 })
-                                .size(px(NAV_ICON))
+                                .size(ui_px(NAV_ICON))
                                 .flex_shrink_0()
                                 .text_color(section_label_col),
                             )
@@ -630,7 +631,7 @@ impl AgentCockpitApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(section_label_col)
                                     .child(sec_name)
@@ -640,8 +641,8 @@ impl AgentCockpitApp {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .min_w(px(ACTION_SIZE)).text_center()
-                                            .text_size(px(9.5))
+                                        .min_w(ui_px(ACTION_SIZE)).text_center()
+                                            .text_size(ui_px(9.5))
                                         .text_color(gpui::Hsla { alpha: 0.55, ..muted })
                                         .child(format!("{proj_count}")),
                                 )
@@ -679,7 +680,7 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap(px(1.))
+                                .gap(ui_px(1.))
                                 .child(
                                     sidebar_action(("sec-rename", s_ix))
                                         .ghost()
@@ -725,13 +726,13 @@ impl AgentCockpitApp {
                     col.child(
                         div()
                             .id(("proj-sec-empty", s_ix))
-                            .ml(px(12.))
+                            .ml(ui_px(12.))
                             .px_3()
-                            .py(px(4.))
+                            .py(ui_px(4.))
                             .rounded_full()
                             .border_1()
                             .border_color(pal.hairline)
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(gpui::Hsla { alpha: 0.55, ..muted })
                             .drag_over::<DraggedProjectFolder>(|style, _, _, cx| {
                                 style
@@ -751,7 +752,7 @@ impl AgentCockpitApp {
                     let sec_id_for_items = section.id.clone();
                     col.child(
                         v_flex()
-                            .gap(px(crate::theme::controls::ROW_GAP))
+                            .gap(ui_px(crate::theme::controls::ROW_GAP))
                             .children(section_folders.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
                                 self.render_sidebar_project_folder(
                                     f_ix,
@@ -859,16 +860,16 @@ impl AgentCockpitApp {
         let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
         v_flex()
-            .gap(px(crate::theme::controls::ROW_GAP))
+            .gap(ui_px(crate::theme::controls::ROW_GAP))
             .child(
                 h_flex()
                     .id(("folder-grp", f_ix))
                     .child(crate::pet_surfaces::edge(("folder-grp", f_ix)))
                     .group(grp_name.clone())
                     .relative()
-                    .h(px(ROW_H))
-                    .pl(px(ICON_PAD))
-                    .pr(px(ACTION_PAD))
+                    .h(ui_px(ROW_H))
+                    .pl(ui_px(ICON_PAD))
+                    .pr(ui_px(ACTION_PAD))
                     .rounded_full()
                     .items_center()
                     .justify_between()
@@ -945,7 +946,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(ICON_GAP))
+                            .gap(ui_px(ICON_GAP))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
@@ -990,7 +991,7 @@ impl AgentCockpitApp {
                                     } else {
                                         SIDEBAR_FOLDER_CLOSED_SVG
                                     })
-                                    .size(px(NAV_ICON))
+                                    .size(ui_px(NAV_ICON))
                                     .flex_shrink_0()
                                     .text_color(folder_col)
                             })
@@ -1015,7 +1016,7 @@ impl AgentCockpitApp {
                             .when(is_pinned_folder && !is_folder_hovered, |r| {
                                 r.child(
                                     Icon::new(LucideIconName::Pin)
-                                        .size(px(11.))
+                                        .size(ui_px(11.))
                                         .flex_shrink_0()
                                         .text_color(cx.theme().primary),
                                 )
@@ -1034,7 +1035,7 @@ impl AgentCockpitApp {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
-                                        .size(px(5.))
+                                        .size(ui_px(5.))
                                         .rounded_full()
                                         .bg(err_dot_col),
                                 )
@@ -1044,10 +1045,10 @@ impl AgentCockpitApp {
                                     div()
                                         .flex_shrink_0()
                                         .px_1p5()
-                                        .py(px(0.5))
+                                        .py(ui_px(0.5))
                                         .rounded_full()
                                         .bg(unread_pill_bg)
-                                        .text_size(px(9.5))
+                                        .text_size(ui_px(9.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(unread_pill_fg)
                                         .child(unread_ready.to_string()),
@@ -1146,10 +1147,10 @@ impl AgentCockpitApp {
                 };
                 grp.child(
                     v_flex()
-                        .pl(px(14.))
-                        .mt(px(1.5))
-                        .mb(px(3.))
-                        .gap(px(crate::theme::controls::ROW_GAP))
+                        .pl(ui_px(14.))
+                        .mt(ui_px(1.5))
+                        .mb(ui_px(3.))
+                        .gap(ui_px(crate::theme::controls::ROW_GAP))
                         .children(visible_iter.into_iter().map(|t| {
                             self.render_sidebar_thread_row(t, 1, is_dark, cx)
                         }))
@@ -1158,10 +1159,10 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("folder-toggle-all", f_ix))
                                     .px_3()
-                                    .py(px(3.5))
+                                    .py(ui_px(3.5))
                                     .rounded_full()
                                     .cursor_pointer()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(gpui::Hsla { alpha: 0.65, ..muted })
                                     .hover(move |s| s.bg(row_hover_bg))
                                     .on_click(cx.listener(move |this, _, _, cx| {

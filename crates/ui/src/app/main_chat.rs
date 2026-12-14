@@ -1,5 +1,6 @@
 //! Contenedor principal del chat, vista dividida y navegación de turnos visibles.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -126,7 +127,7 @@ impl AgentCockpitApp {
                                         crate::i18n::t("Pane 1", "Ventana 1")
                                     )),
                             )
-                            .child(div().text_size(px(10.)).text_color(muted).truncate().child(model_lbl)),
+                            .child(div().text_size(ui_px(10.)).text_color(muted).truncate().child(model_lbl)),
                     )
                     .child(
                         h_flex()
@@ -181,7 +182,7 @@ impl AgentCockpitApp {
                                     .bg(if is_user { pal.row_active } else { pal.glass_card_bg() })
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(muted)
                                             .child(who),
@@ -213,7 +214,7 @@ impl AgentCockpitApp {
         };
         let globe = Icon::empty()
             .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.5" ry="9.5"/><path d="M3 12h18"/></svg>"#)
-            .size(px(15.))
+            .size(ui_px(15.))
             .text_color(if self.right_panel_open && self.right_panel_preview_open {
                 gpui::rgb_to_hsla(rgb(bot.accent_rgb_u32()))
             } else {
@@ -232,8 +233,8 @@ impl AgentCockpitApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(side))
-                    .text_size(px(32.))
+                    .size(ui_px(side))
+                    .text_size(ui_px(32.))
                     .text_color(rgb(bot.accent_rgb_u32()))
                     .child(if let Some(id) = bot.pet_id.as_deref() {
                         desktop_pet::tracking(id, false, side)
@@ -245,7 +246,7 @@ impl AgentCockpitApp {
                 h_flex().max_w_full().items_center().gap_1()
                     .child(
                         Button::new("chat-pet-pencil")
-                            .xsmall().ghost().size(px(HEADER_CTRL_SIZE)).px_0()
+                            .xsmall().ghost().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                             .icon(LucideIconName::Pencil)
                             .accessibility_label(customize)
                             .tooltip(customize)
@@ -255,10 +256,10 @@ impl AgentCockpitApp {
                         div()
                             .id("chat-pet-name")
                             .min_w_0()
-                            .max_w(px(if compact { 138. } else { 240. }))
+                            .max_w(ui_px(if compact { 138. } else { 240. }))
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(if compact { 15. } else { 17. }))
+                            .text_size(ui_px(if compact { 15. } else { 17. }))
                             .cursor_pointer()
                             .aria_label(format!("{customize} · {name}"))
                             .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
@@ -266,7 +267,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Button::new("chat-pet-browser")
-                            .xsmall().ghost().size(px(HEADER_CTRL_SIZE)).px_0()
+                            .xsmall().ghost().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                             .child(globe)
                             .accessibility_label(browser_tip.clone())
                             .tooltip(browser_tip)
@@ -288,7 +289,7 @@ impl AgentCockpitApp {
             (crate::i18n::t("Brainstorm", "Explorar ideas"),
              crate::i18n::t("Help me explore ideas for my project.", "Ayúdame a explorar ideas para mi proyecto.")),
         ];
-        v_flex().w_full().max_w(px(780.)).items_center().gap_2()
+        v_flex().w_full().max_w(ui_px(780.)).items_center().gap_2()
             .child(self.assistant_identity(compact, cx))
             .child(div().text_sm().text_center().text_color(muted).child(if bot.enabled {
                 bot.role_tagline.clone()
@@ -345,7 +346,7 @@ impl AgentCockpitApp {
         // Keep rail_width stable so opening/closing the sidebar never causes a sudden timeline snap.
         let rail_width = 36.0_f32;
         let gutter = if chat_area_width < 640. { 20.0_f32 } else { 24.0_f32 };
-        let dock_px = px(gutter);
+        let dock_px = ui_px(gutter);
         let stack_split = split_peer.is_some() && chat_area_width < 680.0;
         let left_gutter = if show_timeline.is_some()
             && (chat_area_width - 780.0) * 0.5 < rail_width + 20.0
@@ -367,7 +368,7 @@ impl AgentCockpitApp {
                 d.bg(cx.theme().background)
             })
             .items_stretch()
-            .when(split_peer.is_some(), |row| row.pt(px(45.)))
+            .when(split_peer.is_some(), |row| row.pt(ui_px(45.)))
             .when_some(split_peer, |row, peer| {
                 row.child(self.render_split_companion_pane(peer, cx))
             })
@@ -450,7 +451,7 @@ impl AgentCockpitApp {
                             .when(personal && has_turns, |col| {
                                 col.child(div().w_full().flex_shrink_0()
                                     // Keep the body below the title bar and its translucent fade.
-                                    .pt(px(if split_peer.is_some() { 0. } else { 64. }))
+                                    .pt(ui_px(if split_peer.is_some() { 0. } else { 64. }))
                                     .child(self.assistant_identity(chat_area_width < 480., cx)))
                             })
                             .when_some(active_tasks_tid, |col, tid| {
@@ -485,7 +486,7 @@ impl AgentCockpitApp {
                                                 .from(0.0_f32),
                                             |el, t| {
                                                 let k = t.clamp(0.0, 1.0);
-                                                el.opacity(k).relative().top(px(6.0 * (1.0 - k)))
+                                                el.opacity(k).relative().top(ui_px(6.0 * (1.0 - k)))
                                             },
                                         )
                                         .into_any_element()
@@ -511,15 +512,15 @@ impl AgentCockpitApp {
                                             .min_h_full()
                                             .items_center()
                                             .px(dock_px)
-                                            .pt(px(if chat_area_width < 520. && !personal { 50. } else { 64. }))
-                                            .pb(px(if chat_area_width < 520. { 24. } else { 40. }))
-                                            .when(!personal, |el| el.child(div().flex_1().min_h(px(8.))))
+                                            .pt(ui_px(if chat_area_width < 520. && !personal { 50. } else { 64. }))
+                                            .pb(ui_px(if chat_area_width < 520. { 24. } else { 40. }))
+                                            .when(!personal, |el| el.child(div().flex_1().min_h(ui_px(8.))))
                                             .child(
                                                 v_flex()
                                                     .w_full()
                                                     .min_w_0()
                                                     .items_center()
-                                                    .gap(if chat_area_width < 520. { px(16.) } else { px(24.) })
+                                                    .gap(if chat_area_width < 520. { ui_px(16.) } else { ui_px(24.) })
                                                     .child(if personal {
                                                         self.assistant_welcome(chat_area_width, cx)
                                                     } else {
@@ -527,7 +528,7 @@ impl AgentCockpitApp {
                                                     })
                                                     .child(self.render_composer_dock(true, false, chat_area_width, cx)),
                                             )
-                                            .child(div().flex_1().min_h(px(16.))),
+                                            .child(div().flex_1().min_h(ui_px(16.))),
                                     )
                                     .into_any_element()
                             })
@@ -548,7 +549,7 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .px(dock_px)
-                                    .pb(px(8.))
+                                    .pb(ui_px(8.))
                                     .pt_1p5()
                                     .child(self.render_composer_dock(false, scrolled_up, chat_area_width, cx));
                                 let dock_el = if animate_dock_settle {
@@ -560,7 +561,7 @@ impl AgentCockpitApp {
                                         |el, t| {
                                             let k = t.clamp(0.0, 1.0);
                                             let lift = (1.0 - k) * 18.0;
-                                            el.bottom(px(lift)).opacity(0.86 + 0.14 * k)
+                                            el.bottom(ui_px(lift)).opacity(0.86 + 0.14 * k)
                                         },
                                     )
                                     .into_any_element()
@@ -580,7 +581,7 @@ impl AgentCockpitApp {
                                         .left_0()
                                         .right_0()
                                         .bottom_0()
-                                        .h(px(bottom_fade_h))
+                                        .h(ui_px(bottom_fade_h))
                                         .bg(bottom_fade),
                                 )
                                 .child(dock_el)
@@ -665,7 +666,7 @@ impl AgentCockpitApp {
                     .relative()
                     .occlude()
                     .overflow_hidden()
-                    .size(px(34.))
+                    .size(ui_px(34.))
                     .rounded_full()
                     .items_center()
                     .justify_center()
@@ -691,7 +692,7 @@ impl AgentCockpitApp {
                     }))
                     .child(
                         Icon::new(LucideIconName::ArrowDown)
-                            .size(px(16.))
+                            .size(ui_px(16.))
                             .text_color(fg),
                     )
                     .with_spring(
@@ -701,7 +702,7 @@ impl AgentCockpitApp {
                             .from(0.0_f32),
                         |el, t| {
                             let k = t.clamp(0.0, 1.0);
-                            el.opacity(k).mt(px(10.0 * (1.0 - k)))
+                            el.opacity(k).mt(ui_px(10.0 * (1.0 - k)))
                         },
                     ),
             )
@@ -717,7 +718,7 @@ impl AgentCockpitApp {
         v_flex()
             .w_full()
             .min_w_0()
-            .max_w(px(780.))
+            .max_w(ui_px(780.))
             .gap_0()
             .when(!popup_below && scrolled_up && self.autocomplete.is_none(), |dock| {
                 dock.child(self.render_scroll_to_bottom_button(cx))
@@ -811,7 +812,7 @@ impl AgentCockpitApp {
             }
             (_, Some((tid, new_len))) => {
                 self.chat_list_state
-                    .reset_with_uniform_height(new_len, px(160.));
+                    .reset_with_uniform_height(new_len, ui_px(160.));
                 self.chat_list_state.set_follow_mode(gpui::FollowMode::Tail);
                 self.chat_list_key = Some((tid, new_len));
             }
@@ -895,14 +896,14 @@ impl AgentCockpitApp {
             .w_full()
             .flex_shrink_0()
             .justify_center()
-            .pl(px(left_gutter))
-            .pr(px(right_gutter))
-            .pt(px(if in_split { 8. } else { 48. }))
-            .pb(px(6.))
+            .pl(ui_px(left_gutter))
+            .pr(ui_px(right_gutter))
+            .pt(ui_px(if in_split { 8. } else { 48. }))
+            .pb(ui_px(6.))
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(780.))
+                    .max_w(ui_px(780.))
                     .p_2p5()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
@@ -927,7 +928,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Icon::empty()
                                             .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                            .size(px(13.))
+                                            .size(ui_px(13.))
                                             .text_color(if all_done { ok_col } else { muted }),
                                     )
                                     .child(
@@ -945,14 +946,14 @@ impl AgentCockpitApp {
                                         row.child(
                                             div()
                                                 .px_1p5()
-                                                .py(px(0.5))
+                                                .py(ui_px(0.5))
                                                 .rounded_full()
                                                 .bg(if all_done {
                                                     ok_col.opacity(0.16)
                                                 } else {
                                                     gpui::rgb_to_hsla(pal.pill_active_bg)
                                                 })
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(if all_done { ok_col } else { muted })
                                                 .child(format!("{done}/{total}")),
@@ -968,10 +969,10 @@ impl AgentCockpitApp {
                                         row.child(
                                             div()
                                                 .px_2()
-                                                .py(px(1.5))
+                                                .py(ui_px(1.5))
                                                 .rounded_full()
                                                 .bg(ok_col.opacity(0.14))
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(ok_col)
                                                 .child(crate::i18n::tr(
                                                     lang,
@@ -998,12 +999,12 @@ impl AgentCockpitApp {
                                             div()
                                                 .id("chat-tasks-complete-chat-btn")
                                                 .px_2p5()
-                                                .py(px(3.))
+                                                .py(ui_px(3.))
                                                 .rounded_full()
                                                 .bg(ok_col.opacity(0.20))
                                                 .border_1()
                                                 .border_color(ok_col.opacity(0.5))
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(ok_col)
                                                 .cursor_pointer()
@@ -1033,7 +1034,7 @@ impl AgentCockpitApp {
                                     .when(!is_archived && total > 0 && !all_done, |row| {
                                         row.child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .child(if lang == crate::i18n::UiLanguage::En {
                                                     format!("{remaining} left to complete chat")
@@ -1069,9 +1070,9 @@ impl AgentCockpitApp {
                                 .id("chat-tasks-list-scroll")
                                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                 .w_full()
-                                .max_h(px(156.))
+                                .max_h(ui_px(156.))
                                 .overflow_y_scroll()
-                                .gap(px(2.))
+                                .gap(ui_px(2.))
                                 .children(subtasks.into_iter().enumerate().map(|(ix, sub)| {
                                     let id_toggle = sub.id.clone();
                                     let id_del = sub.id.clone();
@@ -1081,7 +1082,7 @@ impl AgentCockpitApp {
                                         .child(crate::pet_surfaces::edge(("chat-subtask-row", ix)))
                                         .w_full()
                                         .px_1p5()
-                                        .py(px(3.))
+                                        .py(ui_px(3.))
                                         .rounded(crate::theme::radius::compact())
                                         .items_center()
                                         .justify_between()
@@ -1101,7 +1102,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
-                                                        .size(px(15.))
+                                                        .size(ui_px(15.))
                                                         .rounded(crate::theme::radius::compact())
                                                         .border_1()
                                                         .border_color(if completed {
@@ -1120,7 +1121,7 @@ impl AgentCockpitApp {
                                                         .when(completed, |b| {
                                                             b.child(
                                                                 Icon::new(LucideIconName::Check)
-                                                                    .size(px(10.))
+                                                                    .size(ui_px(10.))
                                                                     .text_color(ok_col),
                                                             )
                                                         }),

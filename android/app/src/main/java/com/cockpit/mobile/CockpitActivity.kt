@@ -80,6 +80,7 @@ class CockpitActivity : Activity() {
     internal var localAiMode = false
     internal var proMode = false
     internal var themeSyncWithDesktop = true
+    internal var chatReading = ChatReading()
     internal var selectedProjectFilter: String? = null
     internal var activeLocalChatId: String? = null
     internal val localTurns = mutableListOf<Pair<Boolean, String>>()
@@ -150,6 +151,7 @@ class CockpitActivity : Activity() {
     internal var snapshot = JSONObject()
     internal var visibleTranscript = ""
     internal var visibleThread: String? = null
+    internal val expandedSubagentTurns = mutableSetOf<String>()
     internal var isConnected = false
     internal var isRunning = false
     private var previousProgress: ChatProgress? = null
@@ -190,6 +192,7 @@ class CockpitActivity : Activity() {
         restoreUiLanguage(store)
         proMode = store.get("mobile_pro_mode") == "1"
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
+        chatReading = ChatReading.load(store)
         val savedThemeId = store.get("mobile_theme_id") ?: "suite-cockpit"
         val savedThemeMono = store.get("mobile_theme_mono") == "1"
         CockpitTheme.apply(savedThemeId, savedThemeMono)

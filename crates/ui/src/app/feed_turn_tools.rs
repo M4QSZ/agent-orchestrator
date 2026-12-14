@@ -1,5 +1,6 @@
 //! Barra ligera e independiente de actividad/pasos ejecutados (en vivo y finalizado).
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -193,8 +194,8 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .px(if has_body { px(12.) } else { px(10.) })
-                    .py(if has_body { px(8.) } else { px(5.5) })
+                    .px(if has_body { ui_px(12.) } else { ui_px(10.) })
+                    .py(if has_body { ui_px(8.) } else { ui_px(5.5) })
                     .when(has_body, |h| h.rounded_tl(crate::theme::radius::surface_inner()).rounded_tr(crate::theme::radius::surface_inner()))
                     .when(!has_body, |h| {
                         h.rounded(crate::theme::radius::control())
@@ -209,7 +210,7 @@ impl AgentCockpitApp {
                         h_flex()
                             .id(("live-activity-hdr", turn.id))
                             .flex_1()
-                            .flex_basis(px(120.))
+                            .flex_basis(ui_px(120.))
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
@@ -237,12 +238,12 @@ impl AgentCockpitApp {
                                         crate::usage_ring::thinking_ripple(turn.id, fg)
                                     } else if is_turn_error {
                                         Icon::new(LucideIconName::Close)
-                                            .size(px(11.5))
+                                            .size(ui_px(11.5))
                                             .text_color(err_col)
                                             .into_any_element()
                                     } else {
                                         Icon::new(LucideIconName::Check)
-                                            .size(px(11.5))
+                                            .size(ui_px(11.5))
                                             .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
                                             .into_any_element()
                                     }),
@@ -272,7 +273,7 @@ impl AgentCockpitApp {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(err_col)
                                         .child(crate::i18n::t("· Error", "· Con error")),
@@ -321,7 +322,7 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .gap_1()
                                     .cursor_pointer()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .when(is_active && analyzed_count > 0, |d| {
                                         d.tooltip(move |w, cx| {
@@ -338,7 +339,7 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     }))
                                     .when(is_active && !meta_summary.is_empty(), |r| {
-                                        r.child(div().max_w(px(105.)).truncate().child(meta_summary))
+                                        r.child(div().max_w(ui_px(105.)).truncate().child(meta_summary))
                                     })
                                     .child(
                                         Icon::new(if show_tools {
@@ -346,7 +347,7 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::ChevronDown
                                         })
-                                        .size(px(11.5)),
+                                        .size(ui_px(11.5)),
                                     ),
                             ),
                     ),
@@ -379,11 +380,11 @@ impl AgentCockpitApp {
                                 .id(("live-steps-scroll", turn.id))
                                 .track_scroll(&step_scroll)
                                 .w_full()
-                                .max_h(px(260.))
+                                .max_h(ui_px(260.))
                                 .overflow_y_scroll()
                                 .p_1p5()
                                 .pr_3()
-                                .gap(px(2.))
+                                .gap(ui_px(2.))
                                 .children(indexed_entries.iter().map(render_step_item))
                                 .when(log_count > 0, |col| {
                                     col.child(
@@ -396,10 +397,10 @@ impl AgentCockpitApp {
                                                     .border_t_1()
                                                     .border_color(divider)
                                             })
-                                            .gap(px(2.))
+                                            .gap(ui_px(2.))
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(muted)
                                                     .child(format!(
@@ -411,7 +412,7 @@ impl AgentCockpitApp {
                                             .children(turn.process_logs.iter().map(|line| {
                                                 div()
                                                     .min_w_0()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .font_family(
                                                         cx.theme().mono_font_family.clone(),
                                                     )

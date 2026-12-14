@@ -480,7 +480,7 @@ impl ActivePalette {
                 pill_active_bg: rgba(0xffffff1c),
                 fg: rgb(base.fg),
                 primary: rgb(base.primary),
-                primary_fg: rgb(base.primary_fg),
+                primary_fg: rgb(readable_ink(base.primary_fg, base.primary, 4.5)),
                 ok: rgb(base.ok),
                 warn: rgb(base.warn),
                 err: rgb(base.err),
@@ -542,7 +542,7 @@ impl ActivePalette {
             pill_active_bg: rgba_with_alpha(ink, pa_a),
             fg: rgb(s.fg),
             primary: rgb(s.primary),
-            primary_fg: rgb(s.primary_fg),
+            primary_fg: rgb(readable_ink(s.primary_fg, s.primary, 4.5)),
             ok: rgb(s.ok),
             warn: rgb(s.warn),
             err: rgb(s.err),
@@ -565,8 +565,27 @@ pub(crate) fn resolved_primary(s: &ThemeSpec, monochrome_accent: bool) -> (u32, 
     (m.primary, m.primary_fg)
 }
 
+fn readable_ink(seed: u32, background: u32, minimum: f64) -> u32 {
+    use super::transform::contrast_ratio;
+    let light = contrast_ratio(0xffffff, background) > contrast_ratio(0, background);
+    ensure_contrast(seed, background, minimum, light)
+}
+
+// A single button label must remain legible at rest, on hover and on press.
+// If fading into the background loses contrast, move both states away from
+// the ink instead. This also keeps hover and press visually distinct.
+fn action_states(fill: u32, ink: u32, surface: u32) -> (u32, u32) {
+    use super::transform::contrast_ratio;
+    let away = if rel_luminance(fill) > rel_luminance(ink) { 0xffffff } else { 0 };
+    let target = if [0.12, 0.22].into_iter().all(|t| {
+        contrast_ratio(blend_hex(fill, surface, t), ink) >= 4.5
+    }) { surface } else { away };
+    (blend_hex(fill, target, 0.12), blend_hex(fill, target, 0.22))
+}
+
 fn contrasting_fg_for(bg_hex: u32, theme_bg: u32) -> u32 {
-    let want_light = rel_luminance(bg_hex) <= 0.34;
+    let want_light = super::transform::contrast_ratio(bg_hex, 0xffffff)
+        > super::transform::contrast_ratio(bg_hex, 0);
     let seed = if want_light {
         if rel_luminance(theme_bg) > 0.7 { theme_bg } else { 0xffffff }
     } else if rel_luminance(theme_bg) < 0.15 {
@@ -575,6 +594,26 @@ fn contrasting_fg_for(bg_hex: u32, theme_bg: u32) -> u32 {
         0x09090b
     };
     ensure_contrast(seed, bg_hex, 7.0, want_light)
+}
+
+#[test]
+fn interactive_fills_keep_the_label_readable_across_themes() {
+    for preset in super::presets::ALL_PRESETS {
+        for (mono, high) in [(false, false), (false, true), (true, false), (true, true)] {
+            let spec = resolve_theme_spec(preset.spec(), mono, high);
+            for (fill, ink) in [
+                (spec.primary, readable_ink(spec.primary_fg, spec.primary, 4.5)),
+                (spec.err, contrasting_fg_for(spec.err, spec.bg)),
+                (spec.ok, contrasting_fg_for(spec.ok, spec.bg)),
+                (spec.warn, contrasting_fg_for(spec.warn, spec.bg)),
+            ] {
+                let (hover, pressed) = action_states(fill, ink, spec.bg);
+                for bg in [fill, hover, pressed] {
+                    assert!(contrast_ratio(ink, bg) >= 4.5, "{} {ink:x}/{bg:x}", spec.name);
+                }
+            }
+        }
+    }
 }
 
 static CURRENT_PALETTE: LazyLock<RwLock<ActivePalette>> = LazyLock::new(|| {
@@ -668,7 +707,7 @@ pub(crate) fn apply_theme_preset_full(
     let resolved = resolve_theme_spec(base, monochrome_accent, high_contrast);
     let s = &resolved;
     let eff_primary = s.primary;
-    let eff_primary_fg = s.primary_fg;
+    let eff_primary_fg = readable_ink(s.primary_fg, eff_primary, 4.5);
     let lift_target = if s.is_dark { 0xffffff } else { 0x000000 };
     let sec_hover = blend_hex(
         s.secondary,
@@ -698,17 +737,13 @@ pub(crate) fn apply_theme_preset_full(
     } else {
         blend_hex(s.card, 0xffffff, 0.45)
     };
-    let prim_hover = blend_hex(eff_primary, s.bg, 0.12);
-    let prim_active = blend_hex(eff_primary, s.bg, 0.22);
-    let danger_hover = blend_hex(s.err, s.bg, 0.12);
-    let danger_active = blend_hex(s.err, s.bg, 0.22);
+    let (prim_hover, prim_active) = action_states(eff_primary, eff_primary_fg, s.bg);
     let danger_fg = contrasting_fg_for(s.err, s.bg);
-    let ok_hover = blend_hex(s.ok, s.bg, 0.12);
-    let ok_active = blend_hex(s.ok, s.bg, 0.22);
+    let (danger_hover, danger_active) = action_states(s.err, danger_fg, s.bg);
     let ok_fg = contrasting_fg_for(s.ok, s.bg);
-    let warn_hover = blend_hex(s.warn, s.bg, 0.12);
-    let warn_active = blend_hex(s.warn, s.bg, 0.22);
+    let (ok_hover, ok_active) = action_states(s.ok, ok_fg, s.bg);
     let warn_fg = contrasting_fg_for(s.warn, s.bg);
+    let (warn_hover, warn_active) = action_states(s.warn, warn_fg, s.bg);
     let table_bg = blend_hex(s.sidebar, s.bg, 0.45);
     let table_head = s.secondary;
     let table_even = blend_hex(s.bg, s.card, 0.55);
@@ -887,18 +922,15 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha
         theme.colors.table_row_border = hex(0x2a2c37);
         theme.colors.selection = hex_hsla(0x528bff, 0.24);
         let base = ThemePreset::CockpitGraphite.spec();
-        theme.colors.danger = hex(base.err);
-        theme.colors.danger_hover = hex(blend_hex(base.err, base.bg, 0.12));
-        theme.colors.danger_active = hex(blend_hex(base.err, base.bg, 0.22));
-        theme.colors.danger_foreground = hex(contrasting_fg_for(base.err, base.bg));
-        theme.colors.warning = hex(base.warn);
-        theme.colors.warning_hover = hex(blend_hex(base.warn, base.bg, 0.12));
-        theme.colors.warning_active = hex(blend_hex(base.warn, base.bg, 0.22));
-        theme.colors.warning_foreground = hex(contrasting_fg_for(base.warn, base.bg));
-        theme.colors.success = hex(base.ok);
-        theme.colors.success_hover = hex(blend_hex(base.ok, base.bg, 0.12));
-        theme.colors.success_active = hex(blend_hex(base.ok, base.bg, 0.22));
-        theme.colors.success_foreground = hex(contrasting_fg_for(base.ok, base.bg));
+        let states = |fill| {
+            let ink = contrasting_fg_for(fill, base.bg);
+            let (hover, active) = action_states(fill, ink, base.bg);
+            (hex(fill), hex(ink), hex(hover), hex(active))
+        };
+        let c = &mut theme.colors;
+        (c.danger, c.danger_foreground, c.danger_hover, c.danger_active) = states(base.err);
+        (c.warning, c.warning_foreground, c.warning_hover, c.warning_active) = states(base.warn);
+        (c.success, c.success_foreground, c.success_hover, c.success_active) = states(base.ok);
         theme.colors.info = theme.colors.primary;
         theme.colors.info_foreground = theme.colors.primary_foreground;
         theme.colors.info_hover = theme.colors.primary_hover;

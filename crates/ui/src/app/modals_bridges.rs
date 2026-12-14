@@ -1,6 +1,7 @@
 //! Modal visual en cuadrícula de 3 columnas con íconos oficiales HiDPI, barra superior sobria,
 //! búsqueda instantánea y filtros segmentados por categoría para administrar puentes MCP.
 
+use crate::readability::ui_px;
 use gpui::ColorExt;
 
 use super::*;
@@ -98,7 +99,7 @@ impl AgentCockpitApp {
             div()
                 .id(id)
                 .px_2p5()
-                .py(px(4.5))
+                .py(ui_px(4.5))
                 .rounded(crate::theme::radius::control())
                 .cursor_pointer()
                 .border_1()
@@ -109,9 +110,9 @@ impl AgentCockpitApp {
                     h_flex()
                         .items_center()
                         .gap_1p5()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .child(label)
-                        .child(div().text_size(px(10.5)).text_color(count_col).child(format!("{count}"))),
+                        .child(div().text_size(ui_px(10.5)).text_color(count_col).child(format!("{count}"))),
                 )
         };
 
@@ -162,7 +163,7 @@ impl AgentCockpitApp {
                                 div()
                                     .id("switchboard-chrome-work")
                                     .px_2p5()
-                                    .py(px(4.))
+                                    .py(ui_px(4.))
                                     .rounded(crate::theme::radius::control())
                                     .cursor_pointer()
                                     .bg(if chrome_live { pal.pill_active_bg } else { pal.pill_bg })
@@ -187,7 +188,7 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_1p5()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .child(status_dot(if chrome_live {
                                                 theme_pal.ok
                                             } else {
@@ -280,7 +281,7 @@ impl AgentCockpitApp {
                                         this.sync_bridges_to_antigravity(cx);
                                     })),
                             )
-                            .child(div().mx_0p5().w(px(1.)).h(px(14.)).bg(pal.hairline))
+                            .child(div().mx_0p5().w(px(1.)).h(ui_px(14.)).bg(pal.hairline))
                             .child(
                                 Button::new("switchboard-accounts-btn")
                                     .xsmall()
@@ -340,7 +341,7 @@ impl AgentCockpitApp {
                                     .bg(surface)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(Icon::new(LucideIconName::Search).size(px(13.5)).text_color(muted))
+                                    .child(Icon::new(LucideIconName::Search).size(ui_px(13.5)).text_color(muted))
                                     .child(
                                         div()
                                             .flex_1()
@@ -351,7 +352,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .child(if filtered_indices.len() == total_bridges {
                                         if crate::i18n::current() == crate::i18n::UiLanguage::En {
@@ -369,8 +370,8 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .w_full()
-                            .p(px(3.))
-                            .gap(px(2.))
+                            .p(ui_px(3.))
+                            .gap(ui_px(2.))
                             .flex_wrap()
                             .items_center()
                             .rounded(crate::theme::radius::control())
@@ -494,7 +495,7 @@ impl AgentCockpitApp {
                             .bg(surface)
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
                                     .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
@@ -588,7 +589,7 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .text_color(muted)
                                                     .truncate()
                                                     .child(format!(
@@ -685,8 +686,8 @@ impl AgentCockpitApp {
                                             .gap_2p5()
                                             .child(
                                                 div()
-                                                    .w(px(40.))
-                                                    .h(px(40.))
+                                                    .w(ui_px(40.))
+                                                    .h(ui_px(40.))
                                                     .flex_shrink_0()
                                                     .rounded(crate::theme::radius::control())
                                                     .border_1()
@@ -760,22 +761,22 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
-                                            .line_height(px(15.5))
+                                            .text_size(ui_px(11.))
+                                            .line_height(ui_px(15.5))
                                             .text_color(fg.opacity(0.86))
                                             .whitespace_normal()
                                             .child(clean_ui_copy(b.description)),
                                     )
                                     .child(match &missing {
                                         Some(why) => div()
-                                            .text_size(px(10.))
-                                            .line_height(px(14.))
+                                            .text_size(ui_px(10.))
+                                            .line_height(ui_px(14.))
                                             .text_color(theme_pal.warn)
                                             .whitespace_normal()
                                             .child(why.clone()),
                                         None => div()
-                                            .text_size(px(10.))
-                                            .line_height(px(14.))
+                                            .text_size(ui_px(10.))
+                                            .line_height(ui_px(14.))
                                             .text_color(muted)
                                             .whitespace_normal()
                                             .child(clean_ui_copy(b.note)),

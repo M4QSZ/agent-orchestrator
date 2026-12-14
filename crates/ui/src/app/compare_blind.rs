@@ -349,7 +349,7 @@ impl AgentCockpitApp {
                             div()
                                 .id(if is_a { "blind-ans-a" } else { "blind-ans-b" })
                                 .w_full()
-                                .max_h(px(340.))
+                                .max_h(crate::readability::ui_px(340.))
                                 .overflow_y_scroll()
                                 .text_xs()
                                 .text_color(if side.error.is_some() { err_col } else { fg })

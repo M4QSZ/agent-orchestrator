@@ -6,6 +6,149 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.Switch
+
+// Stored locally, independently of the active desktop and its theme.
+internal data class ChatReading(val size: Int = 15, val gap: Int = 12, val compact: Boolean = false) {
+    val bubblePadding get() = if (compact) 5 else 10
+    val answerTop get() = if (compact) 0 else 6
+    val answerBottom get() = if (compact) 0 else 14
+
+    fun save(store: PrivateStore) = store.put(KEY, "$size,$gap,$compact")
+
+    companion object {
+        private const val KEY = "mobile_chat_reading"
+        val sizes = listOf(12, 14, 15, 16, 18, 20, 24)
+        val gaps = listOf(0, 4, 6, 8, 12, 16, 20, 24)
+
+        fun load(store: PrivateStore): ChatReading {
+            val fields = store.get(KEY)?.split(',') ?: return ChatReading()
+            return ChatReading(
+                fields.getOrNull(0)?.toIntOrNull()?.takeIf { it in sizes } ?: 15,
+                fields.getOrNull(1)?.toIntOrNull()?.takeIf { it in gaps } ?: 12,
+                fields.getOrNull(2) == "true",
+            )
+        }
+    }
+}
+
+private fun CockpitActivity.openChatReadingSheet() {
+    var reading = chatReading
+    val sheet = showSheet(uiText("Chat accessibility", "Accesibilidad del chat")) { _, body ->
+        body.addView(sectionHeader(uiText("Preview", "Vista previa")))
+        val preview = column().apply {
+            background = cardDrawable(CockpitTheme.elevated, Color.TRANSPARENT, 12)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        val user = text(uiText("What’s next?", "¿Qué sigue?"), reading.size, CockpitTheme.ink).apply {
+            background = cardDrawable(CockpitTheme.userPillBg, CockpitTheme.userPillBorder, 16)
+            setLineSpacing(dp(2).toFloat(), 1.15f)
+        }
+        val answer = text(uiText("Review tomorrow’s tasks.", "Revisar las tareas de mañana."), reading.size, CockpitTheme.ink).apply {
+            setLineSpacing(dp(3).toFloat(), 1.2f)
+        }
+        preview.addView(user, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+        preview.addView(answer, LinearLayout.LayoutParams(-1, -2))
+        body.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        fun refreshPreview() {
+            user.textSize = reading.size.toFloat()
+            answer.textSize = reading.size.toFloat()
+            user.setPadding(dp(14), dp(reading.bubblePadding), dp(14), dp(reading.bubblePadding))
+            answer.setPadding(0, dp(reading.gap + reading.answerTop), 0, dp(reading.answerBottom))
+        }
+        refreshPreview()
+
+        val controls = column().apply {
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+            setPadding(dp(14), dp(14), dp(14), dp(10))
+        }
+        fun slider(label: String, stops: List<Int>, start: Int, unit: String, change: (Int) -> Unit): SeekBar {
+            val caption = text("", 14, CockpitTheme.ink, bold = true).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            controls.addView(caption)
+            val bar = SeekBar(this@openChatReadingSheet).apply {
+                max = stops.lastIndex
+                progress = stops.indexOf(start).coerceAtLeast(0)
+                keyProgressIncrement = 1
+                progressTintList = android.content.res.ColorStateList.valueOf(CockpitTheme.accent)
+                thumbTintList = progressTintList
+            }
+            fun describe(index: Int) {
+                val amount = "${stops[index]} $unit"
+                caption.text = "$label · $amount"
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    bar.contentDescription = label
+                    bar.stateDescription = amount
+                } else {
+                    bar.contentDescription = caption.text
+                }
+            }
+            describe(bar.progress)
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    describe(progress)
+                    change(stops[progress])
+                    refreshPreview()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+            })
+            controls.addView(bar, LinearLayout.LayoutParams(-1, dp(48)))
+            return bar
+        }
+        val sizeControl = slider(uiText("Text size", "Tamaño del texto"), ChatReading.sizes, reading.size, "sp") {
+            reading = reading.copy(size = it)
+        }
+        val gapControl = slider(uiText("Message spacing", "Separación de mensajes"), ChatReading.gaps, reading.gap, "dp") {
+            reading = reading.copy(gap = it)
+        }
+        @Suppress("DEPRECATION")
+        val compact = Switch(this).apply {
+            text = uiText("Compact messages", "Mensajes compactos")
+            setTextColor(CockpitTheme.ink)
+            textSize = 14f
+            minimumHeight = dp(48)
+            switchPadding = dp(8)
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = android.content.res.ColorStateList(states, intArrayOf(CockpitTheme.accent, CockpitTheme.muted))
+            trackTintList = android.content.res.ColorStateList(states, intArrayOf(CockpitTheme.accentTint, CockpitTheme.border))
+            isChecked = reading.compact
+            setOnCheckedChangeListener { _, on ->
+                reading = reading.copy(compact = on)
+                refreshPreview()
+            }
+        }
+        controls.addView(compact, LinearLayout.LayoutParams(-1, -2))
+        body.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        body.addView(text(uiText("On this device only. Text also follows your system settings.", "Solo en este dispositivo. El texto también respeta los ajustes del sistema."), 13, CockpitTheme.muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        body.addView(pillButton(uiText("Reset reading settings", "Restablecer lectura"),
+            CockpitTheme.ink, CockpitTheme.card, CockpitTheme.border, 14, true) {
+            val defaults = ChatReading()
+            sizeControl.progress = ChatReading.sizes.indexOf(defaults.size)
+            gapControl.progress = ChatReading.gaps.indexOf(defaults.gap)
+            compact.isChecked = defaults.compact
+        }.apply { isFocusable = true; minHeight = dp(48) }, LinearLayout.LayoutParams(-1, -2))
+    }
+    sheet.setOnDismissListener {
+        if (reading == chatReading) return@setOnDismissListener
+        chatReading = reading
+        runCatching { reading.save(store) }.onFailure {
+            showNotice(uiText("Reading settings apply only to this session.", "Los ajustes de lectura solo se aplican a esta sesión."))
+        }
+        if (!isFinishing && !isDestroyed) {
+            visibleTranscript = ""
+            if (localAiMode) {
+                val atEnd = chatScroll.scrollY + chatScroll.height >= messages.height - dp(120)
+                renderLocalAiMessages(scrollToEnd = atEnd)
+            } else {
+                renderState()
+            }
+        }
+    }
+}
 
 /**
  * Selector nativo de las 23 apariencias de Cockpit (5 categorías),
@@ -43,6 +186,14 @@ internal fun CockpitActivity.openThemePickerSheet() {
             })
         }
         body.addView(languages, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        val readingLabel = uiText("Chat accessibility", "Accesibilidad del chat")
+        body.addView(sheetOptionCard(title = readingLabel) {
+            openChatReadingSheet()
+        }.apply {
+            contentDescription = readingLabel
+            isFocusable = true
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         // 1. Toggle: Igualar tema de Cockpit Desktop automáticamente
         val syncRow = sheetOptionCard(

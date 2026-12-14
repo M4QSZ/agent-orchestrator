@@ -1,4 +1,5 @@
 //! The collection tab is local to the view. Browsing never writes a preference.
+use crate::readability::ui_px;
 use super::{ThemeCategory, ThemePreset, current_palette, resolve_theme_spec};
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -40,15 +41,15 @@ pub(crate) fn picker<V: 'static>(
                 .flex_shrink_0()
                 .justify_center()
                 .gap_1p5()
-                .h(px(if cfg!(any(target_os = "ios", target_os = "android")) {
+                .h(ui_px(if cfg!(any(target_os = "ios", target_os = "android")) {
                     40.
                 } else {
                     30.
                 }))
-                .px(px(if width < 395. { 8. } else { 13. }))
+                .px(ui_px(if width < 395. { 8. } else { 13. }))
                 .rounded_full()
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(ui_px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if selected { fg } else { muted })
                 .when(selected, |r| r.bg(palette.pill_active_bg))
@@ -57,7 +58,7 @@ pub(crate) fn picker<V: 'static>(
                 })
                 .child(cat.title())
                 .when(cat == active.spec().category, |r| {
-                    r.child(div().size(px(5.)).rounded_full().bg(focus))
+                    r.child(div().size(ui_px(5.)).rounded_full().bg(focus))
                 })
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
@@ -70,16 +71,16 @@ pub(crate) fn picker<V: 'static>(
         let s = resolve_theme_spec(preset.spec(), effects.0, effects.1);
         let selected = preset == active;
         let line =
-            |width: f32, color: u32| div().h(px(4.)).w(px(width)).rounded_full().bg(rgb(color));
+            |width: f32, color: u32| div().h(ui_px(4.)).w(ui_px(width)).rounded_full().bg(rgb(color));
         let preview = h_flex()
             .w_full()
-            .h(px(62.))
+            .h(ui_px(62.))
             .bg(rgb(s.bg))
             .overflow_hidden()
             .child(
                 v_flex()
                     .h_full()
-                    .w(px(44.))
+                    .w(ui_px(44.))
                     .flex_shrink_0()
                     .bg(rgb(s.sidebar))
                     .border_r_1()
@@ -90,9 +91,9 @@ pub(crate) fn picker<V: 'static>(
                     .child(line(19., s.fg))
                     .child(
                         div()
-                            .h(px(8.))
+                            .h(ui_px(8.))
                             .w_full()
-                            .rounded(px(3.))
+                            .rounded(ui_px(3.))
                             .bg(rgb(s.sidebar_accent)),
                     )
                     .child(line(23., s.muted))
@@ -107,13 +108,13 @@ pub(crate) fn picker<V: 'static>(
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(div().size(px(7.)).rounded_full().bg(rgb(s.primary)))
+                            .child(div().size(ui_px(7.)).rounded_full().bg(rgb(s.primary)))
                             .child(line(32., s.fg)),
                     )
                     .child(
                         v_flex()
                             .bg(rgb(s.card))
-                            .rounded(px(5.))
+                            .rounded(ui_px(5.))
                             .border_1()
                             .border_color(rgb(s.border))
                             .p_1p5()
@@ -151,7 +152,7 @@ pub(crate) fn picker<V: 'static>(
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(34.))
+                    .h(ui_px(34.))
                     .px_2p5()
                     .gap_1p5()
                     .child(
@@ -159,21 +160,21 @@ pub(crate) fn picker<V: 'static>(
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .text_color(fg)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(s.name),
                     )
                     .children([s.primary, s.ok, s.err].into_iter().map(|color| {
                         div()
-                            .size(px(9.))
+                            .size(ui_px(9.))
                             .rounded_full()
                             .bg(rgb(color))
                             .border_1()
                             .border_color(palette.hairline)
                     }))
                     .when(selected, |r| {
-                        r.child(div().text_size(px(13.)).text_color(fg).child("✓"))
+                        r.child(div().text_size(ui_px(13.)).text_color(fg).child("✓"))
                     }),
             )
             .on_click(cx.listener(move |view, _, w, cx| {
@@ -189,7 +190,7 @@ pub(crate) fn picker<V: 'static>(
         .child(
             div()
                 .px_1()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .text_color(muted)
                 .child(group.subtitle()),
         )

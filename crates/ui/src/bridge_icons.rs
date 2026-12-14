@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{AnyElement, IntoElement, Styled, px, rgb};
+use gpui::{AnyElement, IntoElement, Styled, rgb};
 
 /// Metadatos visuales de un puente MCP: clave de ícono, color de acento hex, etiqueta corta y si es monocromo.
 #[derive(Clone, Copy)]
@@ -174,7 +174,7 @@ pub(crate) fn render_bridge_icon(meta: BridgeVisual, size: f32, is_dark: bool) -
         };
         return gpui::svg()
             .data(bridge_svg_bytes(meta.icon_key))
-            .size(px(size))
+            .size(crate::readability::ui_px(size))
             .flex_shrink_0()
             .text_color(col)
             .into_any_element();
@@ -186,7 +186,7 @@ pub(crate) fn render_bridge_icon(meta: BridgeVisual, size: f32, is_dark: bool) -
         Some(rasterize_color_bridge_svg(&cx.svg_renderer(), key, phys_px))
     })
     .flex_shrink_0()
-    .size(px(size))
+    .size(crate::readability::ui_px(size))
     .into_any_element()
 }
 

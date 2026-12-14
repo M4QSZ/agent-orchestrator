@@ -172,8 +172,7 @@ impl DesktopPet {
                 if ev.pressed_button == Some(MouseButton::Left)
                     && ((ev.position.x - p.x).abs() + (ev.position.y - p.y).abs()) > px(4.)
                 {
-                    if this.stage.perched { let _ = this.preference.remember(false); }
-                    this.stage.begin_drag(p);
+                    this.stage.drag_from_desktop(p, &this.preference);
                     cx.notify();
                     if native::drag_pointer(w).is_none() {
                         w.start_window_move();
@@ -188,8 +187,7 @@ impl DesktopPet {
                         && native::drag_pointer(w).is_some()
                     {
                         // A complete flick can fit between two clock ticks.
-                        if this.stage.perched { let _ = this.preference.remember(false); }
-                        this.stage.begin_drag(p);
+                        this.stage.drag_from_desktop(p, &this.preference);
                         cx.notify();
                     }
                 }),
@@ -226,13 +224,13 @@ impl DesktopPet {
                     .role(accesskit::Role::Status)
                     .aria_live(accesskit::Live::Polite)
                     .aria_label(format!("{} · {label}", self.name))
-                    .absolute().top(px(2.)).right(px(2.))
+                    .absolute().top(crate::readability::ui_px(2.)).right(crate::readability::ui_px(2.))
                     .flex().items_center().justify_center()
-                    .size(px(24.)).rounded_full()
+                    .size(crate::readability::ui_px(24.)).rounded_full()
                     .border_1().border_color(cx.theme().foreground)
                     .bg(cx.theme().background)
                     .child(gpui_kit::component::Icon::new(icon)
-                        .size(px(14.)).text_color(cx.theme().foreground)))
+                        .size(crate::readability::ui_px(14.)).text_color(cx.theme().foreground)))
             });
         if !s.open {
             return div().size_full().overflow_hidden()
@@ -284,7 +282,7 @@ impl DesktopPet {
             Button::new(id)
                 .xsmall()
                 .ghost()
-                .size(px(30.))
+                .size(crate::readability::ui_px(30.))
                 .px_0()
                 .rounded_full()
                 .accessibility_label(label)
@@ -297,18 +295,18 @@ impl DesktopPet {
                 .items_center()
                 .child(
                     gpui_kit::component::Icon::new(icon)
-                        .size(px(12.))
+                        .size(crate::readability::ui_px(12.))
                         .text_color(color),
                 )
                 .child(
                     div()
-                        .w(px(44.))
-                        .h(px(4.))
+                        .w(crate::readability::ui_px(44.))
+                        .h(crate::readability::ui_px(4.))
                         .rounded_full()
                         .bg(color.opacity(0.14))
                         .child(
                             div()
-                                .w(px(0.44 * value as f32))
+                                .w(crate::readability::ui_px(0.44 * value as f32))
                                 .h_full()
                                 .rounded_full()
                                 .bg(color),
@@ -325,11 +323,11 @@ impl DesktopPet {
         };
         let bubble = v_flex()
             .w_full()
-            .h(px(HEIGHT))
+            .h(crate::readability::ui_px(HEIGHT))
             .flex_shrink_0()
             .p_2()
             .gap_1()
-            .rounded(px(18.))
+            .rounded(crate::readability::ui_px(18.))
             .bg(cx.theme().background)
             .border_1()
             .border_color(accent.opacity(0.55))
@@ -344,7 +342,7 @@ impl DesktopPet {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(crate::readability::ui_px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.name.clone()),
                     )
@@ -376,7 +374,7 @@ impl DesktopPet {
                 h_flex()
                     .gap_3()
                     .px_1()
-                    .h(px(20.))
+                    .h(crate::readability::ui_px(20.))
                     .items_center()
                     .child(meter(
                         I::Heart,
@@ -408,7 +406,7 @@ impl DesktopPet {
                 h_flex()
                     .justify_center()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(crate::readability::ui_px(4.))
                     .children(controls.into_iter().map(|(id, icon, label)| {
                         btn(id, icon, label)
                             .when(

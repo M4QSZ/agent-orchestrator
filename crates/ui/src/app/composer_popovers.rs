@@ -1,5 +1,6 @@
 //! Popovers de permisos de ejecución y optimización estructurada de prompts.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -53,7 +54,7 @@ impl AgentCockpitApp {
                     .xsmall()
                     .ghost()
                     .rounded_full()
-                    .when(icon_only, |b| b.size(px(26.)).px_0())
+                    .when(icon_only, |b| b.size(ui_px(26.)).px_0())
                     .accessibility_label(tip)
                     .tooltip(tip)
                     .child(
@@ -64,7 +65,7 @@ impl AgentCockpitApp {
                             .when(!icon_only, |row| {
                                 row.child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .child(access_name),
                                 )
@@ -116,8 +117,8 @@ impl AgentCockpitApp {
                 ];
 
                 v_flex()
-                    .w(px(POPOVER_MENU_W))
-                    .gap(px(2.))
+                    .w(ui_px(POPOVER_MENU_W))
+                    .gap(ui_px(2.))
                     .child(menu_section_header(
                         crate::i18n::tr(lang, "CHAT PERMISSIONS", "PERMISOS DE ESTE CHAT"),
                         muted,
@@ -129,7 +130,7 @@ impl AgentCockpitApp {
                             .id(("pick-access", ix))
                             .w_full()
                             .px_2()
-                            .py(px(7.))
+                            .py(ui_px(7.))
                             .gap_2()
                             .rounded(crate::theme::radius::control())
                             .border_1()
@@ -149,14 +150,14 @@ impl AgentCockpitApp {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .w(px(3.))
-                                        .h(px(22.))
+                                        .w(ui_px(3.))
+                                        .h(ui_px(22.))
                                         .rounded_full()
                                         .bg(primary),
                                 )
                             })
                             .child(
-                                Icon::new(ic).size(px(13.5)).text_color(if is_sel {
+                                Icon::new(ic).size(ui_px(13.5)).text_color(if is_sel {
                                     primary
                                 } else {
                                     muted
@@ -166,19 +167,19 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(px(1.5))
+                                    .gap(ui_px(1.5))
                                     .child(
                                         div()
                                             .text_xs()
-                                            .line_height(px(16.))
+                                            .line_height(ui_px(16.))
                                             .font_weight(if is_sel { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM })
                                             .text_color(if is_sel { fg } else { gpui::Hsla { alpha: 0.9, ..fg } })
                                             .child(title),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .line_height(px(14.5))
+                                            .text_size(ui_px(10.5))
+                                            .line_height(ui_px(14.5))
                                             .text_color(if theme_pal.high_contrast { muted } else { gpui::Hsla { alpha: 0.78, ..muted } })
                                             .whitespace_normal()
                                             .child(desc),
@@ -187,7 +188,7 @@ impl AgentCockpitApp {
                             .when(is_sel, |row| {
                                 row.child(
                                     Icon::new(LucideIconName::Check)
-                                        .size(px(13.))
+                                        .size(ui_px(13.))
                                         .text_color(primary),
                                 )
                             })
@@ -217,7 +218,7 @@ impl AgentCockpitApp {
                                         .id("reset-saved-approvals-btn")
                                         .w_full()
                                         .px_2()
-                                        .py(px(5.5))
+                                        .py(ui_px(5.5))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_between()
@@ -233,14 +234,14 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .truncate()
                                                 .child(summary),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(primary)
                                                 .child(crate::i18n::tr(lang, "Reset", "Restablecer")),
@@ -253,7 +254,7 @@ impl AgentCockpitApp {
                         gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                         |el, t| {
                             let k = t.clamp(0.0, 1.0);
-                            el.opacity(k).mt(px(9.0 * (1.0 - k)))
+                            el.opacity(k).mt(ui_px(9.0 * (1.0 - k)))
                         },
                     )
             })
@@ -291,7 +292,7 @@ impl AgentCockpitApp {
                 .xsmall()
                 .ghost()
                 .rounded_full()
-                .when(icon_only, |b| b.size(px(26.)).px_0())
+                .when(icon_only, |b| b.size(ui_px(26.)).px_0())
                 .accessibility_label(tip)
                 .tooltip(tip)
                 .child(
@@ -302,7 +303,7 @@ impl AgentCockpitApp {
                         .when(!icon_only, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(crate::i18n::t("Skills", "Habilidades")),
                             )
@@ -310,7 +311,7 @@ impl AgentCockpitApp {
                         .when(!icon_only && skill_count > 0, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted_trigger)
                                     .child(skill_count.to_string()),
                             )
@@ -332,8 +333,8 @@ impl AgentCockpitApp {
             let v_manage = view.clone();
 
             v_flex()
-                .w(px(POPOVER_MENU_W))
-                .gap(px(4.))
+                .w(ui_px(POPOVER_MENU_W))
+                .gap(ui_px(4.))
                 .child(menu_section_header(
                     crate::i18n::tr(lang, "YOUR SKILLS", "TUS SKILLS"),
                     muted,
@@ -343,7 +344,7 @@ impl AgentCockpitApp {
                         div()
                             .px_2()
                             .py_2()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .whitespace_normal()
                             .child(crate::i18n::tr(
@@ -357,9 +358,9 @@ impl AgentCockpitApp {
                     col.child(
                         v_flex()
                             .id("composer-skills-list")
-                            .max_h(px(260.))
+                            .max_h(ui_px(260.))
                             .overflow_y_scroll()
-                            .gap(px(2.))
+                            .gap(ui_px(2.))
                             .children(user_skills.iter().enumerate().map(|(ix, (name, desc, source))| {
                                 let name_click = name.clone();
                                 let v = view.clone();
@@ -367,7 +368,7 @@ impl AgentCockpitApp {
                                     .id(("pick-user-skill", ix))
                                     .w_full()
                                     .px_2()
-                                    .py(px(6.))
+                                    .py(ui_px(6.))
                                     .gap_2()
                                     .rounded(crate::theme::radius::control())
                                     .items_center()
@@ -382,14 +383,14 @@ impl AgentCockpitApp {
                                     }))
                                     .child(
                                         Icon::new(LucideIconName::Sparkles)
-                                            .size(px(12.5))
+                                            .size(ui_px(12.5))
                                             .text_color(primary),
                                     )
                                     .child(
                                         v_flex()
                                             .flex_1()
                                             .min_w_0()
-                                            .gap(px(1.))
+                                            .gap(ui_px(1.))
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -401,7 +402,7 @@ impl AgentCockpitApp {
                                             .when(!desc.is_empty(), |info| {
                                                 info.child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(muted)
                                                         .truncate()
                                                         .child(desc.clone()),
@@ -424,7 +425,7 @@ impl AgentCockpitApp {
                                 .id("composer-skills-manage-btn")
                                 .w_full()
                                 .px_2()
-                                .py(px(6.))
+                                .py(ui_px(6.))
                                 .gap_1p5()
                                 .rounded(crate::theme::radius::control())
                                 .items_center()
@@ -442,7 +443,7 @@ impl AgentCockpitApp {
                                 }))
                                 .child(
                                     Icon::new(LucideIconName::Plus)
-                                        .size(px(12.5))
+                                        .size(ui_px(12.5))
                                         .text_color(primary),
                                 )
                                 .child(
@@ -463,7 +464,7 @@ impl AgentCockpitApp {
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                     |el, t| {
                         let k = t.clamp(0.0, 1.0);
-                        el.opacity(k).mt(px(9.0 * (1.0 - k)))
+                        el.opacity(k).mt(ui_px(9.0 * (1.0 - k)))
                     },
                 )
         })

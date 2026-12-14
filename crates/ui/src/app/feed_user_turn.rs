@@ -1,5 +1,6 @@
 //! Renderizado de burbuja de mensaje del usuario con adjuntos, vista previa y acciones.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -81,7 +82,7 @@ impl AgentCockpitApp {
                                 }))
                                 .child(
                                     v_flex()
-                                        .max_w(px(640.))
+                                        .max_w(ui_px(640.))
                                         .min_w_0()
                                         .items_end()
                                         .gap_1()
@@ -91,7 +92,7 @@ impl AgentCockpitApp {
                                                 .min_w_0()
                                                 .overflow_x_hidden()
                                                 .px_4()
-                                                .py(px(if crate::readability::compact() { 4. } else { 10. }))
+                                                .py(ui_px(if crate::readability::compact() { 4. } else { 10. }))
                                                 .gap_2()
                                                 .rounded(crate::theme::radius::surface())
                                                 .rounded_smoothing_ios()
@@ -126,7 +127,7 @@ impl AgentCockpitApp {
                                                             v_flex()
                                                                 .id(("sent-attachment", turn.id * 100 + index))
                                                                 .gap_1()
-                                                                .w(px(220.))
+                                                                .w(ui_px(220.))
                                                                 .max_w_full()
                                                                 .p_1p5()
                                                                 .rounded(crate::theme::radius::control())
@@ -162,25 +163,25 @@ impl AgentCockpitApp {
                                                                         .child(
                                                                             crate::thumb_cache::thumbnail_img(att.path.clone(), 160.0)
                                                                                 .w_full()
-                                                                                .h(px(124.))
+                                                                                .h(ui_px(124.))
                                                                                 .rounded(crate::theme::radius::control()),
                                                                         ),
                                                                 ))
                                                                 .when(att.is_image && !img_exists, |card| card.child(
                                                                     h_flex()
                                                                         .w_full()
-                                                                        .h(px(44.))
+                                                                        .h(ui_px(44.))
                                                                         .px_2()
                                                                         .gap_1p5()
                                                                         .items_center()
                                                                         .rounded(crate::theme::radius::compact())
                                                                         .bg(pal.pill_bg)
-                                                                        .child(Icon::new(LucideIconName::Image).size(px(12.)).text_color(muted))
+                                                                        .child(Icon::new(LucideIconName::Image).size(ui_px(12.)).text_color(muted))
                                                                         .child(
                                                                             div()
                                                                                 .flex_1()
                                                                                 .min_w_0()
-                                                                                .text_size(px(10.))
+                                                                                .text_size(ui_px(10.))
                                                                                 .text_color(muted)
                                                                                 .truncate()
                                                                                 .child(crate::i18n::t(
@@ -214,7 +215,7 @@ impl AgentCockpitApp {
                                                                                     })
                                                                                     .child(
                                                                                         div()
-                                                                                            .text_size(px(11.5))
+                                                                                            .text_size(ui_px(11.5))
                                                                                             .text_color(if is_fav { star_gold } else { muted })
                                                                                             .child(if is_fav { "★" } else { "☆" }),
                                                                                     )
@@ -315,14 +316,14 @@ impl AgentCockpitApp {
                                                                         .id(("user-msg-exp-scroll", turn_id))
                                                                         .w_full()
                                                                         .min_w_0()
-                                                                        .max_h(px(360.))
+                                                                        .max_h(ui_px(360.))
                                                                         .overflow_y_scroll()
                                                                         .whitespace_normal()
                                                                         .child(soft_wrap_long_tokens(&capped)),
                                                                 )
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(10.))
+                                                                        .text_size(ui_px(10.))
                                                                         .text_color(muted)
                                                                         .child(crate::i18n::t(
                                                                             "Preview capped at 8k chars for performance · use Copy for the full text.",
@@ -409,7 +410,7 @@ impl AgentCockpitApp {
                                                             .bg(pal.pill_bg)
                                                             .child(if steer_seen {
                                                                 Icon::new(LucideIconName::Check)
-                                                                    .size(px(10.5))
+                                                                    .size(ui_px(10.5))
                                                                     .text_color(muted)
                                                                     .into_any_element()
                                                             } else {
@@ -422,7 +423,7 @@ impl AgentCockpitApp {
                                                             })
                                                             .child(
                                                                 div()
-                                                                    .text_size(px(10.))
+                                                                    .text_size(ui_px(10.))
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(muted)
                                                                     .child(display_status),
@@ -432,9 +433,9 @@ impl AgentCockpitApp {
                                                         row.child(
                                                             h_flex()
                                                                 .id(("steer-send-now", uturn_id))
-                                                                .h(px(20.))
-                                                                .px(px(8.))
-                                                                .gap(px(4.))
+                                                                .h(ui_px(20.))
+                                                                .px(ui_px(8.))
+                                                                .gap(ui_px(4.))
                                                                 .rounded_full()
                                                                 .border_1()
                                                                 .border_color(send_border)
@@ -461,10 +462,10 @@ impl AgentCockpitApp {
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                                     this.send_pending_steer_now(thread_id, uturn_id, cx);
                                                                 }))
-                                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(10.5)))
+                                                                .child(Icon::new(LucideIconName::ArrowUp).size(ui_px(10.5)))
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(10.))
+                                                                        .text_size(ui_px(10.))
                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                         .child(crate::i18n::t("Send now", "Enviar de una vez")),
                                                                 ),
@@ -485,7 +486,7 @@ impl AgentCockpitApp {
                                                         .border_1()
                                                         .border_color(pal.hairline)
                                                         .bg(pal.pill_bg)
-                                                        .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).text_color(muted).child(part.label.clone()))
+                                                        .child(div().text_size(ui_px(11.)).font_weight(gpui::FontWeight::MEDIUM).text_color(muted).child(part.label.clone()))
                                                         .child(
                                                             Clipboard::new(("user-part-single", turn.id))
                                                                 .xsmall()

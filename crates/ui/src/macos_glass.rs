@@ -131,7 +131,27 @@ pub(crate) fn sync_window_glass_panels(window: &gpui::Window, layout: GlassPanel
         if !has_native_glass_view() {
             return;
         }
-        update_macos_glass_panels(window, layout);
+        // App layout uses design lengths. AppKit expects window points, not
+        // device pixels. Apply app zoom once and leave display scaling to macOS.
+        let z = f64::from(crate::readability::zoom_factor());
+        let panel = |r: GlassPanelRect| GlassPanelRect {
+            x: r.x * z,
+            y_top: r.y_top * z,
+            w: r.w * z,
+            h: r.h * z,
+        };
+        update_macos_glass_panels(window, GlassPanelLayout {
+            viewport_w: layout.viewport_w * z,
+            viewport_h: layout.viewport_h * z,
+            sidebar: layout.sidebar.map(panel),
+            chat: layout.chat.map(panel),
+            right_panel: layout.right_panel.map(panel),
+            left_gutter_w: layout.left_gutter_w * z,
+            right_gutter_w: layout.right_gutter_w * z,
+            top_scrim_h: layout.top_scrim_h * z,
+            bottom_scrim_h: layout.bottom_scrim_h * z,
+            bottom_scrim_alpha: layout.bottom_scrim_alpha,
+        });
     }
     #[cfg(not(target_os = "macos"))]
     {

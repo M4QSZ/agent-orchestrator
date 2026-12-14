@@ -1,5 +1,6 @@
 //! Cuerpo desplazable del árbol y ensamblaje principal del panel Roblox Explorer.
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::state::{
     DraggedRobloxNode, DraggedRobloxNodePreview, ExplorerMode, class_accent_color, class_icon,
@@ -89,7 +90,7 @@ impl AgentCockpitApp {
                             .track_scroll(&self.roblox_explorer.tree_scroll)
                             .px_2()
                             .py_1p5()
-                            .gap(px(1.))
+                            .gap(ui_px(1.))
                             .when(is_loading_root && visible_rows.is_empty(), |col| {
                                 col.child(
                                     h_flex()
@@ -121,7 +122,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .child(
                                             Icon::new(LucideIconName::Plug)
-                                                .size(px(18.))
+                                                .size(ui_px(18.))
                                                 .text_color(muted),
                                         )
                                         .child(
@@ -133,7 +134,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(muted)
                                                 .whitespace_normal()
                                                 .child(crate::i18n::t("Open your .rbxlx in Roblox Studio to explore the hierarchy and drag exact paths into the prompt.", "Abre tu .rbxlx en Roblox Studio para explorar jerarquías y arrastrar rutas exactas al composer.")),
@@ -200,7 +201,7 @@ impl AgentCockpitApp {
                                         .justify_between()
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .child(format!(
                                                     "Resultados Studio «{q_label}» ({count})"
@@ -210,7 +211,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .id("rbx-exp-clear-remote")
                                                 .cursor_pointer()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .hover(|s| s.text_color(fg))
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -298,9 +299,9 @@ impl AgentCockpitApp {
         h_flex()
             .id(("rbx-node-row", row_ix))
             .w_full()
-            .pl(px(indent_px))
+            .pl(ui_px(indent_px))
             .pr_1p5()
-            .py(px(3.5))
+            .py(ui_px(3.5))
             .gap_1()
             .rounded(crate::theme::radius::compact())
             .items_center()
@@ -322,8 +323,8 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id(("rbx-node-chev", row_ix))
-                    .w(px(15.))
-                    .h(px(15.))
+                    .w(ui_px(15.))
+                    .h(ui_px(15.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -351,14 +352,14 @@ impl AgentCockpitApp {
                             } else {
                                 LucideIconName::ChevronRight
                             })
-                            .size(px(11.))
+                            .size(ui_px(11.))
                             .text_color(muted),
                         )
                     }),
             )
             .child(
                 Icon::new(class_icon(&node.class_name, is_exp))
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .text_color(icon_col)
                     .flex_shrink_0(),
             )
@@ -368,7 +369,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(ui_px(11.5))
                             .text_color(fg)
                             .truncate()
                             .child(node.name.clone()),
@@ -376,7 +377,7 @@ impl AgentCockpitApp {
                     .when(flat_mode, |c| {
                         c.child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(ui_px(9.5))
                                 .font_family(crate::theme::MONO_FONT)
                                 .text_color(muted)
                                 .truncate()
@@ -387,7 +388,7 @@ impl AgentCockpitApp {
             .when(node.unexplored_child_count > 0 && !is_exp, |r| {
                 r.child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(ui_px(9.5))
                         .text_color(muted)
                         .flex_shrink_0()
                         .child(format!("({})", node.unexplored_child_count)),
@@ -396,10 +397,10 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .px_1()
-                    .py(px(1.))
+                    .py(ui_px(1.))
                     .rounded(crate::theme::radius::micro())
                     .bg(badge_bg)
-                    .text_size(px(9.))
+                    .text_size(ui_px(9.))
                     .text_color(muted)
                     .flex_shrink_0()
                     .child(cls_display),
@@ -407,7 +408,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id(("rbx-node-eye", row_ix))
-                    .p(px(2.))
+                    .p(ui_px(2.))
                     .rounded(crate::theme::radius::micro())
                     .flex_shrink_0()
                     .hover(move |s| s.bg(badge_bg))
@@ -424,7 +425,7 @@ impl AgentCockpitApp {
                         )
                     } else {
                         Icon::new(LucideIconName::Eye)
-                            .size(px(11.))
+                            .size(ui_px(11.))
                             .text_color(muted)
                             .into_any_element()
                     }),

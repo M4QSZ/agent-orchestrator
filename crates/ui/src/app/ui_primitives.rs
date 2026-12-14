@@ -1,5 +1,6 @@
 //! Paleta flotante, primitivas de menús/popovers y limpieza de texto interno de agentes.
 
+use crate::readability::ui_px;
 use super::*;
 
 /// Standardized dimensions for all floating modals and dropdown/popover menus
@@ -45,7 +46,7 @@ pub(in crate::app) fn menu_section_header(title: impl Into<gpui::SharedString>, 
         .px_2p5()
         .pt_1()
         .pb_1()
-        .text_size(px(10.))
+        .text_size(ui_px(10.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(if hc { muted } else { gpui::Hsla { alpha: 0.68, ..muted } })
         .child(title.into())
@@ -55,7 +56,7 @@ pub(in crate::app) fn menu_section_header(title: impl Into<gpui::SharedString>, 
 pub(in crate::app) fn modal_section_label(title: impl Into<gpui::SharedString>, muted: gpui::Hsla) -> impl IntoElement {
     let hc = crate::theme::current_palette().high_contrast;
     div()
-        .text_size(px(10.))
+        .text_size(ui_px(10.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(if hc { muted } else { gpui::Hsla { alpha: 0.70, ..muted } })
         .child(title.into())
@@ -80,7 +81,7 @@ pub(in crate::app) fn modal_tile_bg(is_dark: bool) -> gpui::Rgba {
 
 /// Quiet 6px circular semantic status dot.
 pub(in crate::app) fn status_dot(color: gpui::Rgba) -> impl IntoElement {
-    div().size(px(6.)).rounded_full().flex_shrink_0().bg(color)
+    div().size(ui_px(6.)).rounded_full().flex_shrink_0().bg(color)
 }
 
 /// Subtle horizontal hairline divider inside unified menus.
@@ -122,8 +123,8 @@ pub(in crate::app) fn menu_pill_badge(
     div()
         .flex_shrink_0()
         .px_2()
-        .min_h(px(crate::theme::controls::ACTION_SIZE))
-        .line_height(px(14.))
+        .min_h(ui_px(crate::theme::controls::ACTION_SIZE))
+        .line_height(ui_px(14.))
         .flex().items_center().justify_center()
         .rounded_full()
         .bg(bg)
@@ -134,7 +135,7 @@ pub(in crate::app) fn menu_pill_badge(
                 theme_pal.border
             })
         })
-        .text_size(px(crate::theme::controls::CAPTION))
+        .text_size(ui_px(crate::theme::controls::CAPTION))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(col)
         .child(text.into())
@@ -145,7 +146,7 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
     let pal = floating_palette(is_dark);
     popover
         .offset(px(6.))
-        .p(px(6.))
+        .p(ui_px(6.))
         .rounded(crate::theme::radius::surface())
         .rounded_smoothing_ios()
         .bg(pal.menu_bg)
@@ -180,16 +181,16 @@ pub(in crate::app) fn render_interrupted_glyph(is_dark: bool) -> impl IntoElemen
     let bar = pal.warn;
     h_flex()
         .flex_shrink_0()
-        .size(px(16.))
+        .size(ui_px(16.))
         .rounded_full()
         .bg(bg)
         .border_1()
         .border_color(border)
         .items_center()
         .justify_center()
-        .gap(px(2.))
-        .child(div().w(px(2.)).h(px(6.5)).rounded_full().bg(bar))
-        .child(div().w(px(2.)).h(px(6.5)).rounded_full().bg(bar))
+        .gap(ui_px(2.))
+        .child(div().w(ui_px(2.)).h(ui_px(6.5)).rounded_full().bg(bar))
+        .child(div().w(ui_px(2.)).h(ui_px(6.5)).rounded_full().bg(bar))
 }
 
 fn is_cli_stderr_tracing_noise(trimmed_unquoted: &str) -> bool {

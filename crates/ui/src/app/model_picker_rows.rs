@@ -1,5 +1,6 @@
 //! Filas y grupos de modelos con cuotas, insignias y hover cards en el selector avanzado.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) struct ModelColCtx<'a, V: 'static> {
@@ -88,7 +89,7 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
         .id((id_prefix, ix))
         .w_full()
         .px_2()
-        .py(px(5.5))
+        .py(ui_px(5.5))
         .rounded(crate::theme::radius::control())
         .border_1()
         .border_color(if is_sel { sel_border } else { transparent })
@@ -117,8 +118,8 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                     row.child(
                         div()
                             .flex_shrink_0()
-                            .w(px(3.))
-                            .h(px(16.))
+                            .w(ui_px(3.))
+                            .h(ui_px(16.))
                             .rounded_full()
                             .bg(primary),
                     )
@@ -126,7 +127,7 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .size(px(18.))
+                        .size(ui_px(18.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -141,11 +142,11 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.))
+                        .gap(ui_px(1.))
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(ui_px(12.))
+                                .line_height(ui_px(16.))
                                 .font_weight(if is_sel {
                                     gpui::FontWeight::SEMIBOLD
                                 } else {
@@ -157,8 +158,8 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                         )
                         .child(
                             div()
-                                .text_size(px(10.))
-                                .line_height(px(13.5))
+                                .text_size(ui_px(10.))
+                                .line_height(ui_px(13.5))
                                 .text_color(if pal.high_contrast {
                                     muted
                                 } else {
@@ -178,12 +179,12 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                     row.child(
                         div()
                             .px_1p5()
-                            .py(px(1.))
+                            .py(ui_px(1.))
                             .rounded_full()
                             .bg(free_bg)
                             .when(pal.high_contrast, |b| b.border_1().border_color(pal.border))
-                            .text_size(px(9.))
-                            .line_height(px(12.))
+                            .text_size(ui_px(9.))
+                            .line_height(ui_px(12.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(free_col)
                             .child("$0"),
@@ -193,8 +194,8 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                     row.child(
                         div()
                             .font_family(crate::theme::MONO_FONT)
-                            .text_size(px(9.5))
-                            .line_height(px(13.))
+                            .text_size(ui_px(9.5))
+                            .line_height(ui_px(13.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(crate::usage_ring::remaining_color(rem))
                             .child(format!("{rem:.0}%")),
@@ -203,8 +204,8 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                 .child(
                     div()
                         .font_family(crate::theme::MONO_FONT)
-                        .text_size(px(9.5))
-                        .line_height(px(13.))
+                        .text_size(ui_px(9.5))
+                        .line_height(ui_px(13.))
                         .font_weight(if is_top_tier {
                             gpui::FontWeight::SEMIBOLD
                         } else {
@@ -216,7 +217,7 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
                 .when(is_sel, |row| {
                     row.child(
                         Icon::new(LucideIconName::Check)
-                            .size(px(13.))
+                            .size(ui_px(13.))
                             .text_color(primary),
                     )
                 }),
@@ -258,7 +259,7 @@ pub(in crate::app) fn render_model_picker_col<V: 'static>(
     };
     v_flex()
         .w_full()
-        .gap(px(1.))
+        .gap(ui_px(1.))
         .child(
             h_flex()
                 .w_full()
@@ -279,16 +280,16 @@ pub(in crate::app) fn render_model_picker_col<V: 'static>(
                         ))
                         .child(
                             div()
-                                .text_size(px(9.5))
-                                .line_height(px(13.))
+                                .text_size(ui_px(9.5))
+                                .line_height(ui_px(13.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(muted)
                                 .child(heading.to_uppercase()),
                         )
                         .child(
                             div()
-                                .text_size(px(9.))
-                                .line_height(px(13.))
+                                .text_size(ui_px(9.))
+                                .line_height(ui_px(13.))
                                 .text_color(muted)
                                 .opacity(0.55)
                                 .child(format!("{count_in_group}")),
@@ -302,8 +303,8 @@ pub(in crate::app) fn render_model_picker_col<V: 'static>(
                             .gap_1p5()
                             .child(
                                 div()
-                                    .w(px(26.))
-                                    .h(px(3.))
+                                    .w(ui_px(26.))
+                                    .h(ui_px(3.))
                                     .rounded_full()
                                     .bg(rail_bg)
                                     .overflow_hidden()
@@ -318,8 +319,8 @@ pub(in crate::app) fn render_model_picker_col<V: 'static>(
                             .child(
                                 div()
                                     .font_family(crate::theme::MONO_FONT)
-                                    .text_size(px(9.5))
-                                    .line_height(px(13.))
+                                    .text_size(ui_px(9.5))
+                                    .line_height(ui_px(13.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(r_col)
                                     .child(format!("{rem:.0}%")),

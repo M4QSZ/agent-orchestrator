@@ -1,5 +1,6 @@
 //! Modal "Novedades / What's New" mostrado automáticamente una vez tras actualizar de versión.
 
+use crate::readability::ui_px;
 use orchestrator_runtime::updater::{
     CURRENT_VERSION, REPO_SLUG, current_release_notes, mark_current_version_seen,
     recent_release_notes,
@@ -161,7 +162,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
                                         .child(tr(
@@ -244,7 +245,7 @@ impl AgentCockpitApp {
                         .when(!notes_clean.is_empty(), |box_el| {
                             box_el.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .whitespace_normal()
                                     .child(notes_clean),
@@ -275,10 +276,10 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .px_2()
-                                            .py(px(2.))
+                                            .py(ui_px(2.))
                                             .rounded_full()
                                             .bg(pal.pill_active_bg)
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(cx.theme().primary)
                                             .child(format!("v{CURRENT_VERSION}")),
@@ -297,7 +298,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(latest.local_date()),
                             ),
@@ -337,12 +338,12 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .px_1p5()
-                                            .py(px(1.5))
+                                            .py(ui_px(1.5))
                                             .rounded(crate::theme::radius::compact())
                                             .bg(pal.pill_bg)
                                             .border_1()
                                             .border_color(pal.hairline)
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(cx.theme().primary)
                                             .flex_shrink_0()
@@ -390,7 +391,7 @@ impl AgentCockpitApp {
                         .border_color(pal.hairline)
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(fg)
                                 .child(tr(
@@ -424,10 +425,10 @@ impl AgentCockpitApp {
                                                 .child(
                                                     div()
                                                         .px_1p5()
-                                                        .py(px(1.))
+                                                        .py(ui_px(1.))
                                                         .rounded_full()
                                                         .bg(pal.pill_active_bg)
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(cx.theme().primary)
                                                         .child(format!("v{}", rel.version)),
@@ -436,7 +437,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .text_size(px(11.))
+                                                        .text_size(ui_px(11.))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(fg)
                                                         .whitespace_normal()
@@ -450,14 +451,14 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .child(rel.date),
                                         ),
                                 )
                                 .children(rel.items.iter().map(|item| {
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
                                         .child(format!(

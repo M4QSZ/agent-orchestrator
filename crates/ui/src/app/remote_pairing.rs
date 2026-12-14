@@ -1,5 +1,6 @@
 //! Emparejamiento remoto por Wi-Fi/LAN o Relay 4G y vista modal de conexión.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -375,7 +376,7 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(260.))
+                                    .min_w(ui_px(260.))
                                     .gap_2()
                                     .child(
                                         h_flex()
@@ -394,13 +395,13 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap_1p5()
                                                     .px_2()
-                                                    .py(px(2.5))
+                                                    .py(ui_px(2.5))
                                                     .rounded_full()
                                                     .bg(pal.pill_bg)
                                                     .border_1()
                                                     .border_color(pal.hairline)
                                                     .child(status_dot(net_dot))
-                                                    .child(div().text_size(px(10.5)).text_color(fg).child(net_label)),
+                                                    .child(div().text_size(ui_px(10.5)).text_color(fg).child(net_label)),
                                             ),
                                     )
                                     .child(
@@ -572,7 +573,7 @@ impl AgentCockpitApp {
                                     .when_some(probe_res, |col, (ok, detail)| {
                                         col.child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(if ok { ok_color } else { err_color })
                                                 .whitespace_normal()
@@ -648,7 +649,7 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(ui_px(11.))
                                                     .text_color(muted)
                                                     .child(if accepted {
                                                         if is_en {
@@ -842,7 +843,7 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(Icon::new(LucideIconName::LogIn).size(px(13.)).text_color(muted))
+                                            .child(Icon::new(LucideIconName::LogIn).size(ui_px(13.)).text_color(muted))
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -864,7 +865,7 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::ChevronRight
                                         })
-                                        .size(px(13.))
+                                        .size(ui_px(13.))
                                         .text_color(muted),
                                     ),
                             ),
@@ -896,7 +897,7 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(Icon::new(LucideIconName::Settings).size(px(13.)).text_color(muted))
+                                            .child(Icon::new(LucideIconName::Settings).size(ui_px(13.)).text_color(muted))
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -911,7 +912,7 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::ChevronRight
                                         })
-                                        .size(px(13.))
+                                        .size(ui_px(13.))
                                         .text_color(muted),
                                     ),
                             ),
@@ -926,13 +927,13 @@ impl AgentCockpitApp {
                                 .border_color(pal.hairline)
                                 .bg(surface)
                                 .when_some(self.pair_origin.clone(), |c, origin| {
-                                    c.child(div().text_size(px(11.)).font_family(crate::theme::MONO_FONT).text_color(muted).child(format!("Wi-Fi: {origin}")))
+                                    c.child(div().text_size(ui_px(11.)).font_family(crate::theme::MONO_FONT).text_color(muted).child(format!("Wi-Fi: {origin}")))
                                 })
                                 .when_some(relay_origin.clone(), |c, r_url| {
-                                    c.child(div().text_size(px(11.)).font_family(crate::theme::MONO_FONT).text_color(muted).child(format!("4G: {r_url}/")))
+                                    c.child(div().text_size(ui_px(11.)).font_family(crate::theme::MONO_FONT).text_color(muted).child(format!("4G: {r_url}/")))
                                 })
                                 .when(relay_origin.is_none() && !relay_cfg.relay_url.trim().is_empty(), |c| {
-                                    c.child(div().text_size(px(11.)).text_color(muted).child(
+                                    c.child(div().text_size(ui_px(11.)).text_color(muted).child(
                                         if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                             format!("Saved worker: {}", relay_cfg.relay_url)
                                         } else {

@@ -1,5 +1,6 @@
 //! Renderizado de la vista detallada de un equipo remoto (hilos, turnos y compositor).
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::{element_key, profile_label, status_dot};
 
@@ -84,7 +85,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .items_center()
                     .min_w_0()
-                    .child(div().w(px(9.)).h(px(9.)).rounded_full().bg(status_dot(online)))
+                    .child(div().w(ui_px(9.)).h(ui_px(9.)).rounded_full().bg(status_dot(online)))
                     .child(
                         v_flex()
                             .min_w_0()
@@ -196,9 +197,9 @@ impl AgentCockpitApp {
 
         let list = v_flex()
             .id("peer-thread-list")
-            .w(px(250.))
+            .w(ui_px(250.))
             .flex_shrink_0()
-            .h(px(470.))
+            .h(ui_px(470.))
             .overflow_y_scroll()
             .gap_1()
             .p_1p5()
@@ -246,7 +247,7 @@ impl AgentCockpitApp {
                             .child(Icon::new(LucideIconName::Folder).xsmall().text_color(muted))
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(muted)
                                     .truncate()
@@ -290,8 +291,8 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .child(
                                                 div()
-                                                    .w(px(6.))
-                                                    .h(px(6.))
+                                                    .w(ui_px(6.))
+                                                    .h(ui_px(6.))
                                                     .rounded_full()
                                                     .bg(if thread.running {
                                                         rgb(0xf59e0b)
@@ -301,7 +302,7 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .text_color(muted)
                                                     .truncate()
                                                     .child(format!(
@@ -322,8 +323,8 @@ impl AgentCockpitApp {
         let turns = v_flex()
             .id("peer-turns")
             .flex_1()
-            .min_h(px(200.))
-            .h(px(300.))
+            .min_h(ui_px(200.))
+            .h(ui_px(300.))
             .track_scroll(&self.peers.transcript_scroll)
             .overflow_y_scroll()
             .gap_2()
@@ -360,7 +361,7 @@ impl AgentCockpitApp {
                         let copy_value = body.clone();
                         let bubble = v_flex()
                             .gap_1()
-                            .max_w(px(560.))
+                            .max_w(ui_px(560.))
                             .px_3()
                             .py_2()
                             .rounded(crate::theme::radius::control())
@@ -376,7 +377,7 @@ impl AgentCockpitApp {
                                     .justify_between()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().text_size(px(10.)).text_color(muted).child(
+                                    .child(div().text_size(ui_px(10.)).text_color(muted).child(
                                         if turn.user {
                                             crate::i18n::t("You", "Tú")
                                         } else {

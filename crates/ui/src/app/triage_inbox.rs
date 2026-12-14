@@ -1,5 +1,6 @@
 //! Bandeja Triage (Inbox) para múltiples chats en paralelo + selector de Presets 1-clic (Pro y Modo Simple).
 
+use crate::readability::ui_px;
 use super::*;
 
 // Keep the persisted marker stable when the display language changes.
@@ -226,13 +227,13 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .gap_1()
                                             .px_2()
-                                            .py(px(1.5))
+                                            .py(ui_px(1.5))
                                             .rounded_full()
                                             .bg(float_pal.pill_bg)
                                             .child(status_dot(dot_col))
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(fg)
                                                     .child(item.status_tag),
@@ -252,7 +253,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .truncate()
                                     .child(item.summary),
@@ -406,7 +407,7 @@ impl AgentCockpitApp {
                                         muted,
                                     )),
                             )
-                            .child(div().text_size(px(11.)).text_color(muted).child(preset.description.clone())),
+                            .child(div().text_size(ui_px(11.)).text_color(muted).child(preset.description.clone())),
                     )
                     .child(menu_pill_badge(
                         if is_active {

@@ -8,6 +8,7 @@
 //! 2. **Local / Apps:** servidores localhost, HTML estáticos y ventanas nativas (abrir aquí o fuera).
 //! 3. **Chrome CDP:** conexión opcional a Chrome Trabajo (`:9223`) / remoto (`:9222`) vía screencast.
 
+use crate::readability::ui_px;
 use std::sync::Arc;
 
 use super::*;
@@ -222,7 +223,9 @@ impl AgentCockpitApp {
                 move |bounds, _, window, _| {
                     let mut holes: Vec<(gpui::Bounds<gpui::Pixels>, [f32; 4])> =
                         Vec::with_capacity(panel_holes.len());
-                    for &(hx, hy, hw, hh, hr) in &panel_holes {
+                    let zoom = crate::readability::zoom_factor();
+                    for &(x, y, w, h, radius) in &panel_holes {
+                        let (hx, hy, hw, hh, hr) = (x * zoom, y * zoom, w * zoom, h * zoom, radius * zoom);
                         if hw >= 2.0 && hh >= 2.0 {
                             let raw = gpui::Bounds::new(
                                 gpui::point(px(hx.round()), px(hy.round())),
@@ -282,7 +285,9 @@ impl AgentCockpitApp {
                 move |bounds, _, window, _| {
                     let mut holes: Vec<(gpui::Bounds<gpui::Pixels>, f32)> =
                         Vec::with_capacity(panel_holes.len() + 1);
-                    for &(hx, hy, hw, hh, hr) in &panel_holes {
+                    let zoom = crate::readability::zoom_factor();
+                    for &(x, y, w, h, radius) in &panel_holes {
+                        let (hx, hy, hw, hh, hr) = (x * zoom, y * zoom, w * zoom, h * zoom, radius * zoom);
                         if hw >= 2.0 && hh >= 2.0 {
                             let clipped = bounds.intersect(&gpui::Bounds::new(
                                 gpui::point(px(hx.round()), px(hy.round())),
@@ -489,7 +494,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .px_1()
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(ui_px(11.))
                     .text_color(cx.theme().muted_foreground)
                     .tooltip(move |w, cx| make_wrapped_tooltip(profile_info.clone(), w, cx))
                     .child(label),
@@ -1145,7 +1150,7 @@ impl AgentCockpitApp {
             .min_w_0()
             .min_h_0()
             .when(native_browser::temporary_profile(self.native_browser.active.profile), |col| {
-                col.child(div().px_3().py_1p5().text_size(px(11.)).text_color(pal.warn)
+                col.child(div().px_3().py_1p5().text_size(ui_px(11.)).text_color(pal.warn)
                     .child(crate::i18n::t(
                         "Temporary assistant profile. Saving sign-ins separately requires macOS 14 or later.",
                         "Perfil temporal del asistente. Para guardar sesiones por separado se requiere macOS 14 o posterior.",
@@ -1156,7 +1161,7 @@ impl AgentCockpitApp {
                     div()
                         .px_3()
                         .py_1p5()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .text_color(pal.warn)
                         .child(note),
                 )
@@ -1187,7 +1192,7 @@ impl AgentCockpitApp {
             .gap_1p5()
             .px_1()
             .child(
-                div().text_size(px(11.)).text_color(cx.theme().muted_foreground)
+                div().text_size(ui_px(11.)).text_color(cx.theme().muted_foreground)
                     .child(crate::i18n::t("Verification repeating?", "¿Se repite la verificación?")),
             )
             .child(
@@ -1234,8 +1239,8 @@ impl AgentCockpitApp {
                 let hover_bg = pal.row_hover;
                 h_flex()
                     .flex_shrink_0()
-                    .max_w(px(148.))
-                    .h(px(24.))
+                    .max_w(ui_px(148.))
+                    .h(ui_px(24.))
                     .items_center()
                     .gap_1()
                     .px_2p5()
@@ -1253,7 +1258,7 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .truncate()
                             .cursor_pointer()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .font_weight(if is_active {
                                 gpui::FontWeight::MEDIUM
                             } else {
@@ -1279,7 +1284,7 @@ impl AgentCockpitApp {
                                 .id(("nb-tab-close", t.id as usize))
                                 .flex_shrink_0()
                                 .cursor_pointer()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .hover(|s| s.text_color(fg))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1354,8 +1359,8 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(28.))
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .h(ui_px(28.))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .items_center()
                     .justify_between()
                     .gap_1()
@@ -1463,7 +1468,7 @@ impl AgentCockpitApp {
                 col.child(
                     div()
                         .px_1()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(muted)
                         .child(crate::i18n::t(
                             "Sign in once in this new Cockpit profile. Your previous WebKit data is untouched.",
@@ -1490,7 +1495,7 @@ impl AgentCockpitApp {
                     .id("native-browser-viewport")
                     .relative()
                     .flex_1()
-                    .min_h(px(240.))
+                    .min_h(ui_px(240.))
                     .w_full()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |vp| vp.rounded_smoothing_ios())
@@ -1523,7 +1528,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .text_color(muted)
                                         .child(if is_visible_now {
                                             crate::i18n::t(
@@ -1696,7 +1701,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .when(cfg!(target_os = "windows"), |row| {
-                        row.pr(px(self.right_panel_win_ctrl_pad())).child(panel_close())
+                        row.pr(ui_px(self.right_panel_win_ctrl_pad())).child(panel_close())
                     })
                     .items_center()
                     .gap_1()
@@ -1762,7 +1767,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .text_color(muted)
                             .child(if current_url.is_empty() {
                                 status_label
@@ -1876,7 +1881,7 @@ impl AgentCockpitApp {
                     .track_focus(&self.cdp_viewport_focus)
                     .relative()
                     .flex_1()
-                    .min_h(px(260.))
+                    .min_h(ui_px(260.))
                     .w_full()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |vp| vp.rounded_smoothing_ios())
@@ -1934,7 +1939,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .child(if cfg!(target_os = "linux") {
                                         crate::i18n::t(
@@ -2102,7 +2107,7 @@ impl AgentCockpitApp {
                                 .child(
                                     crate::thumb_cache::thumbnail_img(snap_path, 360.0)
                                         .w_full()
-                                        .max_h(px(360.))
+                                        .max_h(ui_px(360.))
                                         .object_fit(gpui::ObjectFit::Contain)
                                         .rounded(crate::theme::radius::compact()),
                                 ),
@@ -2114,7 +2119,7 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
                                     .child(crate::i18n::t(

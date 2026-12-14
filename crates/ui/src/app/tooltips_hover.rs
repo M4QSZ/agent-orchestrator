@@ -1,5 +1,6 @@
 //! Lectura de tareas JSONL y tarjetas flotantes ricas al pasar el cursor por modelos.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn read_tasks_jsonl_for_thread(
@@ -47,16 +48,16 @@ pub(in crate::app) fn make_wrapped_tooltip(
         let muted = cx.theme().muted_foreground;
         let has_multiple = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
         v_flex()
-            .max_w(px(360.))
-            .gap(px(3.))
-            .py(px(1.))
+            .max_w(ui_px(360.))
+            .gap(ui_px(3.))
+            .py(ui_px(1.))
             .children(lines.iter().enumerate().map(|(ix, ln)| {
                 let is_header = has_multiple && (ix == 0 || ln.starts_with("—"));
                 if ln.trim().is_empty() {
-                    div().h(px(3.)).into_any_element()
+                    div().h(ui_px(3.)).into_any_element()
                 } else {
                     div()
-                        .text_size(if is_header { px(11.5) } else { px(11.) })
+                        .text_size(if is_header { ui_px(11.5) } else { ui_px(11.) })
                         .whitespace_normal()
                         .when(is_header, |d| {
                             d.font_weight(gpui::FontWeight::MEDIUM).text_color(fg)
@@ -178,7 +179,7 @@ pub(in crate::app) fn make_model_hover_card(
         });
 
         v_flex()
-            .w(px(332.))
+            .w(ui_px(332.))
             .max_w(gpui::relative(1.))
             .p_2()
             .gap_2()
@@ -215,7 +216,7 @@ pub(in crate::app) fn make_model_hover_card(
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(muted)
                                             .truncate()
                                             .child(spec.tier),
@@ -240,10 +241,10 @@ pub(in crate::app) fn make_model_hover_card(
                     .children(tag_items.into_iter().map(|tag| {
                         div()
                             .px_2()
-                            .py(px(1.5))
+                            .py(ui_px(1.5))
                             .rounded_full()
                             .bg(chip_bg)
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(gpui::Hsla { alpha: 0.88, ..fg })
                             .child(tag)
@@ -251,10 +252,10 @@ pub(in crate::app) fn make_model_hover_card(
                     .child(
                         div()
                             .px_2()
-                            .py(px(1.5))
+                            .py(ui_px(1.5))
                             .rounded_full()
                             .bg(chip_bg)
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(muted)
                             .child(spec.tokens),
                     )
@@ -262,10 +263,10 @@ pub(in crate::app) fn make_model_hover_card(
                         row.child(
                             div()
                                 .px_2()
-                                .py(px(1.5))
+                                .py(ui_px(1.5))
                                 .rounded_full()
                                 .bg(chip_bg)
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(muted)
                                 .child(if generates_img { "Visión + Img" } else { "Visión" }),
                         )
@@ -274,7 +275,7 @@ pub(in crate::app) fn make_model_hover_card(
             // 3. Concise specialty description
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(ui_px(11.))
                     .text_color(gpui::Hsla { alpha: 0.82, ..muted })
                     .whitespace_normal()
                     .child(spec.specialty),
@@ -295,14 +296,14 @@ pub(in crate::app) fn make_model_hover_card(
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
                                     .child(crate::i18n::t("QUOTA AND USAGE", "CUOTA Y USO")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .truncate()
                                     .child(acct_label),
@@ -315,21 +316,21 @@ pub(in crate::app) fn make_model_hover_card(
                             AgentKind::OpenCode => "Ruta gratuita / API según proveedor",
                             _ => "Sin ventana de cuota reciente",
                         };
-                        col.child(div().text_size(px(10.5)).text_color(muted).child(note))
+                        col.child(div().text_size(ui_px(10.5)).text_color(muted).child(note))
                     })
                     .children(windows.into_iter().map(|w| {
                         let rem = (100.0_f32 - w.used_percent).clamp(0.0, 100.0);
                         let bar_col = crate::usage_ring::remaining_color(rem);
                         v_flex()
                             .w_full()
-                            .gap(px(3.))
+                            .gap(ui_px(3.))
                             .child(
                                 h_flex()
                                     .w_full()
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .child(
                                         div()
                                             .flex_1()
@@ -342,7 +343,7 @@ pub(in crate::app) fn make_model_hover_card(
                                         row.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_size(px(9.5))
+                                                .text_size(ui_px(9.5))
                                                 .text_color(muted)
                                                 .child(reset),
                                         )
@@ -358,7 +359,7 @@ pub(in crate::app) fn make_model_hover_card(
                             .child(
                                 div()
                                     .w_full()
-                                    .h(px(3.5))
+                                    .h(ui_px(3.5))
                                     .rounded_full()
                                     .bg(track_bg)
                                     .overflow_hidden()
@@ -375,7 +376,7 @@ pub(in crate::app) fn make_model_hover_card(
                         col.child(
                             div()
                                 .pt_0p5()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(muted)
                                 .truncate()
                                 .child(stat),
@@ -385,7 +386,7 @@ pub(in crate::app) fn make_model_hover_card(
     })
     .rounded(crate::theme::radius::surface())
     .rounded_smoothing_ios()
-    .p(px(4.))
+    .p(ui_px(4.))
     .bg(pal_shell.menu_bg)
     .border_1()
     .border_color(pal_shell.border)

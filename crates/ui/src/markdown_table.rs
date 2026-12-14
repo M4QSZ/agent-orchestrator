@@ -1,3 +1,4 @@
+use crate::readability::ui_px;
 use std::ops::Range;
 
 use gpui::{
@@ -359,10 +360,10 @@ fn render_cell_div(
     };
 
     let mut d = div()
-        .px(px(12.))
-        .py(px(if is_header { 9. } else { 8. }))
+        .px(ui_px(12.))
+        .py(ui_px(if is_header { 9. } else { 8. }))
         .text_color(text_col)
-        .text_size(px(if is_header { 12. } else { 13. }))
+        .text_size(ui_px(if is_header { 12. } else { 13. }))
         .line_height(rems(1.42))
         .whitespace_normal()
         .overflow_hidden()
@@ -372,11 +373,11 @@ fn render_cell_div(
         .when(!is_last_col, |s| s.border_r_1().border_color(border_col));
 
     d = match track {
-        ColTrack::Fixed(w) => d.w(px(w)).flex_shrink_0(),
+        ColTrack::Fixed(w) => d.w(ui_px(w)).flex_shrink_0(),
         ColTrack::Flex { grow, min_px } => {
             let d = d.flex_basis(px(0.)).flex_grow(grow).flex_shrink(1.);
             if min_px > 0.0 {
-                d.min_w(px(min_px))
+                d.min_w(ui_px(min_px))
             } else {
                 d.min_w_0()
             }

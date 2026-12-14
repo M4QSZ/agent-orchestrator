@@ -1,5 +1,6 @@
 //! Franja acoplada de procesos de terminal activos y temporizadores de agente.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -80,7 +81,7 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .px_1()
-                                .py(px(2.))
+                                .py(ui_px(2.))
                                 .rounded(crate::theme::radius::compact())
                                 .gap_1p5()
                                 .items_center()
@@ -94,20 +95,20 @@ impl AgentCockpitApp {
                                 }))
                                 .child(
                                     Icon::new(LucideIconName::SquareTerminal)
-                                        .size(px(12.))
+                                        .size(ui_px(12.))
                                         .text_color(muted),
                                 )
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .px(px(5.))
-                                        .py(px(1.))
+                                        .px(ui_px(5.))
+                                        .py(ui_px(1.))
                                         .rounded(crate::theme::radius::compact())
                                         .bg(badge_bg)
                                         .border_1()
                                         .border_color(badge_border)
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(fg)
                                         .child(badge_text),
                                 )
@@ -116,7 +117,7 @@ impl AgentCockpitApp {
                                         .flex_1()
                                         .min_w_0()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(gpui::Hsla { alpha: 0.86, ..fg })
                                         .truncate()
                                         .child(proc_item.label.clone()),
@@ -126,7 +127,7 @@ impl AgentCockpitApp {
                             div()
                                 .id(("stop-active-proc", ix))
                                 .flex_shrink_0()
-                                .size(px(20.))
+                                .size(ui_px(20.))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
@@ -157,7 +158,7 @@ impl AgentCockpitApp {
                                     gpui::canvas(
                                         |_, _, _| (),
                                         move |bounds, _, window, _| {
-                                            let sq = px(6.);
+                                            let sq = ui_px(6.);
                                             let rect = gpui::Bounds::centered_at(
                                                 bounds.center(),
                                                 gpui::size(sq, sq),
@@ -165,7 +166,7 @@ impl AgentCockpitApp {
                                             window.paint_quad(
                                                 gpui::PaintQuad::new(rect)
                                                     .background(stop_glyph_col)
-                                                    .corner_radii(px(1.5)),
+                                                    .corner_radii(ui_px(1.5)),
                                             );
                                         },
                                     )
@@ -186,7 +187,7 @@ impl AgentCockpitApp {
                     );
                     h_flex()
                         .when(!compact, |r| r.flex_1())
-                        .when(compact, |r| r.flex_shrink_0().max_w(px(230.)))
+                        .when(compact, |r| r.flex_shrink_0().max_w(ui_px(230.)))
                         .min_w_0()
                         .items_center()
                         .justify_between()
@@ -203,20 +204,20 @@ impl AgentCockpitApp {
                                 })
                                 .child(
                                     Icon::new(LucideIconName::Clock)
-                                        .size(px(12.))
+                                        .size(ui_px(12.))
                                         .text_color(muted),
                                 )
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .px(px(5.))
-                                        .py(px(1.))
+                                        .px(ui_px(5.))
+                                        .py(ui_px(1.))
                                         .rounded(crate::theme::radius::compact())
                                         .bg(badge_bg)
                                         .border_1()
                                         .border_color(badge_border)
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(fg)
                                         .child(rem_str),
                                 )
@@ -224,7 +225,7 @@ impl AgentCockpitApp {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(gpui::Hsla { alpha: 0.86, ..fg })
                                         .truncate()
@@ -235,7 +236,7 @@ impl AgentCockpitApp {
                             div()
                                 .id(("stop-agent-timer", ix))
                                 .flex_shrink_0()
-                                .size(px(19.))
+                                .size(ui_px(19.))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
@@ -257,7 +258,7 @@ impl AgentCockpitApp {
                                 }))
                                 .child(
                                     Icon::new(LucideIconName::Close)
-                                        .size(px(10.))
+                                        .size(ui_px(10.))
                                         .text_color(muted),
                                 ),
                         )
@@ -267,13 +268,13 @@ impl AgentCockpitApp {
                 .id("continuity-live-scroll")
                 .w_full()
                 .min_w_0()
-                .max_h(px(164.))
+                .max_h(ui_px(164.))
                 .overflow_y_scroll()
                 .rounded_tl(crate::theme::radius::surface_inner())
                 .rounded_tr(crate::theme::radius::surface_inner())
                 .bg(live_strip_bg)
                 .px_2p5()
-                .py(px(5.));
+                .py(ui_px(5.));
 
             if visible_procs.len() == 1 && visible_timers.len() == 1 {
                 live_block = live_block.child(
@@ -283,7 +284,7 @@ impl AgentCockpitApp {
                         .items_center()
                         .gap_2()
                         .child(render_proc_group(0, visible_procs[0], cx))
-                        .child(div().w(px(1.)).h(px(12.)).flex_shrink_0().bg(hairline))
+                        .child(div().w(px(1.)).h(ui_px(12.)).flex_shrink_0().bg(hairline))
                         .child(render_timer_group(0, visible_timers[0].clone(), true, cx)),
                 );
             } else {
@@ -293,8 +294,8 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .min_w_0()
-                            .py(px(2.))
-                            .when(row_count > 0, |r| r.border_t_1().border_color(hairline).pt(px(4.)).mt(px(2.)))
+                            .py(ui_px(2.))
+                            .when(row_count > 0, |r| r.border_t_1().border_color(hairline).pt(ui_px(4.)).mt(ui_px(2.)))
                             .child(render_proc_group(ix, proc_item, cx)),
                     );
                     row_count += 1;
@@ -304,8 +305,8 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .min_w_0()
-                            .py(px(2.))
-                            .when(row_count > 0, |r| r.border_t_1().border_color(hairline).pt(px(4.)).mt(px(2.)))
+                            .py(ui_px(2.))
+                            .when(row_count > 0, |r| r.border_t_1().border_color(hairline).pt(ui_px(4.)).mt(ui_px(2.)))
                             .child(render_timer_group(ix, timer, false, cx)),
                     );
                     row_count += 1;

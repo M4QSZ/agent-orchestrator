@@ -1,5 +1,6 @@
 //! Menú principal compacto del pie de barra lateral con grupos plegables y ajustes de sesión.
 
+use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{MENU_ROW, MENU_ICON, MENU_GAP};
 
@@ -125,9 +126,9 @@ impl AgentCockpitApp {
         let section_hdr = |label: &'static str, first: bool| {
             div()
                 .px_2p5()
-                .pt(if first { px(4.) } else { px(10.) })
-                .pb(px(3.))
-                .text_size(px(9.5))
+                .pt(if first { ui_px(4.) } else { ui_px(10.) })
+                .pb(ui_px(3.))
+                .text_size(ui_px(9.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(gpui::Hsla { alpha: 0.56, ..pm })
                 .child(label)
@@ -153,7 +154,7 @@ impl AgentCockpitApp {
                 .when(!badge.is_empty(), |b| b.aria_description(badge.clone()))
                 .w_full()
                 .px_2p5()
-                .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
+                .min_h(ui_px(MENU_ROW)).flex().items_center().flex_shrink_0()
                 .rounded_full()
                 .when(is_active_row, |d| {
                     d.bg(pal.row_active)
@@ -197,14 +198,14 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap(px(MENU_GAP))
+                                .gap(ui_px(MENU_GAP))
                                 .child(
                                     match target_modal {
                                         Some(ActiveModal::Trash) => Icon::empty().data(todo_trash_modals::TRASH_FILLED_ICON_SVG),
                                         Some(ActiveModal::StarredOutputs) => Icon::empty().data(sidebar_rows::STAR_FILLED_ICON_SVG),
                                         _ => Icon::new(icon),
                                     }
-                                        .size(px(MENU_ICON)).flex_shrink_0()
+                                        .size(ui_px(MENU_ICON)).flex_shrink_0()
                                         .text_color(if is_active_row { pfg } else { pm }),
                                 )
                                 .child(
@@ -246,7 +247,7 @@ impl AgentCockpitApp {
                 .aria_expanded(is_open)
                 .w_full()
                 .px_2p5()
-                .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
+                .min_h(ui_px(MENU_ROW)).flex().items_center().flex_shrink_0()
                 .rounded_full()
                 .border_1().border_color(rgba(0x00000000))
                 .when(is_open, |d| d.bg(pal.row_active).border_color(pal.row_active_border))
@@ -273,10 +274,10 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap(px(MENU_GAP))
+                                .gap(ui_px(MENU_GAP))
                                 .child(
                                     Icon::new(icon)
-                                        .size(px(MENU_ICON)).flex_shrink_0()
+                                        .size(ui_px(MENU_ICON)).flex_shrink_0()
                                         .text_color(if is_open { primary } else { pm }),
                                 )
                                 .child(
@@ -319,7 +320,7 @@ impl AgentCockpitApp {
                                     } else {
                                         LucideIconName::ChevronRight
                                     })
-                                    .size(px(12.))
+                                    .size(ui_px(12.))
                                     .text_color(pm),
                                 ),
                         ),
@@ -329,13 +330,14 @@ impl AgentCockpitApp {
         let inset_group_box = || {
             v_flex()
                 .w_full()
-                .mt(px(2.))
-                .mb(px(3.))
-                .gap(px(2.))
+                .mt(ui_px(2.))
+                .mb(ui_px(3.))
+                .gap(ui_px(2.))
         };
 
         let v_profile = view.clone();
         let v_theme_modal = view.clone();
+        let v_accessibility = view.clone();
         let v_theme_flip = view.clone();
         let v_lang = view.clone();
         let v_acc = view.clone();
@@ -384,9 +386,9 @@ impl AgentCockpitApp {
             .min_h_0()
             .w_full()
             .px_2p5()
-            .pt(if in_modal { px(10.) } else { px(2.) })
+            .pt(if in_modal { ui_px(10.) } else { ui_px(2.) })
             .pb_2p5()
-            .gap(px(6.))
+            .gap(ui_px(6.))
             .child(
                 // 1. Tarjeta de perfil (única: el pie inferior desaparece mientras el menú está abierto)
                 div()
@@ -429,7 +431,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(ui_px(4.))
                     .child(
                         h_flex()
                             .id(("opt-appearance-quick", id_scope))
@@ -437,7 +439,7 @@ impl AgentCockpitApp {
                             .aria_toggled(appearance_active.into())
                             .flex_1()
                             .min_w_0()
-                            .h(px(28.))
+                            .h(ui_px(28.))
                             .px_2p5()
                             .rounded_full()
                             .bg(if appearance_active {
@@ -483,11 +485,11 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(Icon::new(LucideIconName::Palette).size(px(12.5)).text_color(pm))
+                                    .child(Icon::new(LucideIconName::Palette).size(ui_px(12.5)).text_color(pm))
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(pfg)
                                             .child(crate::i18n::tr(ui_language, "Themes", "Temas")),
@@ -498,12 +500,12 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .truncate()
                                             .text_right()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(pm)
                                             .child(theme_short_name),
                                     ),
                             )
-                            .child(Icon::new(LucideIconName::ChevronRight).size(px(11.)).text_color(pm)),
+                            .child(Icon::new(LucideIconName::ChevronRight).size(ui_px(11.)).text_color(pm)),
                     )
                     .child(
                         div()
@@ -514,7 +516,7 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(ui_language, "Switch to dark theme", "Cambiar a tema oscuro")
                             }))
                             .flex_shrink_0()
-                            .size(px(28.))
+                            .size(ui_px(28.))
                             .rounded_full()
                             .bg(pal.pill_bg)
                             .border_1()
@@ -547,7 +549,7 @@ impl AgentCockpitApp {
                                 } else {
                                     LucideIconName::Moon
                                 })
-                                .size(px(12.5))
+                                .size(ui_px(12.5))
                                 .text_color(pfg),
                             ),
                     )
@@ -556,7 +558,7 @@ impl AgentCockpitApp {
                             .id(("opt-language-quick", id_scope))
                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Switch to Spanish", "Cambiar a inglés")))
                             .flex_shrink_0()
-                            .h(px(28.))
+                            .h(ui_px(28.))
                             .px_2p5()
                             .rounded_full()
                             .bg(pal.pill_bg)
@@ -582,7 +584,7 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(pfg)
                                     .child(lang_code),
@@ -595,7 +597,7 @@ impl AgentCockpitApp {
                             .aria_toggled(is_fullscreen.into())
                             .aria_keyshortcuts("F11")
                             .flex_shrink_0()
-                            .size(px(28.))
+                            .size(ui_px(28.))
                             .rounded_full()
                             .bg(if is_fullscreen { pal.pill_active_bg } else { pal.pill_bg })
                             .border_1()
@@ -640,7 +642,7 @@ impl AgentCockpitApp {
                                 } else {
                                     LucideIconName::Maximize
                                 })
-                                .size(px(12.5))
+                                .size(ui_px(12.5))
                                 .text_color(pfg),
                             ),
                     ),
@@ -662,7 +664,7 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .gap(px(1.5))
+                                    .gap(ui_px(1.5))
                                     // ── ACCOUNT ────────────────────────────────────────────────
                                     .child(section_hdr(
                                         crate::i18n::tr(ui_language, "ACCOUNT", "CUENTA"),
@@ -898,6 +900,20 @@ impl AgentCockpitApp {
                                     .child(section_hdr(
                                         crate::i18n::tr(ui_language, "SYSTEM", "SISTEMA"),
                                         false,
+                                    ))
+                                    .child(menu_item(
+                                        "opt-accessibility",
+                                        Some(ActiveModal::Accessibility),
+                                        LucideIconName::Eye,
+                                        crate::i18n::tr(ui_language, "Accessibility", "Accesibilidad").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_accessibility.update(cx, |this, cx| {
+                                                this.open_accessibility();
+                                                cx.notify();
+                                            });
+                                        }),
                                     ))
                                     .child(menu_item(
                                         "opt-usage",

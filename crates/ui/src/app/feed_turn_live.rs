@@ -1,5 +1,6 @@
 //! Tarjeta unificada de ejecución (lista de tareas + actividad/pasos), pensamiento y archivos analizados.
 
+use crate::readability::ui_px;
 use super::turn_plan::ResolvedTurnPlan;
 use super::*;
 
@@ -82,7 +83,7 @@ impl AgentCockpitApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(crate::i18n::t("MODEL THINKING", "PENSAMIENTO DEL MODELO")),
@@ -97,7 +98,7 @@ impl AgentCockpitApp {
                         .child(
                             div()
                                 .id(("think-scroll", turn.id))
-                                .max_h(px(260.))
+                                .max_h(ui_px(260.))
                                 .min_w_0()
                                 .overflow_y_scroll()
                                 .overflow_x_hidden()
@@ -127,7 +128,7 @@ impl AgentCockpitApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(format!(
@@ -145,7 +146,7 @@ impl AgentCockpitApp {
                         .children(turn.analyzed_files.iter().map(|p| {
                             div()
                                 .min_w_0()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .whitespace_normal()
                                 .child(soft_wrap_long_tokens(&format!("• {p}")))

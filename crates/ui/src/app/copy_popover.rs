@@ -1,5 +1,6 @@
 //! Tarjeta desplegable de copiado por secciones y reporte compacto de subagentes.
 
+use crate::readability::ui_px;
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,8 +113,8 @@ pub(in crate::app) fn render_copy_parts_popover(
             let card_bg = modal_surface_bg(dark_now);
             let row_hover = pal.row_hover;
             v_flex()
-                .w(px(POPOVER_MENU_W))
-                .gap(px(4.))
+                .w(ui_px(POPOVER_MENU_W))
+                .gap(ui_px(4.))
                 .child(menu_section_header(
                     crate::i18n::t("SECTIONS TO COPY", "APARTADOS PARA COPIAR"),
                     pop_muted,
@@ -122,13 +123,13 @@ pub(in crate::app) fn render_copy_parts_popover(
                     div()
                         .id(scroll_id)
                         .w_full()
-                        .max_h(px(320.))
+                        .max_h(ui_px(320.))
                         .overflow_y_scroll()
                         .pr_1()
                         .child(
                             v_flex()
                                 .w_full()
-                                .gap(px(4.))
+                                .gap(ui_px(4.))
                                 .children(parts.iter().enumerate().map(|(ix, part)| {
                                     let preview_txt = clip_chars(&part.content, 160);
                                     h_flex()
@@ -147,7 +148,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .gap(px(2.))
+                                                .gap(ui_px(2.))
                                                 .child(
                                                     div()
                                                         .text_xs()
@@ -157,7 +158,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(gpui::Hsla { alpha: 0.78, ..pop_muted })
                                                         .whitespace_normal()
                                                         .child(preview_txt),

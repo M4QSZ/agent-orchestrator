@@ -1,5 +1,6 @@
 //! Modal de bienvenida inicial sobrio y minimalista para elegir modo y conectar motores en 1 clic.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -104,7 +105,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .id("onboard-mode-simple")
                                     .flex_1()
-                                    .min_w(px(260.))
+                                    .min_w(ui_px(260.))
                                     .p_3p5()
                                     .gap_1p5()
                                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
@@ -125,7 +126,7 @@ impl AgentCockpitApp {
                                                 h_flex()
                                                     .items_center()
                                                     .gap_1p5()
-                                                    .child(Icon::new(LucideIconName::Sparkles).size(px(14.)).text_color(fg))
+                                                    .child(Icon::new(LucideIconName::Sparkles).size(ui_px(14.)).text_color(fg))
                                                     .child(
                                                         div()
                                                             .text_sm()
@@ -153,7 +154,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .id("onboard-mode-dev")
                                     .flex_1()
-                                    .min_w(px(260.))
+                                    .min_w(ui_px(260.))
                                     .p_3p5()
                                     .gap_1p5()
                                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
@@ -174,7 +175,7 @@ impl AgentCockpitApp {
                                                 h_flex()
                                                     .items_center()
                                                     .gap_1p5()
-                                                    .child(Icon::new(LucideIconName::SquareTerminal).size(px(14.)).text_color(fg))
+                                                    .child(Icon::new(LucideIconName::SquareTerminal).size(ui_px(14.)).text_color(fg))
                                                     .child(
                                                         div()
                                                             .text_sm()
@@ -243,7 +244,7 @@ impl AgentCockpitApp {
                                     }
                                     AgentKind::OpenCode if simple => {
                                         Icon::new(LucideIconName::Sparkles)
-                                            .size(px(15.5))
+                                            .size(ui_px(15.5))
                                             .text_color(gpui::rgb_to_hsla(theme_pal.ok))
                                             .into_any_element()
                                     }
@@ -264,7 +265,7 @@ impl AgentCockpitApp {
                                             .gap_2p5()
                                             .child(
                                                 div()
-                                                    .size(px(28.))
+                                                    .size(ui_px(28.))
                                                     .rounded(crate::theme::radius::control())
                                                     .bg(pal.pill_bg)
                                                     .border_1()
@@ -295,7 +296,7 @@ impl AgentCockpitApp {
                                                             .when(ready, |r| {
                                                                 r.child(
                                                                     div()
-                                                                        .text_size(px(10.5))
+                                                                        .text_size(ui_px(10.5))
                                                                         .text_color(gpui::rgb_to_hsla(theme_pal.ok))
                                                                         .child(crate::i18n::t("Ready", "Listo")),
                                                                 )
@@ -306,7 +307,7 @@ impl AgentCockpitApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(ui_px(11.))
                                                             .text_color(muted)
                                                             .truncate()
                                                             .child(desc),
@@ -380,7 +381,7 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .flex_1()
-                                        .min_w(px(260.))
+                                        .min_w(ui_px(260.))
                                         .p_3()
                                         .justify_between()
                                         .items_center()
@@ -398,10 +399,10 @@ impl AgentCockpitApp {
                                                     h_flex()
                                                         .items_center()
                                                         .gap_1p5()
-                                                        .child(Icon::new(LucideIconName::Plug).size(px(13.)).text_color(muted))
+                                                        .child(Icon::new(LucideIconName::Plug).size(ui_px(13.)).text_color(muted))
                                                         .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(crate::i18n::t("MCP Bridges", "Puentes MCP"))),
                                                 )
-                                                .child(div().text_size(px(11.)).text_color(muted).child(crate::i18n::t("Sync tools across all your engines.", "Sincroniza herramientas en todos tus motores."))),
+                                                .child(div().text_size(ui_px(11.)).text_color(muted).child(crate::i18n::t("Sync tools across all your engines.", "Sincroniza herramientas en todos tus motores."))),
                                         )
                                         .child(
                                             Button::new("onboard-sync-mcp")
@@ -422,7 +423,7 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .flex_1()
-                                        .min_w(px(260.))
+                                        .min_w(ui_px(260.))
                                         .p_3()
                                         .justify_between()
                                         .items_center()
@@ -440,10 +441,10 @@ impl AgentCockpitApp {
                                                     h_flex()
                                                         .items_center()
                                                         .gap_1p5()
-                                                        .child(Icon::new(LucideIconName::QrCode).size(px(13.)).text_color(muted))
+                                                        .child(Icon::new(LucideIconName::QrCode).size(ui_px(13.)).text_color(muted))
                                                         .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(crate::i18n::t("Phone & Laptop", "Teléfono y Laptop"))),
                                                 )
-                                                .child(div().text_size(px(11.)).text_color(muted).child(
+                                                .child(div().text_size(ui_px(11.)).text_color(muted).child(
                                                     if lan_ready {
                                                         crate::i18n::t("Pair in 1 scan over Wi-Fi or 4G.", "Empareja en 1 escaneo por Wi-Fi o 4G.")
                                                     } else {
@@ -475,7 +476,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .child(if any_ready {
                                 crate::i18n::t(

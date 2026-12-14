@@ -1,5 +1,6 @@
 //! Etapa 1 del selector de IA en Modo Simple: tarjeta activa y deslizador de ritmo en 3 niveles.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
@@ -119,8 +120,8 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                 let is_full = pace_ix >= 2;
 
                 v_flex()
-                    .w(px(POPOVER_MENU_W))
-                    .p(px(2.))
+                    .w(ui_px(POPOVER_MENU_W))
+                    .p(ui_px(2.))
                     .gap_2p5()
                     .child(
                         h_flex()
@@ -156,7 +157,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .size(px(24.))
+                                            .size(ui_px(24.))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -176,7 +177,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                                     )
                                                 } else {
                                                     Icon::new(LucideIconName::Sparkles)
-                                                        .size(px(18.))
+                                                        .size(ui_px(18.))
                                                         .text_color(free_col)
                                                         .into_any_element()
                                                 }
@@ -194,10 +195,10 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                         v_flex()
                                             .flex_1()
                                             .min_w_0()
-                                            .gap(px(1.))
+                                            .gap(ui_px(1.))
                                             .child(
                                                 div()
-                                                    .text_size(px(13.))
+                                                    .text_size(ui_px(13.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
                                                     .truncate()
@@ -205,7 +206,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .text_color(muted)
                                                     .truncate()
                                                     .child(hero_sub),
@@ -223,10 +224,10 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                             h_flex()
                                                 .items_center()
                                                 .gap_1()
-                                                .child(div().size(px(5.)).rounded_full().bg(r_col))
+                                                .child(div().size(ui_px(5.)).rounded_full().bg(r_col))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(r_col)
                                                         .child(format!("{rem:.0}%")),
@@ -243,19 +244,19 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                             .child(
                                 h_flex()
                                     .w_full()
-                                    .px_2().h(px(24.))
+                                    .px_2().h(ui_px(24.))
                                     .items_center()
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(muted)
                                             .child(crate::i18n::t("Effort", "Esfuerzo")),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(muted)
                                             .child(pace_steps[pace_ix].0),
                                     ),
@@ -264,7 +265,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                 div()
                                     .relative()
                                     .w_full()
-                                    .h(px(36.))
+                                    .h(ui_px(36.))
                                     .rounded(crate::theme::radius::control())
                                     .bg(cc_track_bg)
                                     .border_1()
@@ -324,14 +325,14 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                                     }))
                                                     .child(if is_cur {
                                                         div()
-                                                            .text_size(px(11.5))
+                                                            .text_size(ui_px(11.5))
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                                             .text_color(fg)
                                                             .child(lbl)
                                                             .into_any_element()
                                                     } else {
                                                         div()
-                                                            .size(px(3.5))
+                                                            .size(ui_px(3.5))
                                                             .rounded_full()
                                                             .bg(if is_filled { dot_filled } else { dot_empty })
                                                             .into_any_element()
@@ -341,7 +342,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                             ),
                     ))
                     .when(!auto_mode && cur_m.efforts.is_empty(), |col| col.child(
-                        div().px_2().py_1p5().text_size(px(10.5)).text_color(muted)
+                        div().px_2().py_1p5().text_size(ui_px(10.5)).text_color(muted)
                             .child(crate::i18n::t("Fixed effort", "Esfuerzo fijo")),
                     ))
                     .child(coordinator_toggle(view, pop_cx))

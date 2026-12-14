@@ -282,6 +282,26 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.107",
+        date: "2026-12-13",
+        headline_es: "Zoom uniforme, contraste y lectura móvil",
+        headline_en: "Uniform zoom, contrast and mobile reading",
+        items: &[
+            ReleaseHighlight {
+                badge_es: "Accesibilidad", badge_en: "Accessibility",
+                title_es: "Zoom en pasos de 20% (20% a 200%)", title_en: "20% zoom steps (20% to 200%)",
+                detail_es: "El zoom escala juntos texto, iconos, botones, espacios y zonas táctiles en pasos claros de 20%. Se mejora el contraste en reposo, hover y pulsación en los 23 temas.",
+                detail_en: "Zoom scales text, icons, controls, spacing and hit areas together in clean 20% steps. Improves rest, hover and pressed contrast across all 23 themes.",
+            },
+            ReleaseHighlight {
+                badge_es: "Móvil", badge_en: "Mobile",
+                title_es: "Accesibilidad del chat en iOS y Android", title_en: "Chat accessibility on iOS and Android",
+                detail_es: "Ajusta tamaño, separación y modo compacto desde Apariencia con guardado local por dispositivo.",
+                detail_en: "Adjust text size, spacing and compact mode under Appearance with per-device local storage.",
+            },
+        ],
+    },
+    ReleaseNotesEntry {
         version: "0.2.106",
         date: "2026-12-13",
         headline_es: "Una terminal para cada chat",

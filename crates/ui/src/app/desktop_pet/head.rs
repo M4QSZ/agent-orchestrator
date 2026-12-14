@@ -1,5 +1,6 @@
 //! The navigation glyph is static. Only the full pet in a chat or editor
 //! listens for pointer movement, in window coordinates after layout.
+use crate::readability::ui_px;
 use super::{clip, simple};
 use gpui::*;
 use gpui_kit::component::ActiveTheme as _;
@@ -57,7 +58,7 @@ pub(crate) fn icon(id: Option<&str>, accent: u32, side: f32) -> AnyElement {
             let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, 0, false);
         },
     )
-    .size(px(side))
+    .size(ui_px(side))
     .flex_shrink_0()
     .into_any_element()
 }
@@ -99,7 +100,7 @@ pub(crate) fn tracking(id: &str, mono: bool, side: f32) -> AnyElement {
                 .map(|pic| {
                     img(pic)
                         .id("tracking-pet-image")
-                        .size(px(side))
+                        .size(ui_px(side))
                         .into_any_element()
                 })
                 .unwrap_or_else(|| div().into_any_element());
@@ -125,7 +126,7 @@ pub(crate) fn tracking(id: &str, mono: bool, side: f32) -> AnyElement {
             });
         },
     )
-    .size(px(side))
+    .size(ui_px(side))
     .flex_shrink_0()
     .into_any_element()
 }

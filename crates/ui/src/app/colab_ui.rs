@@ -3,6 +3,7 @@
 //! - Tarjeta interactiva + guía paso a paso ("¿Cómo funciona?") en `Usos`.
 //! - Intérprete de `/colab start | run 3d | run audio | status | stop | idle`.
 
+use crate::readability::ui_px;
 use super::*;
 use crate::bridge_icons::{bridge_visual_meta, render_bridge_icon};
 use orchestrator_runtime::colab_runner::{
@@ -584,7 +585,7 @@ impl AgentCockpitApp {
             h_flex()
                 .id("header-colab-gpu-pill")
                 .flex_shrink_0()
-                .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
+                .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
                 .px_1p5()
                 .gap_1p5()
                 .rounded_full()
@@ -601,7 +602,7 @@ impl AgentCockpitApp {
                 .child(colab_brand_icon(13.5, is_dark))
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(fg)
                         .child(label),
@@ -772,7 +773,7 @@ impl AgentCockpitApp {
                             .gap_2p5()
                             .child(
                                 div()
-                                    .size(px(34.))
+                                    .size(ui_px(34.))
                                     .rounded(crate::theme::radius::control())
                                     .bg(accent_bg)
                                     .border_1()
@@ -793,7 +794,7 @@ impl AgentCockpitApp {
                                             .flex_wrap()
                                             .child(
                                                 div()
-                                                    .text_size(px(13.))
+                                                    .text_size(ui_px(13.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
                                                     .child("Google Colab GPU"),
@@ -801,7 +802,7 @@ impl AgentCockpitApp {
                                             .child(
                                                 h_flex()
                                                     .px_1p5()
-                                                    .py(px(1.5))
+                                                    .py(ui_px(1.5))
                                                     .gap_1()
                                                     .items_center()
                                                     .rounded_full()
@@ -811,7 +812,7 @@ impl AgentCockpitApp {
                                                     .child(status_dot(status_col))
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.))
+                                                            .text_size(ui_px(10.))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(fg)
                                                             .child(status_label),
@@ -820,10 +821,10 @@ impl AgentCockpitApp {
                                             .child(
                                                 div()
                                                     .px_1p5()
-                                                    .py(px(1.5))
+                                                    .py(ui_px(1.5))
                                                     .rounded_full()
                                                     .bg(accent_bg)
-                                                    .text_size(px(9.5))
+                                                    .text_size(ui_px(9.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(if is_dark {
                                                         rgb(0xFBBF24)
@@ -835,7 +836,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(muted)
                                             .child(crate::i18n::t(
                                                 "Cloud GPU adaptive to your account (free T4, Pro L4/A100, or Pro+ G4) for LLM, 3D (.glb), and ephemeral Audio.",
@@ -965,7 +966,7 @@ impl AgentCockpitApp {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .child(crate::i18n::t("Idle:", "Inactividad:")),
                             )
@@ -974,10 +975,10 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("colab-idle-preset", mins as usize))
                                     .px_1p5()
-                                    .py(px(2.))
+                                    .py(ui_px(2.))
                                     .rounded(crate::theme::radius::compact())
                                     .cursor_pointer()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .border_1()
                                     .border_color(if selected {
                                         pal.row_active_border
@@ -1010,7 +1011,7 @@ impl AgentCockpitApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(muted)
                             .child(crate::i18n::t("LLM Size:", "Tamaño LLM:")),
@@ -1040,10 +1041,10 @@ impl AgentCockpitApp {
                             div()
                                 .id(("colab-size-preset", ix))
                                 .px_2()
-                                .py(px(2.5))
+                                .py(ui_px(2.5))
                                 .rounded(crate::theme::radius::compact())
                                 .cursor_pointer()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .border_1()
                                 .border_color(if is_selected {
                                     pal.row_active_border
@@ -1078,7 +1079,7 @@ impl AgentCockpitApp {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(muted)
                                         .child("GLM-5.3:"),
                                 )
@@ -1091,10 +1092,10 @@ impl AgentCockpitApp {
                                             div()
                                                 .id(("colab-ultra-tier", ix))
                                                 .px_1p5()
-                                                .py(px(2.))
+                                                .py(ui_px(2.))
                                                 .rounded(crate::theme::radius::compact())
                                                 .cursor_pointer()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .border_1()
                                                 .border_color(if active {
                                                     pal.row_active_border
@@ -1157,7 +1158,7 @@ impl AgentCockpitApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(fg)
                                 .child(clean_notice),
                         )
@@ -1165,7 +1166,7 @@ impl AgentCockpitApp {
                             div()
                                 .id("colab-notice-dismiss")
                                 .flex_shrink_0()
-                                .size(px(18.))
+                                .size(ui_px(18.))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
@@ -1176,7 +1177,7 @@ impl AgentCockpitApp {
                                     this.colab_notice = None;
                                     cx.notify();
                                 }))
-                                .child(Icon::new(LucideIconName::Close).size(px(10.)).text_color(muted)),
+                                .child(Icon::new(LucideIconName::Close).size(ui_px(10.)).text_color(muted)),
                         ),
                 )
             })
@@ -1200,7 +1201,7 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
                                         .child(crate::i18n::t(
@@ -1215,12 +1216,12 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .px_1p5()
-                                                .py(px(1.5))
+                                                .py(ui_px(1.5))
                                                 .rounded_full()
                                                 .bg(surface)
                                                 .border_1()
                                                 .border_color(pal.hairline)
-                                                .text_size(px(9.5))
+                                                .text_size(ui_px(9.5))
                                                 .text_color(if snap.cli_available {
                                                     theme_pal.ok
                                                 } else {
@@ -1321,7 +1322,7 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .child(if is_en {
                                     format!(
@@ -1355,17 +1356,17 @@ fn colab_metric_chip(
         .bg(bg)
         .border_1()
         .border_color(border)
-        .gap(px(1.))
+        .gap(ui_px(1.))
         .child(
             div()
-                .text_size(px(9.))
+                .text_size(ui_px(9.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(muted)
                 .child(title.to_string()),
         )
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(fg)
                 .child(value.to_string()),
@@ -1383,7 +1384,7 @@ fn colab_profile_explain_tile(
 ) -> impl IntoElement {
     v_flex()
         .flex_1()
-        .min_w(px(190.))
+        .min_w(ui_px(190.))
         .p_2()
         .gap_1()
         .rounded(crate::theme::radius::control())
@@ -1392,20 +1393,20 @@ fn colab_profile_explain_tile(
         .border_color(border)
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(fg)
                 .child(title.to_string()),
         )
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .text_color(muted)
                 .child(body.to_string()),
         )
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(ui_px(10.))
                 .font_family(crate::theme::MONO_FONT)
                 .text_color(fg)
                 .child(cmd.to_string()),

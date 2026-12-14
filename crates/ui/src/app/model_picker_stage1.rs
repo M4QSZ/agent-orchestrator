@@ -1,10 +1,11 @@
 //! Etapa 1 del selector avanzado de modelos: tarjeta activa y barra de esfuerzo.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn picker_chevron(icon: LucideIconName, color: gpui::Hsla) -> gpui::AnyElement {
-    h_flex().size(px(24.)).flex_shrink_0().items_center().justify_center()
-        .child(Icon::new(icon).size(px(14.)).text_color(color))
+    h_flex().size(ui_px(24.)).flex_shrink_0().items_center().justify_center()
+        .child(Icon::new(icon).size(ui_px(14.)).text_color(color))
         .into_any_element()
 }
 
@@ -40,18 +41,18 @@ pub(in crate::app) fn coordinator_toggle<V: 'static>(
             cx.notify();
         }))
         .child(v_flex().flex_1().min_w_0()
-            .child(div().text_size(px(12.)).font_weight(gpui::FontWeight::MEDIUM)
+            .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
                 .child(crate::i18n::t("Coordinator", "Coordinador")))
-            .child(div().text_size(px(10.5)).text_color(muted).child(detail)))
+            .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
         .child(h_flex().flex_shrink_0().items_center().gap_1p5()
-            .child(div().text_size(px(11.)).text_color(track).child(if enabled {
+            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
                 crate::i18n::t("On", "Sí")
             } else {
                 crate::i18n::t("Off", "No")
             }))
-            .child(h_flex().w(px(32.)).h(px(18.)).p(px(2.)).rounded_full().bg(track)
+            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
                 .items_center().when(enabled, |row| row.justify_end())
-                .child(div().size(px(14.)).rounded_full().bg(cx.theme().background))))
+                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
         .into_any_element()
 }
 
@@ -113,8 +114,8 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                     let v_reset = view.clone();
 
                     v_flex()
-                        .w(px(POPOVER_MENU_W))
-                        .p(px(2.))
+                        .w(ui_px(POPOVER_MENU_W))
+                        .p(ui_px(2.))
                         .gap_2p5()
                         .child(
                             // Borderless hero row -> drills into Stage 2 model list
@@ -145,7 +146,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .size(px(24.))
+                                                .size(ui_px(24.))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -160,11 +161,11 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .gap(px(1.))
+                                                .gap(ui_px(1.))
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.))
-                                                        .line_height(px(17.))
+                                                        .text_size(ui_px(13.))
+                                                        .line_height(ui_px(17.))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(fg)
                                                         .truncate()
@@ -172,8 +173,8 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
-                                                        .line_height(px(14.))
+                                                        .text_size(ui_px(10.5))
+                                                        .line_height(ui_px(14.))
                                                         .text_color(muted)
                                                         .truncate()
                                                         .child(provider_name),
@@ -191,10 +192,10 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                 h_flex()
                                                     .items_center()
                                                     .gap_1()
-                                                    .child(div().size(px(5.)).rounded_full().bg(r_col))
+                                                    .child(div().size(ui_px(5.)).rounded_full().bg(r_col))
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(ui_px(10.5))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(r_col)
                                                             .child(format!("{rem:.0}%")),
@@ -233,12 +234,12 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(
                                         h_flex()
                                             .w_full()
-                                            .px_2().h(px(24.))
+                                            .px_2().h(ui_px(24.))
                                             .items_center()
                                             .justify_between()
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(muted)
                                                     .child(crate::i18n::t("Effort", "Esfuerzo")),
@@ -247,7 +248,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                 hdr.child(
                                                     div()
                                                         .id("stage1-effort-reset")
-                                                        .flex_shrink_0().size(px(24.))
+                                                        .flex_shrink_0().size(ui_px(24.))
                                                         .rounded(crate::theme::radius::compact())
                                                         .flex()
                                                         .items_center()
@@ -261,7 +262,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                                 cx.notify();
                                                             });
                                                         }))
-                                                        .child(Icon::new(LucideIconName::RefreshCw).size(px(10.5)).text_color(muted)),
+                                                        .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(10.5)).text_color(muted)),
                                                 )
                                             }),
                                     )
@@ -271,7 +272,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                         div()
                                             .relative()
                                             .w_full()
-                                            .h(px(36.))
+                                            .h(ui_px(36.))
                                             .rounded(crate::theme::radius::control())
                                             .bg(cc_track_bg)
                                             .border_1()
@@ -331,14 +332,14 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                             }))
                                                             .child(if is_cur {
                                                                 div()
-                                                                    .text_size(px(11.5))
+                                                                    .text_size(ui_px(11.5))
                                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                     .text_color(fg)
                                                                     .child(lbl)
                                                                     .into_any_element()
                                                             } else {
                                                                 div()
-                                                                    .size(px(3.5))
+                                                                    .size(ui_px(3.5))
                                                                     .rounded_full()
                                                                     .bg(if is_filled { dot_filled } else { dot_empty })
                                                                     .into_any_element()
@@ -356,7 +357,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .py_1p5()
                                     .rounded(crate::theme::radius::control())
                                     .bg(surface_subtle)
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )

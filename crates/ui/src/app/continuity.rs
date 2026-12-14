@@ -1,5 +1,6 @@
 //! Indicador de continuidad de contexto, avisos de rebase y compactación asistida.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -92,7 +93,7 @@ impl AgentCockpitApp {
         let stop_glyph_col = gpui::Rgba { alpha: 0.62, ..pal.fg };
 
         let mut tray = v_flex()
-            .mx(px(16.))
+            .mx(ui_px(16.))
             .min_w_0()
             .occlude()
             .rounded_tl(crate::theme::radius::panel())
@@ -225,12 +226,12 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(
                                 Icon::new(LucideIconName::Minimize2)
-                                    .size(px(11.))
+                                    .size(ui_px(11.))
                                     .text_color(muted),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .child(format!(
                                         "{}{delta_txt}",

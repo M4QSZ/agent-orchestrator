@@ -1,5 +1,6 @@
 //! Sección «EQUIPOS» en el pie de la barra lateral izquierda.
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::{EquiposTab, element_key, status_dot};
 
@@ -30,7 +31,7 @@ impl AgentCockpitApp {
                 .cursor_pointer()
                 .when(active, |d| d.bg(accent))
                 .when(!active, |d| d.hover(move |s| s.bg(hover_bg)))
-                .child(div().w(px(7.)).h(px(7.)).flex_shrink_0().rounded_full().bg(dot))
+                .child(div().w(ui_px(7.)).h(ui_px(7.)).flex_shrink_0().rounded_full().bg(dot))
                 .child(
                     div()
                         .flex_1()
@@ -40,7 +41,7 @@ impl AgentCockpitApp {
                         .truncate()
                         .child(label),
                 )
-                .child(div().flex_shrink_0().text_size(px(10.)).text_color(muted).child(hint))
+                .child(div().flex_shrink_0().text_size(ui_px(10.)).text_color(muted).child(hint))
         };
         let remote_on = self.remote.is_some();
         v_flex()
@@ -53,7 +54,7 @@ impl AgentCockpitApp {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(muted)
                             .child(crate::i18n::t("DEVICES", "EQUIPOS")),

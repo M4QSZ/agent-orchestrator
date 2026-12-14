@@ -1,5 +1,6 @@
 //! Modal minimalista de configuración y primera vez para Voz en Vivo (Gemini Live · BYOK).
 
+use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::live_voice::{
     self, LIVE_VOICE_VOICES, LiveVoiceCommand, LiveVoiceMode,
@@ -164,7 +165,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1p5()
                             .child(status_dot(if key_ready { theme_pal.ok } else { theme_pal.warn }))
-                            .child(div().text_size(px(10.5)).text_color(muted).child(key_status)),
+                            .child(div().text_size(ui_px(10.5)).text_color(muted).child(key_status)),
                     ),
             )
             // --- Voice & Mode section ---
@@ -246,7 +247,7 @@ impl AgentCockpitApp {
             .when_some(self.live_voice.error.clone(), |col, err| {
                 col.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(gpui::rgb_to_hsla(theme_pal.err))
                         .whitespace_normal()
                         .child(err),
@@ -255,7 +256,7 @@ impl AgentCockpitApp {
             .when_some(self.live_voice.notice.clone(), |col, note| {
                 col.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(gpui::Hsla { alpha: 0.78, ..fg })
                         .whitespace_normal()
                         .child(note),

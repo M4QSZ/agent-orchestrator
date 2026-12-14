@@ -1,5 +1,6 @@
 //! Selector de cuentas por motor y enrutador del panel lateral derecho.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -36,11 +37,11 @@ impl AgentCockpitApp {
         let seg_hover_bg = pal.row_hover;
 
         v_flex()
-            .gap(if compact { px(8.) } else { px(12.) })
+            .gap(if compact { ui_px(8.) } else { ui_px(12.) })
             .child(
                 h_flex()
                     .w_full()
-                    .gap(px(4.)).items_center().flex_wrap()
+                    .gap(ui_px(4.)).items_center().flex_wrap()
                     .children(
                         [
                             AgentKind::ClaudeCode,
@@ -55,11 +56,11 @@ impl AgentCockpitApp {
                             let tip = self.exact_engine_hover_summary(k);
                             div()
                                 .id((prefix, ix))
-                                .when(!compact, |d| d.flex_grow(1.).min_w(px(118.)))
+                                .when(!compact, |d| d.flex_grow(1.).min_w(ui_px(118.)))
                                 .px_2p5()
-                                .min_h(px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
+                                .min_h(ui_px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
                                 .cursor_pointer()
-                                .text_size(if compact { px(11.) } else { px(12.) })
+                                .text_size(if compact { ui_px(11.) } else { ui_px(12.) })
                                 .when(active, |d| d.bg(seg_active_bg).text_color(fg).font_weight(gpui::FontWeight::SEMIBOLD))
                                 .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(seg_hover_bg).text_color(fg)))
                                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
@@ -78,7 +79,7 @@ impl AgentCockpitApp {
                                             crate::usage_ring::provider_mark_by_slug("gemini", kind_accent(k, is_dark), 14.)
                                         } else if self.simple_mode && k == AgentKind::OpenCode {
                                             Icon::new(LucideIconName::Sparkles)
-                                                .size(px(13.))
+                                                .size(ui_px(13.))
                                                 .text_color(gpui::rgb_to_hsla(theme_pal.ok))
                                                 .into_any_element()
                                         } else {
@@ -102,7 +103,7 @@ impl AgentCockpitApp {
             )
             .child(
                 h_flex()
-                    .p(if compact { px(9.) } else { px(12.) })
+                    .p(if compact { ui_px(9.) } else { ui_px(12.) })
                     .gap_2p5()
                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                     .bg(surface)
@@ -111,7 +112,7 @@ impl AgentCockpitApp {
                     .items_center()
                     .child(
                         div()
-                            .size(if compact { px(28.) } else { px(34.) })
+                            .size(if compact { ui_px(28.) } else { ui_px(34.) })
                             .rounded(crate::theme::radius::control())
                             .bg(pal.pill_bg)
                             .border_1()
@@ -128,7 +129,7 @@ impl AgentCockpitApp {
                                 )
                             } else if self.simple_mode && kind == AgentKind::OpenCode {
                                 Icon::new(LucideIconName::Sparkles)
-                                    .size(px(if compact { 13. } else { 16. }))
+                                    .size(ui_px(if compact { 13. } else { 16. }))
                                     .text_color(gpui::rgb_to_hsla(theme_pal.ok))
                                     .into_any_element()
                             } else {
@@ -172,7 +173,7 @@ impl AgentCockpitApp {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(muted)
                                             .truncate()
                                             .child(
@@ -214,7 +215,7 @@ impl AgentCockpitApp {
                             );
                             h_flex()
                                 .px_2p5()
-                                .py(px(3.))
+                                .py(ui_px(3.))
                                 .gap_1p5()
                                 .rounded_full()
                                 .bg(pal.pill_bg)
@@ -229,7 +230,7 @@ impl AgentCockpitApp {
                                 ))
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(fg)
                                         .child(pretty_provider_name(pid)),
@@ -238,7 +239,7 @@ impl AgentCockpitApp {
                                     div()
                                         .id((prefix, 1000 + p_ix))
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .hover(move |s| s.text_color(err_col))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -266,9 +267,9 @@ impl AgentCockpitApp {
                                 div()
                                     .id((prefix, 2000 + ix))
                                     .px_2p5()
-                                    .min_h(px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
+                                    .min_h(ui_px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
                                     .cursor_pointer()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .when(active, |d| {
                                         d.bg(seg_active_bg)
                                             .text_color(fg)
@@ -293,7 +294,7 @@ impl AgentCockpitApp {
                             .into_any_element()
                     } else {
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .child(if kind == AgentKind::OpenCode {
                                 crate::i18n::t("Connected providers", "Proveedores conectados")
@@ -380,7 +381,7 @@ impl AgentCockpitApp {
                 })
             })
             .when_some(self.account_notice.clone(), |card, msg| {
-                card.child(div().text_size(px(10.)).text_color(muted).child(msg))
+                card.child(div().text_size(ui_px(10.)).text_color(muted).child(msg))
             })
     }
 
@@ -517,7 +518,7 @@ impl AgentCockpitApp {
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(muted)
                         .whitespace_normal()
                         .child(subtitle),
@@ -525,7 +526,7 @@ impl AgentCockpitApp {
                 .when_some(err_msg, |col, err| {
                     col.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(gpui::rgb_to_hsla(theme_pal.err))
                             .whitespace_normal()
                             .child(err),
@@ -610,7 +611,7 @@ impl AgentCockpitApp {
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                     |el, t| {
                         let k = t.clamp(0.0, 1.0);
-                        el.opacity(0.35 + 0.65 * k).mt(px(10.0 * (1.0 - k)))
+                        el.opacity(0.35 + 0.65 * k).mt(ui_px(10.0 * (1.0 - k)))
                     },
                 )
                 .into_any_element()
@@ -635,17 +636,17 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .pt(px(top_pad))
-            .pr(px(8.))
-            .pb(px(8.))
-            .pl(px(4.))
+            .pt(ui_px(top_pad))
+            .pr(ui_px(8.))
+            .pb(ui_px(8.))
+            .pl(ui_px(4.))
             .child(
                 v_flex()
                     .relative()
                     .size_full()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(px(panel_r))
+                    .rounded(ui_px(panel_r))
                     .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
                     .map(|card| {
                         self.with_browser_backdrop(card, card_bg, panel_r)
@@ -659,8 +660,8 @@ impl AgentCockpitApp {
                             div()
                                 .absolute()
                                 .top_0()
-                                .left(px(16.))
-                                .right(px(16.))
+                                .left(ui_px(16.))
+                                .right(ui_px(16.))
                                 .h(px(1.))
                                 .bg(top_sheen_color),
                         )

@@ -1,5 +1,6 @@
 //! Barra superior de cabecera con acciones rápidas, paneles y barra de arrastre.
 
+use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{HEADER_CTRL_SIZE, HEADER_HEIGHT, HEADER_ICON_SIZE};
 
@@ -28,14 +29,14 @@ impl AgentCockpitApp {
         };
         Some(
             Button::new(control_id)
-                .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
+                .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                 .ghost()
                 .tab_stop(true)
                 .accessibility_label(crate::i18n::t("Clear current chat", "Vaciar chat actual"))
                 .tooltip(tip)
                 .disabled(busy || protected)
                 .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG)
-                    .size(px(HEADER_ICON_SIZE)).text_color(crate::duotone_icons::glass_icon(&crate::theme::current_palette(), cx.theme().muted_foreground)))
+                    .size(ui_px(HEADER_ICON_SIZE)).text_color(crate::duotone_icons::glass_icon(&crate::theme::current_palette(), cx.theme().muted_foreground)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if this.simple_mode {
@@ -124,16 +125,16 @@ impl AgentCockpitApp {
         let is_tight = chat_area_w < 420.0;
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
             if pal.glass && !pal.high_contrast {
-                px(74.)
+                ui_px(74.)
             } else {
-                px(82.)
+                ui_px(82.)
             }
         } else if docked_sidebar_open {
-            if is_compact { px(10.) } else { px(16.) }
+            if is_compact { ui_px(10.) } else { ui_px(16.) }
         } else if is_fullscreen {
-            px(14.)
+            ui_px(14.)
         } else {
-            px(12.)
+            ui_px(12.)
         };
         let closed_sep_color = pal.hairline;
         let new_chat_tip = if cfg!(target_os = "macos") {
@@ -150,13 +151,13 @@ impl AgentCockpitApp {
             .justify_between()
             .pl(left_inset)
             .pr(if reserve_right_win_controls {
-                px(108.)
+                ui_px(108.)
             } else if is_compact {
-                px(8.)
+                ui_px(8.)
             } else {
-                px(12.)
+                ui_px(12.)
             })
-            .gap(if is_compact { px(4.) } else { px(8.) })
+            .gap(if is_compact { ui_px(4.) } else { ui_px(8.) })
             .child(
                 h_flex()
                     .flex_1()
@@ -164,7 +165,7 @@ impl AgentCockpitApp {
                     .overflow_hidden()
                     .items_center()
                     .justify_start()
-                    .gap(if is_compact { px(4.) } else { px(8.) })
+                    .gap(if is_compact { ui_px(4.) } else { ui_px(8.) })
                     .when(!docked_sidebar_open, |row| {
                         row.child(
                             h_flex()
@@ -178,18 +179,18 @@ impl AgentCockpitApp {
                                 .child(
                                     Icon::empty()
                                         .data(COCKPIT_LOGO_SVG)
-                                        .size(px(18.))
+                                        .size(ui_px(18.))
                                         .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
                                 )
                                 .child(
                                     Button::new("toggle-sidebar-btn")
-                                        .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
+                                        .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                                         .ghost()
                                         .tooltip(crate::i18n::t("Show chats panel", "Mostrar panel de chats"))
                                         .child(
                                             Icon::empty()
                                                 .data(PANEL_LEFT_CLOSED_SVG)
-                                                .size(px(HEADER_ICON_SIZE))
+                                                .size(ui_px(HEADER_ICON_SIZE))
                                                 .text_color(muted),
                                         )
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -203,7 +204,7 @@ impl AgentCockpitApp {
                                 })
                                 .child(
                                     Button::new("header-new-chat")
-                                        .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
+                                        .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                                         .ghost()
                                         .icon(LucideIconName::Plus)
                                         .tooltip(new_chat_tip)
@@ -233,20 +234,20 @@ impl AgentCockpitApp {
                         row.child(
                             h_flex()
                                 .min_w_0()
-                                .max_w(px(breadcrumb_cap))
+                                .max_w(ui_px(breadcrumb_cap))
                                 .overflow_hidden()
                                 .items_center()
                                 .gap_1p5()
-                                .text_size(px(11.5))
+                                .text_size(ui_px(11.5))
                                 .child({
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;
                                     div()
                                         .id("header-project-hub-btn")
                                         .flex_shrink_0()
-                                        .max_w(px(if is_compact { 120. } else { 150. }))
+                                        .max_w(ui_px(if is_compact { 120. } else { 150. }))
                                         .px_2()
-                                        .py(px(2.))
+                                        .py(ui_px(2.))
                                         .rounded_full()
                                         .truncate()
                                         .text_color(if hub_active {
@@ -305,7 +306,7 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .items_center()
                     .justify_end()
-                    .gap(if is_compact { px(4.) } else { px(6.) })
+                    .gap(if is_compact { ui_px(4.) } else { ui_px(6.) })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when_some(self.render_update_banner(0, cx), |row, banner| {
                         row.child(banner)
@@ -348,7 +349,7 @@ impl AgentCockpitApp {
                                     tip.lines().next().unwrap_or(&tip).to_owned(),
                                 )
                                     .flex_shrink_0()
-                                    .h(px(HEADER_CTRL_SIZE))
+                                    .h(ui_px(HEADER_CTRL_SIZE))
                                     .px_1p5()
                                     .gap_1()
                                     .rounded_full()
@@ -368,16 +369,16 @@ impl AgentCockpitApp {
                                             .justify_center()
                                             .child(
                                                 Icon::new(LucideIconName::Bug)
-                                                    .size(px(HEADER_ICON_SIZE))
+                                                    .size(ui_px(HEADER_ICON_SIZE))
                                                     .text_color(icon_col),
                                             )
                                             .when(unseen > 0, |d| {
                                                 d.child(
                                                     div()
                                                         .absolute()
-                                                        .top(px(-1.5))
-                                                        .right(px(-2.))
-                                                        .size(px(4.5))
+                                                        .top(ui_px(-1.5))
+                                                        .right(ui_px(-2.))
+                                                        .size(ui_px(4.5))
                                                         .rounded_full()
                                                         .bg(err_col),
                                                 )
@@ -385,7 +386,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .font_weight(if unseen > 0 {
                                                 gpui::FontWeight::MEDIUM
                                             } else {
@@ -438,7 +439,7 @@ impl AgentCockpitApp {
                                     )
                                         .aria_expanded(bar_open)
                                         .flex_shrink_0()
-                                        .h(px(HEADER_CTRL_SIZE))
+                                        .h(ui_px(HEADER_CTRL_SIZE))
                                         .px_2()
                                         .gap_1()
                                         .rounded_full()
@@ -480,7 +481,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Icon::empty()
                                                 .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                                .size(px(HEADER_ICON_SIZE))
+                                                .size(ui_px(HEADER_ICON_SIZE))
                                                 .text_color(if all_done {
                                                     ok_col
                                                 } else if bar_open || t_total > 0 {
@@ -492,7 +493,7 @@ impl AgentCockpitApp {
                                         .when(t_total > 0, |pill| {
                                             pill.child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(ui_px(11.))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(if all_done {
                                                         ok_col
@@ -530,7 +531,7 @@ impl AgentCockpitApp {
                                     .trigger(
                                         Button::new("header-right-panels-btn")
                                             .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))
-                                            .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
+                                            .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
                                             .ghost()
                                             .tooltip(crate::i18n::t(
                                                 "Right panel (Built-in browser, Diff, Terminal, Explorer, Account)",
@@ -549,7 +550,7 @@ impl AgentCockpitApp {
                                                         } else {
                                                             PANEL_RIGHT_CLOSED_SVG
                                                         })
-                                                        .size(px(HEADER_ICON_SIZE))
+                                                        .size(ui_px(HEADER_ICON_SIZE))
                                                         .text_color(if any_right_active {
                                                             cx.theme().foreground
                                                         } else {
@@ -560,9 +561,9 @@ impl AgentCockpitApp {
                                                     r.child(
                                                         div()
                                                             .absolute()
-                                                            .top(px(-2.))
-                                                            .right(px(-3.))
-                                                            .size(px(4.5))
+                                                            .top(ui_px(-2.))
+                                                            .right(ui_px(-3.))
+                                                            .size(ui_px(4.5))
                                                             .rounded_full()
                                                             .bg(cx.theme().foreground)
                                                             .opacity(0.85),
@@ -607,7 +608,7 @@ impl AgentCockpitApp {
         h_flex()
             .id("custom-macos-titlebar")
             .w_full()
-            .h(px(HEADER_HEIGHT))
+            .h(ui_px(HEADER_HEIGHT))
             .flex_shrink_0()
             .items_center()
             .bg(rgba(0x00000000))

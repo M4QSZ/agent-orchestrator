@@ -1,5 +1,6 @@
 //! Cabecera, selector de instancia/DataModel, buscador y banners del Roblox Explorer.
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::state::ExplorerMode;
 use orchestrator_runtime::roblox_explorer::StudioInstanceInfo;
@@ -64,7 +65,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
@@ -78,7 +79,7 @@ impl AgentCockpitApp {
                             .when(mode == ExplorerMode::Roblox, |r| {
                                 r.child(
                                     div()
-                                        .size(px(7.))
+                                        .size(ui_px(7.))
                                         .rounded_full()
                                         .bg(live_dot_col)
                                         .flex_shrink_0(),
@@ -87,7 +88,7 @@ impl AgentCockpitApp {
                             .when(mode == ExplorerMode::Files, |r| {
                                 r.child(
                                     Icon::new(LucideIconName::FolderOpen)
-                                        .size(px(13.))
+                                        .size(ui_px(13.))
                                         .text_color(fg)
                                         .flex_shrink_0(),
                                 )
@@ -108,10 +109,10 @@ impl AgentCockpitApp {
                                 r.child(
                                     div()
                                         .px_1p5()
-                                        .py(px(1.))
+                                        .py(ui_px(1.))
                                         .rounded(crate::theme::radius::compact())
                                         .bg(badge_bg)
-                                        .text_size(px(9.5))
+                                        .text_size(ui_px(9.5))
                                         .text_color(muted)
                                         .flex_shrink_0()
                                         .child("$0"),
@@ -256,7 +257,7 @@ impl AgentCockpitApp {
                                     .flex_1()
                                     .min_w_0()
                                     .px_1p5()
-                                    .py(px(2.))
+                                    .py(ui_px(2.))
                                     .rounded(crate::theme::radius::compact())
                                     .bg(badge_bg)
                                     .cursor_pointer()
@@ -266,7 +267,7 @@ impl AgentCockpitApp {
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(fg)
                                             .truncate()
                                             .child(if studio_count > 1 {
@@ -284,7 +285,7 @@ impl AgentCockpitApp {
                                         div()
                                             .id(("rbx-dm", dm_ix))
                                             .px_1p5()
-                                            .py(px(2.))
+                                            .py(ui_px(2.))
                                             .rounded(crate::theme::radius::compact())
                                             .cursor_pointer()
                                             .border_1()
@@ -294,7 +295,7 @@ impl AgentCockpitApp {
                                                 rgba(0x00000000)
                                             })
                                             .bg(if is_sel { pal.row_active } else { badge_bg })
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .font_weight(if is_sel {
                                                 gpui::FontWeight::SEMIBOLD
                                             } else {
@@ -341,7 +342,7 @@ impl AgentCockpitApp {
             )
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .text_color(muted)
                     .child(if mode == ExplorerMode::Files {
                         "Clic o arrastra al composer para citar @ruta · 👁 vista previa"
@@ -376,7 +377,7 @@ impl AgentCockpitApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(if is_dark { rgb(0xfca5a5) } else { rgb(0xb91c1c) })
                                 .whitespace_normal()
                                 .child(err),
@@ -409,7 +410,7 @@ impl AgentCockpitApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .font_family(crate::theme::MONO_FONT)
                                 .text_color(fg)
                                 .truncate()
@@ -419,7 +420,7 @@ impl AgentCockpitApp {
                             div()
                                 .id("rbx-exp-notice-x")
                                 .cursor_pointer()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(muted)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.roblox_explorer.notice = None;

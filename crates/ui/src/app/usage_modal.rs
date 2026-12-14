@@ -1,5 +1,6 @@
 //! Modal de estadísticas globales, ahorro de tokens, cuotas y comparativa de modelos.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -111,8 +112,8 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(
                         h_flex()
-                            .p(px(3.))
-                            .gap(px(2.))
+                            .p(ui_px(3.))
+                            .gap(ui_px(2.))
                             .rounded_full()
                             .bg(surface)
                             .border_1()
@@ -122,10 +123,10 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("usage-modal-tab", ix))
                                     .px_3()
-                                    .py(px(4.))
+                                    .py(ui_px(4.))
                                     .rounded_full()
                                     .cursor_pointer()
-                                    .text_size(px(11.5))
+                                    .text_size(ui_px(11.5))
                                     .font_weight(if sel {
                                         gpui::FontWeight::SEMIBOLD
                                     } else {
@@ -208,14 +209,14 @@ impl AgentCockpitApp {
                                     .child(status_dot(theme_pal.ok))
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
                                             .child(crate::i18n::tr(lang, "Current session", "Sesión actual")),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(fg)
                                             .child(format!("{} tok", fmt_tokens(s_tot))),
@@ -223,7 +224,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(format!(
                                         "{} in · {} out · {} cache · {}t{}",
@@ -265,7 +266,7 @@ impl AgentCockpitApp {
                                             h_flex()
                                                 .id(("pf-health-pill", ix))
                                                 .px_2()
-                                                .py(px(2.5))
+                                                .py(ui_px(2.5))
                                                 .gap_1p5()
                                                 .items_center()
                                                 .rounded_full()
@@ -283,7 +284,7 @@ impl AgentCockpitApp {
                                                 .child(status_dot(dot))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(if pf.healthy { fg } else { muted })
                                                         .child(label),
@@ -329,7 +330,7 @@ impl AgentCockpitApp {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(240.))
+                                        .min_w(ui_px(240.))
                                         .gap_0p5()
                                         .child(modal_section_label(
                                             format!(
@@ -347,7 +348,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(muted)
                                                 .child(if self.peer_stats.is_empty() {
                                                     if persisted_total > 0 {
@@ -429,14 +430,14 @@ impl AgentCockpitApp {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(160.))
+                                        .min_w(ui_px(160.))
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("Total API value", "Valor API Global")))
+                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("Total API value", "Valor API Global")))
                                         .child(
                                             div()
                                                 .text_lg()
@@ -444,7 +445,7 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("${global_api_usd:.2}")),
                                         )
-                                        .child(div().text_size(px(10.)).text_color(muted).child(format!(
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(format!(
                                             "{} tok · {}t",
                                             fmt_tokens(global_tokens),
                                             global_turns
@@ -453,14 +454,14 @@ impl AgentCockpitApp {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(160.))
+                                        .min_w(ui_px(160.))
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("KV cache savings", "Ahorro KV-Cache")))
+                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("KV cache savings", "Ahorro KV-Cache")))
                                         .child(
                                             div()
                                                 .text_lg()
@@ -468,19 +469,19 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("+${global_cache_saved_usd:.2}")),
                                         )
-                                        .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("90% to 95% cache discount", "Descuento 90–95% caché"))),
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(crate::i18n::t("90% to 95% cache discount", "Descuento 90–95% caché"))),
                                 )
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(180.))
+                                        .min_w(ui_px(180.))
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(px(10.5)).text_color(muted).child(crate::i18n::t("Total net savings", "Ahorro Neto Global")))
+                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("Total net savings", "Ahorro Neto Global")))
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -503,7 +504,7 @@ impl AgentCockpitApp {
                                                     ))
                                                 }),
                                         )
-                                        .child(div().text_size(px(10.)).text_color(muted).child(format!(
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(format!(
                                             "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
                                             global_tel.total_tool_calls,
                                             global_tel.quota_failovers,
@@ -520,7 +521,7 @@ impl AgentCockpitApp {
                 col.child(
                     h_flex().w_full().flex_wrap().items_center().gap_2().p_3()
                         .rounded(crate::theme::radius::surface()).border_1().border_color(border)
-                        .child(v_flex().flex_1().min_w(px(148.)).gap_1()
+                        .child(v_flex().flex_1().min_w(ui_px(148.)).gap_1()
                             .child(div().text_sm().child(title))
                             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(crate::i18n::tr(lang,
                                 "Run queued commands from two chats at once when resources allow. Each chat keeps its order. Turning this off lets active jobs finish.",

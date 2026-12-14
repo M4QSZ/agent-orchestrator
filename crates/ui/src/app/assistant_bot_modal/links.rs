@@ -1,4 +1,5 @@
 //! Editing an assignment never opens the target or copies its messages.
+use crate::readability::ui_px;
 use super::*;
 use crate::i18n::t;
 use orchestrator_runtime::assistant_bot::BotLink;
@@ -194,7 +195,7 @@ impl AgentCockpitApp {
         );
         let expanded = self.bot_links_open;
         let anchor = gpui::ScrollAnchor::for_handle(self.bot_form_scroll.clone());
-        let height = px(if cfg!(any(target_os = "ios", target_os = "android")) {
+        let height = ui_px(if cfg!(any(target_os = "ios", target_os = "android")) {
             44.
         } else {
             34.
@@ -211,8 +212,8 @@ impl AgentCockpitApp {
                 }))
                 .child(div().flex_1().min_w_0().truncate().text_xs().font_weight(gpui::FontWeight::MEDIUM).child(label))
                 .child(div().text_xs().text_color(muted).child(draft.cockpit_links.len().to_string()))
-                .child(div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center()
-                    .child(Icon::new(if expanded{LucideIconName::ChevronUp}else{LucideIconName::ChevronDown}).size(px(14.))))
+                .child(div().size(ui_px(22.)).flex_shrink_0().flex().items_center().justify_center()
+                    .child(Icon::new(if expanded{LucideIconName::ChevronUp}else{LucideIconName::ChevronDown}).size(ui_px(14.))))
         ).when(expanded,|col|{
             let entries=self.bot_link_choices();
             let note=if entries.is_empty(){
@@ -222,7 +223,7 @@ impl AgentCockpitApp {
                   "Tiene prioridad la primera tarea pendiente vinculada al chat, luego el chat y el proyecto. Al guardar se sustituye al asistente indicado en cada selección.")
             };
             col.child(div().text_xs().text_color(muted).child(note))
-            .child(v_flex().id("bot-link-items").max_h(px(218.)).overflow_y_scroll().w_full().gap_0p5()
+            .child(v_flex().id("bot-link-items").max_h(ui_px(218.)).overflow_y_scroll().w_full().gap_0p5()
                 .children(entries.into_iter().enumerate().map(|(index,(link,title))|{
                     let kind=match &link {BotLink::Project(_)=>t("Project","Proyecto"), BotLink::Chat(_)=>t("Chat","Chat"),BotLink::Task(_)=>t("Task","Tarea")};
                     let on=draft.cockpit_links.contains(&link);
@@ -234,10 +235,10 @@ impl AgentCockpitApp {
                         .rounded_full().cursor_pointer().when(on,|r|r.bg(pal.row_active))
                         .hover(move|r|r.bg(pal.row_hover)).focus_visible(move|r|r.bg(pal.pill_active_bg))
                         .tooltip(move|w,cx|make_wrapped_tooltip(tip.clone(),w,cx))
-                        .child(div().size(px(16.)).flex_shrink_0().when(on,|r|r.child(Icon::new(LucideIconName::Check).size(px(14.)))))
+                        .child(div().size(ui_px(16.)).flex_shrink_0().when(on,|r|r.child(Icon::new(LucideIconName::Check).size(ui_px(14.)))))
                         .child(div().text_xs().text_color(muted).child(kind))
                         .child(div().flex_1().min_w_0().text_xs().truncate().child(title))
-                        .when_some(owner,|row,name|row.child(div().max_w(px(90.)).text_xs().truncate().text_color(muted).child(name)))
+                        .when_some(owner,|row,name|row.child(div().max_w(ui_px(90.)).text_xs().truncate().text_color(muted).child(name)))
                         .on_click(cx.listener(move|this,_,_,cx|{
                             let links=&mut this.bot_draft.cockpit_links;
                             if !links.remove(&link){links.insert(link.clone());}

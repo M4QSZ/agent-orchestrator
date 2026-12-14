@@ -1,5 +1,6 @@
 //! Implementación raíz `Render` de `AgentCockpitApp`: layout principal, redimensionado y atajos.
 
+use crate::readability::ui_px;
 use super::*;
 use gpui_kit::component::{FocusTrapElement as _, WindowExt as _};
 
@@ -203,8 +204,8 @@ impl Render for AgentCockpitApp {
             7
         };
         let vp = window.viewport_size();
-        let vp_w = vp.width.as_f32().max(260.0);
-        let vp_h = vp.height.as_f32().max(320.0);
+        let vp_w = crate::readability::logical(vp.width.as_f32()).max(1.);
+        let vp_h = crate::readability::logical(vp.height.as_f32()).max(1.);
         // Auto-adapt sidebar visibility on window resize with hysteresis so dragging near the
         // breakpoint never flickers, while explicit user clicks always override auto-collapse.
         let needs_compact_sidebar = vp_w < SIDEBAR_COMPACT_BREAKPOINT
@@ -338,7 +339,7 @@ impl Render for AgentCockpitApp {
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
         let (win_outer_radius, win_outer_ios_smooth) =
-            crate::macos_glass::sync_window_rounded_region(vp_w, vp_h, is_fullscreen);
+            crate::macos_glass::sync_window_rounded_region(vp.width.as_f32(), vp.height.as_f32(), is_fullscreen);
         if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
             crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
@@ -422,7 +423,7 @@ impl Render for AgentCockpitApp {
         let right_win_controls = has_right_win_controls
             .then(|| self.render_right_window_controls(window, cx));
         let right_panel_top_pad = 8.0_f32;
-        let header_top_inset = px(8.);
+        let header_top_inset = ui_px(8.);
         let header_scrim_solid_h: f32 = 44.0;
         // Two-stage eased top scrim (shoulder + feathered tail) so scrolled chat text
         // dissolves softly beneath the floating project/chat breadcrumb without a hard seam.
@@ -593,26 +594,26 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(header_scrim_solid_h))
+                        .h(ui_px(header_scrim_solid_h))
                         .bg(bg_opaque),
                 )
                 .when(!split_active, |p| {
                     p.child(
                         div()
                             .absolute()
-                            .top(px(header_scrim_solid_h))
+                            .top(ui_px(header_scrim_solid_h))
                             .left_0()
                             .right_0()
-                            .h(px(8.))
+                            .h(ui_px(8.))
                             .bg(top_fade_upper),
                     )
                     .child(
                         div()
                             .absolute()
-                            .top(px(header_scrim_solid_h + 8.))
+                            .top(ui_px(header_scrim_solid_h + 8.))
                             .left_0()
                             .right_0()
-                            .h(px(12.))
+                            .h(ui_px(12.))
                             .bg(top_fade_lower),
                     )
                 })
@@ -627,25 +628,25 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(glass_top_h1))
+                        .h(ui_px(glass_top_h1))
                         .bg(glass_top_fade_1),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(glass_top_h1))
+                        .top(ui_px(glass_top_h1))
                         .left_0()
                         .right_0()
-                        .h(px(glass_top_h2))
+                        .h(ui_px(glass_top_h2))
                         .bg(glass_top_fade_2),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(glass_top_h1 + glass_top_h2))
+                        .top(ui_px(glass_top_h1 + glass_top_h2))
                         .left_0()
                         .right_0()
-                        .h(px(glass_top_h3))
+                        .h(ui_px(glass_top_h3))
                         .bg(glass_top_fade_3),
                 )
             })
@@ -682,7 +683,7 @@ impl Render for AgentCockpitApp {
                 slot.child(
                     div()
                         .relative()
-                        .w(px(right_panel_w))
+                        .w(ui_px(right_panel_w))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
@@ -698,27 +699,27 @@ impl Render for AgentCockpitApp {
                                     .top_0()
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h1)),
+                                    .h(ui_px(glass_top_h1)),
                                 glass_top_fade_1,
                                 rp_holes.clone(),
                             ))
                             .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
-                                    .top(px(glass_top_h1))
+                                    .top(ui_px(glass_top_h1))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h2)),
+                                    .h(ui_px(glass_top_h2)),
                                 glass_top_fade_2,
                                 rp_holes.clone(),
                             ))
                             .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
-                                    .top(px(glass_top_h1 + glass_top_h2))
+                                    .top(ui_px(glass_top_h1 + glass_top_h2))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h3)),
+                                    .h(ui_px(glass_top_h3)),
                                 glass_top_fade_3,
                                 rp_holes,
                             ))
@@ -738,7 +739,7 @@ impl Render for AgentCockpitApp {
                                         .bottom_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(bottom_fade_h)),
+                                        .h(ui_px(bottom_fade_h)),
                                     bottom_fade,
                                     rp_holes,
                                 ))
@@ -759,7 +760,7 @@ impl Render for AgentCockpitApp {
                 gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
                 move |slot, t| {
                     let k = t.clamp(0.0, 1.0);
-                    slot.w(px(right_panel_w * k))
+                    slot.w(ui_px(right_panel_w * k))
                         .opacity((k * 1.15).clamp(0.0, 1.0))
                 },
             )
@@ -787,9 +788,9 @@ impl Render for AgentCockpitApp {
                         row.child(
                             div()
                                 .id("right-panel-resize-handle")
-                                .w(px(6.))
-                                .ml(px(-3.))
-                                .mr(px(-3.))
+                                .w(ui_px(6.))
+                                .ml(ui_px(-3.))
+                                .mr(ui_px(-3.))
                                 .h_full()
                                 .flex_shrink_0()
                                 .cursor_col_resize()
@@ -803,14 +804,14 @@ impl Render for AgentCockpitApp {
                                         this.right_panel_width = 380.0;
                                         this.right_panel_drag_preview = None;
                                     } else {
-                                        this.right_panel_drag_preview = Some(ev.position.x.as_f32());
+                                        this.right_panel_drag_preview = Some(crate::readability::logical(ev.position.x.as_f32()));
                                     }
                                     cx.notify();
                                 }))
                                 .child(
                                     div()
-                                        .w(px(3.))
-                                        .h(px(40.))
+                                        .w(ui_px(3.))
+                                        .h(ui_px(40.))
                                         .rounded_full()
                                         .bg(splitter_hairline)
                                         .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
@@ -833,7 +834,7 @@ impl Render for AgentCockpitApp {
                 slot.child(
                     div()
                         .relative()
-                        .w(px(sidebar_w))
+                        .w(ui_px(sidebar_w))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
@@ -850,27 +851,27 @@ impl Render for AgentCockpitApp {
                                     .top_0()
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h1)),
+                                    .h(ui_px(glass_top_h1)),
                                 glass_top_fade_1,
                                 sb_holes.clone(),
                             ))
                             .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
-                                    .top(px(glass_top_h1))
+                                    .top(ui_px(glass_top_h1))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h2)),
+                                    .h(ui_px(glass_top_h2)),
                                 glass_top_fade_2,
                                 sb_holes.clone(),
                             ))
                             .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
-                                    .top(px(glass_top_h1 + glass_top_h2))
+                                    .top(ui_px(glass_top_h1 + glass_top_h2))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h3)),
+                                    .h(ui_px(glass_top_h3)),
                                 glass_top_fade_3,
                                 sb_holes,
                             ))
@@ -890,7 +891,7 @@ impl Render for AgentCockpitApp {
                                         .bottom_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(bottom_fade_h)),
+                                        .h(ui_px(bottom_fade_h)),
                                     bottom_fade,
                                     sb_holes,
                                 ))
@@ -901,10 +902,10 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .pt(px(8.))
-                                .pb(px(8.))
-                                .pl(px(8.))
-                                .pr(px(4.))
+                                .pt(ui_px(8.))
+                                .pb(ui_px(8.))
+                                .pl(ui_px(8.))
+                                .pr(ui_px(4.))
                                 .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
                         ),
                 )
@@ -915,7 +916,7 @@ impl Render for AgentCockpitApp {
                 gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
                 move |slot, t| {
                     let k = t.clamp(0.0, 1.0);
-                    slot.w(px(sidebar_w * k))
+                    slot.w(ui_px(sidebar_w * k))
                         .opacity((k * 1.15).clamp(0.0, 1.0))
                 },
             )
@@ -968,9 +969,9 @@ impl Render for AgentCockpitApp {
                             div()
                                 .id("sidebar-resize-handle")
                                 .relative()
-                                .w(px(6.))
-                                .ml(px(-3.))
-                                .mr(px(-3.))
+                                .w(ui_px(6.))
+                                .ml(ui_px(-3.))
+                                .mr(ui_px(-3.))
                                 .h_full()
                                 .flex_shrink_0()
                                 .cursor_col_resize()
@@ -990,8 +991,8 @@ impl Render for AgentCockpitApp {
                                 }))
                                 .child(
                                     div()
-                                        .w(px(3.))
-                                        .h(px(40.))
+                                        .w(ui_px(3.))
+                                        .h(ui_px(40.))
                                         .rounded_full()
                                         .bg(splitter_hairline)
                                         .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
@@ -1057,11 +1058,11 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .bottom_0()
                         .left_0()
-                        .w(px(sidebar_w))
-                        .pt(px(8.))
-                        .pb(px(8.))
-                        .pl(px(8.))
-                        .pr(px(4.))
+                        .w(ui_px(sidebar_w))
+                        .pt(ui_px(8.))
+                        .pb(ui_px(8.))
+                        .pl(ui_px(8.))
+                        .pr(ui_px(4.))
                         .child(self.render_sidebar(left_traffic_inset, is_fullscreen, true, cx))
                         .with_spring(
                             "sidebar-overlay-slide",
@@ -1070,7 +1071,7 @@ impl Render for AgentCockpitApp {
                                 .from(0.0_f32),
                             move |el, t| {
                                 let k = t.clamp(0.0, 1.0);
-                                el.ml(px(-sidebar_w * (1.0 - k)))
+                                el.ml(ui_px(-sidebar_w * (1.0 - k)))
                                     .opacity((0.25 + 0.75 * k).clamp(0.0, 1.0))
                             },
                         ),
@@ -1100,7 +1101,7 @@ impl Render for AgentCockpitApp {
                         cx.notify();
                     }))
                     .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-                        let next = ev.position.x.as_f32().clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+                        let next = crate::readability::logical(ev.position.x.as_f32()).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                         if ev.pressed_button != Some(MouseButton::Left) {
                             this.sidebar_width = this
                                 .sidebar_drag_preview
@@ -1116,7 +1117,7 @@ impl Render for AgentCockpitApp {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
-                        let next = ev.position.x.as_f32().clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+                        let next = crate::readability::logical(ev.position.x.as_f32()).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                         this.sidebar_width = next;
                         this.sidebar_drag_preview = None;
                         cx.notify();
@@ -1130,25 +1131,25 @@ impl Render for AgentCockpitApp {
                     .child(
                         div()
                             .absolute()
-                            .top(px(8.))
-                            .bottom(px(8.))
-                            .left(px(preview_x))
-                            .w(px(2.))
+                            .top(ui_px(8.))
+                            .bottom(ui_px(8.))
+                            .left(ui_px(preview_x))
+                            .w(ui_px(2.))
                             .bg(guide_col),
                     )
                     .child(
                         div()
                             .absolute()
-                            .top(px(42.))
-                            .left(px(preview_x + 10.))
+                            .top(ui_px(42.))
+                            .left(ui_px(preview_x + 10.))
                             .px_2()
-                            .py(px(2.))
+                            .py(ui_px(2.))
                             .rounded_full()
                             .bg(pal.menu_bg)
                             .border_1()
                             .border_color(pal.border)
                             .shadow(floating_card_shadow(is_dark, false))
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(fg)
                             .child(format!("{preview_x:.0}px")),
@@ -1181,7 +1182,7 @@ impl Render for AgentCockpitApp {
                         cx.notify();
                     }))
                     .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
-                        let x = ev.position.x.as_f32();
+                        let x = crate::readability::logical(ev.position.x.as_f32());
                         if ev.pressed_button != Some(MouseButton::Left) {
                             if let Some(prev) = this.right_panel_drag_preview.take() {
                                 this.right_panel_width = (vp_w - prev).clamp(min_right_panel_w, max_right_panel_w);
@@ -1195,7 +1196,7 @@ impl Render for AgentCockpitApp {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseUpEvent, _, cx| {
-                        let w = (vp_w - ev.position.x.as_f32()).clamp(min_right_panel_w, max_right_panel_w);
+                        let w = (vp_w - crate::readability::logical(ev.position.x.as_f32())).clamp(min_right_panel_w, max_right_panel_w);
                         this.right_panel_width = w;
                         this.right_panel_drag_preview = None;
                         cx.notify();
@@ -1209,25 +1210,25 @@ impl Render for AgentCockpitApp {
                     .child(
                         div()
                             .absolute()
-                            .top(px(right_panel_top_pad))
-                            .bottom(px(8.))
-                            .left(px(clamped_x))
-                            .w(px(2.))
+                            .top(ui_px(right_panel_top_pad))
+                            .bottom(ui_px(8.))
+                            .left(ui_px(clamped_x))
+                            .w(ui_px(2.))
                             .bg(guide_col),
                     )
                     .child(
                         div()
                             .absolute()
-                            .top(px(46.))
-                            .left(px((clamped_x - 54.).max(12.)))
+                            .top(ui_px(46.))
+                            .left(ui_px((clamped_x - 54.).max(12.)))
                             .px_2()
-                            .py(px(2.))
+                            .py(ui_px(2.))
                             .rounded_full()
                             .bg(pal.menu_bg)
                             .border_1()
                             .border_color(pal.border)
                             .shadow(floating_card_shadow(is_dark, false))
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(fg)
                             .child(format!("{next_w:.0}px")),
@@ -1244,7 +1245,7 @@ impl Render for AgentCockpitApp {
             .relative()
             .size_full()
             .when(round_content, |root| {
-                root.rounded(px(outer_r))
+                root.rounded(ui_px(outer_r))
                     .when(win_outer_ios_smooth, |r| r.rounded_smoothing_ios())
                     .overflow_hidden()
             })

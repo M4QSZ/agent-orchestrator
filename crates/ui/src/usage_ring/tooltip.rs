@@ -1,5 +1,6 @@
 //! Tooltip accesible de cuotas disponibles para Claude, Codex, Antigravity y OpenCode.
 
+use crate::readability::ui_px;
 use gpui::{ParentElement, Styled, div, prelude::FluentBuilder as _, px};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use orchestrator_core::AgentKind;
@@ -91,7 +92,7 @@ pub fn tooltip(
         ];
 
         v_flex()
-            .w(px(340.))
+            .w(ui_px(340.))
             .max_w(gpui::relative(1.))
             .gap_2()
             .p_2()
@@ -102,7 +103,7 @@ pub fn tooltip(
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(if pal.high_contrast {
                                 muted
@@ -117,10 +118,10 @@ pub fn tooltip(
                     .child(
                         div()
                             .px_2()
-                            .py(px(1.5))
+                            .py(ui_px(1.5))
                             .rounded_full()
                             .bg(pill_bg)
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(muted)
                             .child(crate::i18n::t("Click to see usage", "Clic → Usos")),
@@ -166,17 +167,17 @@ pub fn tooltip(
                                         row.child(
                                             div()
                                                 .px_2()
-                                                .py(px(1.))
+                                                .py(ui_px(1.))
                                                 .rounded_full()
                                                 .bg(pill_bg)
-                                                .text_size(px(9.5))
+                                                .text_size(ui_px(9.5))
                                                 .text_color(muted)
                                                 .child(plan),
                                         )
                                     }),
                             )
                             .when(windows.is_empty(), |group| {
-                                group.child(div().text_size(px(11.)).text_color(muted).child(
+                                group.child(div().text_size(ui_px(11.)).text_color(muted).child(
                                     if entry.as_ref().is_some_and(|t| t.logged_in) {
                                         "Conectado · sin ventana activa"
                                     } else {
@@ -189,14 +190,14 @@ pub fn tooltip(
                                 let fill_col = remaining_color(remaining);
                                 v_flex()
                                     .w_full()
-                                    .gap(px(3.))
+                                    .gap(ui_px(3.))
                                     .child(
                                         h_flex()
                                             .w_full()
                                             .min_w_0()
                                             .items_center()
                                             .gap_1p5()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .child(mini_ring(Some(remaining), 12.))
                                             .child(
                                                 div()
@@ -210,14 +211,14 @@ pub fn tooltip(
                                                 line.child(
                                                     div()
                                                         .flex_shrink_0()
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .text_color(muted)
                                                         .child(reset),
                                                 )
                                             })
                                             .child(
                                                 div()
-                                                    .w(px(34.))
+                                                    .w(ui_px(34.))
                                                     .flex_shrink_0()
                                                     .text_right()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -228,7 +229,7 @@ pub fn tooltip(
                                     .child(
                                         div()
                                             .w_full()
-                                            .h(px(3.5))
+                                            .h(ui_px(3.5))
                                             .rounded_full()
                                             .bg(track_bg)
                                             .overflow_hidden()
@@ -246,7 +247,7 @@ pub fn tooltip(
     })
     .rounded(crate::theme::radius::surface())
     .rounded_smoothing_ios()
-    .p(px(4.))
+    .p(ui_px(4.))
     .bg(shell_bg)
     .border_1()
     .border_color(shell_border)

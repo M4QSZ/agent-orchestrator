@@ -37,6 +37,25 @@ struct ThemePickerSheetView: View {
                     }
                     .padding(.vertical, 6)
 
+                    NavigationLink {
+                        ChatReadingSettings()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "textformat.size")
+                                .frame(width: 30, height: 30)
+                                .background(CockpitTheme.elevated, in: RoundedRectangle(cornerRadius: 8))
+                            Text(uiText("Chat accessibility", "Accesibilidad del chat"))
+                                .font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption).foregroundColor(CockpitTheme.muted)
+                        }
+                        .foregroundColor(CockpitTheme.ink)
+                        .padding(12)
+                        .background(CockpitTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border))
+                    }
+                    .accessibilityIdentifier("appearance.chatReading")
+
                     // 1. Toggle: Igualar con Cockpit Desktop
                     Button {
                         store.toggleThemeSyncWithDesktop()
@@ -219,5 +238,98 @@ struct ThemePickerSheetView: View {
                 }
             }
         }
+    }
+}
+
+// Reading preferences belong to this device, independent of desktop theme sync.
+struct ChatReading: DynamicProperty {
+    static let sizes = [12, 14, 15, 16, 18, 20, 24]
+    static let gaps = [0, 4, 6, 8, 12, 16, 20, 24]
+    @AppStorage("chat.reading.size") var size = 15
+    @AppStorage("chat.reading.gap") var gap = 12
+    @AppStorage("chat.reading.compact") var compact = false
+    @ScaledMetric(relativeTo: .subheadline) private var scaledBase: CGFloat = 15
+
+    var points: Int { Self.sizes.contains(size) ? size : 15 }
+    var spacing: CGFloat { CGFloat(Self.gaps.contains(gap) ? gap : 12) }
+    var messageFont: Font {
+        points == 15 ? .subheadline : .system(size: scaledBase * CGFloat(points) / 15)
+    }
+    var codeFont: Font {
+        points == 15 ? .system(.footnote, design: .monospaced)
+            : .system(size: scaledBase * CGFloat(max(12, points - 2)) / 15, design: .monospaced)
+    }
+    var bubblePadding: CGFloat { compact ? 5 : 10 }
+    var answerPadding: CGFloat { compact ? 0 : 4 }
+}
+
+private struct ChatReadingSettings: View {
+    private var reading = ChatReading()
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(uiText("Preview", "Vista previa")).font(.headline)
+                VStack(alignment: .leading, spacing: reading.spacing) {
+                    Text(uiText("What’s next?", "¿Qué sigue?"))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, reading.bubblePadding)
+                        .background(CockpitTheme.userPillBg, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(CockpitTheme.userPillBorder))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(uiText("Review tomorrow’s tasks.", "Revisar las tareas de mañana."))
+                        .padding(.vertical, reading.answerPadding)
+                }
+                .font(reading.messageFont)
+                .padding(14)
+                .background(CockpitTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(spacing: 12) {
+                    readingStep(uiText("Text size", "Tamaño del texto"), reading.$size, ChatReading.sizes, 15)
+                    Divider()
+                    readingStep(uiText("Message spacing", "Separación de mensajes"), reading.$gap, ChatReading.gaps, 12)
+                    Divider()
+                    Toggle(uiText("Compact messages", "Mensajes compactos"), isOn: reading.$compact)
+                }
+                .tint(CockpitTheme.accent)
+                .padding(14)
+                .background(CockpitTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border))
+                Text(uiText("On this device only. Text also follows your system settings.", "Solo en este dispositivo. El texto también respeta los ajustes del sistema."))
+                    .font(.footnote).foregroundColor(CockpitTheme.muted)
+                Button {
+                    reading.size = 15
+                    reading.gap = 12
+                    reading.compact = false
+                } label: {
+                    Text(uiText("Reset reading settings", "Restablecer lectura"))
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(CockpitTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border))
+                }
+            }
+            .foregroundColor(CockpitTheme.ink)
+            .padding(18)
+        }
+        .background(CockpitTheme.popoverBg.ignoresSafeArea())
+        .navigationTitle(uiText("Chat accessibility", "Accesibilidad del chat"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func readingStep(_ label: String, _ value: Binding<Int>, _ stops: [Int], _ fallback: Int) -> some View {
+        let index = Binding<Int>(
+            get: { stops.firstIndex(of: value.wrappedValue) ?? stops.firstIndex(of: fallback) ?? 0 },
+            set: { if stops.indices.contains($0) { value.wrappedValue = stops[$0] } }
+        )
+        let amount = "\(stops[index.wrappedValue]) pt"
+        return Stepper(value: index, in: 0...(stops.count - 1)) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).fixedSize(horizontal: false, vertical: true)
+                Text(amount).font(.subheadline.monospacedDigit()).foregroundColor(CockpitTheme.muted)
+            }
+        }
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(amount))
     }
 }

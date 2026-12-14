@@ -1,5 +1,6 @@
 //! Banners superiores del compositor: adjuntos, citas de código, auto-reanudación y avisos.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -50,13 +51,13 @@ impl AgentCockpitApp {
                                 .min_w_0()
                                 .items_center()
                                 .gap_1p5()
-                                .child(Icon::new(LucideIconName::TriangleAlert).size(px(12.)).text_color(crate::theme::current_palette().warn))
+                                .child(Icon::new(LucideIconName::TriangleAlert).size(ui_px(12.)).text_color(crate::theme::current_palette().warn))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .text_color(cx.theme().foreground)
                                         .child(msg),
                                 ),
@@ -123,7 +124,7 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .px_2p5()
-                            .py(px(4.))
+                            .py(ui_px(4.))
                             .gap_2()
                             .rounded(crate::theme::radius::control())
                             .bg(pill_bg)
@@ -137,13 +138,13 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(Icon::new(icon_name).size(px(11.5)).text_color(icon_col))
+                                    .child(Icon::new(icon_name).size(ui_px(11.5)).text_color(icon_col))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(txt_col)
                                             .child(notice),
                                     ),
@@ -155,7 +156,7 @@ impl AgentCockpitApp {
                                     .flex_shrink_0()
                                     .cursor_pointer()
                                     .px_1()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .hover(|s| s.text_color(cx.theme().foreground))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -187,8 +188,8 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .when(att.is_image, |chip| chip.child(
                                     crate::thumb_cache::thumbnail_img(att.path.clone(), 48.0)
-                                        .w(px(36.))
-                                        .h(px(30.))
+                                        .w(ui_px(36.))
+                                        .h(ui_px(30.))
                                         .rounded(crate::theme::radius::compact()),
                                 ))
                                 .when(!att.is_image, |chip| chip.child(
@@ -197,9 +198,9 @@ impl AgentCockpitApp {
                                         .text_color(muted),
                                 ))
                                 .child(
-                                    v_flex().min_w_0().max_w(px(148.))
-                                        .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).truncate().child(att.name.clone()))
-                                        .child(div().text_size(px(10.)).text_color(muted).child(if att.compressed {
+                                    v_flex().min_w_0().max_w(ui_px(148.))
+                                        .child(div().text_size(ui_px(11.)).font_weight(gpui::FontWeight::MEDIUM).truncate().child(att.name.clone()))
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(if att.compressed {
                                             format!(
                                                 "{} · {}",
                                                 attachments::fmt_bytes(att.size_bytes),
@@ -225,7 +226,7 @@ impl AgentCockpitApp {
                                         .id(("rm-att", ix))
                                         .map(|b| cockpit_button::keyboard_button(b, format!("{}: {}", crate::i18n::t("Remove attachment", "Quitar adjunto"), att.name)))
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .hover(|s| s.text_color(cx.theme().danger))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -270,7 +271,7 @@ impl AgentCockpitApp {
                                 .when(!stale, |d| d.border_color(hairline).bg(crate::theme::current_palette().pill_bg))
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .font_family(crate::theme::MONO_FONT)
                                         .child(format!(
                                             "{}{} · #{} (~{} tok)",
@@ -301,7 +302,7 @@ impl AgentCockpitApp {
                                         .id(("rm-quote", q_ix))
                                         .map(|b| cockpit_button::keyboard_button(b, format!("{}: {}", crate::i18n::t("Remove code quote", "Quitar cita de código"), quote.label())))
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .hover(|s| s.text_color(cx.theme().danger))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -401,21 +402,21 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .px_2()
-                                .py(px(2.))
+                                .py(ui_px(2.))
                                 .rounded_full()
                                 .bg(pill_bg)
                                 .border_1()
                                 .border_color(hairline)
                                 .child(
                                     Icon::new(LucideIconName::Sparkles)
-                                        .size(px(11.))
+                                        .size(ui_px(11.))
                                         .text_color(muted),
                                 )
                                 .child(
                                     div()
-                                        .max_w(px(340.))
+                                        .max_w(ui_px(340.))
                                         .truncate()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .text_color(muted)
                                         .child(msg),
                                 )
@@ -424,7 +425,7 @@ impl AgentCockpitApp {
                                         .id("dismiss-prompt-opt-notice")
                                         .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Dismiss notice", "Cerrar aviso")))
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .hover(|s| s.text_color(cx.theme().foreground))
                                         .on_click(cx.listener(|this, _, _, cx| {

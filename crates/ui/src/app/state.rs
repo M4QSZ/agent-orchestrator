@@ -318,6 +318,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) sidebar_menu_open: bool,
     pub(in crate::app) sidebar_menu_scroll: ScrollHandle,
     pub(in crate::app) modal_menu_scroll: ScrollHandle,
+    pub(in crate::app) accessibility_scroll: ScrollHandle,
     pub(in crate::app) sidebar_menu_section: Option<&'static str>,
     pub(in crate::app) welcome_scroll: ScrollHandle,
     pub(in crate::app) composer_dock_anim_seq: u64,

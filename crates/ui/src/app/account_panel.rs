@@ -1,5 +1,6 @@
 //! Panel lateral de cuentas conectadas, estado de sesión y cuotas rápidas.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -55,10 +56,10 @@ impl AgentCockpitApp {
             .min_h_0()
             .child(
                 h_flex()
-                    .h(px(36.))
+                    .h(ui_px(36.))
                     .flex_shrink_0()
                     .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
@@ -69,7 +70,7 @@ impl AgentCockpitApp {
                             .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .items_center()
                             .gap_1p5()
-                            .child(Icon::new(LucideIconName::User).size(px(13.5)).text_color(muted))
+                            .child(Icon::new(LucideIconName::User).size(ui_px(13.5)).text_color(muted))
                             .child(
                                 div()
                                     .text_xs()
@@ -163,7 +164,7 @@ impl AgentCockpitApp {
                                         card.child(
                                             div()
                                                 .pt_1()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .child(crate::i18n::t("API spend by model in this session", "Gasto API por modelo en esta sesión")),
                                         )
@@ -182,7 +183,7 @@ impl AgentCockpitApp {
                                     .when(latest.is_some(), |card| {
                                         card.child(div().pt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::t("Last turn", "Último turno")))
                                             .when(input > 0 || output > 0, |card| {
-                                                card.child(h_flex().w_full().h(px(7.)).rounded_full().overflow_hidden()
+                                                card.child(h_flex().w_full().h(ui_px(7.)).rounded_full().overflow_hidden()
                                                     .child(div().h_full().w(gpui::relative(input as f32 / reported as f32)).bg(cx.theme().primary))
                                                     .child(div().h_full().w(gpui::relative(output as f32 / reported as f32)).bg(rgb(0x0d9488))))
                                                     .child(metric_row(crate::i18n::t("Input / output", "Entrada / salida"), format!("{} / {}", fmt_tokens(input), fmt_tokens(output)), muted))
@@ -205,7 +206,7 @@ impl AgentCockpitApp {
                             .when(estimate.score > 0, |column| {
                                 column.child(v_flex().p_2p5().gap_1().rounded(crate::theme::radius::surface()).rounded_smoothing_ios().border_1().border_color(rp_card_border).bg(rp_card_bg)
                                     .child(metric_row(crate::i18n::t("Estimated complexity", "Complejidad estimada"), format!("{}/100", estimate.score), muted))
-                                    .child(div().h(px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
+                                    .child(div().h(ui_px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
                                         .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
                                     .child(div().text_xs().text_color(muted).child(estimate.reason)))
                             })
@@ -241,10 +242,10 @@ impl AgentCockpitApp {
                                                 r.child(
                                                     div()
                                                         .px_2()
-                                                        .py(px(1.5))
+                                                        .py(ui_px(1.5))
                                                         .rounded_full()
                                                         .bg(pal.pill_bg)
-                                                        .text_size(px(9.5))
+                                                        .text_size(ui_px(9.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(muted)
                                                         .child(plan),
@@ -268,7 +269,7 @@ impl AgentCockpitApp {
                                                 .bg(pal.pill_bg)
                                                 .border_1()
                                                 .border_color(pal.hairline)
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                     format!("Live limit: {q}")
                                                 } else {
@@ -277,7 +278,7 @@ impl AgentCockpitApp {
                                         )
                                     })
                                     .when_some(telemetry.note.clone(), |col, note| {
-                                        col.child(div().text_size(px(10.)).text_color(muted).child(note))
+                                        col.child(div().text_size(ui_px(10.)).text_color(muted).child(note))
                                     }),
                             )
                             .when_some(self.github_user.clone(), |col, gh| {

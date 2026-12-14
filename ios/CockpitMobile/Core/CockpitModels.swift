@@ -88,7 +88,7 @@ struct ModifiedFileInfo: Identifiable, Equatable {
 }
 
 struct SubagentInfo: Identifiable, Equatable {
-    let id = UUID()
+    let id: Int
     let model: String
     let title: String
     let status: String

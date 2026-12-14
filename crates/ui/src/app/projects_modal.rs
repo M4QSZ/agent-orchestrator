@@ -4,6 +4,7 @@
 //! proyecto (`.cockpit/project.json`: permisos, modelo, esfuerzo, Caveman, MCP ligero),
 //! puentes MCP específicos del repo, comando de verificación Stop-Gate e instrucciones/hooks.
 
+use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::project_config::{
     ProjectConfig, load_project_config, save_project_config,
@@ -263,10 +264,10 @@ impl AgentCockpitApp {
             div()
                 .id(id)
                 .px_2p5()
-                .py(px(4.))
+                .py(ui_px(4.))
                 .rounded(crate::theme::radius::compact())
                 .cursor_pointer()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .border_1()
                 .border_color(if active {
                     pal.row_active_border
@@ -306,7 +307,7 @@ impl AgentCockpitApp {
             .when(show_project_list, |row| {
                 row.child(
                 v_flex()
-                    .w(px(232.))
+                    .w(ui_px(232.))
                     .flex_shrink_0()
                     .gap_2()
                     .child(
@@ -317,7 +318,7 @@ impl AgentCockpitApp {
                             .px_1()
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
                                     .child(crate::i18n::tr(lang, "PROJECTS", "PROYECTOS")),
@@ -335,7 +336,7 @@ impl AgentCockpitApp {
                     .child(
                         v_flex()
                             .w_full()
-                            .gap(px(3.))
+                            .gap(ui_px(3.))
                             .children(projects.iter().enumerate().map(|(ix, proj)| {
                                 let p_click = proj.clone();
                                 let is_sel = *proj == selected_dir;
@@ -362,7 +363,7 @@ impl AgentCockpitApp {
                                 h_flex()
                                     .id(("proj-modal-item", ix))
                                     .w_full()
-                                    .h(px(34.))
+                                    .h(ui_px(34.))
                                     .px_2p5()
                                     .rounded(crate::theme::radius::control())
                                     .items_center()
@@ -389,7 +390,7 @@ impl AgentCockpitApp {
                                             .gap_2()
                                             .child(
                                                 Icon::new(LucideIconName::FolderOpen)
-                                                    .size(px(13.))
+                                                    .size(ui_px(13.))
                                                     .text_color(if is_sel { fg } else { muted }),
                                             )
                                             .child(
@@ -419,7 +420,7 @@ impl AgentCockpitApp {
                                             .when(is_cur, |r| {
                                                 r.child(
                                                     div()
-                                                        .size(px(6.))
+                                                        .size(ui_px(6.))
                                                         .rounded_full()
                                                         .bg(ok_col),
                                                 )
@@ -445,7 +446,7 @@ impl AgentCockpitApp {
                                 .bg(surface)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .child(crate::i18n::tr(
                                     lang,
@@ -462,8 +463,8 @@ impl AgentCockpitApp {
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
-                            .text_size(px(10.5))
-                            .line_height(px(14.5))
+                            .text_size(ui_px(10.5))
+                            .line_height(ui_px(14.5))
                             .text_color(muted)
                             .child(crate::i18n::tr(
                                 lang,
@@ -490,7 +491,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(px(2.))
+                                    .gap(ui_px(2.))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -525,7 +526,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(muted)
                                             .truncate()
                                             .child(selected_dir.display().to_string()),
@@ -855,7 +856,7 @@ impl AgentCockpitApp {
                                         .gap_2()
                                         .child(
                                             v_flex()
-                                                .gap(px(1.))
+                                                .gap(ui_px(1.))
                                                 .child(
                                                     div()
                                                         .text_xs()
@@ -869,7 +870,7 @@ impl AgentCockpitApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(muted)
                                                         .child(crate::i18n::tr(
                                                             lang,
@@ -960,10 +961,10 @@ impl AgentCockpitApp {
                                 .child(
                                     v_flex()
                                         .w_full()
-                                        .gap(px(4.))
+                                        .gap(ui_px(4.))
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
@@ -996,10 +997,10 @@ impl AgentCockpitApp {
                                 .child(
                                     v_flex()
                                         .w_full()
-                                        .gap(px(4.))
+                                        .gap(ui_px(4.))
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
@@ -1044,7 +1045,7 @@ impl AgentCockpitApp {
                                                 .gap_2()
                                                 .child(
                                                     Icon::new(LucideIconName::ShieldCheck)
-                                                        .size(px(13.))
+                                                        .size(ui_px(13.))
                                                         .text_color(if is_trusted_hooks {
                                                             ok_col
                                                         } else {

@@ -1,5 +1,6 @@
 //! Modal de perfil de usuario (foto de avatar, nombre visible, sesión y reconocimiento multi-dispositivo).
 
+use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::user_profile;
 
@@ -16,7 +17,7 @@ pub(in crate::app) fn render_user_avatar_circle(
     let has_avatar = avatar_path.is_some();
     div()
         .flex_shrink_0()
-        .size(px(size_px))
+        .size(ui_px(size_px))
         .rounded_full()
         .overflow_hidden()
         .bg(pal.pill_active_bg)
@@ -29,7 +30,7 @@ pub(in crate::app) fn render_user_avatar_circle(
             box_d.child(
                 crate::thumb_cache::thumbnail_img(img_path, size_px.max(48.0))
                     .id((id_prefix, rev))
-                    .size(px(size_px))
+                    .size(ui_px(size_px))
                     .rounded_full()
                     .object_fit(gpui::ObjectFit::Cover),
             )
@@ -37,7 +38,7 @@ pub(in crate::app) fn render_user_avatar_circle(
         .when(!has_avatar, |box_d| {
             box_d.child(
                 div()
-                    .text_size(px((size_px * 0.42).clamp(11., 24.)))
+                    .text_size(ui_px((size_px * 0.42).clamp(11., 24.)))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(fg)
                     .child(initial),
@@ -143,16 +144,14 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn save_user_profile_from_inputs(&mut self, cx: &mut Context<Self>) {
-        self.user_profile.display_name = self.profile_name_input.read(cx).value().trim().to_string();
-        self.user_profile.account_email = self.profile_email_input.read(cx).value().trim().to_string();
-        self.profile_notice = match user_profile::save_user_profile(&self.user_profile) {
-            Ok(()) => Some(
-                crate::i18n::t(
-                    "Profile saved and ready for your paired devices.",
-                    "Perfil guardado y listo para tus dispositivos emparejados.",
-                )
-                .into(),
-            ),
+        let mut next = self.user_profile.clone();
+        next.display_name = self.profile_name_input.read(cx).value().trim().to_string();
+        next.account_email = self.profile_email_input.read(cx).value().trim().to_string();
+        self.profile_notice = match user_profile::save_user_profile(&next) {
+            Ok(()) => {
+                self.user_profile = next;
+                Some(crate::i18n::t("Profile saved.", "Perfil guardado.").into())
+            }
             Err(e) => Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                 format!("Could not save profile: {e}")
             } else {
@@ -236,6 +235,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn render_profile_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rail = super::extras_overlay::inline_rail_width(
+            true, self.last_viewport_w, self.modal_rail_collapsed,
+        );
+        let columns = if self.last_viewport_w - 32. - rail >= 500. { 2 } else { 1 };
         let pal = crate::theme::current_palette();
         let is_dark = pal.is_dark;
         let fg = cx.theme().foreground;
@@ -410,7 +413,7 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .text_color(gpui::Hsla { alpha: 0.72, ..muted })
                                                     .child(crate::i18n::t(
                                                         "PNG, JPG, WEBP, or HEIC · automatic 1:1 crop",
@@ -445,9 +448,17 @@ impl AgentCockpitApp {
                                                 .ghost()
                                                 .label(crate::i18n::t("Remove", "Quitar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    let _ = user_profile::remove_avatar_image(
+                                                    if let Err(error) = user_profile::remove_avatar_image(
                                                         &mut this.user_profile,
-                                                    );
+                                                    ) {
+                                                        let label = crate::i18n::t(
+                                                            "Could not remove photo.",
+                                                            "No se pudo quitar la foto.",
+                                                        );
+                                                        this.profile_notice = Some(format!("{label} {error}"));
+                                                        cx.notify();
+                                                        return;
+                                                    }
                                                     this.avatar_revision =
                                                         this.avatar_revision.wrapping_add(1);
                                                     this.profile_notice =
@@ -463,7 +474,7 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .grid()
-                            .grid_cols(2)
+                            .grid_cols(columns)
                             .gap_3p5()
                             .child(
                                 v_flex()
@@ -490,7 +501,7 @@ impl AgentCockpitApp {
                                     .child(Input::new(&self.profile_email_input)),
                             ),
                     )
-                    // Footer save action
+                        // Footer save action
                     .child(
                         h_flex()
                             .w_full()
@@ -503,11 +514,14 @@ impl AgentCockpitApp {
                                 let is_err = notice.starts_with("Error:")
                                     || notice.starts_with("Could not")
                                     || notice.starts_with("No se pudo");
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(if is_err {
+                                    div()
+                                        .id("profile-notice-status")
+                                        .role(if is_err { gpui::accesskit::Role::Alert } else { gpui::accesskit::Role::Status })
+                                        .aria_live(if is_err { gpui::accesskit::Live::Assertive } else { gpui::accesskit::Live::Polite })
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(if is_err {
                                         cx.theme().danger
                                     } else {
                                         gpui::rgb_to_hsla(pal.ok)
@@ -516,6 +530,7 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 Button::new("profile-save-btn")
+                                    .tab_stop(true)
                                     .small()
                                     .primary()
                                     .label(crate::i18n::t("Save profile", "Guardar perfil"))
@@ -545,7 +560,7 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .grid()
-                            .grid_cols(2)
+                            .grid_cols(columns)
                             .gap_2p5()
                             .children(engines.into_iter().map(|(kind, label)| {
                                 let tel = self.account_telemetry[kind_slot(kind)].as_ref();
@@ -581,7 +596,7 @@ impl AgentCockpitApp {
                                             .gap_2p5()
                                             .child(
                                                 div()
-                                                    .size(px(30.))
+                                                    .size(ui_px(30.))
                                                     .rounded(crate::theme::radius::control())
                                                     .bg(pal.pill_bg)
                                                     .border_1()
@@ -609,7 +624,7 @@ impl AgentCockpitApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(ui_px(10.5))
                                                             .text_color(muted)
                                                             .truncate()
                                                             .child(detail),
@@ -657,20 +672,20 @@ impl AgentCockpitApp {
                 let row_hover = pal.row_hover;
                 let kbd_pill = |label: &'static str| {
                     div()
-                        .px(px(6.))
-                        .py(px(1.5))
+                        .px(ui_px(6.))
+                        .py(ui_px(1.5))
                         .rounded(crate::theme::radius::compact())
                         .bg(pal.pill_bg)
                         .border_1()
                         .border_color(pal.hairline)
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(fg)
                         .child(label)
                 };
                 let radio_dot = |selected: bool| {
                     div()
-                        .size(px(16.))
+                        .size(ui_px(16.))
                         .flex_shrink_0()
                         .rounded_full()
                         .border_2()
@@ -679,7 +694,7 @@ impl AgentCockpitApp {
                         .items_center()
                         .justify_center()
                         .when(selected, |d| {
-                            d.child(div().size(px(8.)).rounded_full().bg(primary))
+                            d.child(div().size(ui_px(8.)).rounded_full().bg(primary))
                         })
                 };
                 let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
@@ -801,8 +816,8 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .w_full()
-                            .p(px(3.))
-                            .gap(px(2.))
+                            .p(ui_px(3.))
+                            .gap(ui_px(2.))
                             .flex_wrap()
                             .rounded(crate::theme::radius::surface())
                             .rounded_smoothing_ios()
@@ -816,9 +831,9 @@ impl AgentCockpitApp {
                                     h_flex()
                                         .id(("profile-nav-tab", ix))
                                         .flex_1()
-                                        .min_w(px(110.))
+                                        .min_w(ui_px(110.))
                                         .px_2p5()
-                                        .py(px(6.))
+                                        .py(ui_px(6.))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_center()
@@ -840,7 +855,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(icon)
-                                                .size(px(12.5))
+                                                .size(ui_px(12.5))
                                                 .flex_shrink_0()
                                                 .text_color(if active { fg } else { muted }),
                                         )
@@ -861,10 +876,10 @@ impl AgentCockpitApp {
                                                 div()
                                                     .flex_shrink_0()
                                                     .px_1p5()
-                                                    .py(px(0.5))
+                                                    .py(ui_px(0.5))
                                                     .rounded_full()
                                                     .bg(modal_surface_bg(is_dark))
-                                                    .text_size(px(9.5))
+                                                    .text_size(ui_px(9.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(
                                                         if tab == ProfileSection::SessionDevices
@@ -906,14 +921,14 @@ impl AgentCockpitApp {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .text_size(px(15.))
+                                            .text_size(ui_px(15.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
                                             .child(sec_title),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(ui_px(11.5))
                                             .text_color(muted)
                                             .child(sec_desc),
                                     ),

@@ -333,7 +333,7 @@ impl AgentCockpitApp {
                 crate::i18n::tr(lang, "Start Live Voice", "Iniciar Voz en Vivo")
             }))
             .flex_shrink_0()
-            .size(px(26.))
+            .size(crate::readability::ui_px(26.))
             .rounded_full()
             .bg(btn_bg)
             .flex()
@@ -348,7 +348,7 @@ impl AgentCockpitApp {
             .child(
                 Icon::empty()
                     .data(LIVE_VOICE_WAVE_SVG)
-                    .size(px(14.))
+                    .size(crate::readability::ui_px(14.))
                     .text_color(icon_color),
             )
     }

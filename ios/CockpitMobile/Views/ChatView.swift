@@ -6,13 +6,14 @@ import UIKit
 struct ChatView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var reading = ChatReading()
     var playingThread: String?
     @State private var fullscreenImage: UIImage?
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: reading.spacing) {
                     if store.localAiMode {
                         localAiTranscript
                     } else {
@@ -20,6 +21,7 @@ struct ChatView: View {
                     }
                     Color.clear.frame(height: 6).id("chat-bottom")
                 }
+                .font(reading.messageFont)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
@@ -114,6 +116,7 @@ struct ChatView: View {
                             subagents: []
                         ),
                         proMode: store.proMode,
+                        answerPadding: reading.answerPadding,
                         onOpenImage: { fullscreenImage = $0 }
                     )
                 }
@@ -147,6 +150,7 @@ struct ChatView: View {
                     AssistantTurnCard(
                         turn: turn,
                         proMode: store.proMode,
+                        answerPadding: reading.answerPadding,
                         onOpenImage: { fullscreenImage = $0 }
                     )
                 }
@@ -160,11 +164,10 @@ struct ChatView: View {
             HStack {
                 Spacer(minLength: 48)
                 Text(text)
-                    .font(.subheadline)
                     .foregroundColor(CockpitTheme.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, reading.bubblePadding)
                     .background(CockpitTheme.userPillBg)
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(CockpitTheme.userPillBorder, lineWidth: 1))
                     .cornerRadius(16)
@@ -180,6 +183,7 @@ private struct AssistantTurnCard: View {
     @EnvironmentObject var store: CockpitStore
     let turn: ChatTurn
     let proMode: Bool
+    let answerPadding: CGFloat
     let onOpenImage: (UIImage) -> Void
 
     @State private var showThinking = false
@@ -309,7 +313,7 @@ private struct AssistantTurnCard: View {
                     .cornerRadius(10)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, answerPadding)
     }
 
     private var thinkingSummary: String {
@@ -318,17 +322,34 @@ private struct AssistantTurnCard: View {
         return parts.joined(separator: " · ")
     }
 
+    private func statusLabel(_ status: String) -> String {
+        switch status {
+        case "Trabajando", "Working": return uiText("Working", "Trabajando")
+        case "Listo", "Ready": return uiText("Ready", "Listo")
+        case "Interrumpido", "Interrupted": return uiText("Interrupted", "Interrumpido")
+        case "": return uiText("Unknown", "Sin estado")
+        default: return status
+        }
+    }
+
+    private var subagentLabel: String {
+        if turn.subagents.count == 1, let agent = turn.subagents.first {
+            let name = agent.model.isEmpty ? uiText("1 subagent", "1 subagente") : agent.model
+            return "\(name) · \(statusLabel(agent.status))"
+        }
+        let total = turn.subagents.count
+        let ready = turn.subagents.filter { $0.status == "Listo" || $0.status == "Ready" }.count
+        return uiText("Subagents ready · \(ready)/\(total)", "Subagentes listos · \(ready)/\(total)")
+    }
+
     private var subagentsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            let label = turn.subagents.count == 1
-                ? "\(turn.subagents[0].model.isEmpty ? "1 subagente" : turn.subagents[0].model) · \(turn.subagents[0].status)"
-                : uiText("\(turn.subagents.count) subagents · Ready", "\(turn.subagents.count) subagentes · Listo")
             Button {
                 showSubagents.toggle()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 12))
-                    Text(label).font(.caption)
+                    Text(subagentLabel).font(.caption)
                     Image(systemName: showSubagents ? "chevron.down" : "chevron.right").font(.system(size: 11))
                 }
                 .foregroundColor(CockpitTheme.muted)
@@ -337,18 +358,21 @@ private struct AssistantTurnCard: View {
                 .background(CockpitTheme.card)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
                 .cornerRadius(12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .accessibilityValue(Text(showSubagents ? uiText("Expanded", "Desplegado") : uiText("Collapsed", "Contraído")))
             if showSubagents {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(turn.subagents) { s in
-                        HStack {
-                            Text([s.model, String(s.title.prefix(48))].filter { !$0.isEmpty }.joined(separator: " · "))
+                        let name = [s.model, s.title].filter { !$0.isEmpty }.joined(separator: " · ")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name.isEmpty ? uiText("Subagent", "Subagente") : name)
                                 .font(.caption)
                                 .foregroundColor(CockpitTheme.ink)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(s.status).font(.caption2).foregroundColor(CockpitTheme.muted)
+                            Text(statusLabel(s.status)).font(.caption2).foregroundColor(CockpitTheme.muted)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .padding(10)
@@ -395,13 +419,11 @@ private struct MarkdownProseText: View {
         let cleaned = PairingHelpers.cleanMarkdownLinks(raw)
         if let attr = try? AttributedString(markdown: cleaned, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
             Text(attr)
-                .font(.subheadline)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)
         } else {
             Text(cleaned)
-                .font(.subheadline)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -410,6 +432,7 @@ private struct MarkdownProseText: View {
 }
 
 private struct CodeBlockCard: View {
+    var reading = ChatReading()
     let lang: String
     let code: String
     let onCopy: () -> Void
@@ -427,6 +450,8 @@ private struct CodeBlockCard: View {
                         Text(uiText("Copy", "Copiar")).font(.caption2.weight(.medium))
                     }
                     .foregroundColor(CockpitTheme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
             .padding(.horizontal, 10)
@@ -434,7 +459,7 @@ private struct CodeBlockCard: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(reading.codeFont)
                     .foregroundColor(CockpitTheme.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)

@@ -1,5 +1,6 @@
 //! Pila desplegable minimalista de subagentes delegados por turno dentro del feed principal.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -154,8 +155,8 @@ impl AgentCockpitApp {
                 h_flex()
                     .id(gpui::SharedString::from(format!("subagent-stack-{turn_id}")))
                     .w_full()
-                    .px(if has_body { px(12.) } else { px(10.) })
-                    .py(if has_body { px(8.) } else { px(5.5) })
+                    .px(if has_body { ui_px(12.) } else { ui_px(10.) })
+                    .py(if has_body { ui_px(8.) } else { ui_px(5.5) })
                     .when(has_body, |h| h.rounded_tl(crate::theme::radius::surface_inner()).rounded_tr(crate::theme::radius::surface_inner()))
                     .when(!has_body, |h| {
                         h.rounded(crate::theme::radius::control())
@@ -200,12 +201,12 @@ impl AgentCockpitApp {
                                         )
                                     } else if any_error {
                                         Icon::new(LucideIconName::Close)
-                                            .size(px(11.5))
+                                            .size(ui_px(11.5))
                                             .text_color(err_col)
                                             .into_any_element()
                                     } else {
                                         Icon::new(LucideIconName::Check)
-                                            .size(px(11.5))
+                                            .size(ui_px(11.5))
                                             .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
                                             .into_any_element()
                                     }),
@@ -221,7 +222,7 @@ impl AgentCockpitApp {
                                     .when(extra_brands > 0, |r| {
                                         r.child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .child(format!("+{extra_brands}")),
                                         )
@@ -248,7 +249,7 @@ impl AgentCockpitApp {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(sub_col)
                                         .child(format!("· {sub_txt}")),
                                 )
@@ -259,7 +260,7 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_1p5()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .text_color(muted)
                             .when(!right_summary.is_empty(), |r| r.child(right_summary))
                             .when_some(single_run_id, |r, rid| {
@@ -268,7 +269,7 @@ impl AgentCockpitApp {
                                         .id(gpui::SharedString::from(format!("sub-open-single-{turn_id}")))
                                         .items_center()
                                         .px_1()
-                                        .py(px(1.))
+                                        .py(ui_px(1.))
                                         .rounded(crate::theme::radius::compact())
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(header_hover).text_color(fg))
@@ -282,7 +283,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::ChevronRight)
-                                                .size(px(12.))
+                                                .size(ui_px(12.))
                                                 .text_color(muted),
                                         ),
                                 )
@@ -294,7 +295,7 @@ impl AgentCockpitApp {
                                     } else {
                                         LucideIconName::ChevronDown
                                     })
-                                    .size(px(12.5))
+                                    .size(ui_px(12.5))
                                     .text_color(muted),
                                 )
                             }),
@@ -314,7 +315,7 @@ impl AgentCockpitApp {
                         .py_1p5()
                         .border_t_1()
                         .border_color(divider)
-                        .gap(px(2.))
+                        .gap(ui_px(2.))
                         .children(session.activity.iter().skip(tail_skip).enumerate().map(|(idx, act)| {
                             let is_last = idx + 1 == tail_total;
                             let (label, summary) = Self::split_activity_step(act);
@@ -341,7 +342,7 @@ impl AgentCockpitApp {
                         .py_1p5()
                         .border_t_1()
                         .border_color(divider)
-                        .gap(px(2.))
+                        .gap(ui_px(2.))
                         .children(delegated.iter().enumerate().map(|(s_ix, session)| {
                             let run_id = session.run_id.clone();
                             let is_selected = self.subagent_view.as_deref() == Some(run_id.as_str())
@@ -397,13 +398,13 @@ impl AgentCockpitApp {
 
                             v_flex()
                                 .w_full()
-                                .gap(px(1.))
+                                .gap(ui_px(1.))
                                 .child(
                                     h_flex()
                                         .id(gpui::SharedString::from(format!("subagent-row-{run_id}")))
                                         .w_full()
                                         .px_2()
-                                        .py(px(4.5))
+                                        .py(ui_px(4.5))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_between()
@@ -426,7 +427,7 @@ impl AgentCockpitApp {
                                                 .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .size(px(15.))
+                                                        .size(ui_px(15.))
                                                         .flex_shrink_0()
                                                         .flex()
                                                         .items_center()
@@ -443,12 +444,12 @@ impl AgentCockpitApp {
                                                             )
                                                         } else if sub_error {
                                                             Icon::new(LucideIconName::Close)
-                                                                .size(px(10.5))
+                                                                .size(ui_px(10.5))
                                                                 .text_color(err_col)
                                                                 .into_any_element()
                                                         } else {
                                                             Icon::new(LucideIconName::Check)
-                                                                .size(px(10.5))
+                                                                .size(ui_px(10.5))
                                                                 .text_color(gpui::Hsla { alpha: 0.72, ..muted })
                                                                 .into_any_element()
                                                         }),
@@ -462,7 +463,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
-                                                        .text_size(px(11.5))
+                                                        .text_size(ui_px(11.5))
                                                         .font_weight(if sub_running || is_selected {
                                                             gpui::FontWeight::MEDIUM
                                                         } else {
@@ -480,7 +481,7 @@ impl AgentCockpitApp {
                                                         div()
                                                             .flex_1()
                                                             .min_w_0()
-                                                            .text_size(px(11.))
+                                                            .text_size(ui_px(11.))
                                                             .text_color(if sub_error { err_col } else { muted })
                                                             .truncate()
                                                             .child(format!("· {note}")),
@@ -492,12 +493,12 @@ impl AgentCockpitApp {
                                                 .flex_shrink_0()
                                                 .items_center()
                                                 .gap_1p5()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .when(row_tok > 0, |r| r.child(fmt_tokens(row_tok)))
                                                 .child(
                                                     Icon::new(LucideIconName::ChevronRight)
-                                                        .size(px(11.5))
+                                                        .size(ui_px(11.5))
                                                         .text_color(gpui::Hsla { alpha: 0.55, ..muted }),
                                                 ),
                                         ),
@@ -507,7 +508,7 @@ impl AgentCockpitApp {
                                         v_flex()
                                             .w_full()
                                             .pl_5()
-                                            .gap(px(1.))
+                                            .gap(ui_px(1.))
                                             .children(
                                                 session
                                                     .activity

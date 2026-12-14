@@ -115,7 +115,7 @@ impl AgentCockpitApp {
                         ))
                         .child(
                             div()
-                                .max_w(px(if tight { 90. } else if compact { 118. } else { 160. }))
+                                .max_w(crate::readability::ui_px(if tight { 90. } else if compact { 118. } else { 160. }))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .truncate()
                                 .child(trigger_label),
@@ -124,7 +124,7 @@ impl AgentCockpitApp {
                             row.when_some(pace_tag, |row, tag| {
                                 row.child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(crate::readability::ui_px(11.))
                                         .text_color(muted_trig)
                                         .child(tag),
                                 )

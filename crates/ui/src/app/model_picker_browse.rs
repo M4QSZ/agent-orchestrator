@@ -1,5 +1,6 @@
 //! Etapa 2 del selector avanzado de modelos: buscador, pestañas por proveedor y catálogo.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
@@ -179,14 +180,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
 
                 // Stage 2: Raycast/Linear-style borderless command search + flat filter pills + crisp rows
                 v_flex()
-                    .w(px(POPOVER_MENU_W))
-                    .max_h(px(POPOVER_MENU_MAX_H))
+                    .w(ui_px(POPOVER_MENU_W))
+                    .max_h(ui_px(POPOVER_MENU_MAX_H))
                     .gap_1p5()
                     .child(
                         // Unified top search bar (back + borderless search input + clear + benchmark shortcut)
                         h_flex()
                             .w_full()
-                            .h(px(34.))
+                            .h(ui_px(34.))
                             .px_1()
                             .border_b_1()
                             .border_color(hairline)
@@ -196,7 +197,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                 div()
                                     .id("model-stage2-back")
                                     .flex_shrink_0()
-                                    .size(px(24.))
+                                    .size(ui_px(24.))
                                     .rounded(crate::theme::radius::compact())
                                     .flex()
                                     .items_center()
@@ -217,9 +218,9 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                             cx.notify();
                                         });
                                     }))
-                                    .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.))),
+                                    .child(Icon::new(LucideIconName::ChevronLeft).size(ui_px(14.))),
                             )
-                            .child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
+                            .child(Icon::new(LucideIconName::Search).size(ui_px(12.5)).text_color(muted))
                             .child(
                                 div()
                                     .flex_1()
@@ -231,7 +232,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     div()
                                         .id("clear-model-search")
                                         .flex_shrink_0()
-                                        .size(px(24.))
+                                        .size(ui_px(24.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -242,14 +243,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         .on_click(pop_cx.listener(move |_, _, window, cx| {
                                             search_input_clear.update(cx, |i, cx| i.set_value("", window, cx));
                                         }))
-                                        .child(Icon::new(LucideIconName::Close).size(px(11.))),
+                                        .child(Icon::new(LucideIconName::Close).size(ui_px(11.))),
                                 )
                             })
                             .child(
                                 div()
                                     .id("pop-open-bench-btn")
                                     .flex_shrink_0()
-                                    .size(px(24.))
+                                    .size(ui_px(24.))
                                     .rounded(crate::theme::radius::compact())
                                     .flex()
                                     .items_center()
@@ -273,7 +274,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         });
                                         dismiss(pop, window, cx);
                                     }))
-                                    .child(Icon::new(LucideIconName::ExternalLink).size(px(12.))),
+                                    .child(Icon::new(LucideIconName::ExternalLink).size(ui_px(12.))),
                             ),
                     )
                     .child(
@@ -282,7 +283,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             .w_full()
                             .px_0p5()
                             .items_center()
-                            .gap(px(3.))
+                            .gap(ui_px(3.))
                             .children(provider_tabs.into_iter().enumerate().map(|(pi, (pkey, plabel, pslug, pdot))| {
                                 let is_on = active_provider == pkey;
                                 let vp = view.clone();
@@ -303,7 +304,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                 h_flex()
                                     .id(("model-prov-tab", pi))
                                     .flex_1()
-                                    .py(px(4.5))
+                                    .py(ui_px(4.5))
                                     .rounded(crate::theme::radius::control())
                                     .border_1()
                                     .border_color(tab_border)
@@ -322,7 +323,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .when_some(pslug, |tab, slug| {
                                         let mark = if slug == "free" {
                                             Icon::new(LucideIconName::Sparkles)
-                                                .size(px(11.))
+                                                .size(ui_px(11.))
                                                 .text_color(gpui::rgb_to_hsla(icon_col))
                                                 .into_any_element()
                                         } else {
@@ -332,8 +333,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     })
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .line_height(px(14.))
+                                            .text_size(ui_px(10.5))
+                                            .line_height(ui_px(14.))
                                             .font_weight(if is_on {
                                                 gpui::FontWeight::SEMIBOLD
                                             } else {
@@ -348,10 +349,10 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                         div()
                             .id("model-pop-scroll")
                             .w_full()
-                            .max_h(px(344.))
+                            .max_h(ui_px(344.))
                             .overflow_y_scroll()
                             .pr_1()
-                            .py(px(2.))
+                            .py(ui_px(2.))
                             .child(
                                 v_flex()
                                     .w_full()
@@ -363,13 +364,13 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                                 .pb_1()
                                                 .border_b_1()
                                                 .border_color(hairline)
-                                                .gap(px(2.))
+                                                .gap(ui_px(2.))
                                                 .child(
                                                     div()
                                                         .px_2()
                                                         .pt_0p5()
-                                                        .text_size(px(9.5))
-                                                        .line_height(px(13.))
+                                                        .text_size(ui_px(9.5))
+                                                        .line_height(ui_px(13.))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(muted)
                                                         .child(crate::i18n::t("CURRENT", "ACTUAL")),
@@ -442,8 +443,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .items_center()
                                     .gap_1p5()
                                     .cursor_pointer()
-                                    .text_size(px(10.5))
-                                    .line_height(px(14.))
+                                    .text_size(ui_px(10.5))
+                                    .line_height(ui_px(14.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
@@ -463,7 +464,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                             this.sync_discovered_models_async(cx);
                                         });
                                     }))
-                                    .child(Icon::new(LucideIconName::RefreshCw).size(px(11.5)))
+                                    .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(11.5)))
                                     .child(if models_syncing {
                                         crate::i18n::t("Syncing…", "Sincronizando…").to_string()
                                     } else {
@@ -479,8 +480,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .items_center()
                                     .gap_1()
                                     .cursor_pointer()
-                                    .text_size(px(10.5))
-                                    .line_height(px(14.))
+                                    .text_size(ui_px(10.5))
+                                    .line_height(ui_px(14.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
@@ -492,7 +493,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         });
                                         dismiss(pop, window, cx);
                                     }))
-                                    .child(Icon::new(LucideIconName::Plus).size(px(11.5)))
+                                    .child(Icon::new(LucideIconName::Plus).size(ui_px(11.5)))
                                     .child(crate::i18n::t("Add model", "Añadir modelo")),
                             ),
                     )

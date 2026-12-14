@@ -1,4 +1,5 @@
 //! Only the form scrolls. The title and save actions stay in the standard modal.
+use crate::readability::ui_px;
 use super::desktop_pet as pet_art;
 use super::*;
 use gpui::{FontWeight, Role};
@@ -21,8 +22,8 @@ impl AgentCockpitApp {
         let name = inputs.bot_name_input.read(cx).value().trim().to_owned();
         let tagline = inputs.bot_tagline_input.read(cx).value().trim().to_owned();
         let touch = cfg!(any(target_os = "ios", target_os = "android"));
-        let control_height = px(if touch { 44. } else { 30. });
-        let action_height = px(if touch { 44. } else { 34. });
+        let control_height = ui_px(if touch { 44. } else { 30. });
+        let action_height = ui_px(if touch { 44. } else { 34. });
         let expanded = inputs.pixel_pets_open;
         let pixel_label = label("Mascotas pixel", "Pixel pets");
         let title = |text: &'static str| {
@@ -45,7 +46,7 @@ impl AgentCockpitApp {
             .bg(pal.pill_bg)
             .child(
                 div()
-                    .size(px(72.))
+                    .size(ui_px(72.))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -127,7 +128,7 @@ impl AgentCockpitApp {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(170.))
+                    .min_w(ui_px(170.))
                     .gap_1()
                     .child(title(label("Nombre del asistente", "Assistant name")))
                     .child(Input::new(&inputs.bot_name_input).small()
@@ -136,7 +137,7 @@ impl AgentCockpitApp {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(190.))
+                    .min_w(ui_px(190.))
                     .gap_1()
                     .child(title(label(
                         "Rol o descripción corta",
@@ -193,12 +194,12 @@ impl AgentCockpitApp {
             .when_some(BOT_PET_PRESETS.iter().find(|p| p.pet == selected && selected.is_some()), |row, pet| {
                 row.child(div().text_xs().text_color(muted).child(pet.name))
             })
-            .child(div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center()
+            .child(div().size(ui_px(22.)).flex_shrink_0().flex().items_center().justify_center()
                 .child(Icon::new(if expanded {
                     LucideIconName::ChevronUp
                 } else {
                     LucideIconName::ChevronDown
-                }).size(px(14.))));
+                }).size(ui_px(14.))));
         // Lazy iteration keeps the atlas and the tab order out of a closed section.
         let characters = BOT_PET_PRESETS
             .iter()
@@ -230,8 +231,8 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_center()
                     .gap_1()
-                    .w(px(if touch { 76. } else { 82. }))
-                    .h(px(72.))
+                    .w(ui_px(if touch { 76. } else { 82. }))
+                    .h(ui_px(72.))
                     .rounded(crate::theme::radius::control())
                     .border_1()
                     .border_color(pal.hairline)
@@ -269,7 +270,7 @@ impl AgentCockpitApp {
                         }
                         cx.notify();
                     }))
-                    .child(div().size(px(44.)).child(portrait).map(|body| {
+                    .child(div().size(ui_px(44.)).child(portrait).map(|body| {
                         if chosen {
                             crate::theme::motion::selection(body, ("character-lift", ix))
                                 .into_any_element()
@@ -377,7 +378,7 @@ impl AgentCockpitApp {
                         .rounded_full()
                         .size(action_height)
                         .px_0()
-                        .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(px(15.)).text_color(pal.err))
+                        .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(ui_px(15.)).text_color(pal.err))
                         .accessibility_label(remove)
                         .tooltip(remove)
                         .on_click(cx.listener(move |this, _, window, cx| {

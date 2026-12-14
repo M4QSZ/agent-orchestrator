@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.107 (2026-12-13)
+
+- Unify interface zoom across text, icons, controls, spacing and hit areas in uniform 20% increments (`20%` to `200%`).
+- Enforce WCAG contrast for rest, hover and pressed action buttons across all 23 palettes and keep light/dark surfaces legible.
+- Add per-device Chat Accessibility controls (size, spacing, compact mode) to Cockpit iOS and Android.
+- Improve desktop companion reduced-motion handling, drag anchors and Wayland profile identity.
+
 ## 0.2.106 (2026-12-13)
 
 - Keep terminal sessions, drafts, command output and timer controls separate for chats in the same project.

@@ -720,7 +720,7 @@ impl AgentCockpitApp {
         } = restore_saved_workspace(saved_ws, default_dir, cx);
         crate::i18n::set_current(ui_language);
         let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
-        let initial_eff_glass = theme_glass && !initial_game_mode;
+        let initial_eff_glass = theme_glass && !initial_game_mode && !theme_high_contrast;
         crate::theme::apply_theme_preset_full(
             theme_preset,
             theme_monochrome_accent,
@@ -1149,6 +1149,7 @@ impl AgentCockpitApp {
             sidebar_menu_open: false,
             sidebar_menu_scroll: ScrollHandle::new(),
             modal_menu_scroll: ScrollHandle::new(),
+            accessibility_scroll: ScrollHandle::new(),
             sidebar_menu_section: None,
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,

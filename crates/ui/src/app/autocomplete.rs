@@ -1,6 +1,7 @@
 //! Popup flotante de autocompletado de archivos, contexto (`@diff`/`@errors`/`@last`) y comandos `/slash`
 //! con navegación completa por teclado (`↑`/`↓`, `Tab`/`Enter`, `Esc`).
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -24,8 +25,8 @@ impl AgentCockpitApp {
                     v_flex()
                         .w_full()
                         .occlude()
-                        .p(px(6.))
-                        .gap(px(2.))
+                        .p(ui_px(6.))
+                        .gap(ui_px(2.))
                         .rounded(crate::theme::radius::surface())
                         .rounded_smoothing_ios()
                         .border_1()
@@ -58,7 +59,7 @@ impl AgentCockpitApp {
                                 .when(!list.is_empty(), |h| {
                                     h.child(
                                         div()
-                                            .text_size(px(9.5))
+                                            .text_size(ui_px(9.5))
                                             .font_family(crate::theme::MONO_FONT)
                                             .text_color(gpui::Hsla { alpha: 0.55, ..muted })
                                             .child(kbd_hint),
@@ -80,7 +81,7 @@ impl AgentCockpitApp {
                                 .id(("ac-at", ix))
                                 .w_full()
                                 .px_2p5()
-                                .py(px(6.))
+                                .py(ui_px(6.))
                                 .rounded(crate::theme::radius::control())
                                 .cursor_pointer()
                                 .when(is_sel, |d| d.bg(row_selected))
@@ -105,7 +106,7 @@ impl AgentCockpitApp {
                                                 .gap_2()
                                                 .child(
                                                     Icon::new(icon)
-                                                        .size(px(13.))
+                                                        .size(ui_px(13.))
                                                         .text_color(if is_sel { fg } else { muted }),
                                                 )
                                                 .child(
@@ -136,11 +137,11 @@ impl AgentCockpitApp {
                                                     r.child(
                                                         div()
                                                             .px_1p5()
-                                                            .py(px(1.))
+                                                            .py(ui_px(1.))
                                                             .rounded(crate::theme::radius::compact())
                                                             .bg(kbd_pill_bg)
                                                             .font_family(crate::theme::MONO_FONT)
-                                                            .text_size(px(9.5))
+                                                            .text_size(ui_px(9.5))
                                                             .text_color(fg)
                                                             .child("Tab"),
                                                     )
@@ -166,8 +167,8 @@ impl AgentCockpitApp {
                     v_flex()
                         .w_full()
                         .occlude()
-                        .p(px(6.))
-                        .gap(px(2.))
+                        .p(ui_px(6.))
+                        .gap(ui_px(2.))
                         .rounded(crate::theme::radius::surface())
                         .rounded_smoothing_ios()
                         .border_1()
@@ -195,7 +196,7 @@ impl AgentCockpitApp {
                                 .when(!list.is_empty(), |h| {
                                     h.child(
                                         div()
-                                            .text_size(px(9.5))
+                                            .text_size(ui_px(9.5))
                                             .font_family(crate::theme::MONO_FONT)
                                             .text_color(gpui::Hsla { alpha: 0.55, ..muted })
                                             .child(kbd_hint),
@@ -209,7 +210,7 @@ impl AgentCockpitApp {
                                 .id(("ac-skill", ix))
                                 .w_full()
                                 .px_2p5()
-                                .py(px(6.))
+                                .py(ui_px(6.))
                                 .rounded(crate::theme::radius::control())
                                 .cursor_pointer()
                                 .when(is_sel, |d| d.bg(row_selected))
@@ -230,7 +231,7 @@ impl AgentCockpitApp {
                                                 .gap_2()
                                                 .child(
                                                     Icon::new(LucideIconName::Sparkles)
-                                                        .size(px(13.))
+                                                        .size(ui_px(13.))
                                                         .text_color(if is_sel { fg } else { muted }),
                                                 )
                                                 .child(
@@ -249,7 +250,7 @@ impl AgentCockpitApp {
                                                         .flex_1()
                                                         .min_w_0()
                                                         .truncate()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(muted)
                                                         .child(
                                                             s.description
@@ -268,11 +269,11 @@ impl AgentCockpitApp {
                                                     r.child(
                                                         div()
                                                             .px_1p5()
-                                                            .py(px(1.))
+                                                            .py(ui_px(1.))
                                                             .rounded(crate::theme::radius::compact())
                                                             .bg(kbd_pill_bg)
                                                             .font_family(crate::theme::MONO_FONT)
-                                                            .text_size(px(9.5))
+                                                            .text_size(ui_px(9.5))
                                                             .text_color(fg)
                                                             .child("Tab"),
                                                     )

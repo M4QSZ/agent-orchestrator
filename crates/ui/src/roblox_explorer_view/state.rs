@@ -1,5 +1,6 @@
 //! Estado del panel Roblox Studio Explorer, vista previa de arrastre y helpers del árbol.
 
+use crate::readability::ui_px;
 use super::super::*;
 use orchestrator_runtime::roblox_explorer::{
     RobloxNodeInspect, RobloxTreeNode, RobloxUiAuditReport, StudioInstanceInfo, WatchItem,
@@ -31,9 +32,9 @@ impl Render for DraggedRobloxNodePreview {
         };
         h_flex()
             .px_2p5()
-            .py(px(5.))
+            .py(ui_px(5.))
             .gap_1p5()
-            .max_w(px(280.))
+            .max_w(ui_px(280.))
             .rounded_full()
             .bg(pal.popover)
             .border_1()
@@ -42,13 +43,13 @@ impl Render for DraggedRobloxNodePreview {
             .items_center()
             .child(
                 Icon::new(self.icon)
-                    .size(px(12.5))
+                    .size(ui_px(12.5))
                     .text_color(self.icon_color)
                     .flex_shrink_0(),
             )
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(ui_px(11.5))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(fg)
                     .truncate()
@@ -57,7 +58,7 @@ impl Render for DraggedRobloxNodePreview {
             .when_some(self.context.clone(), |row, ctx_label| {
                 row.child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .text_color(gpui::Hsla { alpha: 0.72, ..muted })
                         .truncate()
                         .child(ctx_label),

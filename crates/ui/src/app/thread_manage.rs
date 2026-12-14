@@ -54,7 +54,7 @@ impl AgentCockpitApp {
         };
         let dark = cx.theme().is_dark();
         let pal = floating_palette(dark);
-        Some(h_flex().id("task-notice").occlude().absolute().bottom(px(18.)).right(px(18.))
+        Some(h_flex().id("task-notice").occlude().absolute().bottom(crate::readability::ui_px(18.)).right(crate::readability::ui_px(18.))
             .gap_2().pl_3().pr_1().py_1().text_xs().items_center()
             .rounded(crate::theme::radius::surface()).border_1().border_color(pal.border)
             .bg(pal.menu_bg).shadow(floating_card_shadow(dark, false))

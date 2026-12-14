@@ -683,10 +683,10 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .id("command-output")
-                            .max_h(px(440.))
+                            .max_h(crate::readability::ui_px(440.))
                             .overflow_y_scroll()
                             .font_family(crate::theme::MONO_FONT)
-                            .text_size(px(11.5))
+                            .text_size(crate::readability::ui_px(11.5))
                             .text_color(fg)
                             .whitespace_normal()
                             .children(self.command_output.lines().map(|line| div().child(line.to_string()))),

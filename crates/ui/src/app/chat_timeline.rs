@@ -1,5 +1,6 @@
 //! Línea de tiempo lateral del chat y recuperación de turnos interrumpidos.
 
+use crate::readability::ui_px;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -140,14 +141,14 @@ impl Render for TimelineAudioBarsView {
                 };
                 let tick_col = blend_rgba(bar.base_col, bar.active_mono, wave_energy * 0.88);
                 let bar_div = div()
-                    .w(px(w))
-                    .h(px(h))
+                    .w(ui_px(w))
+                    .h(ui_px(h))
                     .rounded_full()
                     .bg(tick_col);
 
                 div()
                     .w_full()
-                    .h(px(fixed_slot_h))
+                    .h(ui_px(fixed_slot_h))
                     .opacity(row_op)
                     .overflow_hidden()
                     .flex()
@@ -297,7 +298,7 @@ impl AgentCockpitApp {
             || self.chat_list_state.is_scrolled_to_end().unwrap_or(false)
             || (self.chat_list_state.max_offset_for_scrollbar().y
                 + self.chat_list_state.scroll_px_offset_for_scrollbar().y
-                <= px(16.));
+                <= ui_px(16.));
         let markers: Vec<(usize, &ChatTurn)> = thread
             .turns
             .iter()
@@ -573,13 +574,13 @@ impl AgentCockpitApp {
                     let tick_col = blend_rgba(bar.base_col, bar.active_mono, wave_energy * 0.88);
                     div()
                         .w_full()
-                        .h(px(fixed_slot_h))
+                        .h(ui_px(fixed_slot_h))
                         .opacity(row_op)
                         .overflow_hidden()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(div().w(px(w)).h(px(h)).rounded_full().bg(tick_col))
+                        .child(div().w(ui_px(w)).h(ui_px(h)).rounded_full().bg(tick_col))
                 }))
                 .into_any_element()
         };
@@ -657,10 +658,10 @@ impl AgentCockpitApp {
                 cx.notify();
             }))
             .absolute()
-            .left(px(8.))
-            .top(px(56.))
-            .bottom(px(56.))
-            .w(px(rail_width))
+            .left(ui_px(8.))
+            .top(ui_px(56.))
+            .bottom(ui_px(56.))
+            .w(ui_px(rail_width))
             .min_h_0()
             .items_start()
             .justify_center()
@@ -689,7 +690,7 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("chat-timeline-slot", slot_key))
                                     .w_full()
-                                    .h(px(fixed_slot_h))
+                                    .h(ui_px(fixed_slot_h))
                                     .cursor_pointer()
                                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                         if *hovered {
@@ -734,8 +735,8 @@ impl AgentCockpitApp {
                         .id("timeline-selection-bar")
                         .absolute()
                         .top_0()
-                        .left(px(rail_width))
-                        .w(px(310.))
+                        .left(ui_px(rail_width))
+                        .w(ui_px(310.))
                         .occlude()
                         .px_2()
                         .rounded(crate::theme::radius::surface())

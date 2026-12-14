@@ -2,6 +2,20 @@ use super::{SMALL, Stage, inside};
 use gpui::{Bounds, point, px, size};
 
 #[test]
+fn reduced_motion_stops_a_walk_and_allows_manual_dragging() {
+    let mut stage = Stage::new();
+    stage.play.motion = super::Motion::Walk(36.);
+    assert!(stage.stop_autonomous_motion());
+    assert_eq!(stage.play.motion, super::Motion::Rest);
+    assert!(!stage.stop_autonomous_motion());
+    let anchor = point(px(8.), px(10.));
+    stage.begin_drag(anchor);
+    stage.stop_autonomous_motion();
+    assert!(stage.dragging);
+    assert_eq!(stage.anchor, anchor);
+}
+
+#[test]
 fn pinned_pets_pack_mixed_sizes_and_close_gaps_after_unpinning() {
     let screen = Bounds::new(point(px(-1200.), px(30.)), size(px(1200.), px(800.)));
     let main = Bounds::new(point(px(-990.), px(300.)), size(px(800.), px(440.)));

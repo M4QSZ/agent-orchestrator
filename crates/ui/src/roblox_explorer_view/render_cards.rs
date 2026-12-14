@@ -1,5 +1,6 @@
 //! Tarjetas colapsables de UI Layout / Overlap Audit y Watchlist en vivo (`$0`).
 
+use crate::readability::ui_px;
 use super::super::*;
 use orchestrator_runtime::roblox_explorer::{self, RobloxUiAuditReport};
 
@@ -38,7 +39,7 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .truncate()
@@ -71,7 +72,7 @@ impl AgentCockpitApp {
             .when(visible_issues.is_empty(), |c| {
                 c.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .text_color(if is_dark { rgb(0x4ade80) } else { rgb(0x15803d) })
                         .child(format!(
                             "OK · {} ScreenGui(s), {} GuiObjects sin solapes ni recortes.",
@@ -97,7 +98,7 @@ impl AgentCockpitApp {
                     .id(("rbx-ui-issue", ix))
                     .w_full()
                     .px_1p5()
-                    .py(px(2.))
+                    .py(ui_px(2.))
                     .rounded(crate::theme::radius::micro())
                     .cursor_pointer()
                     .hover(move |s| s.bg(row_hover))
@@ -111,7 +112,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_size(px(9.))
+                                    .text_size(ui_px(9.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(sev_col)
                                     .flex_shrink_0()
@@ -121,7 +122,7 @@ impl AgentCockpitApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(9.5))
+                                    .text_size(ui_px(9.5))
                                     .font_family(crate::theme::MONO_FONT)
                                     .text_color(fg)
                                     .truncate()
@@ -130,7 +131,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(ui_px(9.5))
                             .text_color(muted)
                             .whitespace_normal()
                             .child(issue.detail),
@@ -139,7 +140,7 @@ impl AgentCockpitApp {
             .when(total_issues > 8, |c| {
                 c.child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(ui_px(9.5))
                         .text_color(muted)
                         .child(format!(
                             "+{} {}",
@@ -181,7 +182,7 @@ impl AgentCockpitApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .child(format!("Watchlist ($0 · {})", items.len())),
@@ -244,7 +245,7 @@ impl AgentCockpitApp {
             .when(items.is_empty(), |c| {
                 c.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .text_color(muted)
                         .whitespace_normal()
                         .child(crate::i18n::t("Inspect (👁) a node. Pin (📌) an Attribute or select '+ Watch' on a ValueBase to read and edit live in Play (Client/Server) or Edit without print().", "Inspecciona (👁) un nodo y pulsa 📌 en un Attribute o '+ Watch' en un ValueBase para leer/editar en vivo en Play (Client/Server) o Edit sin print().")),
@@ -292,10 +293,10 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .px_1()
-                                    .py(px(1.))
+                                    .py(ui_px(1.))
                                     .rounded(crate::theme::radius::micro())
                                     .bg(dm_bg)
-                                    .text_size(px(9.))
+                                    .text_size(ui_px(9.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
                                     .flex_shrink_0()
@@ -305,7 +306,7 @@ impl AgentCockpitApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .font_family(crate::theme::MONO_FONT)
                                     .text_color(fg)
                                     .truncate()
@@ -315,13 +316,13 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("rbx-watch-val", ix))
                                     .px_1p5()
-                                    .py(px(1.5))
+                                    .py(ui_px(1.5))
                                     .rounded(crate::theme::radius::micro())
                                     .bg(badge_bg)
                                     .border_1()
                                     .border_color(if is_editing { pal.border } else { pal.hairline })
                                     .cursor_pointer()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .font_family(crate::theme::MONO_FONT)
                                     .text_color(if item.error.is_some() {
                                         cx.theme().danger
@@ -356,7 +357,7 @@ impl AgentCockpitApp {
                                     .id(("rbx-watch-del", ix))
                                     .cursor_pointer()
                                     .px_1()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .hover(|s| s.text_color(cx.theme().danger))
                                     .on_click(cx.listener(move |this, _, _, cx| {

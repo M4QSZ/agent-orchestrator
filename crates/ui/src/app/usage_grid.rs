@@ -1,5 +1,6 @@
 //! Grilla 2x2 de cuotas por motor, barras de progreso y métricas de disco/sesión.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn metric_row(label: &str, value: String, muted: gpui::Hsla) -> impl IntoElement + use<> {
@@ -38,13 +39,13 @@ pub(in crate::app) fn metric_row_tip(
         .w_full()
         .rounded(crate::theme::radius::compact())
         .px_1p5()
-        .py(px(2.5))
+        .py(ui_px(2.5))
         .hover(move |s| s.bg(row_hover))
         .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
         .justify_between()
         .items_center()
         .gap_2()
-        .text_size(px(11.))
+        .text_size(ui_px(11.))
         .child(
             div()
                 .flex_1()
@@ -90,14 +91,14 @@ pub(in crate::app) fn render_quota_bars(
                 .id((id_prefix, wix))
                 .w_full()
                 .tooltip(move |w, cx| make_wrapped_tooltip(wtip.clone(), w, cx))
-                .gap(px(4.))
+                .gap(ui_px(4.))
                 .child(
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .items_center()
                         .gap_1p5()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .child(crate::usage_ring::mini_ring(Some(rem), 12.))
                         .child(
                             div()
@@ -110,14 +111,14 @@ pub(in crate::app) fn render_quota_bars(
                             line.child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .child(reset),
                             )
                         })
                         .child(
                             div()
-                                .w(px(36.))
+                                .w(ui_px(36.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -128,7 +129,7 @@ pub(in crate::app) fn render_quota_bars(
                 .child(
                     div()
                         .w_full()
-                        .h(px(5.))
+                        .h(ui_px(5.))
                         .rounded_full()
                         .overflow_hidden()
                         .bg(bar_track)
@@ -311,7 +312,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
                             .items_center()
                             .child(crate::usage_ring::provider_mark(kind, kind_accent(kind, is_dark), 14.))
                             .when(kind == AgentKind::OpenCode && !tel.windows.is_empty(), |header| {
-                                header.child(gpui::svg().path("providers/copilot.svg").size(px(13.))
+                                header.child(gpui::svg().path("providers/copilot.svg").size(ui_px(13.))
                                     .flex_shrink_0().text_color(muted))
                             })
                             .child(div().flex_1().min_w_0().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(title)),
@@ -320,10 +321,10 @@ pub(in crate::app) fn render_usage_2x2_grid(
                         div()
                             .flex_shrink_0()
                             .px_2()
-                            .py(px(1.5))
+                            .py(ui_px(1.5))
                             .rounded_full()
                             .bg(pal.pill_bg)
-                            .text_size(px(9.5))
+                            .text_size(ui_px(9.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(muted)
                             .child(
@@ -335,7 +336,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
             )
             .child(div().w_full().h(px(1.)).bg(pal.hairline))
             .when(tel.windows.is_empty(), |card| {
-                card.child(div().text_size(px(11.)).text_color(muted).child(
+                card.child(div().text_size(ui_px(11.)).text_color(muted).child(
                     if tel.logged_in {
                         "Conectado · sin ventana activa"
                     } else {
@@ -362,7 +363,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
             })
             .when(show_notes && tel.windows.is_empty() && !has_rows, |c| {
                 c.when_some(tel.note.clone(), |cc, note| {
-                    cc.child(div().text_size(px(10.)).text_color(muted).child(note))
+                    cc.child(div().text_size(ui_px(10.)).text_color(muted).child(note))
                 })
             })
     };

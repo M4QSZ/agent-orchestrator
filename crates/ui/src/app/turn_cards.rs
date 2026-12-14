@@ -1,5 +1,6 @@
 //! Barra de copiado rápido por turno y tarjeta de diagnóstico de fallos.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(super) fn starred_output_color(is_dark: bool) -> gpui::Hsla {
@@ -50,12 +51,12 @@ impl AgentCockpitApp {
                 h_flex()
                     .id(("copy-answer", turn_id))
                     .px_1p5()
-                    .py(px(2.))
+                    .py(ui_px(2.))
                     .rounded(crate::theme::radius::compact())
                     .items_center()
                     .gap_1()
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(ui_px(11.))
                     .text_color(if copied { fg } else { muted })
                     .hover(move |s| s.bg(hover_bg).text_color(fg))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -69,7 +70,7 @@ impl AgentCockpitApp {
                             cx.notify();
                         }
                     }))
-                    .child(Icon::new(if copied { LucideIconName::Check } else { LucideIconName::Copy }).size(px(11.5)))
+                    .child(Icon::new(if copied { LucideIconName::Check } else { LucideIconName::Copy }).size(ui_px(11.5)))
                     .child(if copied {
                         crate::i18n::t("Copied", "Copiado")
                     } else {
@@ -81,7 +82,7 @@ impl AgentCockpitApp {
                     h_flex()
                         .id(("star-answer", turn_id))
                         .px_1p5()
-                        .py(px(2.))
+                        .py(ui_px(2.))
                         .rounded(crate::theme::radius::compact())
                         .items_center()
                         .justify_center()
@@ -113,7 +114,7 @@ impl AgentCockpitApp {
                                 } else {
                                     sidebar_rows::STAR_OUTLINE_ICON_SVG
                                 })
-                                .size(px(12.)),
+                                .size(ui_px(12.)),
                         ),
                 )
             })
@@ -167,8 +168,8 @@ impl AgentCockpitApp {
                         let ver_cwd = cwd_for_menu.clone();
 
                         v_flex()
-                                .w(px(POPOVER_MENU_W))
-                                .gap(px(2.))
+                                .w(ui_px(POPOVER_MENU_W))
+                                .gap(ui_px(2.))
                                 .child(menu_section_header(
                                     crate::i18n::t("ACTIONS", "ACCIONES"),
                                     p_muted,
@@ -178,7 +179,7 @@ impl AgentCockpitApp {
                                         .id(("fork-turn", turn_id))
                                         .w_full()
                                         .px_2p5()
-                                        .py(px(6.5))
+                                        .py(ui_px(6.5))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .gap_2()
@@ -188,7 +189,7 @@ impl AgentCockpitApp {
                                             v_fork.update(cx, |this, cx| this.fork_thread_at_turn(turn_id, window, cx));
                                             pop.dismiss(window, cx);
                                         }))
-                                        .child(Icon::new(LucideIconName::Plus).size(px(13.)).text_color(p_muted))
+                                        .child(Icon::new(LucideIconName::Plus).size(ui_px(13.)).text_color(p_muted))
                                         .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Fork from here", "Bifurcar desde aquí"))),
                                 )
                                 .child(
@@ -196,7 +197,7 @@ impl AgentCockpitApp {
                                         .id(("second-opinion-turn", turn_id))
                                         .w_full()
                                         .px_2p5()
-                                        .py(px(6.5))
+                                        .py(ui_px(6.5))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .gap_2()
@@ -206,7 +207,7 @@ impl AgentCockpitApp {
                                             v_op.update(cx, |this, cx| this.request_second_opinion(turn_id, window, cx));
                                             pop.dismiss(window, cx);
                                         }))
-                                        .child(Icon::new(LucideIconName::Sparkles).size(px(13.)).text_color(p_muted))
+                                        .child(Icon::new(LucideIconName::Sparkles).size(ui_px(13.)).text_color(p_muted))
                                         .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Get 2nd opinion", "Pedir 2da opinión"))),
                                 )
                                 .when(show_verify_in_menu, |menu| {
@@ -215,7 +216,7 @@ impl AgentCockpitApp {
                                             .id(("verify-turn", turn_id))
                                             .w_full()
                                             .px_2p5()
-                                            .py(px(6.5))
+                                            .py(ui_px(6.5))
                                             .rounded(crate::theme::radius::control())
                                             .items_center()
                                             .gap_2()
@@ -232,7 +233,7 @@ impl AgentCockpitApp {
                                                 });
                                                 pop.dismiss(window, cx);
                                             }))
-                                            .child(Icon::new(LucideIconName::Check).size(px(13.)).text_color(p_muted))
+                                            .child(Icon::new(LucideIconName::Check).size(ui_px(13.)).text_color(p_muted))
                                             .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Verify build", "Verificar compilación"))),
                                     )
                                 })
@@ -264,7 +265,7 @@ impl AgentCockpitApp {
                             .bg(chip_bg)
                             .border_1()
                             .border_color(chip_border)
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .child(crate::i18n::t("Verifying…", "Verificando…")),
                     ),
@@ -276,7 +277,7 @@ impl AgentCockpitApp {
                             .bg(chip_bg)
                             .border_1()
                             .border_color(chip_border)
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(fg)
                             .child(crate::i18n::t("✓ Build OK", "✓ Compila OK")),
                     ),
@@ -365,7 +366,7 @@ impl AgentCockpitApp {
                         .bg(chip_bg)
                         .border_1()
                         .border_color(chip_border)
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .text_color(muted)
                         .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                         .child(short),
@@ -532,7 +533,7 @@ impl AgentCockpitApp {
                                 render_interrupted_glyph(is_dark).into_any_element()
                             } else {
                                 Icon::new(icon_name)
-                                    .size(px(13.))
+                                    .size(ui_px(13.))
                                     .text_color(icon_color)
                                     .into_any_element()
                             })
@@ -540,10 +541,10 @@ impl AgentCockpitApp {
                                 div()
                                     .flex_shrink_0()
                                     .px_1p5()
-                                    .py(px(0.5))
+                                    .py(ui_px(0.5))
                                     .rounded(crate::theme::radius::compact())
                                     .bg(tag_bg)
-                                    .text_size(px(9.5))
+                                    .text_size(ui_px(9.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .child(tag),
@@ -561,7 +562,7 @@ impl AgentCockpitApp {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .truncate()
                                         .child(format!("· {inline_summary}")),
@@ -649,7 +650,7 @@ impl AgentCockpitApp {
                 };
                 card.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .whitespace_normal()
                         .text_color(muted)
                         .child(format!(
@@ -662,7 +663,7 @@ impl AgentCockpitApp {
                         div()
                             .id(("turn-error-text", turn_id))
                             .w_full()
-                            .max_h(px(240.))
+                            .max_h(ui_px(240.))
                             .overflow_y_scroll()
                             .px_2p5()
                             .py_2()
@@ -671,7 +672,7 @@ impl AgentCockpitApp {
                             .border_color(detail_border)
                             .bg(detail_bg)
                             .font_family(crate::theme::MONO_FONT)
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .whitespace_normal()
                             .children(preview.lines().map(move |line| {
                                 div().text_color(line_col).child(line.to_owned())
@@ -685,7 +686,7 @@ impl AgentCockpitApp {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .child(if is_en {
@@ -698,7 +699,7 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("turn-error-console-tail", turn_id))
                                     .w_full()
-                                    .max_h(px(160.))
+                                    .max_h(ui_px(160.))
                                     .overflow_y_scroll()
                                     .px_2p5()
                                     .py_1p5()
@@ -707,7 +708,7 @@ impl AgentCockpitApp {
                                     .border_color(detail_border)
                                     .bg(detail_bg)
                                     .font_family(crate::theme::MONO_FONT)
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .whitespace_normal()
                                     .children(console_tail.into_iter().map(move |line| {
                                         div().text_color(muted).child(line)
@@ -718,7 +719,7 @@ impl AgentCockpitApp {
                 .when(preview != redacted_err, |c| {
                     c.child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(muted)
                             .child(crate::i18n::t(
                                 "Partial view. Copy keeps the full text.",

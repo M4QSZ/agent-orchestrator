@@ -1,5 +1,6 @@
 //! Panel lateral de inspección detallada de subagentes delegados.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn normalize_subagent_rel_path(raw: &str, ws_root_norm: &str) -> String {
@@ -70,12 +71,12 @@ impl AgentCockpitApp {
             )
         };
         let section = |title: &'static str| {
-            div().pt_2().text_size(px(11.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(muted).child(title)
+            div().pt_2().text_size(ui_px(11.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(muted).child(title)
         };
         let row = |label: &'static str, value: String| {
             h_flex()
                 .gap_2()
-                .child(div().w(px(64.)).flex_none().text_xs().text_color(muted).child(label))
+                .child(div().w(ui_px(64.)).flex_none().text_xs().text_color(muted).child(label))
                 .child(div().flex_1().min_w_0().truncate().text_xs().child(value))
         };
         let step_skip = session.activity.len().saturating_sub(60);
@@ -142,7 +143,7 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .child(
                                     Icon::new(LucideIconName::FileText)
-                                        .size(px(12.))
+                                        .size(ui_px(12.))
                                         .flex_shrink_0()
                                         .text_color(if is_modified { gpui::rgb_to_hsla(ok_col) } else { muted }),
                                 )
@@ -159,10 +160,10 @@ impl AgentCockpitApp {
                                     div()
                                         .flex_shrink_0()
                                         .px_1p5()
-                                        .py(px(0.5))
+                                        .py(ui_px(0.5))
                                         .rounded_full()
                                         .bg(count_bg)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(muted)
                                         .child(count.to_string()),
@@ -201,7 +202,7 @@ impl AgentCockpitApp {
                     div()
                         .id((id_prefix, 9996usize))
                         .w_full()
-                        .max_h(px(280.))
+                        .max_h(ui_px(280.))
                         .overflow_y_scroll()
                         .child(
                             v_flex()
@@ -256,7 +257,7 @@ impl AgentCockpitApp {
                                                     })
                                                     .child(
                                                         Icon::new(LucideIconName::FileText)
-                                                            .size(px(12.))
+                                                            .size(ui_px(12.))
                                                             .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                                                     )
                                                     .child(
@@ -274,7 +275,7 @@ impl AgentCockpitApp {
                                                                 .flex_1()
                                                                 .min_w_0()
                                                                 .truncate()
-                                                                .text_size(px(11.))
+                                                                .text_size(ui_px(11.))
                                                                 .text_color(gpui::Hsla { alpha: 0.72, ..muted })
                                                                 .child(dir_s),
                                                         )
@@ -335,7 +336,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .flex_shrink_0()
                     .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .py_2p5()
                     .items_center()
@@ -351,7 +352,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .size(px(22.))
+                                    .size(ui_px(22.))
                                     .rounded(crate::theme::radius::compact())
                                     .bg(badge_bg)
                                     .border_1()
@@ -416,7 +417,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1()
                                 .px_2()
-                                .py(px(3.))
+                                .py(ui_px(3.))
                                 .rounded(crate::theme::radius::control())
                                 .border_1()
                                 .border_color(if is_sel { sel_bd } else { border })
@@ -430,7 +431,7 @@ impl AgentCockpitApp {
                                 .child(crate::usage_ring::provider_mark_for_model(pk, &ps.model, p_rgb, 11.))
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(if is_sel {
                                             gpui::FontWeight::SEMIBOLD
                                         } else {
@@ -487,7 +488,7 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .gap_1()
                                             .px_2()
-                                            .py(px(2.))
+                                            .py(ui_px(2.))
                                             .rounded_full()
                                             .bg(status_bg)
                                             .when(running, |r| {
@@ -500,7 +501,7 @@ impl AgentCockpitApp {
                                             })
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(status_fg)
                                                     .child(format!("{} · {}s", session.status, secs)),
@@ -542,7 +543,7 @@ impl AgentCockpitApp {
                                         .w_full()
                                         .flex_shrink_0()
                                         .p_1p5()
-                                        .gap(px(2.))
+                                        .gap(ui_px(2.))
                                         .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                         .border_1()
                                         .border_color(pal.hairline)

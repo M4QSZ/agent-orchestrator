@@ -1,5 +1,6 @@
 //! Cajón inferior de inspección y fusión de diffs de Git worktrees aislados.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -95,11 +96,11 @@ impl AgentCockpitApp {
                 .id("worktree-diff-drawer")
                 .occlude()
                 .absolute()
-                .top(px(46.))
-                .right(px(16.))
-                .bottom(px(16.))
-                .w(px(460.))
-                .max_w(px(460.))
+                .top(ui_px(46.))
+                .right(ui_px(16.))
+                .bottom(ui_px(16.))
+                .w(ui_px(460.))
+                .max_w(ui_px(460.))
                 .rounded(crate::theme::radius::panel())
                 .rounded_smoothing_ios()
                 .bg(drawer_bg)
@@ -135,7 +136,7 @@ impl AgentCockpitApp {
                         .child(
                             div()
                                 .id("wt-drawer-close")
-                                .size(px(26.))
+                                .size(ui_px(26.))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
@@ -153,7 +154,7 @@ impl AgentCockpitApp {
                                     this.worktree_diff_open = false;
                                     cx.notify();
                                 }))
-                                .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
+                                .child(Icon::new(LucideIconName::Close).size(ui_px(13.5)).text_color(muted)),
                         ),
                 )
                 .child(
@@ -282,7 +283,7 @@ impl AgentCockpitApp {
                 .child(
                     v_flex()
                         .id("wt-files-scroll")
-                        .max_h(px(180.))
+                        .max_h(ui_px(180.))
                         .overflow_y_scroll()
                         .children(file_rows),
                 )
@@ -297,7 +298,7 @@ impl AgentCockpitApp {
                         .bg(modal_surface_bg(is_dark))
                         .border_1()
                         .border_color(pal.hairline)
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .font_family(crate::theme::MONO_FONT)
                         .text_color(muted)
                         .child(if excerpt.is_empty() {

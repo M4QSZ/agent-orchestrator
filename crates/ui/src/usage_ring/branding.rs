@@ -1,6 +1,7 @@
 //! Iconografía SVG de proveedores de IA, rasterización HiDPI del ícono Gemini y colores de marca.
 
-use gpui::{IntoElement, Styled, px, rgb};
+use crate::readability::ui_px;
+use gpui::{IntoElement, Styled, rgb};
 use orchestrator_core::AgentKind;
 
 const OFFICIAL_GEMINI_SVG: &[u8] = include_bytes!("../../assets/providers/gemini-color.svg");
@@ -75,7 +76,7 @@ pub fn gemini_four_color_mark(size: f32) -> gpui::AnyElement {
         Some(rasterize_official_gemini(&cx.svg_renderer(), phys_px))
     })
     .flex_shrink_0()
-    .size(px(size))
+    .size(ui_px(size))
     .into_any_element()
 }
 
@@ -86,7 +87,7 @@ pub fn antigravity_four_color_mark(size: f32) -> gpui::AnyElement {
         Some(rasterize_official_antigravity(&cx.svg_renderer(), phys_px))
     })
     .flex_shrink_0()
-    .size(px(size))
+    .size(ui_px(size))
     .into_any_element()
 }
 
@@ -128,7 +129,7 @@ pub fn provider_mark_by_slug(slug: &str, color: gpui::Rgba, size: f32) -> gpui::
         "antigravity" => antigravity_four_color_mark(size),
         _ => gpui::svg()
             .data(provider_svg_bytes_by_slug(slug))
-            .size(px(size))
+            .size(ui_px(size))
             .flex_shrink_0()
             .text_color(color)
             .into_any_element(),
@@ -140,7 +141,7 @@ pub fn provider_mark_by_slug(slug: &str, color: gpui::Rgba, size: f32) -> gpui::
 pub fn provider_icon_by_slug(slug: &str, color: gpui::Rgba, size: f32) -> gpui::Svg {
     gpui::svg()
         .data(provider_svg_bytes_by_slug(slug))
-        .size(px(size))
+        .size(ui_px(size))
         .flex_shrink_0()
         .text_color(color)
 }
@@ -330,7 +331,7 @@ pub fn provider_mark_for_model(
     };
     gpui::svg()
         .data(bytes)
-        .size(px(size))
+        .size(ui_px(size))
         .flex_shrink_0()
         .text_color(color)
         .into_any_element()

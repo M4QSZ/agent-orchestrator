@@ -659,7 +659,7 @@ impl AgentCockpitApp {
                             }))
                             .child(
                                 Icon::new(LucideIconName::Pencil)
-                                    .size(px(15.))
+                                    .size(crate::readability::ui_px(15.))
                                     .text_color(cx.theme().primary),
                             )
                             .child(
@@ -681,7 +681,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 Icon::new(LucideIconName::ChevronRight)
-                                    .size(px(14.))
+                                    .size(crate::readability::ui_px(14.))
                                     .text_color(muted),
                             )
                     }),

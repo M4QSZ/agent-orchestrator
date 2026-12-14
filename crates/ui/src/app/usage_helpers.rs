@@ -1,5 +1,6 @@
 //! Cálculo de tooltips de cuotas, burbuja de uso y ranking de valor por modelo.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -345,8 +346,8 @@ impl AgentCockpitApp {
         div()
             .id("usage-rich-hover")
             .flex_shrink_0()
-            .h(px(24.))
-            .px(px(6.))
+            .h(ui_px(24.))
+            .px(ui_px(6.))
             .rounded(crate::theme::radius::compact())
             .flex()
             .items_center()
@@ -368,8 +369,8 @@ impl AgentCockpitApp {
             }))
             .child(
                 div()
-                    .w(px(30.))
-                    .h(px(4.))
+                    .w(ui_px(30.))
+                    .h(ui_px(4.))
                     .rounded_full()
                     .bg(rail_bg)
                     .overflow_hidden()
@@ -451,8 +452,8 @@ impl AgentCockpitApp {
                 panel
                     .child(
                         h_flex()
-                            .p(px(2.))
-                            .gap(px(2.))
+                            .p(ui_px(2.))
+                            .gap(ui_px(2.))
                             .flex_wrap()
                             .rounded(crate::theme::radius::control())
                             .bg(pal.pill_bg)
@@ -472,10 +473,10 @@ impl AgentCockpitApp {
                                     div()
                                         .id(("model-value-task", index))
                                         .px_2p5()
-                                        .py(px(3.5))
+                                        .py(ui_px(3.5))
                                         .rounded(crate::theme::radius::compact())
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .when(active, |d| {
                                             d.bg(pal.pill_active_bg)
                                                 .text_color(fg)
@@ -494,13 +495,13 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child(
-                        div().text_size(px(11.)).text_color(muted).child(format!(
+                        div().text_size(ui_px(11.)).text_color(muted).child(format!(
                             "{} modelos · Orden del Modo Auto · Las rutas sin puntuación requieren verificación o disponibilidad.",
                             ranks.len()
                         )),
                     )
                     .child(
-                        v_flex().id("model-value-rows").max_h(px(320.)).overflow_y_scroll().gap_1p5()
+                        v_flex().id("model-value-rows").max_h(ui_px(320.)).overflow_y_scroll().gap_1p5()
                             .children(ranks.into_iter().map(|row| {
                                 let identity = format!("{} · {}", kind_short(row.kind), row.model_id);
                                 let evidence = if row.measured_runs == 0 {
@@ -526,8 +527,8 @@ impl AgentCockpitApp {
                                     .child(
                                         v_flex().flex_1().min_w_0()
                                             .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(row.label))
-                                            .child(div().text_size(px(10.)).text_color(muted).child(identity))
-                                            .child(div().text_size(px(10.)).text_color(muted).child(format!("{evidence} · {}", row.note))),
+                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(identity))
+                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(format!("{evidence} · {}", row.note))),
                                     )
                                     .child(
                                         v_flex().flex_shrink_0().items_end().gap_0p5()
@@ -535,15 +536,15 @@ impl AgentCockpitApp {
                                                 let (t_fg, t_bg) = tier_badge_colors(row.tier.tag(), is_dark);
                                                 div()
                                                     .px_2()
-                                                    .py(px(1.5))
+                                                    .py(ui_px(1.5))
                                                     .rounded_full()
                                                     .bg(t_bg)
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(t_fg)
                                                     .child(tier)
                                             })
-                                            .child(div().text_size(px(10.)).text_color(muted).child(row.cost_tier.tag())),
+                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(row.cost_tier.tag())),
                                     )
                             })),
                     )

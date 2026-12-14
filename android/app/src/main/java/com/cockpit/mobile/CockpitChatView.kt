@@ -76,6 +76,8 @@ internal fun CockpitActivity.renderState() {
     visibleThread = selected
     if (!switched && content == visibleTranscript) return
     visibleTranscript = content
+    if (switched) expandedSubagentTurns.clear()
+    val visibleSubagentTurns = mutableSetOf<String>()
 
     val nearBottom = chatScroll.scrollY + chatScroll.height >= messages.height - dp(120)
     messages.removeAllViews()
@@ -108,6 +110,10 @@ internal fun CockpitActivity.renderState() {
         val tokensCount = turn.optLong("tokens", 0L)
         val modFiles = turn.optJSONArray("modified_files")
         val subagents = turn.optJSONArray("subagents")
+        val turnId = turn.optString("id").takeIf { it.isNotBlank() && it != "null" }
+        if (!mine && turnId != null && subagents != null && subagents.length() > 0) {
+            visibleSubagentTurns.add(turnId)
+        }
 
         if (mine) {
             addUserBubble(stripRemotePrefix(rawText), turn.optJSONArray("attachments"))
@@ -122,10 +128,12 @@ internal fun CockpitActivity.renderState() {
                 tokensCount = tokensCount,
                 modifiedFiles = modFiles,
                 subagents = subagents,
+                turnId = turnId,
                 streaming = isRunning && i == turns.length() - 1,
             )
         }
     }
+    expandedSubagentTurns.retainAll(visibleSubagentTurns)
     if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
 
@@ -135,18 +143,24 @@ internal fun CockpitActivity.stripRemotePrefix(raw: String): String {
     return if (match != null) trimmed.removePrefix(match.value) else trimmed
 }
 
+private fun CockpitActivity.messageLayout() = LinearLayout.LayoutParams(-1, -2).apply {
+    val space = dp(chatReading.gap)
+    topMargin = space / 2
+    bottomMargin = space - topMargin
+}
+
 internal fun CockpitActivity.addUserBubble(message: String, attachments: JSONArray? = null) {
     val wrap = column().apply { gravity = Gravity.END }
-    val bubble = text(message, 15, CockpitTheme.ink).apply {
+    val bubble = text(message, chatReading.size, CockpitTheme.ink).apply {
         background = cardDrawable(CockpitTheme.userPillBg, CockpitTheme.userPillBorder, 16)
-        setPadding(dp(14), dp(10), dp(14), dp(10))
+        setPadding(dp(14), dp(chatReading.bubblePadding), dp(14), dp(chatReading.bubblePadding))
         setLineSpacing(dp(2).toFloat(), 1.15f)
         setTextIsSelectable(true)
     }
     wrap.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(48); gravity = Gravity.END })
     val imgs = extractImagePaths(message, attachments)
     if (imgs.isNotEmpty()) appendInlineImages(wrap, imgs)
-    messages.addView(wrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+    messages.addView(wrap, messageLayout())
 }
 
 internal fun formatCompactTokens(total: Long): String = when {
@@ -166,8 +180,9 @@ internal fun CockpitActivity.addAssistantCard(
     modifiedFiles: JSONArray? = null,
     subagents: JSONArray? = null,
     streaming: Boolean = false,
+    turnId: String? = null,
 ) {
-    val cardView = column().apply { setPadding(dp(2), dp(6), dp(2), dp(10)) }
+    val cardView = column().apply { setPadding(dp(2), dp(chatReading.answerTop), dp(2), dp(chatReading.answerBottom)) }
 
     if (!modelLabel.isNullOrBlank()) {
         val meta = row().apply { gravity = Gravity.CENTER_VERTICAL }
@@ -226,7 +241,7 @@ internal fun CockpitActivity.addAssistantCard(
         for ((ix, block) in blocks.withIndex()) {
             when (block) {
                 is MessageBlock.TextBlock -> {
-                    val tv = text("", 15, CockpitTheme.ink).apply {
+                    val tv = text("", chatReading.size, CockpitTheme.ink).apply {
                         text = LanDiscovery.formatMarkdown(block.text)
                         setLineSpacing(dp(3).toFloat(), 1.2f)
                         setTextIsSelectable(true)
@@ -259,8 +274,9 @@ internal fun CockpitActivity.addAssistantCard(
                 cardView.addView(button, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
             }
             if (choices.after.isNotEmpty()) {
-                cardView.addView(text("", 15, CockpitTheme.ink).apply {
+                cardView.addView(text("", chatReading.size, CockpitTheme.ink).apply {
                     text = LanDiscovery.formatMarkdown(choices.after)
+                    setLineSpacing(dp(3).toFloat(), 1.2f)
                     setTextIsSelectable(true)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
@@ -270,7 +286,7 @@ internal fun CockpitActivity.addAssistantCard(
     }
 
     if (subagents != null && subagents.length() > 0) {
-        appendSubagentsBar(cardView, subagents)
+        appendSubagentsBar(cardView, subagents, turnId)
     }
     if (proMode && modifiedFiles != null && modifiedFiles.length() > 0) {
         appendModifiedFilesBox(cardView, modifiedFiles)
@@ -284,20 +300,37 @@ internal fun CockpitActivity.addAssistantCard(
         cardView.addView(err, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
-    messages.addView(cardView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(10) })
+    messages.addView(cardView, messageLayout())
 }
 
-private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents: JSONArray) {
+private fun subagentStatus(status: String) = when (status) {
+    "Trabajando", "Working" -> uiText("Working", "Trabajando")
+    "Listo", "Ready" -> uiText("Ready", "Listo")
+    "Interrumpido", "Interrupted" -> uiText("Interrupted", "Interrumpido")
+    "", "null" -> uiText("Unknown", "Sin estado")
+    else -> status
+}
+
+private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents: JSONArray, turnId: String?) {
     val count = subagents.length()
-    var subExpanded = false
-    val chev = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
+    var subExpanded = turnId != null && turnId in expandedSubagentTurns
+    val chev = iconView(if (subExpanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
     val subLabel = if (count == 1) {
         val s = subagents.optJSONObject(0)
-        "${s?.optString("model").orEmpty().ifBlank { "1 subagente" }} · ${s?.optString("status").orEmpty().ifBlank { uiText("Ready", "Listo") }}"
+        val name = s?.optString("model").orEmpty().ifBlank { uiText("1 subagent", "1 subagente") }
+        "$name · ${subagentStatus(s?.optString("status").orEmpty())}"
     } else {
-        (if (MobileLanguage.english) "$count subagents · Ready" else "$count subagentes · Listo")
+        val ready = (0 until count).count {
+            val status = subagents.optJSONObject(it)?.optString("status")
+            status == "Listo" || status == "Ready"
+        }
+        uiText("Subagents ready · $ready/$count", "Subagentes listos · $ready/$count")
     }
+    fun description() = subLabel + ", " + if (subExpanded) uiText("Expanded", "Desplegado") else uiText("Collapsed", "Contraído")
     val subBar = row().apply {
+        isFocusable = true
+        minimumHeight = dp(48)
+        contentDescription = description()
         gravity = Gravity.CENTER_VERTICAL
         background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
         setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -308,24 +341,25 @@ private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents
     val subList = column().apply {
         background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 12)
         setPadding(dp(10), dp(8), dp(10), dp(8))
-        visibility = View.GONE
+        visibility = if (subExpanded) View.VISIBLE else View.GONE
     }
     for (sIx in 0 until count) {
         val s = subagents.optJSONObject(sIx) ?: continue
-        val sRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+        val sRow = column().apply { setPadding(0, dp(3), 0, dp(3)) }
         val sTxt = listOfNotNull(
             s.optString("model").takeIf { it.isNotBlank() },
-            s.optString("title").takeIf { it.isNotBlank() }?.take(48),
+            s.optString("title").takeIf { it.isNotBlank() },
         ).joinToString(" · ")
-        sRow.addView(text(sTxt.ifBlank { uiText("Subagent", "Subagente") }, 12, CockpitTheme.ink).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        sRow.addView(text(s.optString("status").ifBlank { uiText("Ready", "Listo") }, 11, CockpitTheme.muted))
+        sRow.addView(text(sTxt.ifBlank { uiText("Subagent", "Subagente") }, 12, CockpitTheme.ink))
+        sRow.addView(text(subagentStatus(s.optString("status")), 11, CockpitTheme.muted))
         subList.addView(sRow, LinearLayout.LayoutParams(-1, -2))
     }
     subBar.setOnClickListener {
         subExpanded = !subExpanded
+        if (turnId != null) {
+            if (subExpanded) expandedSubagentTurns.add(turnId) else expandedSubagentTurns.remove(turnId)
+        }
+        subBar.contentDescription = description()
         chev.setImageDrawable(CockpitIcons.drawable(if (subExpanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, dp(12), CockpitTheme.muted))
         subList.visibility = if (subExpanded) View.VISIBLE else View.GONE
     }

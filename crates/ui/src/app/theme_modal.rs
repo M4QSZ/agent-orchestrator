@@ -1,5 +1,6 @@
 //! Modal selector de apariencia y paletas (23 presets en 5 grupos + acento monocromo + alto contraste).
 
+use crate::readability::ui_px;
 use super::*;
 use crate::theme::{
     ThemePreset, resolve_theme_spec,
@@ -17,7 +18,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn effective_glass_active(&self) -> bool {
-        self.theme_glass && !self.game_mode
+        self.theme_glass && !self.game_mode && !self.theme_high_contrast
     }
 
     pub(in crate::app) fn set_theme_options(
@@ -192,6 +193,13 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn open_accessibility(&mut self) {
+        self.modal_standalone = false;
+        self.compact_modal_menu_open = false;
+        self.accessibility_scroll = ScrollHandle::new();
+        self.active_modal = Some(ActiveModal::Accessibility);
+    }
+
     pub(in crate::app) fn render_appearance_modal(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
@@ -203,6 +211,11 @@ impl AgentCockpitApp {
         let glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
         let glass_paused_by_game = glass_now && self.game_mode;
         let lang = self.ui_language;
+        let state_label = |on| if on {
+            crate::i18n::tr(lang, "ON", "SÍ")
+        } else {
+            crate::i18n::tr(lang, "OFF", "NO")
+        };
         let active_spec_owned = resolve_theme_spec(active_preset.spec(), mono_now, hc_now);
         let active_spec = &active_spec_owned;
         let is_default = active_preset == ThemePreset::default()
@@ -224,7 +237,6 @@ impl AgentCockpitApp {
             .w_full()
             .gap_4()
             .child(picker)
-            .child(crate::readability::panel(lang == crate::i18n::UiLanguage::En, cx))
             .child(
                 // Barra superior: resumen de tema activo + toggle "Acento monocromo" + restaurar base.
                 h_flex()
@@ -233,11 +245,7 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .p_3()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
-                    .bg(modal_surface_bg(pal.is_dark))
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(crate::theme::controls::settings_surface)
                     .child(
                         v_flex()
                             .gap_0p5()
@@ -323,7 +331,7 @@ impl AgentCockpitApp {
                                             .child(crate::i18n::tr(lang, "Monochrome", "Monocromático")),
                                     )
                                     .child(menu_pill_badge(
-                                        if mono_now { "ON" } else { "OFF" },
+                                        state_label(mono_now),
                                         mono_now,
                                         true,
                                         pal.is_dark,
@@ -374,7 +382,7 @@ impl AgentCockpitApp {
                                             .child(crate::i18n::tr(lang, "High contrast", "Alto contraste")),
                                     )
                                     .child(menu_pill_badge(
-                                        if hc_now { "AAA" } else { "OFF" },
+                                        state_label(hc_now),
                                         hc_now,
                                         true,
                                         pal.is_dark,
@@ -387,6 +395,11 @@ impl AgentCockpitApp {
                                     .id("theme-glass-toggle")
                                     .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Glass", "Vidrio")))
                                     .aria_toggled(glass_now.into())
+                                    .when(glass_now && hc_now, |el| el.aria_description(crate::i18n::tr(
+                                        lang,
+                                        "High contrast has paused the glass effect.",
+                                        "El vidrio está en pausa por el alto contraste.",
+                                    )))
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
@@ -427,14 +440,14 @@ impl AgentCockpitApp {
                                             .child(crate::i18n::tr(lang, "Glass", "Vidrio")),
                                     )
                                     .child(menu_pill_badge(
-                                        if glass_paused_by_game {
+                                        if glass_now && hc_now {
+                                            crate::i18n::tr(lang, "PAUSED", "EN PAUSA")
+                                        } else if glass_paused_by_game {
                                             crate::i18n::tr(lang, "GAME", "JUEGO")
-                                        } else if glass_now {
-                                            "BLUR"
                                         } else {
-                                            "OFF"
+                                            state_label(glass_now)
                                         },
-                                        glass_now && !glass_paused_by_game,
+                                        self.effective_glass_active(),
                                         true,
                                         pal.is_dark,
                                         fg,
@@ -513,7 +526,7 @@ impl AgentCockpitApp {
                             }),
                     ),
             )
-            .when(glass_now, |col| {
+            .when(glass_now && !hc_now, |col| {
                 const STOPS: [u8; 9] = [55, 60, 65, 70, 75, 80, 85, 90, 95];
                 let min_pct = crate::theme::MIN_GLASS_OPACITY_PCT;
                 let max_pct = crate::theme::MAX_GLASS_OPACITY_PCT;
@@ -587,7 +600,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
@@ -604,7 +617,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .gap_1p5()
                                         .px_2p5()
-                                        .py(px(3.))
+                                        .py(ui_px(3.))
                                         .rounded_full()
                                         .bg(pal.pill_bg)
                                         .border_1()
@@ -636,13 +649,13 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             div()
-                                                .size(px(6.))
+                                                .size(ui_px(6.))
                                                 .rounded_full()
                                                 .bg(accent),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(fg)
                                                 .child(format!("{stage_label} · {current_pct}%")),
@@ -653,7 +666,7 @@ impl AgentCockpitApp {
                         .child(
                             h_flex()
                                 .w_full()
-                                .h(px(42.))
+                                .h(ui_px(42.))
                                 .px_3()
                                 .gap_3()
                                 .items_center()
@@ -700,7 +713,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             div()
-                                                .size(px(9.))
+                                                .size(ui_px(9.))
                                                 .rounded_full()
                                                 .bg(gpui::Hsla { alpha: 0.25, ..accent })
                                                 .border_1()
@@ -708,7 +721,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .font_weight(if current_pct <= 65 {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
@@ -724,7 +737,7 @@ impl AgentCockpitApp {
                                         .id("theme-glass-slider-track")
                                         .relative()
                                         .flex_1()
-                                        .h(px(34.))
+                                        .h(ui_px(34.))
                                         .cursor_pointer()
                                         .flex()
                                         .items_center()
@@ -733,9 +746,9 @@ impl AgentCockpitApp {
                                             div()
                                                 .relative()
                                                 .w_full()
-                                                .h(px(6.))
-                                                .mx(px(12.))
-                                                .mb(px(4.))
+                                                .h(ui_px(6.))
+                                                .mx(ui_px(12.))
+                                                .mb(ui_px(4.))
                                                 .rounded_full()
                                                 .bg(track_inactive)
                                                 .overflow_hidden()
@@ -751,16 +764,16 @@ impl AgentCockpitApp {
                                         .child(
                                             h_flex()
                                                 .absolute()
-                                                .left(px(12.))
-                                                .right(px(12.))
-                                                .bottom(px(2.))
+                                                .left(ui_px(12.))
+                                                .right(ui_px(12.))
+                                                .bottom(ui_px(2.))
                                                 .justify_between()
                                                 .items_center()
                                                 .children(STOPS.into_iter().map(|pct| {
                                                     let is_mid = pct == crate::theme::DEFAULT_GLASS_OPACITY_PCT;
                                                     let is_active = pct <= current_pct;
                                                     div()
-                                                        .size(if is_mid { px(4.) } else { px(2.5) })
+                                                        .size(if is_mid { ui_px(4.) } else { ui_px(2.5) })
                                                         .rounded_full()
                                                         .bg(if is_active { accent } else { tick_inactive })
                                                 })),
@@ -769,20 +782,20 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .absolute()
-                                                .left(px(12.))
-                                                .right(px(12.))
+                                                .left(ui_px(12.))
+                                                .right(ui_px(12.))
                                                 .top_0()
-                                                .bottom(px(4.))
+                                                .bottom(ui_px(4.))
                                                 .flex()
                                                 .items_center()
                                                 .child(
                                                     div()
                                                         .absolute()
-                                                        .top(px(7.))
+                                                        .top(ui_px(7.))
                                                         .left(gpui::relative(frac))
-                                                        .ml(px(-12.))
-                                                        .w(px(24.))
-                                                        .h(px(16.))
+                                                        .ml(ui_px(-12.))
+                                                        .w(ui_px(24.))
+                                                        .h(ui_px(16.))
                                                         .rounded_full()
                                                         .bg(thumb_bg)
                                                         .border_1()
@@ -793,8 +806,8 @@ impl AgentCockpitApp {
                                                         .justify_center()
                                                         .child(
                                                             div()
-                                                                .w(px(6.))
-                                                                .h(px(6.))
+                                                                .w(ui_px(6.))
+                                                                .h(ui_px(6.))
                                                                 .rounded_full()
                                                                 .bg(accent),
                                                         ),
@@ -813,8 +826,8 @@ impl AgentCockpitApp {
                                                 std::sync::Arc::clone(&self.glass_slider_track_bounds);
                                             let pct_from_x = move |x: f32, bounds: &std::sync::Arc<std::sync::Mutex<Option<(f32, f32)>>>| -> Option<u8> {
                                                 let (left, width) = (*bounds.lock().ok()?)?;
-                                                let rail_left = left + 12.0;
-                                                let rail_w = (width - 24.0).max(1.0);
+                                                let rail_left = left + 12.0 * crate::readability::zoom_factor();
+                                                let rail_w = (width - 24.0 * crate::readability::zoom_factor()).max(1.0);
                                                 let norm = ((x - rail_left) / rail_w).clamp(0.0, 1.0);
                                                 let span = f32::from(max_pct - min_pct);
                                                 Some((f32::from(min_pct) + norm * span).round().clamp(f32::from(min_pct), f32::from(max_pct)) as u8)
@@ -830,6 +843,17 @@ impl AgentCockpitApp {
                                                 .aria_max_numeric_value(f64::from(max_pct))
                                                 .aria_numeric_value(f64::from(current_pct))
                                                 .aria_numeric_value_step(1.)
+                                                .map(|slider| crate::readability::opacity_actions(
+                                                    slider, cx, |this| this.theme_glass_opacity_pct,
+                                                    |this, next, window, cx| {
+                                                        if this.theme_glass && !this.theme_high_contrast {
+                                                            this.set_theme_full(
+                                                                this.theme_preset, this.theme_monochrome_accent, this.theme_high_contrast,
+                                                                true, next, window, cx,
+                                                            );
+                                                        }
+                                                    },
+                                                ))
                                                 .rounded_full()
                                                 .focus_visible(move |s| s.border_1().border_color(accent))
                                                 .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
@@ -943,7 +967,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .font_weight(if current_pct >= 85 {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
@@ -954,7 +978,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .size(px(9.))
+                                                .size(ui_px(9.))
                                                 .rounded_full()
                                                 .bg(gpui::Hsla { alpha: 0.92, ..accent })
                                                 .border_1()
@@ -964,7 +988,7 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .child(crate::i18n::tr(
                                     lang,
@@ -975,7 +999,7 @@ impl AgentCockpitApp {
                         .when(glass_paused_by_game, |v| {
                             v.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(pal.warn)
                                     .child(crate::i18n::tr(
                                         lang,

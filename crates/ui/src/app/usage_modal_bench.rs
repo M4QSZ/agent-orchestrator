@@ -1,5 +1,6 @@
 //! Sección de comparativa real de modelos, matriz de subagentes y ejecución de benchmarks.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -75,7 +76,7 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_1p5()
-                                            .child(Icon::new(LucideIconName::Sparkles).size(px(13.)).text_color(muted))
+                                            .child(Icon::new(LucideIconName::Sparkles).size(ui_px(13.)).text_color(muted))
                                             .child(
                                                 div()
                                                     .text_sm()
@@ -86,7 +87,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(muted)
                                             .child(bench_notice),
                                     ),
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .text_color(muted)
                                                     .child(rec.why),
                                             ),
@@ -159,7 +160,7 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .flex_shrink_0()
                                             .px_2p5()
-                                            .py(px(3.))
+                                            .py(ui_px(3.))
                                             .gap_1p5()
                                             .items_center()
                                             .rounded_full()
@@ -174,14 +175,14 @@ impl AgentCockpitApp {
                                             ))
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(ui_px(10.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(fg)
                                                     .child(format!("{} · {}", rec.engine.to_uppercase(), rec.label)),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .text_color(muted)
                                                     .child(router::quota_label(rec.engine_remaining_pct)),
                                             ),
@@ -231,7 +232,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(if o.passed { theme_pal.ok } else { theme_pal.err })
                                                 .child(format!(
                                                     "{}ms · {} tok · {:.0}%",
@@ -277,7 +278,7 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .child(format!(
                                                     "{}/{} ok · {} ms · {} tok",

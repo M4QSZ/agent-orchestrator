@@ -1,5 +1,6 @@
 //! Pie de barra lateral con perfil activo, menú de ajustes y controles rápidos.
 
+use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{ACTION_SIZE, BODY_INSET, CAPTION, inset, label_gap};
 
@@ -27,7 +28,7 @@ impl AgentCockpitApp {
         div()
             .w_full()
             .flex_shrink_0()
-            .px(px(BODY_INSET))
+            .px(ui_px(BODY_INSET))
             .py_2()
             .child(
                 h_flex()
@@ -35,8 +36,8 @@ impl AgentCockpitApp {
                     .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Profile and account", "Perfil y cuenta")))
                     .child(crate::pet_surfaces::edge("sidebar-account-options-btn"))
                     .w_full()
-                    .h(px(44.))
-                    .pl(px(inset(28.))).pr(px(inset(12.)))
+                    .h(ui_px(44.))
+                    .pl(ui_px(inset(28.))).pr(ui_px(inset(12.)))
                     .py_1()
                     .rounded_full()
                     .items_center()
@@ -54,11 +55,11 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(label_gap(28.)))
+                            .gap(ui_px(label_gap(28.)))
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .size(px(28.))
+                                    .size(ui_px(28.))
                                     .rounded_full()
                                     .overflow_hidden()
                                     .bg(avatar_bg)
@@ -71,7 +72,7 @@ impl AgentCockpitApp {
                                         box_d.child(
                                             crate::thumb_cache::thumbnail_img(img_path, 48.0)
                                                 .id(("sb-footer-avatar", avatar_rev))
-                                                .size(px(28.))
+                                                .size(ui_px(28.))
                                                 .rounded_full()
                                                 .object_fit(gpui::ObjectFit::Cover),
                                         )
@@ -113,7 +114,7 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(muted)
                                             .child(if simple_mode_now {
                                                 crate::i18n::t("Simple mode", "Modo sencillo").to_string()
@@ -125,7 +126,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Icon::new(LucideIconName::ChevronRight)
-                            .size(px(12.))
+                            .size(ui_px(12.))
                             .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                     ),
             )
@@ -155,8 +156,8 @@ pub(in crate::app) fn render_cockpit_plan_badge(
     div()
         .flex_shrink_0()
         .px_1p5()
-        .min_h(px(ACTION_SIZE))
-        .line_height(px(14.))
+        .min_h(ui_px(ACTION_SIZE))
+        .line_height(ui_px(14.))
         .flex().items_center().justify_center()
         .rounded_full()
         .bg(if is_paid {
@@ -170,7 +171,7 @@ pub(in crate::app) fn render_cockpit_plan_badge(
         } else {
             gpui::rgb_to_hsla(pal.hairline)
         })
-        .text_size(px(CAPTION))
+        .text_size(ui_px(CAPTION))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(if is_paid { ok_col } else { muted })
         .child(cockpit_plan_short_label(tier))
@@ -243,7 +244,7 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(pm)
                                 .child(subtitle),
                         ),

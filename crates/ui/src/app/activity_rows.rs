@@ -1,5 +1,6 @@
 //! Renderizado unificado de pasos de actividad y burbujas de steer en línea.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -90,11 +91,11 @@ impl AgentCockpitApp {
         h_flex()
             .w_full()
             .justify_end()
-            .py(px(2.5))
+            .py(ui_px(2.5))
             .child(
                 h_flex()
                     .id(("steer-inline-pill", turn_id.wrapping_mul(128).wrapping_add(idx)))
-                    .max_w(px(460.))
+                    .max_w(ui_px(460.))
                     .px_3()
                     .py_1()
                     .gap_1p5()
@@ -116,7 +117,7 @@ impl AgentCockpitApp {
                     )
                     .child(if seen {
                         Icon::new(LucideIconName::Check)
-                            .size(px(11.))
+                            .size(ui_px(11.))
                             .text_color(muted)
                             .into_any_element()
                     } else {
@@ -144,7 +145,7 @@ impl AgentCockpitApp {
         let active_row_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) };
         let badge: gpui::AnyElement = if is_running_step {
             div()
-                .size(px(15.))
+                .size(ui_px(15.))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -158,7 +159,7 @@ impl AgentCockpitApp {
                 .into_any_element()
         } else if is_failed_step {
             div()
-                .size(px(15.))
+                .size(ui_px(15.))
                 .flex_shrink_0()
                 .rounded_full()
                 .bg(rgba(0xef44441c))
@@ -167,13 +168,13 @@ impl AgentCockpitApp {
                 .justify_center()
                 .child(
                     Icon::new(LucideIconName::Close)
-                        .size(px(9.5))
+                        .size(ui_px(9.5))
                         .text_color(rgb(0xef4444)),
                 )
                 .into_any_element()
         } else {
             div()
-                .size(px(15.))
+                .size(ui_px(15.))
                 .flex_shrink_0()
                 .rounded_full()
                 .bg(if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) })
@@ -182,7 +183,7 @@ impl AgentCockpitApp {
                 .justify_center()
                 .child(
                     Icon::new(LucideIconName::Check)
-                        .size(px(9.5))
+                        .size(ui_px(9.5))
                         .text_color(gpui::Hsla { alpha: 0.72, ..muted }),
                 )
                 .into_any_element()
@@ -195,7 +196,7 @@ impl AgentCockpitApp {
         h_flex()
             .w_full()
             .px_2()
-            .py(px(4.))
+            .py(ui_px(4.))
             .rounded(crate::theme::radius::control())
             .items_center()
             .justify_between()
@@ -211,7 +212,7 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.5))
+                            .text_size(ui_px(11.5))
                             .font_weight(if is_running_step {
                                 gpui::FontWeight::SEMIBOLD
                             } else {
@@ -229,7 +230,7 @@ impl AgentCockpitApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(if is_running_step {
                                     gpui::Hsla { alpha: 0.78, ..fg }
                                 } else {
@@ -243,7 +244,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(9.5))
+                    .text_size(ui_px(9.5))
                     .text_color(gpui::Hsla { alpha: 0.44, ..muted })
                     .child(format!("#{step_num}")),
             )

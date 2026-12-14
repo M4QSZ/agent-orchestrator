@@ -1,5 +1,6 @@
 //! Modal de importación de historial desde sesiones previas de CLIs locales.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -29,8 +30,8 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(
                         h_flex()
-                            .p(px(2.))
-                            .gap(px(2.))
+                            .p(ui_px(2.))
+                            .gap(ui_px(2.))
                             .rounded(crate::theme::radius::control())
                             .bg(pal.pill_bg)
                             .border_1()
@@ -49,10 +50,10 @@ impl AgentCockpitApp {
                                     div()
                                         .id(("hist-filter", ix))
                                         .px_2p5()
-                                        .py(px(3.5))
+                                        .py(ui_px(3.5))
                                         .rounded(crate::theme::radius::compact())
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .when(active, |d| {
                                             d.bg(pal.pill_active_bg)
                                                 .text_color(fg)
@@ -72,7 +73,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .child(crate::i18n::t("Click to continue here", "Clic para continuar aquí")),
                     ),
@@ -136,7 +137,7 @@ impl AgentCockpitApp {
                             .gap_2p5()
                             .child(
                                 div()
-                                    .size(px(26.))
+                                    .size(ui_px(26.))
                                     .rounded(crate::theme::radius::control())
                                     .bg(pal.pill_bg)
                                     .border_1()
@@ -160,7 +161,7 @@ impl AgentCockpitApp {
                                             .truncate()
                                             .child(item.title.clone()),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(muted).truncate().child(meta)),
+                                    .child(div().text_size(ui_px(10.5)).text_color(muted).truncate().child(meta)),
                             ),
                     )
             }))

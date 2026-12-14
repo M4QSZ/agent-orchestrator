@@ -1,5 +1,6 @@
 //! Tarjetas detalladas de incidentes individuales en el modal de diagnóstico de errores.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) fn bug_badge_colors(is_dark: bool, tag: &str) -> (gpui::Rgba, gpui::Rgba) {
@@ -70,9 +71,9 @@ impl AgentCockpitApp {
                     .items_start()
                     .child(
                         div()
-                            .w(px(78.))
+                            .w(ui_px(78.))
                             .flex_none()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .text_color(muted)
                             .child(label),
                     )
@@ -82,7 +83,7 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_normal()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .child(value),
                     )
             };
@@ -136,8 +137,8 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     div()
-                                        .w(px(7.))
-                                        .h(px(7.))
+                                        .w(ui_px(7.))
+                                        .h(ui_px(7.))
                                         .flex_shrink_0()
                                         .rounded_full()
                                         .bg(dot),
@@ -157,10 +158,10 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .px_2()
-                                                        .py(px(1.5))
+                                                        .py(ui_px(1.5))
                                                         .rounded_full()
                                                         .bg(tag_bg)
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(tag_fg)
                                                         .child(human.tag),
@@ -179,10 +180,10 @@ impl AgentCockpitApp {
                                                         div()
                                                             .flex_shrink_0()
                                                             .px_1p5()
-                                                            .py(px(0.5))
+                                                            .py(ui_px(0.5))
                                                             .rounded_full()
                                                             .bg(repeat_pill_bg)
-                                                            .text_size(px(9.5))
+                                                            .text_size(ui_px(9.5))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(cx.theme().foreground)
                                                             .child(format!("×{repeat_count}")),
@@ -193,7 +194,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .w_full()
                                                 .min_w_0()
-                                                .text_size(px(10.5))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .truncate()
                                                 .child(subtitle),
@@ -359,7 +360,7 @@ impl AgentCockpitApp {
                             .id(("bug-clean-err", entry_id))
                             .w_full()
                             .min_w_0()
-                            .max_h(px(190.))
+                            .max_h(ui_px(190.))
                             .overflow_y_scroll()
                             .overflow_x_hidden()
                             .p_2p5()
@@ -367,7 +368,7 @@ impl AgentCockpitApp {
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .font_family(crate::theme::MONO_FONT)
                             .whitespace_normal()
                             .text_color(gpui::Hsla {
@@ -400,7 +401,7 @@ impl AgentCockpitApp {
                                 .id(("bug-raw-tail", entry_id))
                                 .w_full()
                                 .min_w_0()
-                                .max_h(px(130.))
+                                .max_h(ui_px(130.))
                                 .overflow_y_scroll()
                                 .overflow_x_hidden()
                                 .p_2()
@@ -408,7 +409,7 @@ impl AgentCockpitApp {
                                 .bg(cx.theme().background)
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .font_family(crate::theme::MONO_FONT)
                                 .whitespace_normal()
                                 .text_color(muted)

@@ -1,5 +1,6 @@
 //! Banner de estado VPN y renderizado de filas individuales de hilos en la barra lateral.
 
+use crate::readability::ui_px;
 use super::*;
 use super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
 use crate::theme::controls::{BODY_INSET, HEADER_CTRL_SIZE, ICON_GAP, ICON_PAD, LABEL_X, ROW_H};
@@ -135,9 +136,9 @@ impl AgentCockpitApp {
                 .id("vpn-top-right-toast")
                 .occlude()
                 .absolute()
-                .top(px(46.))
-                .right(px(18.))
-                .max_w(px(300.))
+                .top(ui_px(46.))
+                .right(ui_px(18.))
+                .max_w(ui_px(300.))
                 .px_3()
                 .py_2()
                 .rounded(crate::theme::radius::surface())
@@ -162,16 +163,16 @@ impl AgentCockpitApp {
                                         .gap_1p5()
                                         .child(
                                             div()
-                                                .pt(px(1.5))
+                                                .pt(ui_px(1.5))
                                                 .flex_shrink_0()
-                                                .child(Icon::new(icon_name).size(px(13.)).text_color(icon_color)),
+                                                .child(Icon::new(icon_name).size(ui_px(13.)).text_color(icon_color)),
                                         )
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .text_size(px(11.))
-                                                .line_height(px(15.))
+                                                .text_size(ui_px(11.))
+                                                .line_height(ui_px(15.))
                                                 .text_color(text_color)
                                                 .whitespace_normal()
                                                 .child(text),
@@ -307,8 +308,8 @@ impl AgentCockpitApp {
         let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
         let nested_in_folder = section == 1;
-        let row_h = px(crate::readability::density(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H }).max(24.));
-        let text_px = if nested_in_folder { px(11.5) } else { px(12.) };
+        let row_h = ui_px(crate::readability::density(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H }).max(24.));
+        let text_px = if nested_in_folder { ui_px(11.5) } else { ui_px(12.) };
         let row_grp: gpui::SharedString = format!("sb-row-{row_id_key}").into();
         let is_hovered = self.hovered_sidebar_row == Some(row_id_key);
 
@@ -320,8 +321,8 @@ impl AgentCockpitApp {
             .h(row_h)
             .flex()
             .items_center()
-            .pl(px(if is_bot_thread && !is_renaming { ICON_PAD } else { LABEL_X - BODY_INSET }))
-            .pr(px(ACTION_PAD))
+            .pl(ui_px(if is_bot_thread && !is_renaming { ICON_PAD } else { LABEL_X - BODY_INSET }))
+            .pr(ui_px(ACTION_PAD))
             .rounded_full()
             .cursor_pointer()
             .when(selected, |d| d.bg(row_active_bg))
@@ -385,7 +386,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(ICON_GAP))
+                            .gap(ui_px(ICON_GAP))
                             .when_some(self.bot_for_thread(tid).filter(|_| is_bot_thread && !is_renaming), |row, bot| {
                                 row.child(desktop_pet::icon(bot.pet_id(), bot.accent_rgb_u32(), 14.))
                             })
@@ -420,7 +421,7 @@ impl AgentCockpitApp {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .size(px(5.5))
+                                        .size(ui_px(5.5))
                                         .rounded_full()
                                         .bg(ready_dot_col),
                                 )
@@ -449,7 +450,7 @@ impl AgentCockpitApp {
                                     .tooltip(crate::i18n::tr(lang, "Save name (Enter)", "Guardar nombre (Enter)"))
                                     .child(
                                         Icon::new(LucideIconName::Check)
-                                            .size(px(11.))
+                                            .size(ui_px(11.))
                                             .text_color(cx.theme().foreground),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -463,7 +464,7 @@ impl AgentCockpitApp {
                                     .tooltip(crate::i18n::tr(lang, "Cancel", "Cancelar"))
                                     .child(
                                         Icon::new(LucideIconName::Close)
-                                            .size(px(11.))
+                                            .size(ui_px(11.))
                                             .text_color(muted),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -481,11 +482,11 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap(px(2.))
+                                .gap(ui_px(2.))
                                 .child(
                                     div()
                                         .id(("rename-thread-btn", row_id_key))
-                                        .size(px(ACTION_SIZE))
+                                        .size(ui_px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -506,7 +507,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Pencil)
-                                                .size(px(11.))
+                                                .size(ui_px(11.))
                                                 .text_color(gpui::Hsla { alpha: 0.80, ..primary_col }),
                                         ),
                                 )
@@ -514,7 +515,7 @@ impl AgentCockpitApp {
                                     acts.child(
                                         div()
                                             .id(("pin-thread-btn", row_id_key))
-                                            .size(px(ACTION_SIZE))
+                                            .size(ui_px(ACTION_SIZE))
                                             .rounded_full()
                                             .flex()
                                             .items_center()
@@ -540,7 +541,7 @@ impl AgentCockpitApp {
                                             }))
                                             .child(
                                                 Icon::new(LucideIconName::Pin)
-                                                    .size(px(11.))
+                                                    .size(ui_px(11.))
                                                     .text_color(if is_pinned {
                                                         primary_col
                                                     } else {
@@ -552,7 +553,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("archive-thread-btn", row_id_key))
-                                        .size(px(ACTION_SIZE))
+                                        .size(ui_px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -583,7 +584,7 @@ impl AgentCockpitApp {
                                                 } else {
                                                     ARCHIVE_ICON_SVG
                                                 })
-                                                .size(px(11.5))
+                                                .size(ui_px(11.5))
                                                 .text_color(if is_archived {
                                                     primary_col
                                                 } else {
@@ -594,7 +595,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("del-thread-btn", row_id_key))
-                                        .size(px(ACTION_SIZE))
+                                        .size(ui_px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -616,7 +617,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Close)
-                                                .size(px(11.)),
+                                                .size(ui_px(11.)),
                                         ),
                                 ),
                         )

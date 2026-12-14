@@ -1,12 +1,13 @@
 //! Contenedor de superposición para modales flotantes de Cockpit.
 
+use crate::readability::ui_px;
 use super::*;
 
 // Reserve enough space for a settings page alongside the 268px rail.
 pub(super) const HUB_INLINE_WIDTH: f32 = 720.;
 const HUB_RAIL_WIDTH: f32 = 268.;
 
-fn inline_rail_width(enabled: bool, viewport: f32, collapsed: bool) -> f32 {
+pub(super) fn inline_rail_width(enabled: bool, viewport: f32, collapsed: bool) -> f32 {
     if enabled && viewport >= HUB_INLINE_WIDTH && !collapsed {
         HUB_RAIL_WIDTH
     } else {
@@ -65,7 +66,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.flex_1().min_w_0())
-            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(px(HUB_RAIL_WIDTH - 8.)))
+            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(ui_px(HUB_RAIL_WIDTH - 8.)))
             .flex_shrink_0()
             .my_2()
             .ml_2()
@@ -88,7 +89,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(gpui::Hsla { alpha: 0.62, ..muted })
                             .child(format!("Cockpit v{}", env!("CARGO_PKG_VERSION"))),
                     )
@@ -97,7 +98,7 @@ impl AgentCockpitApp {
                             .id("modal-hub-quit-btn")
                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Quit Cockpit completely", "Salir completamente de Cockpit")))
                             .px_2p5()
-                            .py(px(3.))
+                            .py(ui_px(3.))
                             .rounded_full()
                             .bg(pal.pill_bg)
                             .border_1()
@@ -127,10 +128,10 @@ impl AgentCockpitApp {
                                 }
                                 cx.quit();
                             }))
-                            .child(Icon::new(LucideIconName::Close).size(px(10.5)).text_color(muted))
+                            .child(Icon::new(LucideIconName::Close).size(ui_px(10.5)).text_color(muted))
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
                                     .child(crate::i18n::tr(lang, "Quit", "Salir")),
@@ -213,6 +214,10 @@ impl AgentCockpitApp {
             ActiveModal::Onboarding => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Getting Started", "Asistente inicial").into(),
+            ),
+            ActiveModal::Accessibility => (
+                LucideIconName::Eye,
+                crate::i18n::tr(lang, "Accessibility", "Accesibilidad").into(),
             ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
@@ -319,7 +324,7 @@ impl AgentCockpitApp {
             .items_center()
             .justify_center()
             .px_4()
-            .py(if reserve_top_win_bar { px(46.) } else { px(16.) })
+            .py(if reserve_top_win_bar { ui_px(46.) } else { ui_px(16.) })
             .when(reserve_top_win_bar, |bg| {
                 // Keep the top window drag bar interactive above modals on Windows/Linux
                 // so `— □ ×` controls never collide with or clip behind modal cards.
@@ -329,8 +334,8 @@ impl AgentCockpitApp {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right(px(104.))
-                        .h(px(44.))
+                        .right(ui_px(104.))
+                        .h(ui_px(44.))
                         .window_control_area(gpui::WindowControlArea::Drag)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -365,9 +370,9 @@ impl AgentCockpitApp {
                     })
                     .occlude()
                     .w_full()
-                    .max_w(px(modal_max_w))
+                    .max_w(ui_px(modal_max_w))
                     .h_full()
-                    .max_h(px(modal_max_h))
+                    .max_h(ui_px(modal_max_h))
                     .min_w_0()
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
@@ -439,7 +444,7 @@ impl AgentCockpitApp {
                                             })
                                             .when(!show_hub_sidebar, |row| row.child(
                                                 div()
-                                                    .size(px(26.))
+                                                    .size(ui_px(26.))
                                                     .rounded_full()
                                                     .bg(pal.pill_bg)
                                                     .border_1()
@@ -466,7 +471,7 @@ impl AgentCockpitApp {
                                                             );
                                                             Icon::empty()
                                                                 .data(sidebar_rows::STAR_FILLED_ICON_SVG)
-                                                                .size(px(13.))
+                                                                .size(ui_px(13.))
                                                                 .text_color(star_col)
                                                                 .into_any_element()
                                                         } else if modal == ActiveModal::TodoList {
@@ -479,7 +484,7 @@ impl AgentCockpitApp {
                                                             );
                                                             Icon::empty()
                                                                 .data(todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG)
-                                                                .size(px(13.))
+                                                                .size(ui_px(13.))
                                                                 .text_color(todo_col)
                                                                 .into_any_element()
                                                         } else if modal == ActiveModal::Trash {
@@ -492,12 +497,12 @@ impl AgentCockpitApp {
                                                             );
                                                             Icon::empty()
                                                                 .data(todo_trash_modals::TRASH_FILLED_ICON_SVG)
-                                                                .size(px(13.))
+                                                                .size(ui_px(13.))
                                                                 .text_color(trash_col)
                                                                 .into_any_element()
                                                         } else {
                                                             Icon::new(icon)
-                                                                .size(px(13.))
+                                                                .size(ui_px(13.))
                                                                 .text_color(muted)
                                                                 .into_any_element()
                                                         }
@@ -522,7 +527,7 @@ impl AgentCockpitApp {
                                         div()
                                             .id("close-modal-btn")
                                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
-                                            .size(px(30.))
+                                            .size(ui_px(30.))
                                             .flex_shrink_0()
                                             .bg(pal.pill_bg)
                                             .rounded_full()
@@ -545,7 +550,7 @@ impl AgentCockpitApp {
                                                 this.active_modal = None;
                                                 cx.notify();
                                             }))
-                                            .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
+                                            .child(Icon::new(LucideIconName::Close).size(ui_px(13.5)).text_color(muted)),
                                     ),
                             )
                             .child(
@@ -574,6 +579,13 @@ impl AgentCockpitApp {
                                     } else {
                                         div()
                                             .id(("modal-scroll-body", modal as usize))
+                                            .when(modal == ActiveModal::Accessibility, |body| {
+                                                crate::readability::scroll_panel(
+                                                    body.focusable().tab_stop(true),
+                                                    &self.accessibility_scroll,
+                                                    lang == crate::i18n::UiLanguage::En,
+                                                )
+                                            })
                                             .flex_1()
                                             .h_full()
                                             .min_w_0()
@@ -606,6 +618,13 @@ impl AgentCockpitApp {
                                                 }
                                                 ActiveModal::Onboarding => {
                                                     self.render_onboarding_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Accessibility => {
+                                                    crate::readability::panel(
+                                                        lang == crate::i18n::UiLanguage::En,
+                                                        &self.accessibility_scroll,
+                                                        cx,
+                                                    )
                                                 }
                                                 ActiveModal::Appearance => {
                                                     let width = (self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.;
@@ -657,7 +676,7 @@ impl AgentCockpitApp {
                     .with_animation(
                         ("floating-modal-card-in", modal_seq),
                         crate::theme::motion::entrance(),
-                        |card, t| card.relative().top(px(crate::theme::motion::card_offset(t))),
+                        |card, t| card.relative().top(ui_px(crate::theme::motion::card_offset(t))),
                     ),
             )
             .with_animation(
@@ -737,7 +756,7 @@ impl AgentCockpitApp {
                 .gap_2p5()
                 .child(
                     div()
-                        .size(px(40.))
+                        .size(ui_px(40.))
                         .rounded_full()
                         .bg(pal.pill_bg)
                         .border_1()
@@ -748,7 +767,7 @@ impl AgentCockpitApp {
                         .child(
                             Icon::empty()
                                 .data(sidebar_rows::STAR_OUTLINE_ICON_SVG)
-                                .size(px(18.))
+                                .size(ui_px(18.))
                                 .text_color(muted),
                         ),
                 )
@@ -765,7 +784,7 @@ impl AgentCockpitApp {
                 )
                 .child(
                     div()
-                        .max_w(px(380.))
+                        .max_w(ui_px(380.))
                         .text_center()
                         .text_xs()
                         .text_color(muted)
@@ -811,7 +830,7 @@ impl AgentCockpitApp {
                                         .to_string();
                                     v_flex()
                                         .id(("starred-fav-img", ix))
-                                        .w(px(148.))
+                                        .w(ui_px(148.))
                                         .p_1p5()
                                         .gap_1()
                                         .rounded(crate::theme::radius::control())
@@ -822,7 +841,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .id(("starred-fav-img-open", ix))
                                                 .w_full()
-                                                .h(px(84.))
+                                                .h(ui_px(84.))
                                                 .rounded(crate::theme::radius::compact())
                                                 .overflow_hidden()
                                                 .cursor_pointer()
@@ -847,7 +866,7 @@ impl AgentCockpitApp {
                                                         .flex_1()
                                                         .min_w_0()
                                                         .truncate()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(fg)
                                                         .child(fname),
                                                 )
@@ -857,7 +876,7 @@ impl AgentCockpitApp {
                                                         .ghost()
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(ui_px(11.))
                                                                 .text_color(star_gold)
                                                                 .child("★"),
                                                         )
@@ -916,7 +935,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Icon::empty()
                                             .data(sidebar_rows::STAR_FILLED_ICON_SVG)
-                                            .size(px(12.))
+                                            .size(ui_px(12.))
                                             .flex_shrink_0()
                                             .text_color(star_gold),
                                     )
@@ -934,11 +953,11 @@ impl AgentCockpitApp {
                                         row.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .px(px(6.))
-                                                .py(px(1.))
+                                                .px(ui_px(6.))
+                                                .py(ui_px(1.))
                                                 .rounded_full()
                                                 .bg(hover_bg)
-                                                .text_size(px(9.5))
+                                                .text_size(ui_px(9.5))
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(lang, "Archived", "Archivado")),
                                         )
@@ -947,7 +966,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(item.model_label),
                             ),
@@ -956,7 +975,7 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .text_xs()
-                            .line_height(px(17.))
+                            .line_height(ui_px(17.))
                             .text_color(gpui::Hsla { alpha: 0.86, ..fg })
                             .child(item.preview),
                     )
@@ -1038,6 +1057,7 @@ mod modal_hub_tests {
     fn menu_hub_sidebar_applies_to_all_submenu_windows_and_skips_spotlight_popups() {
         assert!(is_menu_hub_modal(ActiveModal::Profile));
         assert!(is_menu_hub_modal(ActiveModal::Appearance));
+        assert!(is_menu_hub_modal(ActiveModal::Accessibility));
         assert!(is_menu_hub_modal(ActiveModal::Accounts));
         assert!(is_menu_hub_modal(ActiveModal::Bridges));
         assert!(is_menu_hub_modal(ActiveModal::TodoList));

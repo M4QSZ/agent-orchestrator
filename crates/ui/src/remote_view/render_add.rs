@@ -1,5 +1,6 @@
 //! Renderizado de pestañas del modal «Equipos» y formulario de emparejamiento LAN / Relay.
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::{EquiposTab, element_key, status_dot};
 
@@ -20,7 +21,7 @@ impl AgentCockpitApp {
             div()
                 .id(id)
                 .px_2p5()
-                .py(px(4.))
+                .py(ui_px(4.))
                 .rounded(crate::theme::radius::control())
                 .cursor_pointer()
                 .text_xs()
@@ -37,9 +38,9 @@ impl AgentCockpitApp {
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .child(Icon::new(icon).size(px(12.5)).text_color(if selected { fg } else { muted }))
+                        .child(Icon::new(icon).size(ui_px(12.5)).text_color(if selected { fg } else { muted }))
                         .when_some(dot, |row, dot| {
-                            row.child(div().size(px(6.)).rounded_full().bg(dot))
+                            row.child(div().size(ui_px(6.)).rounded_full().bg(dot))
                         })
                         .child(label),
                 )
@@ -48,8 +49,8 @@ impl AgentCockpitApp {
             .gap_3()
             .child(
                 h_flex()
-                    .p(px(2.5))
-                    .gap(px(2.))
+                    .p(ui_px(2.5))
+                    .gap(ui_px(2.))
                     .flex_wrap()
                     .items_center()
                     .rounded(crate::theme::radius::control())
@@ -188,7 +189,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().w(px(220.)).child(Input::new(&self.peers.otp_input)))
+                    .child(div().w(ui_px(220.)).child(Input::new(&self.peers.otp_input)))
                     .child(div().flex_1().child(Input::new(&self.peers.label_input))),
             )
             .child(

@@ -1,6 +1,7 @@
 //! Modal Git Publish 2.0 (Staged/Unstaged/Untracked, Commit/Push/Draft PR desde cualquier rama)
 //! y carga del modo Multibuffer Review para el panel de cambios.
 
+use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::worktree::{self, GitFileSection};
 
@@ -156,7 +157,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .text_color(muted)
                                         .child(format!("[{}]", entry.status_code)),
                                 )
@@ -178,7 +179,7 @@ impl AgentCockpitApp {
                                 .when(entry.additions > 0, |r| {
                                     r.child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(add_col)
                                             .child(format!("+{}", entry.additions)),
                                     )
@@ -186,7 +187,7 @@ impl AgentCockpitApp {
                                 .when(entry.deletions > 0, |r| {
                                     r.child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(del_col)
                                             .child(format!("-{}", entry.deletions)),
                                     )
@@ -319,7 +320,7 @@ impl AgentCockpitApp {
                             .text_color(fg)
                             .child(crate::i18n::t("PR description (editable)", "Descripción PR (editable)")),
                     )
-                    .child(div().h(px(86.)).child(Textarea::new(&self.git_publish_body)))
+                    .child(div().h(ui_px(86.)).child(Textarea::new(&self.git_publish_body)))
                     .child(
                         h_flex()
                             .w_full()

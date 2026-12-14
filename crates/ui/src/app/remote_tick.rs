@@ -400,8 +400,14 @@ impl AgentCockpitApp {
                             "path": mf.path,
                         })).collect();
                         let turn_subs: Vec<_> = self.turn_run_ids.get(&turn.id).map(|rid| {
-                            self.subagent_cache.values()
+                            // Stable reading order across snapshots, including cache rehashes.
+                            let mut sessions = self.subagent_cache.values()
                                 .filter(|s| s.parent_run.as_deref() == Some(rid.as_str()))
+                                .collect::<Vec<_>>();
+                            sessions.sort_unstable_by(|a, b| {
+                                a.started_at.cmp(&b.started_at).then_with(|| a.run_id.cmp(&b.run_id))
+                            });
+                            sessions.into_iter()
                                 .take(8)
                                 .map(|s| serde_json::json!({
                                     "model": s.model.rsplit('/').next().unwrap_or(&s.model),

@@ -1,5 +1,6 @@
 //! Panel lateral de cambios Git y visor de diffs línea por línea.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -89,10 +90,10 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(36.))
+                    .h(ui_px(36.))
                     .flex_shrink_0()
                     .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .border_b_1()
                     .border_color(pal.hairline)
@@ -104,7 +105,7 @@ impl AgentCockpitApp {
                             .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .items_center()
                             .gap_1p5()
-                            .child(Icon::new(LucideIconName::FileText).size(px(13.5)).text_color(muted))
+                            .child(Icon::new(LucideIconName::FileText).size(ui_px(13.5)).text_color(muted))
                             .child(
                                 div()
                                     .text_xs()
@@ -251,7 +252,7 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                     format!("{n} inline note(s) ready for review")
@@ -379,7 +380,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(hunk_col)
                                         .child(h.header.clone()),
                                 )
@@ -393,7 +394,7 @@ impl AgentCockpitApp {
                                     };
                                     div()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(col_ln)
                                         .whitespace_normal()
                                         .child(ln)
@@ -431,7 +432,7 @@ impl AgentCockpitApp {
                                         crate::i18n::t("No pending changes", "Sin cambios pendientes")
                                     },
                                 ))
-                                .child(div().text_size(px(11.)).text_color(muted).child(
+                                .child(div().text_size(ui_px(11.)).text_color(muted).child(
                                     if !show_all && all_count > 0 {
                                         if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                             format!("There are {all_count} file(s) with changes elsewhere in the repo.")
@@ -472,7 +473,7 @@ impl AgentCockpitApp {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(if hidden_files > 0 {
@@ -539,7 +540,7 @@ impl AgentCockpitApp {
                                             } else {
                                                 LucideIconName::ChevronRight
                                             })
-                                            .size(px(11.))
+                                            .size(ui_px(11.))
                                             .text_color(muted),
                                         )
                                         .child(
@@ -575,7 +576,7 @@ impl AgentCockpitApp {
                                                 .flex_shrink_0()
                                                 .items_center()
                                                 .gap_0p5()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .when(is_binary, |r| r.child(div().text_color(muted).child("bin")))
                                                 .when(!is_binary && adds > 0, |r| r.child(div().text_color(add_col).child(format!("+{adds}"))))
                                                 .when(!is_binary && dels > 0, |r| r.child(div().text_color(del_col).child(format!("-{dels}"))))
@@ -655,7 +656,7 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .text_size(px(10.))
+                                                                .text_size(ui_px(10.))
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(muted)
                                                                 .truncate()

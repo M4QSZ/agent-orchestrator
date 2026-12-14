@@ -207,7 +207,7 @@ internal fun CockpitActivity.openLocalAiChat() {
     enterLocalAiView()
 }
 
-internal fun CockpitActivity.renderLocalAiMessages() {
+internal fun CockpitActivity.renderLocalAiMessages(scrollToEnd: Boolean = true) {
     chatDrafts.bind()
     hostTitle.text = currentLocalChatTitle()
     messages.removeAllViews()
@@ -231,7 +231,7 @@ internal fun CockpitActivity.renderLocalAiMessages() {
             if (mine) addUserBubble(txt, null) else addAssistantCard(txt, null, null, null)
         }
     }
-    chatScroll.post { chatScroll.scrollTo(0, messages.height) }
+    if (scrollToEnd) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
 
 internal fun CockpitActivity.sendLocalAi(text: String) {

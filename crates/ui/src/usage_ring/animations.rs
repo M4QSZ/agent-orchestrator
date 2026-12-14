@@ -8,6 +8,7 @@
 //! - La fase usa reloj monotónico `Instant` continuo (cero salto/pausa al completar cada vuelta).
 //! - El arco usa SVG y la onda usa círculos GPUI con un núcleo visible al reducir movimiento.
 
+use crate::readability::ui_px;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -16,7 +17,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, Styled, Transformation, Window, div, percentage, px, rgba, svg,
+    Render, Styled, Transformation, Window, div, percentage, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
@@ -66,11 +67,11 @@ impl Render for IsolatedAnimView {
                 div()
                     .relative()
                     .flex_shrink_0()
-                    .size(px(size))
+                    .size(ui_px(size))
                     .child(
                         div().absolute().inset_0().child(
                             svg()
-                                .size(px(size))
+                                .size(ui_px(size))
                                 .path("ui/orbital-track.svg")
                                 .text_color(track),
                         ),
@@ -78,7 +79,7 @@ impl Render for IsolatedAnimView {
                     .child(
                         div().absolute().inset_0().child(
                             svg()
-                                .size(px(size))
+                                .size(ui_px(size))
                                 .path("ui/orbital-arc.svg")
                                 .text_color(color)
                                 .with_transformation(Transformation::rotate(percentage(phase))),
@@ -89,7 +90,7 @@ impl Render for IsolatedAnimView {
             AnimKind::ThinkingRipple { color } => {
                 let phase = (elapsed_secs / 1.4).fract() as f32;
                 div()
-                    .size(px(16.))
+                    .size(ui_px(16.))
                     .flex_shrink_0()
                     .flex()
                     .relative()
@@ -98,17 +99,17 @@ impl Render for IsolatedAnimView {
                     .children([0.0, 0.5].into_iter().map(move |offset| {
                         let wave = (phase + offset).fract();
                         let diameter = 6.0 + 10.0 * wave;
-                        let inset = px((16.0 - diameter) / 2.0);
+                        let inset = ui_px((16.0 - diameter) / 2.0);
                         div()
                             .absolute()
                             .top(inset)
                             .left(inset)
-                            .size(px(diameter))
+                            .size(ui_px(diameter))
                             .rounded_full()
                             .border_1()
                             .border_color(color.opacity(1.0 - wave))
                     }))
-                    .child(div().size(px(5.)).rounded_full().bg(color))
+                    .child(div().size(ui_px(5.)).rounded_full().bg(color))
                     .into_any_element()
             }
             AnimKind::SidebarEqBars { color } => {
@@ -117,9 +118,9 @@ impl Render for IsolatedAnimView {
                     .flex()
                     .flex_row()
                     .flex_shrink_0()
-                    .h(px(12.))
+                    .h(ui_px(12.))
                     .items_center()
-                    .gap(px(1.5))
+                    .gap(ui_px(1.5))
                     .children([0usize, 1, 2].into_iter().map(move |b_ix| {
                         let wave = if paused {
                             [0.45_f32, 0.85, 0.60][b_ix]
@@ -128,8 +129,8 @@ impl Render for IsolatedAnimView {
                             0.5 + 0.5 * t.sin()
                         };
                         div()
-                            .w(px(2.))
-                            .h(px(3.5 + 7.5 * wave))
+                            .w(ui_px(2.))
+                            .h(ui_px(3.5 + 7.5 * wave))
                             .rounded_full()
                             .bg(color)
                             .opacity(0.4 + 0.6 * wave)
@@ -272,7 +273,7 @@ pub fn sidebar_eq_bars(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
 
 /// Anillo circular compacto que representa el porcentaje de cuota restante (`0..=100`).
 pub fn mini_ring(remaining_pct: Option<f32>, size: f32) -> gpui::Div {
-    div().flex_shrink_0().size(px(size)).child(
+    div().flex_shrink_0().size(ui_px(size)).child(
         gpui::canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
@@ -288,13 +289,13 @@ pub fn mini_ring(remaining_pct: Option<f32>, size: f32) -> gpui::Div {
                     }
                 }
                 for (fraction, ink) in arcs {
-                    let mut path = gpui::PathBuilder::stroke(px(2.2));
+                    let mut path = gpui::PathBuilder::stroke(ui_px(2.2));
                     for step in 0..=48 {
                         let angle = -std::f32::consts::FRAC_PI_2
                             + std::f32::consts::TAU * fraction * step as f32 / 48.;
                         let point = gpui::point(
-                            bounds.origin.x + px(half + radius * angle.cos()),
-                            bounds.origin.y + px(half + radius * angle.sin()),
+                            bounds.origin.x + ui_px(half + radius * angle.cos()),
+                            bounds.origin.y + ui_px(half + radius * angle.sin()),
                         );
                         if step == 0 {
                             path.move_to(point);

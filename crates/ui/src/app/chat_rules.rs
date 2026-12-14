@@ -1,4 +1,5 @@
 //! Chat pins have a dedicated editor. Project settings never write to a conversation.
+use crate::readability::ui_px;
 use super::*;
 use crate::i18n::t;
 
@@ -22,7 +23,7 @@ impl AgentCockpitApp {
             .rounded_full()
             .accessibility_label(tip.clone())
             .tooltip(tip)
-            .when(tight || count == 0, |b| b.size(px(26.)).px_0())
+            .when(tight || count == 0, |b| b.size(ui_px(26.)).px_0())
             .child(
                 h_flex()
                     .items_center()
@@ -30,7 +31,7 @@ impl AgentCockpitApp {
                     .gap_1()
                     .child(
                         Icon::new(LucideIconName::Pin)
-                            .size(px(14.))
+                            .size(ui_px(14.))
                             .text_color(color),
                     )
                     .when(!tight && count > 0, |r| {
@@ -148,7 +149,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .rounded_full()
-                            .size(px(26.))
+                            .size(ui_px(26.))
                             .px_0()
                             .icon(LucideIconName::Close)
                             .accessibility_label(remove)

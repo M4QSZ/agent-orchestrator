@@ -256,7 +256,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(crate::readability::ui_px(11.))
                                     .text_color(muted)
                                     .child(h.snippet),
                             ),
@@ -288,6 +288,7 @@ impl AgentCockpitApp {
             OpenEquipos,
             OpenOnboarding,
             OpenAppearance,
+            OpenAccessibility,
             OpenProfile,
             ToggleWorktree,
         }
@@ -317,6 +318,11 @@ impl AgentCockpitApp {
                 crate::i18n::t("Appearance & palettes (23 themes)", "Apariencia y paletas (23 temas)"),
                 crate::i18n::t("Switch theme (Nadir, Vega, Lyra, Helios, Luna) and monochrome accent", "Cambiar tema (Nadir, Vega, Lyra, Helios, Luna) y acento monocromo"),
                 PaletteCmd::OpenAppearance,
+            ),
+            (
+                crate::i18n::t("Accessibility", "Accesibilidad"),
+                crate::i18n::t("Chat text, links, spacing, density and zoom", "Texto del chat, enlaces, separación, densidad y zoom"),
+                PaletteCmd::OpenAccessibility,
             ),
             (
                 crate::i18n::t("Usage & real limits (4 engines)", "Usos y límites reales (4 motores)"),
@@ -428,6 +434,9 @@ impl AgentCockpitApp {
                             PaletteCmd::OpenEquipos => this.active_modal = Some(ActiveModal::RemotePairing),
                             PaletteCmd::OpenOnboarding => this.active_modal = Some(ActiveModal::Onboarding),
                             PaletteCmd::OpenAppearance => this.active_modal = Some(ActiveModal::Appearance),
+                            PaletteCmd::OpenAccessibility => {
+                                this.open_accessibility();
+                            }
                             PaletteCmd::OpenProfile => this.open_profile_modal(window, cx),
                             PaletteCmd::ToggleWorktree => {
                                 this.isolate_next_chat_worktree = !this.isolate_next_chat_worktree;
@@ -441,7 +450,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_2()
                             .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(label))
-                            .child(div().text_size(px(11.)).text_color(muted).truncate().child(
+                            .child(div().text_size(crate::readability::ui_px(11.)).text_color(muted).truncate().child(
                                 desc.to_string(),
                             )),
                     )

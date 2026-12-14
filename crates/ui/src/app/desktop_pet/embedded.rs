@@ -16,6 +16,7 @@ pub(crate) struct Player {
 }
 #[derive(Default)]
 struct Walker {
+    profile: u64,
     play: motion::Play,
     ledges: ledges::Ledges,
     rect: Bounds<Pixels>,
@@ -69,7 +70,7 @@ impl Player {
         })));
     }
 
-    fn advance(&mut self, count: usize, area: Bounds<Pixels>, reduced: bool, edges: &[crate::pet_surfaces::Surface]) {
+    fn advance(&mut self, profiles: impl IntoIterator<Item = u64>, area: Bounds<Pixels>, reduced: bool, edges: &[crate::pet_surfaces::Surface]) {
         let dt = if reduced {
             self.suspend();
             0.
@@ -78,16 +79,26 @@ impl Player {
             self.last.replace(now).map_or(0., |last| now.duration_since(last).as_secs_f32())
         };
         let columns = (area.size.width.as_f32() / 52.).max(1.) as usize;
-        self.pets.truncate(count);
-        while self.pets.len() < count {
-            let i = self.pets.len();
+        // A hidden, removed or newly visible assistant must not inherit another
+        // pet's playback clock or its position, even with identical artwork.
+        let mut count = 0;
+        for (i, profile) in profiles.into_iter().enumerate() {
+            count += 1;
+            if let Some(offset) = self.pets[i..].iter().position(|pet| pet.profile == profile) {
+                if offset != 0 {
+                    self.pets.swap(i, i + offset);
+                }
+                if !reduced {
+                    continue;
+                }
+            } else {
+                self.pets.insert(i, Walker { profile, ..Default::default() });
+            }
             let x = area.right() - px(52. * (1 + i % columns) as f32);
             let y = if reduced { area.bottom() - px(48. * (1 + i / columns) as f32) } else { area.top() };
-            self.pets.push(Walker {
-                rect: Bounds::new(point(x, y), size(px(48.), px(48.))),
-                ..Default::default()
-            });
+            self.pets[i].rect = Bounds::new(point(x, y), size(px(48.), px(48.)));
         }
+        self.pets.truncate(count);
         for i in 0..count {
             let (prev, next) = self.pets.split_at_mut(i);
             let pet = &mut next[0];
@@ -118,7 +129,7 @@ impl Player {
         }
     }
 }
-pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool) -> impl IntoElement {
+pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<(u64, String)>, mono: bool) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |area, _, window, cx| {
@@ -129,9 +140,9 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool)
             }
             let reduced = cx.reduce_motion() || !window.is_window_active();
             let edges = if reduced { &[][..] } else { crate::pet_surfaces::edges(window, cx) };
-            player.advance(ids.len(), area, reduced, edges);
+            player.advance(ids.iter().map(|(profile, _)| *profile), area, reduced, edges);
             let mut delay: Option<Duration> = None;
-            for (pet, id) in player.pets.iter_mut().zip(&ids) {
+            for (pet, (_, id)) in player.pets.iter_mut().zip(&ids) {
                 let pose = if reduced {
                     "paused"
                 } else {
@@ -173,30 +184,35 @@ mod tests {
     fn keeps_separate_playback_for_identical_pets() {
         let mut group = Player::default();
         let area = area();
-        group.advance(3, area, true, &[]);
+        group.advance([0, 41, 82], area, true, &[]);
         assert_ne!(group.pets[0].rect, group.pets[1].rect);
-        group.advance(3, area, false, &[]);
+        group.advance([0, 41, 82], area, false, &[]);
         assert_eq!(group.pets[0].hello.pose(), Some("greet-left"));
         assert_eq!(group.pets[1].hello.pose(), Some("greet"));
         for pet in &group.pets[..2] {
             assert!(pet.redraw_delay(area) > Duration::ZERO);
             assert!(pet.redraw_delay(area) <= Duration::from_millis(1100));
         }
-        group.advance(1, area, false, &[]);
+        let last = group.pets[2].rect;
+        group.advance([82], area, false, &[]);
         assert_eq!(group.pets.len(), 1);
+        assert_eq!(group.pets[0].profile, 82);
+        assert_eq!(group.pets[0].rect, last);
+        group.advance([41, 82], area, true, &[]);
+        assert_ne!(group.pets[0].rect, group.pets[1].rect);
     }
 
     #[test]
     fn rest_sleeps_until_motion_and_does_not_slow_the_countdown() {
         let mut group = Player::default();
         let area = area();
-        group.advance(1, area, false, &[]);
+        group.advance([0], area, false, &[]);
         let pet = &mut group.pets[0];
         assert_eq!(pet.redraw_delay(area), Duration::ZERO);
         pet.rect.origin = point(px(100.), area.bottom() - pet.rect.size.height);
         assert_eq!(pet.redraw_delay(area), Duration::from_secs_f32(pet.play.wait));
         group.last = Some(Instant::now() - Duration::from_secs(2));
-        group.advance(1, area, false, &[]);
+        group.advance([0], area, false, &[]);
         assert_ne!(group.pets[0].play.motion, motion::Motion::Rest);
         assert_eq!(group.pets[0].redraw_delay(area), Duration::ZERO);
     }
@@ -205,10 +221,10 @@ mod tests {
     fn reduced_motion_skips_surfaces_greetings_and_elapsed_time() {
         let mut group = Player::default();
         let area = area();
-        group.advance(2, area, true, &[(1, area)]);
-        group.advance(2, area, false, &[]);
+        group.advance([0, 1], area, true, &[(1, area)]);
+        group.advance([0, 1], area, false, &[]);
         assert!(group.pets[0].hello.pose().is_some());
-        group.advance(2, area, true, &[(1, area)]);
+        group.advance([0, 1], area, true, &[(1, area)]);
         assert!(group.last.is_none() && group.wake.is_none());
         for pet in &group.pets {
             assert!(pet.hello.pose().is_none() && pet.ledges.frames.is_empty());

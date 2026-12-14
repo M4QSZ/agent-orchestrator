@@ -1,5 +1,6 @@
 //! Tarjetas de prompts «En fila» acopladas sobre el compositor con edición y prioridad.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -53,15 +54,15 @@ impl AgentCockpitApp {
                 .w_full()
                 .min_w_0()
                 .px_2p5()
-                .pt(px(7.))
-                .pb(px(8.))
+                .pt(ui_px(7.))
+                .pb(ui_px(8.))
                 .gap_1p5()
                 .when(section_count > 0, |s| s.border_t_1().border_color(hairline));
 
             queue_sec = queue_sec.child(
                 h_flex()
                     .w_full()
-                    .px(px(2.))
+                    .px(ui_px(2.))
                     .justify_between()
                     .items_center()
                     .gap_2()
@@ -71,23 +72,23 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(if editing_ix.is_some() {
                                 Icon::new(LucideIconName::Pencil)
-                                    .size(px(11.))
+                                    .size(ui_px(11.))
                                     .text_color(cx.theme().primary)
                                     .into_any_element()
                             } else {
                                 div()
-                                    .p(px(2.5))
+                                    .p(ui_px(2.5))
                                     .rounded_full()
                                     .bg(dot_halo)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(div().size(px(5.5)).rounded_full().bg(dot_col))
+                                    .child(div().size(ui_px(5.5)).rounded_full().bg(dot_col))
                                     .into_any_element()
                             })
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(if editing_ix.is_some() {
                                         fg
@@ -109,8 +110,8 @@ impl AgentCockpitApp {
                             .when(editing_ix.is_none(), |hdr| {
                                 hdr.child(
                                     div()
-                                        .px(px(6.))
-                                        .h(px(16.))
+                                        .px(ui_px(6.))
+                                        .h(ui_px(16.))
                                         .rounded_full()
                                         .bg(badge_bg)
                                         .border_1()
@@ -119,7 +120,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .justify_center()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(fg)
                                         .child(q_len.to_string()),
@@ -128,7 +129,7 @@ impl AgentCockpitApp {
                             .when(editing_ix.is_some(), |hdr| {
                                 hdr.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(muted)
                                         .child(crate::i18n::t(
                                             "· Enter saves · send paused",
@@ -144,7 +145,7 @@ impl AgentCockpitApp {
                             .when(editing_ix.is_none(), |rhs| {
                                 rhs.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(gpui::Hsla { alpha: 0.65, ..muted })
                                         .child(crate::i18n::t("Click to edit", "Clic para editar")),
                                 )
@@ -188,8 +189,8 @@ impl AgentCockpitApp {
                     .id("queued-messages")
                     .w_full()
                     .min_w_0()
-                    .gap(px(4.))
-                    .max_h(px(124.))
+                    .gap(ui_px(4.))
+                    .max_h(ui_px(124.))
                     .overflow_y_scroll()
                     .children(active_queue.iter().enumerate().map(|(q_ix, qp)| {
                         let tid_now = queue_tid;
@@ -211,9 +212,9 @@ impl AgentCockpitApp {
                             .w_full()
                             .min_w_0()
                             .flex_shrink_0()
-                            .pl(px(7.))
-                            .pr(px(6.))
-                            .py(px(5.))
+                            .pl(ui_px(7.))
+                            .pr(ui_px(6.))
+                            .py(ui_px(5.))
                             .rounded(crate::theme::radius::control())
                             .border_1()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -267,7 +268,7 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .size(px(18.))
+                                            .size(ui_px(18.))
                                             .rounded(crate::theme::radius::compact())
                                             .bg(num_bg)
                                             .border_1()
@@ -277,13 +278,13 @@ impl AgentCockpitApp {
                                             .justify_center()
                                             .child(if is_editing_this {
                                                 Icon::new(LucideIconName::Pencil)
-                                                    .size(px(10.))
+                                                    .size(ui_px(10.))
                                                     .text_color(fg)
                                                     .into_any_element()
                                             } else {
                                                 div()
                                                     .font_family(crate::theme::MONO_FONT)
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
                                                     .child((q_ix + 1).to_string())
@@ -304,22 +305,22 @@ impl AgentCockpitApp {
                                             h_flex()
                                                 .flex_shrink_0()
                                                 .items_center()
-                                                .gap(px(3.))
-                                                .px(px(6.))
-                                                .py(px(2.))
+                                                .gap(ui_px(3.))
+                                                .px(ui_px(6.))
+                                                .py(ui_px(2.))
                                                 .rounded(crate::theme::radius::compact())
                                                 .bg(att_bg)
                                                 .border_1()
                                                 .border_color(att_border)
                                                 .child(
                                                     Icon::new(LucideIconName::Paperclip)
-                                                        .size(px(10.))
+                                                        .size(ui_px(10.))
                                                         .text_color(muted),
                                                 )
                                                 .child(
                                                     div()
                                                         .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .text_color(gpui::Hsla {
                                                             alpha: 0.85,
                                                             ..fg
@@ -333,14 +334,14 @@ impl AgentCockpitApp {
                                 h_flex()
                                     .flex_shrink_0()
                                     .items_center()
-                                    .gap(px(3.))
+                                    .gap(ui_px(3.))
                                     .when(editing_ix.is_none(), |actions| {
                                         actions.child(
                                             h_flex()
                                                 .id(("q-now", q_ix))
-                                                .h(px(22.))
-                                                .when(!is_q_hovered, |b| b.w(px(22.)).justify_center())
-                                                .when(is_q_hovered, |b| b.px(px(7.)).gap(px(4.)))
+                                                .h(ui_px(22.))
+                                                .when(!is_q_hovered, |b| b.w(ui_px(22.)).justify_center())
+                                                .when(is_q_hovered, |b| b.px(ui_px(7.)).gap(ui_px(4.)))
                                                 .rounded(crate::theme::radius::compact())
                                                 .border_1()
                                                 .border_color(send_border)
@@ -380,11 +381,11 @@ impl AgentCockpitApp {
                                                         this.send_queued_now(tid, q_ix, cx);
                                                     }
                                                 }))
-                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(11.)))
+                                                .child(Icon::new(LucideIconName::ArrowUp).size(ui_px(11.)))
                                                 .when(is_q_hovered, |b| {
                                                     b.child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(ui_px(10.5))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .child(crate::i18n::t(
                                                                 "Send now",
@@ -397,7 +398,7 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .id(("q-rm", q_ix))
-                                            .size(px(22.))
+                                            .size(ui_px(22.))
                                             .rounded(crate::theme::radius::compact())
                                             .flex()
                                             .items_center()
@@ -438,7 +439,7 @@ impl AgentCockpitApp {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child(Icon::new(LucideIconName::Close).size(px(11.))),
+                                            .child(Icon::new(LucideIconName::Close).size(ui_px(11.))),
                                     ),
                             )
                     })),

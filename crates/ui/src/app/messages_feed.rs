@@ -1,5 +1,6 @@
 //! Feed principal de mensajes del chat, burbujas, herramientas y cola pendiente.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -95,21 +96,25 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .justify_center()
-            .pl(px(left_gutter))
-            .pr(px(right_gutter))
+            .pl(ui_px(left_gutter))
+            .pr(ui_px(right_gutter))
             .when(turn_ix == 0, |row| {
-                row.pt(px(if has_top_tasks_bar { 10. } else { 62. }))
+                row.pt(ui_px(if has_top_tasks_bar { 10. } else { 62. }))
             })
             .when(turn_ix + 1 < total_turns, |row| {
-                let base = if crate::readability::compact() { 6. } else { 20. };
-                row.pb(px(if turn.is_user && crate::readability::compact() { 4. } else { crate::readability::group_gap(base) }))
+                let base = match (crate::readability::compact(), turn.is_user) {
+                    (true, true) => 4.,
+                    (true, false) => 6.,
+                    (false, _) => 20.,
+                };
+                row.pb(ui_px(crate::readability::group_gap(base)))
             })
-            .when(turn_ix + 1 == total_turns, |row| row.pb(px(last_turn_pb)))
+            .when(turn_ix + 1 == total_turns, |row| row.pb(ui_px(last_turn_pb)))
             .child(
                 div()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(780.))
+                    .max_w(ui_px(780.))
                     .overflow_x_hidden()
                     .child(crate::pet_surfaces::edge(("turn", turn.id)))
                     .child(
@@ -226,16 +231,16 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap_1()
                                                     .px_2()
-                                                    .py(px(1.5))
+                                                    .py(ui_px(1.5))
                                                     .rounded_full()
                                                     .bg(pill_bg)
                                                     .border_1()
                                                     .border_color(pill_bd)
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .text_color(soft_m)
                                                     .child(
                                                         Icon::new(LucideIconName::Minimize2)
-                                                            .size(px(10.))
+                                                            .size(ui_px(10.))
                                                             .text_color(soft_m),
                                                     )
                                                     .child(format!(
@@ -445,7 +450,7 @@ impl AgentCockpitApp {
                                                     row.child(
                                                         div()
                                                             .flex_shrink_0()
-                                                            .text_size(px(10.5))
+                                                            .text_size(ui_px(10.5))
                                                             .text_color(muted)
                                                             .child(if show_thinking {
                                                                 crate::i18n::t("▾ Hide", "▾ Ocultar")
@@ -492,7 +497,7 @@ impl AgentCockpitApp {
                                                     let img_pal = crate::theme::current_palette();
                                                     v_flex()
                                                         .id(("assistant-img", turn.id * 100 + ix))
-                                                        .w(px(210.))
+                                                        .w(ui_px(210.))
                                                         .p_1p5()
                                                         .gap_1()
                                                         .rounded(crate::theme::radius::control())
@@ -527,7 +532,7 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 crate::thumb_cache::thumbnail_img(path, 160.0)
                                                                     .w_full()
-                                                                    .h(px(116.))
+                                                                    .h(ui_px(116.))
                                                                     .rounded(crate::theme::radius::compact()),
                                                             ),
                                                     )
@@ -537,7 +542,7 @@ impl AgentCockpitApp {
                                                             .items_center()
                                                             .justify_between()
                                                             .gap_0p5()
-                                                            .child(div().flex_1().min_w_0().truncate().text_size(px(10.)).text_color(muted).child(name))
+                                                            .child(div().flex_1().min_w_0().truncate().text_size(ui_px(10.)).text_color(muted).child(name))
                                                             .child(
                                                                 Button::new(("assistant-img-fav", turn.id * 100 + ix))
                                                                     .xsmall()
@@ -555,7 +560,7 @@ impl AgentCockpitApp {
                                                                     })
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(ui_px(11.5))
                                                                             .text_color(if is_fav { star_gold } else { muted })
                                                                             .child(if is_fav { "★" } else { "☆" }),
                                                                     )

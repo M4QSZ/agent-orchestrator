@@ -1,5 +1,6 @@
 //! Pantalla inicial de bienvenida con accesos rápidos y sugerencias.
 
+use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{MENU_GAP, MENU_ICON, MENU_ROW, PICKER_H};
 
@@ -34,7 +35,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .max_w(px(780.))
+            .max_w(ui_px(780.))
             .min_w_0()
             .items_center()
             .gap_3p5()
@@ -47,7 +48,7 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .min_w_0()
-                            .text_size(px(title_px))
+                            .text_size(ui_px(title_px))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .text_center()
@@ -94,7 +95,7 @@ impl AgentCockpitApp {
                             .px_2p5()
                             .py_1()
                             .rounded_full()
-                            .min_w_0().max_w(px((chat_area_w - 36.).max(100.)))
+                            .min_w_0().max_w(ui_px((chat_area_w - 36.).max(100.)))
                             .items_center()
                             .text_xs()
                             .text_color(muted)
@@ -122,36 +123,36 @@ impl AgentCockpitApp {
         )
         .trigger(
             Button::new("welcome-project")
-                .ghost().rounded_full().h(px(PICKER_H)).px_2p5()
+                .ghost().rounded_full().h(ui_px(PICKER_H)).px_2p5()
                 .bg(pal.pill_bg).border_1().border_color(pal.hairline)
                 .accessibility_label(crate::i18n::t("Switch project", "Cambiar proyecto"))
                 .child(
-                    h_flex().max_w(px(max_w)).min_w_0().items_center().gap_2()
-                        .child(Icon::new(LucideIconName::FolderOpen).size(px(MENU_ICON)).flex_shrink_0().text_color(muted))
+                    h_flex().max_w(ui_px(max_w)).min_w_0().items_center().gap_2()
+                        .child(Icon::new(LucideIconName::FolderOpen).size(ui_px(MENU_ICON)).flex_shrink_0().text_color(muted))
                         .child(div().min_w_0().truncate().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
-                        .child(Icon::new(LucideIconName::ChevronDown).size(px(14.)).flex_shrink_0().text_color(muted)),
+                        .child(Icon::new(LucideIconName::ChevronDown).size(ui_px(14.)).flex_shrink_0().text_color(muted)),
                 ),
         )
         .content(move |_, window, pop_cx| {
-            let room = (window.viewport_size().height.as_f32() * 0.42).clamp(72., 300.);
+            let room = (crate::readability::logical(window.viewport_size().height.as_f32()) * 0.42).clamp(72., 300.);
             let folders = view.read(pop_cx).open_projects.clone();
             let add = view.clone();
-            v_flex().w(px(max_w.max(190.))).gap_1()
+            v_flex().w(ui_px(max_w.max(190.))).gap_1()
                 .child(
-                    v_flex().id("welcome-project-options").max_h(px(room)).overflow_y_scroll()
+                    v_flex().id("welcome-project-options").max_h(ui_px(room)).overflow_y_scroll()
                         .children(folders.into_iter().filter(|dir| !is_general_chat_dir(dir)).enumerate()
                             .map(|(i, dir)| {
                                 let target = view.clone();
                                 let label = short_file_label(&dir.to_string_lossy());
                                 Button::new(("welcome-project-item", i))
-                                    .ghost().w_full().h(px(MENU_ROW)).rounded_full().px_2().flex_shrink_0()
+                                    .ghost().w_full().h(ui_px(MENU_ROW)).rounded_full().px_2().flex_shrink_0()
                                     .when(dir == current, |b| b.bg(pal.row_active))
                                     .tooltip(dir.display().to_string())
                                     .accessibility_label(label.clone())
-                                    .child(h_flex().items_center().w_full().min_w_0().gap(px(MENU_GAP))
-                                        .child(Icon::new(LucideIconName::FolderOpen).size(px(MENU_ICON)).flex_shrink_0())
+                                    .child(h_flex().items_center().w_full().min_w_0().gap(ui_px(MENU_GAP))
+                                        .child(Icon::new(LucideIconName::FolderOpen).size(ui_px(MENU_ICON)).flex_shrink_0())
                                         .child(div().min_w_0().flex_1().truncate().text_xs().child(label))
-                                        .when(dir == current, |r| r.child(Icon::new(LucideIconName::Check).size(px(14.)).flex_shrink_0())))
+                                        .when(dir == current, |r| r.child(Icon::new(LucideIconName::Check).size(ui_px(14.)).flex_shrink_0())))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         pop.dismiss(window, cx);
                                         target.update(cx, |this, cx| {
@@ -162,10 +163,10 @@ impl AgentCockpitApp {
                                     }))
                             })),
                 )
-                .child(Button::new("welcome-project-add").ghost().w_full().h(px(MENU_ROW)).rounded_full().px_2()
+                .child(Button::new("welcome-project-add").ghost().w_full().h(ui_px(MENU_ROW)).rounded_full().px_2()
                     .accessibility_label(crate::i18n::t("Add project", "Añadir proyecto"))
-                    .child(h_flex().items_center().w_full().min_w_0().gap(px(MENU_GAP))
-                        .child(Icon::new(LucideIconName::FolderPlus).size(px(MENU_ICON)).flex_shrink_0())
+                    .child(h_flex().items_center().w_full().min_w_0().gap(ui_px(MENU_GAP))
+                        .child(Icon::new(LucideIconName::FolderPlus).size(ui_px(MENU_ICON)).flex_shrink_0())
                         .child(div().min_w_0().truncate().text_xs().child(crate::i18n::t("Add project", "Añadir proyecto"))))
                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                         pop.dismiss(window, cx);
@@ -173,7 +174,7 @@ impl AgentCockpitApp {
                     })))
         });
         h_flex().items_center().justify_center().gap_1p5().child(picker)
-            .child(Button::new("welcome-project-settings").ghost().rounded_full().size(px(PICKER_H)).px_0()
+            .child(Button::new("welcome-project-settings").ghost().rounded_full().size(ui_px(PICKER_H)).px_0()
                 .bg(pal.pill_bg).border_1().border_color(pal.hairline)
                 .icon(LucideIconName::SlidersHorizontal)
                 .tooltip(crate::i18n::t("Project settings", "Ajustes del proyecto"))
@@ -190,7 +191,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_welcome_hero_cards(&self, chat_area_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let card_min_w = if chat_area_w < 540.0 { px(180.) } else { px(260.) };
+        let card_min_w = if chat_area_w < 540.0 { ui_px(180.) } else { ui_px(260.) };
 
         let pal = crate::theme::current_palette();
         let card_bg = pal.pill_bg;
@@ -213,7 +214,7 @@ impl AgentCockpitApp {
                 // Clean starter action cards (2x2 in Simple Mode incl. Canva Studio)
                 h_flex()
                     .w_full()
-                    .max_w(px(780.))
+                    .max_w(ui_px(780.))
                     .gap_2p5()
                     .flex_wrap()
                     .justify_center()
@@ -318,7 +319,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(muted)
                                                 .child(subtitle),
                                         ),
@@ -329,7 +330,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .max_w(px(780.))
+                    .max_w(ui_px(780.))
                     .gap_2()
                     .flex_wrap()
                     .justify_center()

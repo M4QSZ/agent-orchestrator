@@ -1,6 +1,7 @@
 //! Interfaz y acciones de Sesión Cockpit opcional (Supabase Auth multi-proveedor)
 //! y Privacidad / Telemetría Transparente (opt-in estricto con vista previa JSON exacta).
 
+use crate::readability::ui_px;
 use orchestrator_runtime::{
     cloud_session::{self, CloudDevice, OAuthProvider, SignUpOutcome, SupabaseConfig},
     remote_client,
@@ -772,7 +773,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .whitespace_normal()
                                     .child(crate::i18n::t(
@@ -881,7 +882,7 @@ impl AgentCockpitApp {
                                         .min_w_0()
                                         .items_center()
                                         .gap_2()
-                                        .child(div().size(px(7.)).rounded_full().bg(dot_color))
+                                        .child(div().size(ui_px(7.)).rounded_full().bg(dot_color))
                                         .child(
                                             v_flex()
                                                 .flex_1()
@@ -896,7 +897,7 @@ impl AgentCockpitApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .text_color(muted)
                                                         .truncate()
                                                         .child(sub),
@@ -1098,7 +1099,7 @@ impl AgentCockpitApp {
                         .border_color(pal.border)
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(fg)
                                 .child(crate::i18n::t(
@@ -1181,7 +1182,7 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .whitespace_normal()
                                 .child(desc),
@@ -1227,7 +1228,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .whitespace_normal()
                             .child(crate::i18n::t(
@@ -1293,7 +1294,7 @@ impl AgentCockpitApp {
                     .bg(cx.theme().background)
                     .border_1()
                     .border_color(pal.border)
-                    .text_size(px(10.5))
+                    .text_size(ui_px(10.5))
                     .text_color(muted)
                     .whitespace_normal()
                     .child(crate::i18n::t(
@@ -1341,14 +1342,14 @@ impl AgentCockpitApp {
                             }),
                     )
                     .when_some(self.privacy_notice.clone(), |r, msg| {
-                        r.child(div().text_size(px(11.)).text_color(fg).child(msg))
+                        r.child(div().text_size(ui_px(11.)).text_color(fg).child(msg))
                     }),
             )
             .when(self.privacy_show_json, |col| {
                 col.child(
                     div()
                         .w_full()
-                        .max_h(px(210.))
+                        .max_h(ui_px(210.))
                         .overflow_hidden()
                         .p_2p5()
                         .rounded(crate::theme::radius::control())
@@ -1356,7 +1357,7 @@ impl AgentCockpitApp {
                         .border_1()
                         .border_color(pal.border)
                         .font_family(crate::theme::MONO_FONT)
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .text_color(fg)
                         .whitespace_normal()
                         .child(if self.privacy_json_preview.is_empty() {

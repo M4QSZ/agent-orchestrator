@@ -1,6 +1,19 @@
 //! Shared Cockpit and Cluster dimensions in logical pixels.
 //! The body begins inside the panel border. Only nested rows add indentation.
 
+/// Shared inset surface for Appearance and Accessibility. Let the parent modal
+/// supply glass and use its opaque fallback when high contrast is enabled.
+pub(crate) fn settings_surface(card: gpui::Div) -> gpui::Div {
+    use gpui::Styled;
+    let p = super::current_palette();
+    card.p_3()
+        .rounded(super::radius::surface())
+        .rounded_smoothing_ios()
+        .bg(if p.is_dark && !p.high_contrast { p.row_hover } else { p.pill_bg })
+        .border_1()
+        .border_color(p.hairline)
+}
+
 pub(crate) const HEADER_INSET: f32 = 14.;
 pub(crate) const HEADER_CTRL_SIZE: f32 = 26.;
 pub(crate) const CAPTION_TOP: f32 = 13.;
@@ -75,12 +88,12 @@ pub(crate) const PICKER_H: f32 = 44.;
 /// Primary action, drafts shortcut and assistant share the same geometry and hover.
 /// Its one-pixel border counts towards the icon and action column insets.
 pub(crate) fn sidebar_pill(active: bool) -> gpui::Div {
-    use gpui::{InteractiveElement as _, Styled as _, px};
+    use gpui::{InteractiveElement as _, Styled as _};
     let pal = super::current_palette();
     gpui_kit::component::h_flex()
         .w_full()
         .min_w_0()
-        .h(px(PILL_H))
+        .h(crate::readability::ui_px(PILL_H))
         .items_center()
         .rounded_full()
         .border_1()

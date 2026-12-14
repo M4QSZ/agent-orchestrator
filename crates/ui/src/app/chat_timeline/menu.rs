@@ -1,4 +1,5 @@
 //! Show a pointer range or a single keyboard preview without editing the chat.
+use crate::readability::ui_px;
 use super::*;
 use crate::app::chat_history::{HistoryTarget, preview};
 use crate::i18n::t;
@@ -103,7 +104,7 @@ impl AgentCockpitApp {
         let label = format!("{} ({count})", t("Delete selected", "Eliminar selección"));
         h_flex()
             .w_full()
-            .h(px(47.))
+            .h(ui_px(47.))
             .items_center()
             .justify_between()
             .gap_1()
@@ -200,7 +201,7 @@ impl AgentCockpitApp {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
-                .h(px(row_height))
+                .h(ui_px(row_height))
                 .items_center()
                 .gap_1()
                 .when(checked, |row| row.rounded(crate::theme::radius::control()).bg(pal.row_active))
@@ -212,7 +213,7 @@ impl AgentCockpitApp {
                     };
                     row.child(
                         Button::new(("timeline-select", turn_id))
-                            .xsmall().size(px(30.)).px_0().ghost()
+                            .xsmall().size(ui_px(30.)).px_0().ghost()
                             .tab_stop(true)
                             .accessibility_label(format!("{tip} {}", pos + 1))
                             .icon(if checked { LucideIconName::Check } else { LucideIconName::Square })
@@ -296,17 +297,17 @@ impl AgentCockpitApp {
                     let tip = protection;
                     h_flex()
                         .id(("timeline-protected", turn_id))
-                        .size(px(30.))
+                        .size(ui_px(30.))
                         .items_center()
                         .justify_center()
                         .child(if starred {
                             Icon::empty()
                                 .data(sidebar_rows::STAR_FILLED_ICON_SVG)
-                                .size(px(15.))
+                                .size(ui_px(15.))
                                 .text_color(turn_cards::starred_output_color(dark))
                         } else {
                             Icon::new(LucideIconName::Clock)
-                                .size(px(14.))
+                                .size(ui_px(14.))
                                 .text_color(muted)
                         })
                         .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
@@ -318,7 +319,7 @@ impl AgentCockpitApp {
                     h_flex()
                         .id(("timeline-delete", turn_id))
                         .map(|b| cockpit_button::keyboard_button(b, format!("{tip} {}", pos + 1)))
-                        .size(px(30.))
+                        .size(ui_px(30.))
                         .items_center()
                         .justify_center()
                         .rounded_full()
@@ -328,7 +329,7 @@ impl AgentCockpitApp {
                         .child(
                             Icon::empty()
                                 .data(todo_trash_modals::TRASH_ICON_SVG)
-                                .size(px(15.)),
+                                .size(ui_px(15.)),
                         )
                         .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -346,11 +347,11 @@ impl AgentCockpitApp {
         v_flex()
             .id("timeline-menu")
             .absolute()
-            .left(px(range.left))
-            .top(px(top))
-            .w(px(310.))
+            .left(ui_px(range.left))
+            .top(ui_px(top))
+            .w(ui_px(310.))
             .occlude()
-            .p(px(6.))
+            .p(ui_px(6.))
             .rounded(crate::theme::radius::surface())
             .bg(colors.popover)
             .border_1()
@@ -364,7 +365,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(24.))
+                    .h(ui_px(24.))
                     .px_2()
                     .items_center()
                     .gap_2()
@@ -389,7 +390,7 @@ impl AgentCockpitApp {
                     .when(selection.is_none() && !busy, |row| row.child(
                         Button::new("timeline-select-many")
                             .xsmall().ghost().rounded_full().tab_stop(true)
-                            .h(px(24.)).px_2()
+                            .h(ui_px(24.)).px_2()
                             .label(t("Select multiple", "Seleccionar varios"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -405,11 +406,11 @@ impl AgentCockpitApp {
                 v_flex()
                     .id(("timeline-group", first))
                     .w_full()
-                    .h(px(list_h))
+                    .h(ui_px(list_h))
                     .overflow_y_scroll()
                     .children(rows),
             )
-            .child(div().mx_2().my(px(3.)).h(px(1.)).bg(pal.hairline))
+            .child(div().mx_2().my(ui_px(3.)).h(px(1.)).bg(pal.hairline))
             .child(if let Some(ids) = selection {
                 self.timeline_selection_actions(id, ids, busy, cx)
             } else {
@@ -420,7 +421,7 @@ impl AgentCockpitApp {
                     .aria_disabled(busy)
                     .when(!busy, |b| b.focusable().tab_stop(true).focus_visible(move |s| s.bg(pal.row_hover)))
                     .w_full()
-                    .h(px(47.))
+                    .h(ui_px(47.))
                     .items_center()
                     .px_2()
                     .gap_2p5()
@@ -441,7 +442,7 @@ impl AgentCockpitApp {
                     .child(
                         Icon::empty()
                             .data(todo_trash_modals::TRASH_ICON_SVG)
-                            .size(px(15.))
+                            .size(ui_px(15.))
                             .text_color(if busy {
                                 muted
                             } else {

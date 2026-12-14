@@ -105,15 +105,18 @@ enum SnapshotParser {
                         let name = ((mf["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? path
                         return ModifiedFileInfo(name: name, path: path)
                     }
-                    let subagents = ((turn["subagents"] as? [[String: Any]]) ?? []).map { s in
+                    let subagents = ((turn["subagents"] as? [[String: Any]]) ?? []).enumerated().map { offset, s in
                         SubagentInfo(
+                            id: offset,
                             model: (s["model"] as? String) ?? "",
                             title: (s["title"] as? String) ?? "",
-                            status: ((s["status"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? uiText("Ready", "Listo")
+                            status: nonNullString(s["status"]) ?? ""
                         )
                     }
+                    // A rolling transcript can drop earlier turns between snapshots.
+                    let turnID = (turn["id"] as? NSNumber)?.stringValue ?? nonNullString(turn["id"])
                     return ChatTurn(
-                        id: "\(tid)-\(idx)",
+                        id: turnID.map { "\(tid)-turn-\($0)" } ?? "\(tid)-\(idx)",
                         isUser: isUser,
                         text: text,
                         status: status,

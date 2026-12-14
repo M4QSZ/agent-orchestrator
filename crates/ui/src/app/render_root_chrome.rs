@@ -1,5 +1,6 @@
 //! Botones de semáforo estilo macOS unificados para Windows y Linux (CSD).
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -46,15 +47,15 @@ impl AgentCockpitApp {
             .id("macos-unified-traffic-lights")
             .group("traffic-lights")
             .absolute()
-            .top(px(20.))
-            .left(px(20.))
+            .top(ui_px(20.))
+            .left(ui_px(20.))
             .items_center()
-            .gap(px(8.))
+            .gap(ui_px(8.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .id("tl-close-btn")
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .rounded_full()
                     .bg(close_bg)
                     .group_hover("traffic-lights", |s| s.bg(rgb(0xff5f57)))
@@ -70,7 +71,7 @@ impl AgentCockpitApp {
                     })
                     .child(
                         div()
-                            .text_size(px(8.5))
+                            .text_size(ui_px(8.5))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgba(0x00000000))
                             .group_hover("traffic-lights", move |s| s.text_color(sym_color))
@@ -80,7 +81,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id("tl-min-btn")
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .rounded_full()
                     .bg(min_bg)
                     .when(can_min, |d| {
@@ -99,7 +100,7 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 div()
-                                    .text_size(px(8.5))
+                                    .text_size(ui_px(8.5))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(rgba(0x00000000))
                                     .group_hover("traffic-lights", move |s| s.text_color(sym_color))
@@ -110,7 +111,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id("tl-zoom-btn")
-                    .size(px(12.))
+                    .size(ui_px(12.))
                     .rounded_full()
                     .bg(max_bg)
                     .when(can_max, |d| {
@@ -133,7 +134,7 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 div()
-                                    .text_size(px(8.5))
+                                    .text_size(ui_px(8.5))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(rgba(0x00000000))
                                     .group_hover("traffic-lights", move |s| s.text_color(sym_color))
@@ -184,8 +185,8 @@ impl AgentCockpitApp {
             let h_fg = if is_close { close_hover_fg } else { fg };
             div()
                 .id(id)
-                .w(px(crate::theme::controls::CAPTION_WIDTH))
-                .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
+                .w(ui_px(crate::theme::controls::CAPTION_WIDTH))
+                .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
                 .rounded_full()
                 .flex()
                 .flex_shrink_0()
@@ -213,17 +214,17 @@ impl AgentCockpitApp {
                             }
                         })
                 })
-                .child(Icon::new(icon).size(px(11.5)))
+                .child(Icon::new(icon).size(ui_px(11.5)))
         };
 
         h_flex()
             .id("cockpit-right-window-controls")
             .occlude()
             .absolute()
-            .top(px(crate::theme::controls::CAPTION_TOP))
-            .right(px(crate::theme::controls::HEADER_INSET))
+            .top(ui_px(crate::theme::controls::CAPTION_TOP))
+            .right(ui_px(crate::theme::controls::HEADER_INSET))
             .items_center()
-            .gap(px(crate::theme::controls::CAPTION_GAP))
+            .gap(ui_px(crate::theme::controls::CAPTION_GAP))
             .when(can_min, |row| {
                 row.child(build_btn(
                     "win-ctrl-min",

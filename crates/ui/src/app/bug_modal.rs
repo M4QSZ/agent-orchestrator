@@ -1,5 +1,6 @@
 //! Modal del visor de errores, búsqueda en vivo, agrupación de repetidos, crash.log y exportación.
 
+use crate::readability::ui_px;
 use super::*;
 
 fn read_recent_crash_log_preview() -> Option<(String, String)> {
@@ -116,7 +117,7 @@ impl AgentCockpitApp {
                 .min_w_0()
                 .gap_2()
                 .items_center()
-                .child(div().w(px(64.)).flex_none().text_xs().text_color(muted).child(label))
+                .child(div().w(ui_px(64.)).flex_none().text_xs().text_color(muted).child(label))
                 .child(
                     div()
                         .flex_1()
@@ -183,7 +184,7 @@ impl AgentCockpitApp {
                                         .gap_1p5()
                                         .child(
                                             Icon::new(LucideIconName::TriangleAlert)
-                                                .size(px(13.))
+                                                .size(ui_px(13.))
                                                 .text_color(err_icon),
                                         )
                                         .child(
@@ -227,7 +228,7 @@ impl AgentCockpitApp {
                             div()
                                 .id("crash-log-scroll")
                                 .w_full()
-                                .max_h(px(120.))
+                                .max_h(ui_px(120.))
                                 .overflow_y_scroll()
                                 .p_2()
                                 .rounded(crate::theme::radius::control())
@@ -235,7 +236,7 @@ impl AgentCockpitApp {
                                 .border_1()
                                 .border_color(pal.hairline)
                                 .font_family(crate::theme::MONO_FONT)
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .whitespace_normal()
                                 .child(crash_preview),
@@ -416,7 +417,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .child(if cfg!(target_os = "macos") {
                                         crate::i18n::t(
@@ -540,8 +541,8 @@ impl AgentCockpitApp {
             )
             .child(
                 h_flex()
-                    .p(px(2.))
-                    .gap(px(2.))
+                    .p(ui_px(2.))
+                    .gap(ui_px(2.))
                     .flex_wrap()
                     .rounded(crate::theme::radius::control())
                     .bg(pal.pill_bg)
@@ -556,10 +557,10 @@ impl AgentCockpitApp {
                         div()
                             .id(("bug-filter-pill", ix))
                             .px_2p5()
-                            .py(px(3.5))
+                            .py(ui_px(3.5))
                             .rounded(crate::theme::radius::compact())
                             .cursor_pointer()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .when(active, |d| {
                                 d.bg(pal.pill_active_bg)
                                     .text_color(fg)

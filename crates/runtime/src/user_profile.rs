@@ -199,13 +199,17 @@ pub fn remove_avatar_image(profile: &mut UserProfile) -> Result<(), String> {
 }
 
 pub fn remove_avatar_image_in(base_dir: &Path, profile: &mut UserProfile) -> Result<(), String> {
-    if let Some(full) = avatar_full_path_in(base_dir, profile) {
+    let old = avatar_full_path_in(base_dir, profile);
+    let mut next = profile.clone();
+    next.avatar_file = None;
+    next.avatar_b64 = None;
+    save_user_profile_in(base_dir, &next)?;
+    *profile = next;
+    if let Some(full) = old {
         let _ = std::fs::remove_file(full);
     }
     cleanup_old_avatar_files(base_dir, None);
-    profile.avatar_file = None;
-    profile.avatar_b64 = None;
-    save_user_profile_in(base_dir, profile)
+    Ok(())
 }
 
 #[cfg(test)]

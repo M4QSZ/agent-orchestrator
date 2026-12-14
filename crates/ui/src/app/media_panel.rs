@@ -1,5 +1,6 @@
 //! Panel lateral de galería multimedia, carga asíncrona, favoritos (★) y limpieza automática 48h.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) const MEDIA_PAGE_SIZE: usize = 24;
@@ -342,7 +343,7 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .w_full()
-                            .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                            .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                             .items_center()
                             .justify_between()
@@ -352,7 +353,7 @@ impl AgentCockpitApp {
                                     .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                                     .items_center()
                                     .gap_1p5()
-                                    .child(Icon::new(LucideIconName::Image).size(px(13.5)).text_color(muted))
+                                    .child(Icon::new(LucideIconName::Image).size(ui_px(13.5)).text_color(muted))
                                     .child(
                                         div()
                                             .text_xs()
@@ -406,10 +407,10 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .px_1p5()
-                                    .py(px(1.))
+                                    .py(ui_px(1.))
                                     .rounded(crate::theme::radius::compact())
                                     .bg(badge_bg)
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(muted)
                                     .flex_shrink_0()
                                     .child("Chat"),
@@ -418,7 +419,7 @@ impl AgentCockpitApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
                                     .truncate()
@@ -462,7 +463,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(ui_px(9.5))
                                     .text_color(muted)
                                     .child(crate::i18n::t("48h auto-cleanup · ★ protected", "Auto-limpieza 48h · ★ protegidas")),
                             ),
@@ -493,7 +494,7 @@ impl AgentCockpitApp {
                                 )))
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
                                         .child(crate::i18n::t(
@@ -529,7 +530,7 @@ impl AgentCockpitApp {
                                 ))
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
                                         .child(if self.media_favorites_only {
@@ -587,7 +588,7 @@ impl AgentCockpitApp {
                                         .child(
                                             crate::thumb_cache::thumbnail_img(meta.path.clone(), 360.0)
                                                 .w_full()
-                                                .max_h(px(320.))
+                                                .max_h(ui_px(320.))
                                                 .object_fit(gpui::ObjectFit::Contain)
                                                 .rounded(crate::theme::radius::control()),
                                         ),
@@ -615,10 +616,10 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .px_1p5()
-                                                        .py(px(1.))
+                                                        .py(ui_px(1.))
                                                         .rounded(crate::theme::radius::compact())
                                                         .bg(badge_bg)
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(cx.theme().foreground)
                                                         .child(format!("{} #{}", crate::i18n::t("Turn", "Turno"), meta.turn_number)),
@@ -626,7 +627,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .child(format!(
                                                     "{}{}{}",
@@ -645,7 +646,7 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(muted)
                                                 .truncate()
                                                 .child(meta.turn_preview),
@@ -749,7 +750,7 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(format!(
@@ -788,7 +789,7 @@ impl AgentCockpitApp {
                                             );
                                             v_flex()
                                                 .id(("media-thumb", ix))
-                                                .w(px(124.))
+                                                .w(ui_px(124.))
                                                 .p_1()
                                                 .gap_1()
                                                 .rounded(crate::theme::radius::control())
@@ -811,7 +812,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     crate::thumb_cache::thumbnail_img(item.path, 124.0)
                                                         .w_full()
-                                                        .h(px(74.))
+                                                        .h(ui_px(74.))
                                                         .object_fit(gpui::ObjectFit::Cover)
                                                         .rounded(crate::theme::radius::compact()),
                                                 )
@@ -823,7 +824,7 @@ impl AgentCockpitApp {
                                                         .gap_0p5()
                                                         .child(
                                                             div()
-                                                                .text_size(px(9.))
+                                                                .text_size(ui_px(9.))
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(cx.theme().foreground)
                                                                 .child(format!("#{}", item.turn_number)),
@@ -832,7 +833,7 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .text_size(px(10.))
+                                                                .text_size(ui_px(10.))
                                                                 .text_color(muted)
                                                                 .truncate()
                                                                 .child(item.label),
@@ -851,7 +852,7 @@ impl AgentCockpitApp {
                                                                 })
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(11.))
+                                                                        .text_size(ui_px(11.))
                                                                         .text_color(if is_fav { star_gold } else { muted })
                                                                         .child(if is_fav { "★" } else { "☆" }),
                                                                 )
@@ -870,7 +871,7 @@ impl AgentCockpitApp {
                                                                 } else {
                                                                     crate::i18n::t("Delete image", "Borrar imagen")
                                                                 })
-                                                                .child(Icon::new(LucideIconName::Close).size(px(10.)).text_color(muted))
+                                                                .child(Icon::new(LucideIconName::Close).size(ui_px(10.)).text_color(muted))
                                                                 .on_click(cx.listener(move |this, _, window, cx| {
                                                                     cx.stop_propagation();
                                                                     this.confirm_image_removal(&del_thumb_path, window, cx);

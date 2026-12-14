@@ -1,5 +1,6 @@
 //! Panel acoplado de Voz en Vivo sobre el compositor (header con temporizador, controles circulares y transcripción expandible).
 
+use crate::readability::ui_px;
 use super::*;
 use super::live_voice_ui::{SPEAKER_OFF_SVG, SPEAKER_ON_SVG};
 use orchestrator_runtime::live_voice::{LiveVoiceMode, LiveVoiceState};
@@ -138,9 +139,9 @@ impl AgentCockpitApp {
         let dot_indicator = if should_animate_dots {
             h_flex()
                 .flex_shrink_0()
-                .h(px(14.))
+                .h(ui_px(14.))
                 .items_center()
-                .gap(px(3.))
+                .gap(ui_px(3.))
                 .with_animation(
                     "lv-dock-dots",
                     Animation::new(Duration::from_millis(1200))
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
                             let phase = (delta - ix as f32 * 0.22) * std::f32::consts::TAU;
                             let pulse = 0.5 + 0.5 * phase.sin();
                             div()
-                                .size(px(3.5))
+                                .size(ui_px(3.5))
                                 .rounded_full()
                                 .bg(dot_hsla)
                                 .opacity(0.32 + 0.68 * pulse)
@@ -161,12 +162,12 @@ impl AgentCockpitApp {
         } else {
             h_flex()
                 .flex_shrink_0()
-                .h(px(14.))
+                .h(ui_px(14.))
                 .items_center()
-                .gap(px(3.))
+                .gap(ui_px(3.))
                 .children([0.45f32, 0.72, 0.45].into_iter().map(move |op| {
                     div()
-                        .size(px(3.5))
+                        .size(ui_px(3.5))
                         .rounded_full()
                         .bg(dot_hsla)
                         .opacity(op)
@@ -321,7 +322,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .h(px(44.))
+                    .h(ui_px(44.))
                     .px_4()
                     .gap_3()
                     .items_center()
@@ -337,8 +338,8 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(12.5))
-                                    .line_height(px(16.))
+                                    .text_size(ui_px(12.5))
+                                    .line_height(ui_px(16.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
                                     .child("Cockpit"),
@@ -348,8 +349,8 @@ impl AgentCockpitApp {
                                     div()
                                         .flex_shrink_0()
                                         .font_family(crate::theme::MONO_FONT)
-                                        .text_size(px(11.5))
-                                        .line_height(px(16.))
+                                        .text_size(ui_px(11.5))
+                                        .line_height(ui_px(16.))
                                         .text_color(muted)
                                         .child(clk),
                                 )
@@ -358,8 +359,8 @@ impl AgentCockpitApp {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(11.))
-                                        .line_height(px(16.))
+                                        .text_size(ui_px(11.))
+                                        .line_height(ui_px(16.))
                                         .text_color(if st == LiveVoiceState::Error {
                                             err_hsla
                                         } else {
@@ -374,8 +375,8 @@ impl AgentCockpitApp {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(11.5))
-                                        .line_height(px(16.))
+                                        .text_size(ui_px(11.5))
+                                        .line_height(ui_px(16.))
                                         .text_color(if is_err { err_hsla } else { muted })
                                         .child(txt),
                                 )
@@ -385,7 +386,7 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(ui_px(6.))
                             .when(active, |row| {
                                 row.child(
                                     // Mic toggle circle
@@ -395,7 +396,7 @@ impl AgentCockpitApp {
                                         .aria_toggled(mic_on.into())
                                         .aria_description(mic_tip.clone())
                                         .flex_shrink_0()
-                                        .size(px(30.))
+                                        .size(ui_px(30.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -422,7 +423,7 @@ impl AgentCockpitApp {
                                             } else {
                                                 LucideIconName::MicOff
                                             })
-                                            .size(px(14.))
+                                            .size(ui_px(14.))
                                             .text_color(if mic_on { fg } else { err_hsla }),
                                         ),
                                 )
@@ -434,7 +435,7 @@ impl AgentCockpitApp {
                                         .aria_toggled((!speaker_muted).into())
                                         .aria_description(speaker_tip.clone())
                                         .flex_shrink_0()
-                                        .size(px(30.))
+                                        .size(ui_px(30.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -462,7 +463,7 @@ impl AgentCockpitApp {
                                                 } else {
                                                     SPEAKER_ON_SVG
                                                 })
-                                                .size(px(14.))
+                                                .size(ui_px(14.))
                                                 .text_color(if speaker_muted { err_hsla } else { fg }),
                                         ),
                                 )
@@ -473,7 +474,7 @@ impl AgentCockpitApp {
                                     .id("lv-settings-toggle")
                                     .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Live Voice settings", "Ajustes de Voz en Vivo")))
                                     .flex_shrink_0()
-                                    .h(px(30.))
+                                    .h(ui_px(30.))
                                     .px_2p5()
                                     .gap_1()
                                     .rounded_full()
@@ -489,12 +490,12 @@ impl AgentCockpitApp {
                                     }))
                                     .child(
                                         Icon::new(LucideIconName::SlidersHorizontal)
-                                            .size(px(13.))
+                                            .size(ui_px(13.))
                                             .text_color(fg),
                                     )
                                     .child(
                                         Icon::new(LucideIconName::ChevronDown)
-                                            .size(px(11.5))
+                                            .size(ui_px(11.5))
                                             .text_color(muted),
                                     ),
                             )
@@ -505,7 +506,7 @@ impl AgentCockpitApp {
                                     .map(|b| cockpit_button::keyboard_button(b, collapse_tip.clone()))
                                     .aria_expanded(!collapsed)
                                     .flex_shrink_0()
-                                    .size(px(28.))
+                                    .size(ui_px(28.))
                                     .rounded_full()
                                     .flex()
                                     .items_center()
@@ -523,17 +524,17 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::ChevronDown
                                         })
-                                        .size(px(14.)),
+                                        .size(ui_px(14.)),
                                     ),
                             )
-                            .child(div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(hairline))
+                            .child(div().w(px(1.)).h(ui_px(16.)).mx(ui_px(2.)).bg(hairline))
                             .child(
                                 // Solid coral-red End pill button
                                 h_flex()
                                     .id("lv-close-btn")
                                     .map(|b| cockpit_button::keyboard_button(b, end_tip.clone()))
                                     .flex_shrink_0()
-                                    .h(px(30.))
+                                    .h(ui_px(30.))
                                     .px_3()
                                     .gap_1p5()
                                     .rounded_full()
@@ -551,13 +552,13 @@ impl AgentCockpitApp {
                                     }))
                                     .child(
                                         Icon::new(LucideIconName::Close)
-                                            .size(px(12.5))
+                                            .size(ui_px(12.5))
                                             .text_color(end_fg),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
+                                            .text_size(ui_px(12.))
+                                            .line_height(ui_px(16.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(end_fg)
                                             .child(if active {
@@ -598,8 +599,8 @@ impl AgentCockpitApp {
                     div()
                         .id("lv-transcript-scroll")
                         .w_full()
-                        .min_h(px(116.))
-                        .max_h(px(196.))
+                        .min_h(ui_px(116.))
+                        .max_h(ui_px(196.))
                         .overflow_y_scroll()
                         .px_4()
                         .pt_3p5()
@@ -613,8 +614,8 @@ impl AgentCockpitApp {
                                     col.child(
                                         div()
                                             .w_full()
-                                            .text_size(px(13.))
-                                            .line_height(px(20.))
+                                            .text_size(ui_px(13.))
+                                            .line_height(ui_px(20.))
                                             .text_color(err_hsla)
                                             .whitespace_normal()
                                             .child(err),
@@ -626,8 +627,8 @@ impl AgentCockpitApp {
                                         c.child(
                                             div()
                                                 .w_full()
-                                                .text_size(px(14.5))
-                                                .line_height(px(20.))
+                                                .text_size(ui_px(14.5))
+                                                .line_height(ui_px(20.))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
                                                 .whitespace_normal()
@@ -638,8 +639,8 @@ impl AgentCockpitApp {
                                         c.child(
                                             div()
                                                 .w_full()
-                                                .text_size(px(13.5))
-                                                .line_height(px(21.))
+                                                .text_size(ui_px(13.5))
+                                                .line_height(ui_px(21.))
                                                 .text_color(body_fg)
                                                 .whitespace_normal()
                                                 .child(body.to_string()),
@@ -651,8 +652,8 @@ impl AgentCockpitApp {
                                     col.child(
                                         div()
                                             .w_full()
-                                            .text_size(if out_txt.is_empty() { px(13.5) } else { px(11.5) })
-                                            .line_height(if out_txt.is_empty() { px(20.) } else { px(17.) })
+                                            .text_size(if out_txt.is_empty() { ui_px(13.5) } else { ui_px(11.5) })
+                                            .line_height(if out_txt.is_empty() { ui_px(20.) } else { ui_px(17.) })
                                             .text_color(caption_muted)
                                             .whitespace_normal()
                                             .child(format!("{prefix}{in_txt}")),
@@ -662,8 +663,8 @@ impl AgentCockpitApp {
                                     col.child(
                                         div()
                                             .w_full()
-                                            .text_size(px(12.))
-                                            .line_height(px(18.))
+                                            .text_size(ui_px(12.))
+                                            .line_height(ui_px(18.))
                                             .text_color(cx.theme().primary)
                                             .whitespace_normal()
                                             .child(msg),
@@ -678,8 +679,8 @@ impl AgentCockpitApp {
                                         col.child(
                                             div()
                                                 .w_full()
-                                                .text_size(px(13.5))
-                                                .line_height(px(20.))
+                                                .text_size(ui_px(13.5))
+                                                .line_height(ui_px(20.))
                                                 .text_color(caption_muted)
                                                 .whitespace_normal()
                                                 .child(placeholder),

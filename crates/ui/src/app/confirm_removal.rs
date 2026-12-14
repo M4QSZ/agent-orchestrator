@@ -1,8 +1,9 @@
 //! Confirmation belongs to the selected item. Closing or cancelling never changes preferences.
+use crate::readability::ui_px;
 use super::{AgentCockpitApp, ThreadId, cockpit_button::keyboard_button};
 use gpui::{
     App, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    div,
 };
 use gpui_kit::component::{ActiveTheme, WindowExt, dialog::DialogFooter, h_flex};
 use std::{cell::Cell, rc::Rc};
@@ -85,7 +86,7 @@ pub(super) fn ask(
 
     window.open_alert_dialog(cx, move |dialog, window, cx| {
         let _subscription = &keys;
-        let width = (window.viewport_size().width.as_f32() - 32.).clamp(160., 372.);
+        let width = (crate::readability::logical(window.viewport_size().width.as_f32()) - 32.).clamp(160., 372.);
         let decision = |id: &'static str, label: &'static str, accept: bool| {
             let pending = pending.clone();
             let remember = remember.clone();
@@ -114,8 +115,8 @@ pub(super) fn ask(
                 })
                 .aria_description(description.clone())
                 .justify_center()
-                .min_w(px(56.))
-                .h(px(32.))
+                .min_w(ui_px(56.))
+                .h(ui_px(32.))
                 .px_3()
                 .rounded_full()
                 .cursor_pointer()
@@ -152,7 +153,7 @@ pub(super) fn ask(
         let dialog = dialog
             .keyboard(false)
             .on_ok(|_, _, _| false)
-            .width(px(width))
+            .width(ui_px(width))
             .title(title)
             .description(description.clone());
         if let Some(focus) = &option {
@@ -174,7 +175,7 @@ pub(super) fn ask(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(16.))
+                            .size(ui_px(16.))
                             .rounded_sm()
                             .border_1()
                             .border_color(border)

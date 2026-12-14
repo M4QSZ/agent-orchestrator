@@ -1,5 +1,6 @@
 //! GitHub Releases checks, background staging, and 1-click OTA auto-update controls.
 
+use crate::readability::ui_px;
 use orchestrator_runtime::updater::{
     CURRENT_VERSION, UpdateInfo, check_github_release, download_and_stage_release,
     is_packaged_install, probe_running_exe_change, set_auto_update_enabled,
@@ -315,7 +316,7 @@ impl AgentCockpitApp {
                 div()
                     .id(("update-disk-restart", slot))
                     .flex_shrink_0()
-                    .size(px(24.))
+                    .size(ui_px(24.))
                     .rounded_full()
                     .flex()
                     .items_center()
@@ -334,15 +335,15 @@ impl AgentCockpitApp {
                             .justify_center()
                             .child(
                                 Icon::new(LucideIconName::RefreshCw)
-                                    .size(px(14.))
+                                    .size(ui_px(14.))
                                     .text_color(accent_icon),
                             )
                             .child(
                                 div()
                                     .absolute()
-                                    .top(px(-1.5))
-                                    .right(px(-2.))
-                                    .size(px(4.5))
+                                    .top(ui_px(-1.5))
+                                    .right(ui_px(-2.))
+                                    .size(ui_px(4.5))
                                     .rounded_full()
                                     .bg(accent_icon),
                             ),
@@ -401,7 +402,7 @@ impl AgentCockpitApp {
             div()
                 .id(("update-banner-circle", slot))
                 .flex_shrink_0()
-                .size(px(24.))
+                .size(ui_px(24.))
                 .rounded_full()
                 .flex()
                 .items_center()
@@ -441,16 +442,16 @@ impl AgentCockpitApp {
                         .justify_center()
                         .child(
                             Icon::new(icon)
-                                .size(px(14.))
+                                .size(ui_px(14.))
                                 .text_color(if installing { installing_fg } else { accent_icon }),
                         )
                         .when(!installing && is_staged, |d| {
                             d.child(
                                 div()
                                     .absolute()
-                                    .top(px(-1.5))
-                                    .right(px(-2.))
-                                    .size(px(4.5))
+                                    .top(ui_px(-1.5))
+                                    .right(ui_px(-2.))
+                                    .size(ui_px(4.5))
                                     .rounded_full()
                                     .bg(accent_icon),
                             )

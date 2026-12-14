@@ -60,35 +60,35 @@ pub(crate) mod radius {
     }
     #[inline]
     pub(crate) fn panel() -> Pixels {
-        px(PANEL)
+        crate::readability::ui_px(PANEL)
     }
     #[inline]
     pub(crate) fn panel_inner() -> Pixels {
-        px(PANEL_INNER)
+        crate::readability::ui_px(PANEL_INNER)
     }
     #[inline]
     pub(crate) fn surface() -> Pixels {
-        px(SURFACE)
+        crate::readability::ui_px(SURFACE)
     }
     #[inline]
     pub(crate) fn surface_inner() -> Pixels {
-        px(SURFACE_INNER)
+        crate::readability::ui_px(SURFACE_INNER)
     }
     #[inline]
     pub(crate) fn control() -> Pixels {
-        px(CONTROL)
+        crate::readability::ui_px(CONTROL)
     }
     #[inline]
     pub(crate) fn control_inner() -> Pixels {
-        px(CONTROL_INNER)
+        crate::readability::ui_px(CONTROL_INNER)
     }
     #[inline]
     pub(crate) fn compact() -> Pixels {
-        px(COMPACT)
+        crate::readability::ui_px(COMPACT)
     }
     #[inline]
     pub(crate) fn micro() -> Pixels {
-        px(MICRO)
+        crate::readability::ui_px(MICRO)
     }
 }
 

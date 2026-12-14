@@ -157,11 +157,11 @@ pub(super) fn avatar(
     if let Some(image) = id.and_then(|id| clip(id, action, mono, side > 48.)) {
         gpui::img(image)
             .id((action, side as usize))
-            .size(px(side))
+            .size(crate::readability::ui_px(side))
             .into_any_element()
     } else if fallback == "✦" {
         Icon::new(LucideIconName::Sparkles)
-            .size(px(side * 0.54))
+            .size(crate::readability::ui_px(side * 0.54))
             .into_any_element()
     } else {
         div().child(fallback).into_any_element()
@@ -191,15 +191,32 @@ pub(super) struct DesktopPet {
 
 impl AgentCockpitApp {
     #[cfg(target_os = "linux")]
+    pub(super) fn hide_embedded_pet(&mut self, profile: u64, cx: &mut Context<Self>) {
+        if !self.embedded_profiles.remove(&profile) { return; }
+        if self.embedded_profiles.is_empty() {
+            self.embedded_pet = None;
+        }
+        let data = orchestrator_runtime::skills::app_data_dir();
+        if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).forget() {
+            self.bot_notice = Some(error.to_string());
+        }
+        cx.notify();
+    }
+
+    #[cfg(target_os = "linux")]
     pub(super) fn embedded_pet_view(&self) -> Option<AnyElement> {
         let player = self.embedded_pet.clone()?;
         if !self.pending_approvals.is_empty() {
+            player.borrow_mut().suspend();
             return None;
         }
         let ids: Vec<_> = self.assistant_bots.iter()
             .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
-            .map(|bot| bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()))).collect();
-        if ids.is_empty() { return None; }
+            .map(|bot| (bot.profile_id, bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32())))).collect();
+        if ids.is_empty() {
+            player.borrow_mut().suspend();
+            return None;
+        }
         Some(embedded::overlay(player, ids, self.theme_monochrome_accent).into_any_element())
     }
 
@@ -232,10 +249,14 @@ impl AgentCockpitApp {
                 .ok().map(|h| h.as_raw()),
             Some(raw_window_handle::RawWindowHandle::Wayland(_))
         ) {
-            if !self.embedded_profiles.remove(&profile) && !cx.reduce_motion() {
-                self.embedded_profiles.insert(profile);
-                self.embedded_pet.get_or_insert_with(Default::default);
+            if self.embedded_profiles.insert(profile) && restored.is_none() {
+                let data = orchestrator_runtime::skills::app_data_dir();
+                let pref = placement::Preference::new(Some(&data), "cockpit", profile);
+                if pref.saved().is_none() && let Err(error) = pref.remember(false) {
+                    self.bot_notice = Some(error.to_string());
+                }
             }
+            self.embedded_pet.get_or_insert_with(Default::default);
             cx.notify();
             return;
         }
@@ -501,6 +522,7 @@ impl DesktopPet {
 
 impl Render for DesktopPet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::readability::apply(window);
         let Some(owner) = self.owner.upgrade() else {
             window.remove_window();
             return div().into_any_element();

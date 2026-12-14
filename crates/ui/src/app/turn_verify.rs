@@ -1,6 +1,7 @@
 //! Verificación automática de turnos (Stop-Gate + Anti-Reward-Hacking + Critic ciego),
 //! estilo Markdown y caché de bloques copiables.
 
+use crate::readability::ui_px;
 use super::*;
 
 fn path_is_within_root(path: &Path, root: &Path, canon_root: Option<&Path>) -> bool {
@@ -538,12 +539,12 @@ impl AgentCockpitApp {
             .bg(if is_dark { rgb(0x21232e) } else { rgb(0xf1f5f9) })
             .text_color(if is_dark { rgb(0xf4f5f8) } else { rgb(0x0f172a) })
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_size(px(12.5));
+            .text_size(ui_px(12.5));
 
         let table_cell = gpui::StyleRefinement::default()
-            .px(px(12.))
-            .py(px(8.))
-            .text_size(px(13.))
+            .px(ui_px(12.))
+            .py(ui_px(8.))
+            .text_size(ui_px(13.))
             .line_height(gpui::rems(1.45));
 
         let mut code_block = gpui::StyleRefinement::default()

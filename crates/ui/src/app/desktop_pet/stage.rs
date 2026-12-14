@@ -190,6 +190,7 @@ impl Shake {
 #[derive(Default)]
 pub(super) struct Stage {
     pub(super) open: bool,
+    panel_zoom: f32,
     paused: bool,
     perched: bool,
     joy: u8,
@@ -236,7 +237,7 @@ impl Stage {
     fn panel_size(&self) -> Size<Pixels> {
         let side = self.side();
         if self.open {
-            size(px(WIDTH), side + px(HEIGHT))
+            size(crate::readability::ui_px(WIDTH), side + crate::readability::ui_px(HEIGHT))
         } else {
             size(side, side)
         }
@@ -249,6 +250,24 @@ impl Stage {
         self.travel = motion::Travel::default();
         self.hello.clear();
         self.position = None;
+    }
+
+    fn drag_from_desktop(&mut self, anchor: Point<Pixels>, preference: &super::placement::Preference) {
+        if self.perched {
+            let _ = preference.remember(false);
+        }
+        self.begin_drag(anchor);
+    }
+
+    fn stop_autonomous_motion(&mut self) -> bool {
+        let moving = self.play.motion != Motion::Rest || self.desktop.crossing();
+        if moving {
+            self.desktop.cancel();
+            self.play.rest();
+        }
+        let greeting = self.hello.pose().is_some();
+        self.clear_surface();
+        moving || greeting
     }
 
     fn begin_drag(&mut self, anchor: Point<Pixels>) {
@@ -367,13 +386,15 @@ impl Stage {
         large: bool,
     ) -> Bounds<Pixels> {
         let center = old.left() + self.offset + self.side() / 2.;
-        let bottom = old.bottom() - px(if self.open && self.below { HEIGHT } else { 0. });
+        let previous = if self.panel_zoom > 0. { self.panel_zoom } else { 1. };
+        let bottom = old.bottom() - px(if self.open && self.below { HEIGHT * previous } else { 0. });
+        self.panel_zoom = crate::readability::zoom_factor();
         self.large = large;
         self.open = open;
         let side = self.side();
-        self.below = open && bottom - side - area.top() < px(HEIGHT);
-        let width = if open { px(WIDTH) } else { side };
-        let height = if open { side + px(HEIGHT) } else { side };
+        self.below = open && bottom - side - area.top() < crate::readability::ui_px(HEIGHT);
+        let panel = self.panel_size();
+        let (width, height) = (panel.width, panel.height);
         let y = if self.below {
             bottom - side
         } else {

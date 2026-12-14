@@ -1,5 +1,6 @@
 //! Modales de cambios rápidos, modelos personalizados, habilidades `/skills` y cuentas.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -77,9 +78,9 @@ impl AgentCockpitApp {
                             };
                             div()
                                 .px_1p5()
-                                .py(px(1.))
+                                .py(ui_px(1.))
                                 .rounded(crate::theme::radius::micro())
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .when_some(color, |d, (fg, bg_opt)| {
                                     d.text_color(fg).when_some(bg_opt, |dd, bg| dd.bg(bg))
                                 })
@@ -129,7 +130,7 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .child(crate::i18n::t(
                                         "Automatically detects new models (Antigravity/Google, Codex cache, free OpenCode, and Opus/Sonnet/Haiku aliases) without updating Cockpit.",
@@ -174,8 +175,8 @@ impl AgentCockpitApp {
                     .child(modal_section_label(crate::i18n::t("ADD CUSTOM MODEL", "AÑADIR MODELO PERSONALIZADO"), muted))
                     .child(
                         h_flex()
-                            .p(px(2.))
-                            .gap(px(2.))
+                            .p(ui_px(2.))
+                            .gap(ui_px(2.))
                             .flex_wrap()
                             .rounded(crate::theme::radius::control())
                             .bg(pal.pill_bg)
@@ -195,10 +196,10 @@ impl AgentCockpitApp {
                                     div()
                                         .id(("nm-eng", ix))
                                         .px_2p5()
-                                        .py(px(3.5))
+                                        .py(ui_px(3.5))
                                         .rounded(crate::theme::radius::compact())
                                         .cursor_pointer()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .when(active, |d| {
                                             d.bg(pal.pill_active_bg)
                                                 .text_color(fg)
@@ -257,7 +258,7 @@ impl AgentCockpitApp {
                                             .text_color(fg)
                                             .child(format!("{} · {}", kind_short(cm.kind), cm.label)),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(muted).child(cm.id.clone())),
+                                    .child(div().text_size(ui_px(10.5)).text_color(muted).child(cm.id.clone())),
                             )
                             .child(
                                 Button::new(("rm-cm", ix))
@@ -288,7 +289,7 @@ impl AgentCockpitApp {
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(220.)).text_xs().text_color(muted).child(
+                    .child(div().flex_1().min_w(ui_px(220.)).text_xs().text_color(muted).child(
                         self.skill_notice.clone().unwrap_or_else(|| {
                             crate::i18n::t(
                                 "Includes `/caveman` ready to save ~70% tokens. Click to insert or create new skills.",
@@ -447,7 +448,7 @@ impl AgentCockpitApp {
                                             .text_color(fg)
                                             .child(format!("/{}", s.name)),
                                     )
-                                    .child(div().text_size(px(11.)).text_color(muted).child(s.description.clone())),
+                                    .child(div().text_size(ui_px(11.)).text_color(muted).child(s.description.clone())),
                             )
                             .child(menu_pill_badge(s.source, false, false, is_dark, fg, muted)),
                     )
@@ -481,7 +482,7 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(muted)
                             .whitespace_normal()
                             .child(if supports {

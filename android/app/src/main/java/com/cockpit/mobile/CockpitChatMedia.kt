@@ -22,11 +22,15 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
     val box = column().apply { background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 10) }
     val header = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(7), dp(8), dp(5)) }
     header.addView(
-        text(lang.ifBlank { "texto" }, 11, CockpitTheme.dim).apply { typeface = Typeface.MONOSPACE },
+        text(lang.ifBlank { uiText("code", "código") }, 11, CockpitTheme.dim).apply { typeface = Typeface.MONOSPACE },
         LinearLayout.LayoutParams(0, -2, 1f),
     )
     val copyBtn = row().apply {
         gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(48)
+        minimumWidth = dp(48)
+        isFocusable = true
+        contentDescription = uiText("Copy code", "Copiar código")
         setPadding(dp(8), dp(4), dp(8), dp(4))
         setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -41,7 +45,7 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
 
     val cleanLang = lang.trim().lowercase()
     val wrapLines = cleanLang.isEmpty() || cleanLang in setOf("text", "txt", "prompt", "md", "markdown", "plain")
-    val codeTv = text(code, 13, CockpitTheme.ink).apply {
+    val codeTv = text(code, (chatReading.size - 2).coerceAtLeast(12), CockpitTheme.ink).apply {
         typeface = if (wrapLines) Typeface.DEFAULT else Typeface.MONOSPACE
         setPadding(dp(12), dp(4), dp(12), dp(12))
         setLineSpacing(dp(2).toFloat(), 1.2f)

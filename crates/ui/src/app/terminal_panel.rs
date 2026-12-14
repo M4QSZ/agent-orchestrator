@@ -1,5 +1,6 @@
 //! Panel derecho de Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -312,7 +313,7 @@ impl AgentCockpitApp {
                             cx.notify();
                         }))
                 }))))
-            .when(open, |col| col.child(v_flex().id("cli-picker").w_full().max_h(px(174.)).overflow_y_scroll()
+            .when(open, |col| col.child(v_flex().id("cli-picker").w_full().max_h(ui_px(174.)).overflow_y_scroll()
                 .child(div().text_xs().text_color(muted).child(t("Start locally in this project · /cli <id>", "Iniciar en este proyecto · /cli <id>")))
                 .children(CATALOG.iter().enumerate().map(|(i,cli)| {
                     let pinned = self.cli_picker.pins.iter().any(|id| id == cli.id);
@@ -533,10 +534,10 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(36.))
+                    .h(ui_px(36.))
                     .flex_shrink_0()
                     .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .border_b_1()
                     .border_color(pal.hairline)
@@ -549,7 +550,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
-                            .child(Icon::new(LucideIconName::Terminal).size(px(13.)).text_color(cx.theme().primary))
+                            .child(Icon::new(LucideIconName::Terminal).size(ui_px(13.)).text_color(cx.theme().primary))
                             .child(
                                 div()
                                     .text_xs()
@@ -681,8 +682,8 @@ impl AgentCockpitApp {
                             .tooltip(crate::i18n::t("Copy buffer", "Copiar registro"))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy_agent_output(id, cx)))))
                     .when(expanded, |col| col.child(
-                        v_flex().id(("agent-output-scroll", id)).max_h(px(186.)).overflow_y_scroll()
-                            .gap_1().font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(fg)
+                        v_flex().id(("agent-output-scroll", id)).max_h(ui_px(186.)).overflow_y_scroll()
+                            .gap_1().font_family(crate::theme::MONO_FONT).text_size(ui_px(11.)).text_color(fg)
                             .children(turn.ansi_lines.iter().rev().take(60).map(|line|
                                 div().w_full().min_w_0().overflow_x_hidden()
                                     .child(crate::stream_viewer::render_styled_ansi_line(line, fg))))
@@ -722,7 +723,7 @@ impl AgentCockpitApp {
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(muted)
                                         .child(format!(
@@ -744,7 +745,7 @@ impl AgentCockpitApp {
                             v_flex()
                                 .id("term-active-procs-list")
                                 .w_full()
-                                .max_h(px(180.))
+                                .max_h(ui_px(180.))
                                 .overflow_y_scroll()
                                 .gap_1()
                                 .children(procs.into_iter().enumerate().map(|(ix, p)| {
@@ -791,7 +792,7 @@ impl AgentCockpitApp {
                                                 .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .size(px(5.5))
+                                                        .size(ui_px(5.5))
                                                         .rounded_full()
                                                         .flex_shrink_0()
                                                         .bg(cx.theme().primary),
@@ -799,13 +800,13 @@ impl AgentCockpitApp {
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
-                                                        .px(px(4.))
-                                                        .py(px(0.5))
+                                                        .px(ui_px(4.))
+                                                        .py(ui_px(0.5))
                                                         .rounded(crate::theme::radius::compact())
                                                         .border_1()
                                                         .border_color(pal.hairline)
                                                         .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(9.5))
+                                                        .text_size(ui_px(9.5))
                                                         .text_color(muted)
                                                         .child(dur_lbl),
                                                 )
@@ -815,7 +816,7 @@ impl AgentCockpitApp {
                                                         .min_w_0()
                                                         .truncate()
                                                         .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .text_color(fg)
                                                         .child(p.label),
                                                 )
@@ -824,7 +825,7 @@ impl AgentCockpitApp {
                                                         div()
                                                             .flex_shrink_0()
                                                             .font_family(crate::theme::MONO_FONT)
-                                                            .text_size(px(9.5))
+                                                            .text_size(ui_px(9.5))
                                                             .text_color(muted)
                                                             .child(pid_lbl),
                                                     )
@@ -877,8 +878,8 @@ impl AgentCockpitApp {
                             })))
                         .child(div().text_xs().truncate().child(format!("{} · {key}",
                             crate::i18n::t("Process output", "Salida del proceso")))))
-                    .child(div().id("process-log-scroll").max_h(px(210.)).overflow_y_scroll()
-                        .font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(fg)
+                    .child(div().id("process-log-scroll").max_h(ui_px(210.)).overflow_y_scroll()
+                        .font_family(crate::theme::MONO_FONT).text_size(ui_px(11.)).text_color(fg)
                         .child(output.clone())))
             })
             .when(!snap.detected_urls.is_empty(), |col| {
@@ -910,7 +911,7 @@ impl AgentCockpitApp {
                     div()
                         .px_3()
                         .py_1()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .text_color(pal.err)
                         .child(msg),
                 )
@@ -932,7 +933,7 @@ impl AgentCockpitApp {
                             .p_2p5()
                             .pr_3()
                             .font_family(crate::theme::MONO_FONT)
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .text_color(fg)
                             .child(if snap.styled_lines.is_empty() && !snap.running {
                                 div().text_color(muted).child(crate::i18n::t(
@@ -949,7 +950,7 @@ impl AgentCockpitApp {
                             } else {
                                 v_flex()
                                     .w_full()
-                                    .gap(px(1.))
+                                    .gap(ui_px(1.))
                                     .children(snap.styled_lines.into_iter().map(|segs| {
                                         div()
                                             .w_full()

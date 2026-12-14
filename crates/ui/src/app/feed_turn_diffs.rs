@@ -1,5 +1,6 @@
 //! Tarjetas de archivos modificados y diffs en línea dentro de un turno del asistente.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -104,12 +105,12 @@ impl AgentCockpitApp {
                                                                 } else {
                                                                     LucideIconName::ChevronRight
                                                                 })
-                                                                .size(px(12.))
+                                                                .size(ui_px(12.))
                                                                 .text_color(muted),
                                                             )
                                                             .child(
                                                                 Icon::new(LucideIconName::FileText)
-                                                                    .size(px(12.5))
+                                                                    .size(ui_px(12.5))
                                                                     .text_color(muted),
                                                             )
                                                             .child(
@@ -122,10 +123,10 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 div()
                                                                     .px_1p5()
-                                                                    .py(px(0.5))
+                                                                    .py(ui_px(0.5))
                                                                     .rounded_full()
                                                                     .bg(count_bg)
-                                                                    .text_size(px(10.))
+                                                                    .text_size(ui_px(10.))
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(muted)
                                                                     .child(modified_count.to_string()),
@@ -133,7 +134,7 @@ impl AgentCockpitApp {
                                                             .when(total_add > 0, |r| {
                                                                 r.child(
                                                                     div()
-                                                                        .text_size(px(10.))
+                                                                        .text_size(ui_px(10.))
                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                         .text_color(ok_col)
                                                                         .child(format!("+{total_add}")),
@@ -142,7 +143,7 @@ impl AgentCockpitApp {
                                                             .when(total_del > 0, |r| {
                                                                 r.child(
                                                                     div()
-                                                                        .text_size(px(10.))
+                                                                        .text_size(ui_px(10.))
                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                         .text_color(err_col)
                                                                         .child(format!("-{total_del}")),
@@ -250,7 +251,7 @@ impl AgentCockpitApp {
                                                                             }))
                                                                             .child(
                                                                                 Icon::new(LucideIconName::FileText)
-                                                                                    .size(px(12.))
+                                                                                    .size(ui_px(12.))
                                                                                     .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                                                                             )
                                                                             .child(
@@ -266,7 +267,7 @@ impl AgentCockpitApp {
                                                                                     div()
                                                                                         .flex_1()
                                                                                         .min_w_0()
-                                                                                        .text_size(px(11.))
+                                                                                        .text_size(ui_px(11.))
                                                                                         .text_color(gpui::Hsla { alpha: 0.72, ..muted })
                                                                                         .truncate()
                                                                                         .child(dir_s),
@@ -281,7 +282,7 @@ impl AgentCockpitApp {
                                                                             .when(f_add > 0, |r| {
                                                                                 r.child(
                                                                                     div()
-                                                                                        .text_size(px(10.5))
+                                                                                        .text_size(ui_px(10.5))
                                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                                         .text_color(ok_col)
                                                                                         .child(format!("+{f_add}")),
@@ -290,7 +291,7 @@ impl AgentCockpitApp {
                                                                             .when(f_del > 0, |r| {
                                                                                 r.child(
                                                                                     div()
-                                                                                        .text_size(px(10.5))
+                                                                                        .text_size(ui_px(10.5))
                                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                                         .text_color(err_col)
                                                                                         .child(format!("-{f_del}")),
@@ -314,7 +315,7 @@ impl AgentCockpitApp {
                                                                     div()
                                                                         .id(("diff-snip-scroll", turn.id * 64 + mf_ix))
                                                                         .w_full()
-                                                                        .max_h(px(220.))
+                                                                        .max_h(ui_px(220.))
                                                                         .overflow_y_scroll()
                                                                         .when(is_last_row, |s| {
                                                                             s.rounded_bl(crate::theme::radius::surface_inner()).rounded_br(crate::theme::radius::surface_inner())
@@ -323,7 +324,7 @@ impl AgentCockpitApp {
                                                                         .border_color(row_divider)
                                                                         .py_1()
                                                                         .font_family(crate::theme::MONO_FONT)
-                                                                        .text_size(px(11.))
+                                                                        .text_size(ui_px(11.))
                                                                         .child(
                                                                             v_flex()
                                                                                 .w_full()
@@ -343,7 +344,7 @@ impl AgentCockpitApp {
                                                                                     div()
                                                                                         .w_full()
                                                                                         .px_2()
-                                                                                        .py(px(1.))
+                                                                                        .py(ui_px(1.))
                                                                                         .bg(row_bg)
                                                                                         .border_l_2()
                                                                                         .border_color(left_bar)

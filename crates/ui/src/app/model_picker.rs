@@ -1,5 +1,6 @@
 //! Selector avanzado de modelos con búsqueda, esfuerzo, cuotas y secciones por plan.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -122,7 +123,7 @@ impl AgentCockpitApp {
                             ))
                             .child(
                                 div()
-                                    .max_w(px(if tight { 56. } else if compact { 112. } else { 155. }))
+                                    .max_w(ui_px(if tight { 56. } else if compact { 112. } else { 155. }))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .truncate()
                                     .child(trigger_label),
@@ -131,7 +132,7 @@ impl AgentCockpitApp {
                                 row.when_some(effort_tag, |row, tag| {
                                     row.child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(muted_trig)
                                             .child(tag),
                                     )
@@ -261,7 +262,7 @@ impl AgentCockpitApp {
                         gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                         |el, t| {
                             let k = t.clamp(0.0, 1.0);
-                            el.opacity(k).mt(px(9.0 * (1.0 - k)))
+                            el.opacity(k).mt(ui_px(9.0 * (1.0 - k)))
                         },
                     )
                     .into_any_element()

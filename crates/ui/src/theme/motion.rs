@@ -76,7 +76,7 @@ pub(crate) fn reveal<E: IntoElement + Styled + 'static>(
     element.with_animation(
         id,
         Animation::new(Duration::from_millis(150)).with_easing(ease_out),
-        |el, t| el.opacity(t).relative().top(px(-4. * (1. - t))),
+        |el, t| el.opacity(t).relative().top(crate::readability::ui_px(-4. * (1. - t))),
     )
 }
 
@@ -85,7 +85,7 @@ pub(crate) fn dialog<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
 ) -> impl IntoElement {
     element.with_animation(id, entrance(), |card, t| {
-        card.opacity(t).relative().top(px(card_offset(t)))
+        card.opacity(t).relative().top(crate::readability::ui_px(card_offset(t)))
     })
 }
 

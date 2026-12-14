@@ -48,7 +48,7 @@ impl DesktopPet {
                     let choosing_action = s.open && !s.paused && !s.perched && !s.awaiting_permission;
                     if s.desktop.empty() || s.desktop.crossing() || s.desktop.settling()
                         || !(s.free() || s.dragging || choosing_action)
-                        || (cx.reduce_motion() && !s.ledges.attached())
+                        || cx.reduce_motion()
                     {
                         return None;
                     }
@@ -68,7 +68,7 @@ impl DesktopPet {
                     };
                     if weak
                         .update_in(cx, |this, w, cx| {
-                            if windows::Screen::for_window(w, cx) != screen
+                            if cx.reduce_motion() || windows::Screen::for_window(w, cx) != screen
                                 || this.stage.app_only != app_only
                                 || this.stage.desktop.revision != revision
                                 || this.stage.desktop.crossing() || this.stage.desktop.settling()
@@ -127,12 +127,20 @@ impl DesktopPet {
                 last = Instant::now();
                 let Ok(next_delay) = weak.update_in(cx, |this, w, cx| {
                     let s = &mut this.stage;
+                    let reduced = cx.reduce_motion();
+                    // Keep the pet's physical position and size. Only the open
+                    // controls resize, without stealing focus from the main app.
+                    if s.open && !s.dragging && s.panel_zoom != crate::readability::zoom_factor() {
+                        let bounds = s.layout(w.bounds(), work_area(w, cx), true, s.large);
+                        native::place(w, bounds, cx);
+                        cx.notify();
+                    }
                     let group = cx.global_mut::<Companions>();
                     group_size = group.pets.len();
                     dragging = s.dragging || s.pressed.is_some();
                     if let Some(me) = group.pets.iter_mut().find(|m| m.id == id) {
                         me.pinned = s.perched.then(|| s.side());
-                        if !s.sociable() || s.desktop.crossing() || s.desktop.settling() {
+                        if reduced || !s.sociable() || s.desktop.crossing() || s.desktop.settling() {
                             me.social = Social::default();
                         }
                     }
@@ -140,8 +148,8 @@ impl DesktopPet {
                         native::maintain(w);
                         next_stack_check = last + Duration::from_millis(1250);
                     }
-                    let reduced = cx.reduce_motion();
-                    if (reduced || !s.free()) && s.desktop.crossing() {
+                    let stopped = reduced && s.stop_autonomous_motion();
+                    if !s.free() && s.desktop.crossing() {
                         s.play.rest();
                         s.desktop.cancel();
                     }
@@ -197,7 +205,7 @@ impl DesktopPet {
                     }
                     let walking = matches!(s.play.motion, Motion::Walk(_))
                         && s.reaction.is_none() && s.hello.pose().is_none();
-                    let mut changed = !reduced && !walking && s.clock.tick();
+                    let mut changed = stopped || (!reduced && !walking && s.clock.tick());
                     if s.reaction.is_some_and(|(_, until)| Instant::now() >= until) {
                         s.reaction = None;
                         changed = true;
@@ -210,7 +218,7 @@ impl DesktopPet {
                         let delta = point(px(x), px(y)) - s.drag_pos;
                         let scale = s.desktop.nearest(s.drag_pos).map_or(1., |d| d.scale);
                         if delta.x.abs() + delta.y.abs() > px(4. * scale) {
-                            s.begin_drag(anchor);
+                            s.drag_from_desktop(anchor, &this.preference);
                             changed = true;
                         }
                     }
@@ -361,7 +369,7 @@ impl DesktopPet {
                     }
                     let mut greeting = s.hello.hold(&mut s.play);
                     let recovering = matches!(s.reaction, Some(("dizzy", _)));
-                    if s.free() && (greeting || recovering) && s.ledges.attached() {
+                    if !reduced && s.free() && (greeting || recovering) && s.ledges.attached() {
                         if let Some(next) = s.ledges.follow_roof(current, area) {
                             if next != current {
                                 native::place(w, next, cx);
@@ -377,9 +385,7 @@ impl DesktopPet {
                     was_greeting = greeting;
                     let falling = matches!(s.play.motion, Motion::Air { .. })
                         || (above_floor && !s.ledges.attached());
-                    if s.free() && !greeting && (!recovering || falling)
-                        && (!reduced || s.play.motion != Motion::Rest || above_floor)
-                    {
+                    if !reduced && s.free() && !greeting && (!recovering || falling) {
                         // Stop retrying if a compositor forbids programmatic placement.
                         if previous == Some(current.origin) {
                             blocked_steps += 1;
@@ -429,7 +435,7 @@ impl DesktopPet {
                         };
                         let gaze = axis(x - s.offset.as_f32() - s.side().as_f32() / 2.)
                             + 3 * axis(
-                                y - if s.open && !s.below { HEIGHT } else { 0. }
+                                y - if s.open && !s.below { HEIGHT * s.panel_zoom } else { 0. }
                                     - s.side().as_f32() * 0.42,
                             );
                         changed |= gaze != s.gaze;

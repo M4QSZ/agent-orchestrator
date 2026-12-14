@@ -1,5 +1,6 @@
 //! Cuerpo del visor de diffs (vista unificada y lado a lado) con syntax highlighting multi-lenguaje.
 
+use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::code_intel::{HighlightState, TokenKind, highlight_code_line_stateful};
 
@@ -23,7 +24,7 @@ fn render_syntax_diff_line(
             .flex_1()
             .min_w_0()
             .font_family(crate::theme::MONO_FONT)
-            .text_size(px(font_px))
+            .text_size(ui_px(font_px))
             .text_color(hunk_col)
             .whitespace_normal()
             .child(raw_line.to_string())
@@ -83,12 +84,12 @@ fn render_syntax_diff_line(
         .flex_wrap()
         .items_baseline()
         .font_family(crate::theme::MONO_FONT)
-        .text_size(px(font_px))
+        .text_size(ui_px(font_px))
         .when(!sigil.is_empty(), |r| {
             r.child(
                 div()
                     .flex_shrink_0()
-                    .w(px(10.))
+                    .w(ui_px(10.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(sigil_col)
                     .child(sigil),
@@ -203,10 +204,10 @@ impl AgentCockpitApp {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .w(px(28.))
+                                                        .w(ui_px(28.))
                                                         .flex_shrink_0()
                                                         .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(9.5))
+                                                        .text_size(ui_px(9.5))
                                                         .text_color(muted)
                                                         .child(line_no.map(|n| format!("{n}")).unwrap_or_default()),
                                                 )
@@ -231,7 +232,7 @@ impl AgentCockpitApp {
                                                             .px_1()
                                                             .rounded(crate::theme::radius::micro())
                                                             .bg(cx.theme().primary)
-                                                            .text_size(px(9.))
+                                                            .text_size(ui_px(9.))
                                                             .font_weight(gpui::FontWeight::BOLD)
                                                             .text_color(cx.theme().primary_foreground)
                                                             .child(format!("{}×{line_note_count}", crate::i18n::t("note", "nota"))),
@@ -343,9 +344,9 @@ impl AgentCockpitApp {
                                                 return div()
                                                     .w_full()
                                                     .px_1()
-                                                    .py(px(1.))
+                                                    .py(ui_px(1.))
                                                     .font_family(crate::theme::MONO_FONT)
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .text_color(hunk_col)
                                                     .child(txt)
                                                     .into_any_element();
@@ -411,7 +412,7 @@ impl AgentCockpitApp {
                                                 .bg(crate::theme::current_palette().glass_card_bg())
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(ui_px(10.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .child(format!("{}: {t_file}:L{t_line}", crate::i18n::t("Anchored line", "Línea anclada"))),
                                                 )
@@ -482,7 +483,7 @@ impl AgentCockpitApp {
                                                         .items_center()
                                                         .child(
                                                             div()
-                                                                .text_size(px(10.5))
+                                                                .text_size(ui_px(10.5))
                                                                 .font_weight(gpui::FontWeight::BOLD)
                                                                 .child(format!(
                                                                     "{} ({comment_count})",
@@ -508,7 +509,7 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .text_size(px(10.5))
+                                                                .text_size(ui_px(10.5))
                                                                 .truncate()
                                                                 .child(format!("{}:L{} — {}", short_file_label(cf), cl, cn)),
                                                         )
@@ -535,7 +536,7 @@ impl AgentCockpitApp {
                                                 .items_center()
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.))
+                                                        .text_size(ui_px(10.))
                                                         .text_color(muted)
                                                         .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                             format!("Showing {} lines (quick view)", self.diff_selected_lines.len())

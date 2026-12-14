@@ -234,7 +234,7 @@ impl AgentCockpitApp {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(10.5))
+                                        .text_size(crate::readability::ui_px(10.5))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
                                         .child(if self.diff_review_running {
@@ -298,7 +298,7 @@ impl AgentCockpitApp {
                         div()
                             .id("diff-review-result-scroll")
                             .w_full()
-                            .max_h(px(160.))
+                            .max_h(crate::readability::ui_px(160.))
                             .overflow_y_scroll()
                             .text_xs()
                             .text_color(muted)

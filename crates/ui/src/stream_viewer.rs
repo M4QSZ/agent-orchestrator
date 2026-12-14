@@ -1,3 +1,4 @@
+use crate::readability::ui_px;
 use gpui::{
     FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled, StyledText, div, px, rgb,
@@ -34,14 +35,14 @@ pub fn render_ansi_lines(turn_id: usize, lines: &[Vec<StyledSegment>], copy: imp
                 .border_color(rgb(0x27272e))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xa1a1aa))
                         .child(format!("Terminal · {total_lines} {}", crate::i18n::t("lines", "líneas"))),
                 )
                 .child(
                     div().id(("copy-terminal", turn_id)).cursor_pointer()
-                        .text_size(px(11.)).text_color(rgb(0xcbd5e1))
+                        .text_size(ui_px(11.)).text_color(rgb(0xcbd5e1))
                         .child(crate::i18n::t("Copy buffer", "Copiar registro"))
                         .on_click(copy),
                 ),
@@ -51,14 +52,14 @@ pub fn render_ansi_lines(turn_id: usize, lines: &[Vec<StyledSegment>], copy: imp
                 .id(("ansi-console-scroll", turn_id))
                 .w_full()
                 .min_w_0()
-                .max_h(px(360.))
+                .max_h(ui_px(360.))
                 .overflow_y_scroll()
                 .overflow_x_hidden()
                 .p_2()
                 .gap_0p5()
                 .text_color(rgb(0xe2e8f0))
                 .font_family(font_family)
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .children(lines.iter().enumerate().map(|(ix, segments)| {
                     const MAX_LINE_BYTES: usize = 4096;
                     let mut full_text = String::new();
@@ -104,9 +105,9 @@ pub fn render_ansi_lines(turn_id: usize, lines: &[Vec<StyledSegment>], copy: imp
                         .py_0p5()
                         .child(
                             div()
-                                .w(px(32.))
+                                .w(ui_px(32.))
                                 .flex_shrink_0()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(rgb(0x52525b))
                                 .child(format!("{:>3}", ix + 1)),
                         )

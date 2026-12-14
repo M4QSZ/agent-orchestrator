@@ -268,7 +268,7 @@ impl AgentCockpitApp {
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(crate::readability::ui_px(11.))
                     .text_color(muted)
                     .whitespace_normal()
                     .child(summary),
@@ -320,7 +320,7 @@ impl AgentCockpitApp {
             .when_some(self.license_notice.clone(), |col, note| {
                 col.child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(crate::readability::ui_px(10.5))
                         .text_color(gpui::Hsla { alpha: 0.85, ..fg })
                         .whitespace_normal()
                         .child(note),

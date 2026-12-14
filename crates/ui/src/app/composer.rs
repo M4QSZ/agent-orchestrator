@@ -1,5 +1,6 @@
 //! Tarjeta flotante del compositor con entrada de texto, adjuntos y barra inferior.
 
+use crate::readability::ui_px;
 use super::*;
 
 /// Keep the accessible name in sync with the current action, without reading
@@ -79,10 +80,10 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .px(px(if compact { 12. } else { 18. }))
-            .pt(px(if compact { 9. } else { 12. }))
-            .pb(px(if compact { 8. } else { 10. }))
-            .gap(px(if compact { 7. } else { 10. }))
+            .px(ui_px(if compact { 12. } else { 18. }))
+            .pt(ui_px(if compact { 9. } else { 12. }))
+            .pb(ui_px(if compact { 8. } else { 10. }))
+            .gap(ui_px(if compact { 7. } else { 10. }))
             .rounded(crate::theme::radius::panel())
             .rounded_smoothing_ios()
             .border_1()
@@ -129,10 +130,10 @@ impl AgentCockpitApp {
                                         .py_0p5()
                                         .rounded_full()
                                         .bg(pill_bg)
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
-                                        .child(Icon::new(LucideIconName::Image).size(px(11.)).text_color(fg))
+                                        .child(Icon::new(LucideIconName::Image).size(ui_px(11.)).text_color(fg))
                                         .child(if canva_connected { "Canva Studio · ✓" } else { "Canva Studio" }),
                                 )
                                 .child(
@@ -269,7 +270,7 @@ impl AgentCockpitApp {
                                 .py_0p5()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .hover(move |s| s.bg(pill_hover))
                                 .tooltip(|w, cx| {
@@ -324,10 +325,10 @@ impl AgentCockpitApp {
                                         .py_0p5()
                                         .rounded_full()
                                         .bg(pill_bg)
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
-                                        .child(Icon::new(LucideIconName::MessageSquare).size(px(11.)).text_color(fg))
+                                        .child(Icon::new(LucideIconName::MessageSquare).size(ui_px(11.)).text_color(fg))
                                         .child(if wa_meta_connected { "WhatsApp · ✓" } else { "WhatsApp Studio" }),
                                 )
                                 .child(
@@ -430,7 +431,7 @@ impl AgentCockpitApp {
                                 .py_0p5()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(muted)
                                 .hover(move |s| s.bg(pill_hover))
                                 .tooltip(|w, cx| {
@@ -595,8 +596,8 @@ impl AgentCockpitApp {
                                                 let line_y = cursor_bounds.origin.y + scroll_y
                                                     - (line_height - cursor_height) * 0.5;
                                                 let ghost_x = cursor_bounds.origin.x + cursor_bounds.size.width;
-                                                let available_w = input_bounds.right() - ghost_x - px(4.);
-                                                if available_w <= px(12.)
+                                                let available_w = input_bounds.right() - ghost_x - ui_px(4.);
+                                                if available_w <= ui_px(12.)
                                                     || line_y + line_height <= input_bounds.top()
                                                     || line_y >= input_bounds.bottom()
                                                 {
@@ -688,7 +689,7 @@ impl AgentCockpitApp {
                     .pt_1()
                     .items_center()
                     .justify_between()
-                    .gap_x(if compact { px(4.) } else { px(8.) })
+                    .gap_x(if compact { ui_px(4.) } else { ui_px(8.) })
                     .gap_y_1p5()
                     .child(
                         // Left: Clean borderless model selector + permissions + user skills selector
@@ -697,7 +698,7 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .flex_wrap()
                             .items_center()
-                            .gap(if compact { px(2.) } else { px(6.) })
+                            .gap(if compact { ui_px(2.) } else { ui_px(6.) })
                             .child(self.render_model_popover(&model, dot, compact, tight, cx))
                             .child(self.render_permissions_popover(tight, cx))
                             .child(self.render_skills_popover(tight, cx))
@@ -729,7 +730,7 @@ impl AgentCockpitApp {
                                 };
                                 composer_action("comp-attach-btn", &attach_tip, false)
                                     .flex_shrink_0()
-                                    .size(px(26.))
+                                    .size(ui_px(26.))
                                     .rounded_full()
                                     .flex()
                                     .items_center()
@@ -741,7 +742,7 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.attach_files_dialog(cx);
                                     }))
-                                    .child(Icon::new(LucideIconName::Paperclip).size(px(14.)))
+                                    .child(Icon::new(LucideIconName::Paperclip).size(ui_px(14.)))
                             })
                             .child({
                                 let row_hover = pal.row_hover;
@@ -787,7 +788,7 @@ impl AgentCockpitApp {
                                 } else {
                                     composer_action("comp-voice-btn", &voice_tip, false)
                                         .flex_shrink_0()
-                                        .size(px(26.))
+                                        .size(ui_px(26.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -799,7 +800,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.toggle_voice_recording(window, cx);
                                         }))
-                                        .child(Icon::new(LucideIconName::Mic).size(px(14.)))
+                                        .child(Icon::new(LucideIconName::Mic).size(ui_px(14.)))
                                         .into_any_element()
                                 }
                             })
@@ -858,7 +859,7 @@ impl AgentCockpitApp {
                                     .into();
                                     composer_action("comp-action-stop", &stop_tip, interrupting)
                                         .flex_shrink_0()
-                                        .size(px(26.))
+                                        .size(ui_px(26.))
                                         .rounded_full()
                                         .bg(primary_bg)
                                         .flex()
@@ -879,7 +880,7 @@ impl AgentCockpitApp {
                                             gpui::canvas(
                                                 |_, _, _| (),
                                                 move |bounds, _, window, _| {
-                                                    let sq = px(8.5);
+                                                    let sq = ui_px(8.5);
                                                     let rect = gpui::Bounds::centered_at(
                                                         bounds.center(),
                                                         gpui::size(sq, sq),
@@ -887,7 +888,7 @@ impl AgentCockpitApp {
                                                     window.paint_quad(
                                                         gpui::PaintQuad::new(rect)
                                                             .background(primary_fg)
-                                                            .corner_radii(px(2.)),
+                                                            .corner_radii(ui_px(2.)),
                                                     );
                                                 },
                                             )
@@ -903,7 +904,7 @@ impl AgentCockpitApp {
                                     .into();
                                     composer_action("comp-action-run-queue", &run_q_tip, interrupting)
                                         .flex_shrink_0()
-                                        .size(px(26.))
+                                        .size(ui_px(26.))
                                         .rounded_full()
                                         .bg(primary_bg)
                                         .flex()
@@ -920,7 +921,7 @@ impl AgentCockpitApp {
                                                 }))
                                         })
                                         .tooltip(move |w, cx| make_wrapped_tooltip(run_q_tip.clone(), w, cx))
-                                        .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg))
+                                        .child(Icon::new(LucideIconName::ArrowUp).size(ui_px(14.)).text_color(primary_fg))
                                         .into_any_element()
                                 } else if is_running && has_draft {
                                     let steer_tip: String = crate::i18n::tr(
@@ -948,7 +949,7 @@ impl AgentCockpitApp {
                                         .child(
                                             composer_action("comp-action-steer", &steer_tip, preparing_attachments)
                                                 .flex_shrink_0()
-                                                .size(px(26.))
+                                                .size(ui_px(26.))
                                                 .rounded_full()
                                                 .bg(steer_bg)
                                                 .border_1()
@@ -968,14 +969,14 @@ impl AgentCockpitApp {
                                                 .child(
                                                     Icon::empty()
                                                         .data(live_voice_ui::COMPASS_STEER_SVG)
-                                                        .size(px(14.))
+                                                        .size(ui_px(14.))
                                                         .text_color(fg),
                                                 ),
                                         )
                                         .child(
                                             composer_action("comp-action-send", &queue_tip, preparing_attachments)
                                                 .flex_shrink_0()
-                                                .size(px(26.))
+                                                .size(ui_px(26.))
                                                 .rounded_full()
                                                 .bg(primary_bg)
                                                 .flex()
@@ -990,7 +991,7 @@ impl AgentCockpitApp {
                                                         }))
                                                 })
                                                 .tooltip(move |w, cx| make_wrapped_tooltip(queue_tip.clone(), w, cx))
-                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg)),
+                                                .child(Icon::new(LucideIconName::ArrowUp).size(ui_px(14.)).text_color(primary_fg)),
                                         )
                                         .into_any_element()
                                 } else if has_draft {
@@ -1017,7 +1018,7 @@ impl AgentCockpitApp {
                                     };
                                     composer_action("comp-action-send", &send_tip, preparing_attachments)
                                         .flex_shrink_0()
-                                        .size(px(26.))
+                                        .size(ui_px(26.))
                                         .rounded_full()
                                         .bg(primary_bg)
                                         .flex()
@@ -1032,7 +1033,7 @@ impl AgentCockpitApp {
                                                 }))
                                         })
                                         .tooltip(move |w, cx| make_wrapped_tooltip(send_tip.clone(), w, cx))
-                                        .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg))
+                                        .child(Icon::new(LucideIconName::ArrowUp).size(ui_px(14.)).text_color(primary_fg))
                                         .into_any_element()
                                 } else {
                                     self.render_unified_voice_action_button(cx).into_any_element()

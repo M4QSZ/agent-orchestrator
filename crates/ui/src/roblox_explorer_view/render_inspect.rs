@@ -1,5 +1,6 @@
 //! Tarjeta inferior de inspección rápida, edición directa (`Edit $0`) y pin a Watchlist.
 
+use crate::readability::ui_px;
 use super::super::*;
 use orchestrator_runtime::roblox_explorer::{self, RobloxNodeInspect, WatchKind};
 
@@ -75,7 +76,7 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .font_family(crate::theme::MONO_FONT)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
@@ -85,10 +86,10 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .px_1()
-                            .py(px(1.))
+                            .py(ui_px(1.))
                             .rounded(crate::theme::radius::micro())
                             .bg(badge_bg)
-                            .text_size(px(9.))
+                            .text_size(ui_px(9.))
                             .text_color(muted)
                             .flex_shrink_0()
                             .child(dm_badge_label),
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
             )
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .text_color(muted)
                     .child(format!(
                         "{} hijos directos · {} descendientes",
@@ -167,7 +168,7 @@ impl AgentCockpitApp {
                     .join(" · ");
                 c.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .font_family(crate::theme::MONO_FONT)
                         .text_color(muted)
                         .whitespace_normal()
@@ -185,7 +186,7 @@ impl AgentCockpitApp {
                             div()
                                 .id(("rbx-qbool", ix))
                                 .px_1p5()
-                                .py(px(2.))
+                                .py(ui_px(2.))
                                 .rounded(crate::theme::radius::compact())
                                 .cursor_pointer()
                                 .border_1()
@@ -199,7 +200,7 @@ impl AgentCockpitApp {
                                 } else {
                                     badge_bg
                                 })
-                                .text_size(px(9.5))
+                                .text_size(ui_px(9.5))
                                 .font_family(crate::theme::MONO_FONT)
                                 .text_color(fg)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -226,14 +227,14 @@ impl AgentCockpitApp {
                             div()
                                 .id("rbx-edit-prop-cycle")
                                 .px_1p5()
-                                .py(px(3.))
+                                .py(ui_px(3.))
                                 .rounded(crate::theme::radius::compact())
                                 .bg(badge_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
                                 .cursor_pointer()
                                 .flex_shrink_0()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .font_family(crate::theme::MONO_FONT)
                                 .text_color(fg)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -296,7 +297,7 @@ impl AgentCockpitApp {
                             h_flex()
                                 .id(("rbx-attr-chip", ix))
                                 .px_1p5()
-                                .py(px(1.5))
+                                .py(ui_px(1.5))
                                 .gap_1()
                                 .rounded(crate::theme::radius::compact())
                                 .bg(badge_bg)
@@ -317,7 +318,7 @@ impl AgentCockpitApp {
                                 })
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(ui_px(9.5))
                                         .font_family(crate::theme::MONO_FONT)
                                         .text_color(fg)
                                         .child(format!("@{k}={v}")),
@@ -326,7 +327,7 @@ impl AgentCockpitApp {
                                     div()
                                         .id(("rbx-attr-pin", ix))
                                         .cursor_pointer()
-                                        .text_size(px(9.))
+                                        .text_size(ui_px(9.))
                                         .text_color(muted)
                                         .hover(|s| s.text_color(fg))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -340,7 +341,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Pin)
-                                                .size(px(9.5))
+                                                .size(ui_px(9.5))
                                                 .text_color(muted),
                                         ),
                                 )
@@ -349,7 +350,7 @@ impl AgentCockpitApp {
                                         div()
                                             .id(("rbx-attr-del", ix))
                                             .cursor_pointer()
-                                            .text_size(px(9.5))
+                                            .text_size(ui_px(9.5))
                                             .text_color(muted)
                                             .hover(|s| s.text_color(cx.theme().danger))
                                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -434,14 +435,14 @@ impl AgentCockpitApp {
                             h_flex()
                                 .id(("rbx-tag-chip", ix))
                                 .px_1p5()
-                                .py(px(1.5))
+                                .py(ui_px(1.5))
                                 .gap_1()
                                 .rounded(crate::theme::radius::compact())
                                 .bg(if is_dark { rgba(0x38bdf81c) } else { rgba(0x0284c714) })
                                 .items_center()
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(ui_px(9.5))
                                         .font_family(crate::theme::MONO_FONT)
                                         .text_color(fg)
                                         .child(format!("#{tag}")),
@@ -451,7 +452,7 @@ impl AgentCockpitApp {
                                         div()
                                             .id(("rbx-tag-del", ix))
                                             .cursor_pointer()
-                                            .text_size(px(9.5))
+                                            .text_size(ui_px(9.5))
                                             .text_color(muted)
                                             .hover(|s| s.text_color(cx.theme().danger))
                                             .on_click(cx.listener(move |this, _, _, cx| {

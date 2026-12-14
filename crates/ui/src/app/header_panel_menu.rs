@@ -1,5 +1,6 @@
 //! Menú desplegable de paneles derechos y vistas auxiliares en la barra superior.
 
+use crate::readability::ui_px;
 use super::*;
 
 pub(in crate::app) struct HeaderPanelMenuCtx {
@@ -95,7 +96,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             .id(id)
                                             .w_full()
                                             .px_2p5()
-                                            .py(px(6.5))
+                                            .py(ui_px(6.5))
                                             .rounded(crate::theme::radius::control())
                                             .cursor_pointer()
                                             .when(is_on, |d| d.bg(pal.row_active))
@@ -117,9 +118,9 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             .items_center()
                                                             .gap_2()
                                                             .child(if id == "rp-menu-clear-chat" {
-                                                                Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(px(13.)).text_color(pm)
+                                                                Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(ui_px(13.)).text_color(pm)
                                                             } else {
-                                                                Icon::new(icon).size(px(13.)).text_color(if is_on { pfg } else { pm })
+                                                                Icon::new(icon).size(ui_px(13.)).text_color(if is_on { pfg } else { pm })
                                                             })
                                                             .child(
                                                                 div()
@@ -142,15 +143,15 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                                 r.child(menu_pill_badge(b, badge_active, false, dark_now, pfg, pm))
                                                             })
                                                             .when(is_on, |r| {
-                                                                r.child(div().size(px(5.)).rounded_full().bg(active_dot))
+                                                                r.child(div().size(ui_px(5.)).rounded_full().bg(active_dot))
                                                             }),
                                                     ),
                                             )
                                     };
 
                                     v_flex()
-                                        .w(px(POPOVER_MENU_W))
-                                        .gap(px(2.))
+                                        .w(ui_px(POPOVER_MENU_W))
+                                        .gap(ui_px(2.))
                                         .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
                                         .child(panel_row(
                                             "rp-menu-preview",

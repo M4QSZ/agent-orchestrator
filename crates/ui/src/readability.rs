@@ -1,7 +1,9 @@
 //! Local display preferences shared by the GPUI surfaces. No chat or account data.
+use crate::theme::{self, controls};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
@@ -11,8 +13,8 @@ use std::{
 };
 
 const FONT: &[u8] = &[12, 14, 15, 16, 18, 20, 24];
-const GAP: &[u8] = &[0, 4, 8, 16, 24];
-const ZOOM: &[u8] = &[50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+const GAP: &[u8] = &[0, 4, 6, 8, 12, 16, 20, 24];
+const ZOOM: &[u8] = &[20, 40, 60, 80, 100, 120, 140, 160, 180, 200];
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Debug)]
 enum Density {
@@ -85,11 +87,13 @@ struct State {
 }
 thread_local! {
     static STATE:RefCell<State>=RefCell::new(State::default());
-    static DRAG:Cell<Option<&'static str>>=const{Cell::new(None)};
+    // Keep the original track geometry while zooming. A drag belongs to one window.
+    static DRAG: Cell<Option<(WindowId, &'static str, f32, f32)>> = const { Cell::new(None) };
 }
 pub fn init(path: PathBuf) {
     STATE.with_borrow_mut(|s| {
         if s.path.as_ref() != Some(&path) {
+            DRAG.set(None);
             *s = State {
                 values: Options::load(&path),
                 path: Some(path),
@@ -117,14 +121,29 @@ pub fn density(base: f32) -> f32 {
         Density::Spacious => 1.3,
     }
 }
-fn scale() -> f32 {
+pub fn zoom_factor() -> f32 {
     current().zoom as f32 / 100.
 }
+
+/// Design lengths enter GPUI here. Its rem-based styles already follow apply().
+/// Native insets, measured bounds, stroke widths and pointer positions stay in
+/// window pixels until a calculation needs to compare them with design lengths.
+#[inline]
+pub fn ui_px(value: f32) -> Pixels {
+    px(value * zoom_factor())
+}
+
+#[inline]
+pub fn logical(value: f32) -> f32 {
+    value / zoom_factor()
+}
+
+/// Return a window pixel size, including the user's separate reading preference.
 pub fn text(base: f32) -> f32 {
-    current().font.map(f32::from).unwrap_or(base) * scale()
+    current().font.map(f32::from).unwrap_or(base) * zoom_factor()
 }
 pub fn apply(w: &mut Window) {
-    w.set_rem_size(px(16. * scale()));
+    w.set_rem_size(ui_px(16.));
 }
 fn change(w: &mut Window, cx: &mut App, edit: impl FnOnce(&mut Options)) {
     let updated = STATE.with_borrow_mut(|s| {
@@ -134,9 +153,8 @@ fn change(w: &mut Window, cx: &mut App, edit: impl FnOnce(&mut Options)) {
             return false;
         }
         s.failed = s.path.as_ref().is_none_or(|p| next.save(p).is_err());
-        if !s.failed {
-            s.values = next
-        }
+        // A read-only settings folder must not prevent zooming this session.
+        s.values = next;
         true
     });
     if updated {
@@ -182,110 +200,371 @@ pub fn shortcut(e: &KeyDownEvent, w: &mut Window, cx: &mut App) -> bool {
     w.prevent_default();
     true
 }
-fn pick(
-    id: &'static str,
-    label: &'static str,
-    value: bool,
-    cx: &App,
-    update: fn(&mut Options),
-) -> AnyElement {
-    let accent = cx.theme().primary;
-    div()
-        .id(id)
-        .role(Role::Button)
-        .focusable()
-        .tab_stop(true)
-        .aria_label(label)
-        .aria_toggled(value.into())
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded_full()
-        .border_1()
-        .border_color(if value { accent } else { cx.theme().border })
-        .when(value, |d| d.bg(accent.opacity(0.13)))
+
+/// Let sliders consume their own keys first. The enclosing panel handles
+/// page navigation even when the focused control is below the fold.
+pub fn scroll_panel(panel: Stateful<Div>, scroll: &ScrollHandle, en: bool) -> Stateful<Div> {
+    let tr = |es: &'static str, eng: &'static str| if en { eng } else { es };
+    let scroll = scroll.clone();
+    let focus = theme::current_palette().primary;
+    panel
+        .role(Role::Group)
+        .aria_label(tr("Accesibilidad", "Accessibility"))
+        .when(!cfg!(any(target_os = "ios", target_os = "android")), |d| {
+            d.aria_description(tr(
+                "Usa Re Pág y Av Pág para desplazarte.",
+                "Use Page Up and Page Down to scroll.",
+            ))
+        })
         .focus_visible(move |s| {
-            s.border_color(accent).shadow(vec![
-                BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(2.)),
+            s.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), rgb_to_hsla(focus)).spread_radius(px(2.)),
             ])
         })
-        .hover(move |s| s.bg(accent.opacity(0.2)))
+        .track_scroll(&scroll)
+        .overflow_y_scroll()
+        .on_key_down(move |event, w, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let mut offset = scroll.offset();
+            let page = scroll.bounds().size.height * 0.9;
+            match event.keystroke.key.as_str() {
+                "pageup" => offset.y += page,
+                "pagedown" => offset.y -= page,
+                "home" => offset.y = px(0.),
+                "end" => offset.y = -scroll.max_offset().y,
+                "up" => offset.y += ui_px(40.),
+                "down" => offset.y -= ui_px(40.),
+                _ => return,
+            }
+            scroll.set_offset(offset);
+            w.refresh();
+            w.prevent_default();
+            cx.stop_propagation();
+        })
+}
+
+// Keep Tab and Shift+Tab in view even after the zoom changes the layout.
+// Only reveal a newly focused control, so Page Up/Down can still move freely.
+#[derive(IntoElement)]
+struct FocusTarget {
+    id: &'static str,
+    scroll: ScrollHandle,
+    control: Stateful<Div>,
+}
+
+impl RenderOnce for FocusTarget {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!("{}-focus", self.id));
+        let state = window.use_keyed_state(key, cx, |_, cx| {
+            (cx.focus_handle().tab_stop(true), Cell::new(None::<u8>))
+        });
+        let (handle, seen) = state.read(cx);
+        let dragging = DRAG.get().is_some_and(|(owner, id, _, _)| {
+            owner == window.window_handle().window_id() && id == self.id
+        });
+        // Assistive technology can move focus without a keyboard event.
+        let active = handle.is_focused(window) && !dragging;
+        let now = active.then(|| current().zoom);
+        let reveal = seen.replace(now) != now && active;
+        let scroll = self.scroll;
+        self.control.track_focus(handle).when(reveal, move |d| {
+            d.on_prepaint(move |info, w, _| {
+                let bounds = info.bounds;
+                let scroll = scroll.clone();
+                w.on_next_frame(move |w, _| {
+                    let viewport = scroll.bounds();
+                    let margin = ui_px(6.);
+                    let delta = if bounds.top() < viewport.top() + margin {
+                        viewport.top() + margin - bounds.top()
+                    } else if bounds.bottom() > viewport.bottom() - margin {
+                        viewport.bottom() - margin - bounds.bottom()
+                    } else {
+                        return;
+                    };
+                    let mut offset = scroll.offset();
+                    offset.y += delta;
+                    scroll.set_offset(offset);
+                    w.refresh();
+                });
+            })
+        })
+    }
+}
+
+fn palette(cx: &App) -> theme::ActivePalette {
+    let p = theme::current_palette();
+    if p.is_dark == cx.theme().is_dark() {
+        p
+    } else if cx.theme().is_dark() {
+        theme::ActivePalette::from_preset(theme::ThemePreset::CockpitGraphite, false)
+    } else {
+        theme::ActivePalette::from_preset(theme::ThemePreset::PaperLight, false)
+    }
+}
+
+fn control(id: &'static str, label: &'static str, role: Role, p: &theme::ActivePalette) -> Stateful<Div> {
+    let fg = p.fg;
+    let row_hover = p.row_hover;
+    theme::motion::pressed(h_flex().id(id))
+        .role(role)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .min_h(ui_px(controls::PILL_H))
+        .min_w_0()
+        .items_center()
+        .gap(ui_px(controls::PILL_GAP))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .border_color(p.hairline)
+        .rounded_full()
+        .bg(p.pill_bg)
+        .hover(move |s| s.bg(row_hover))
+        .focus_visible(move |s| {
+            s.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), rgb_to_hsla(fg)).spread_radius(px(2.)),
+            ])
+        })
+}
+
+fn choice(
+    scroll: &ScrollHandle,
+    id: &'static str,
+    label: &'static str,
+    caption: &'static str,
+    selected: bool,
+    p: &theme::ActivePalette,
+    update: impl Fn(&mut Options) + 'static,
+) -> FocusTarget {
+    control(id, label, Role::Button, p)
+        .aria_toggled(selected.into())
+        .justify_center()
+        .px_2p5()
+        .py_1()
+        .when(selected, |d| {
+            d.bg(p.pill_active_bg)
+                .border_color(p.row_active_border)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(
+                    Icon::new(IconName::Check)
+                        .size(ui_px(13.))
+                        .text_color(p.primary),
+                )
+        })
+        .child(div().min_w_0().child(caption))
+        .on_click(move |_, w, cx| change(w, cx, &update))
+        .map(|control| FocusTarget {
+            id,
+            scroll: scroll.clone(),
+            control,
+        })
+}
+
+fn link_switch(label: &'static str, enabled: bool, p: &theme::ActivePalette) -> Stateful<Div> {
+    control("access-links", label, Role::Switch, p)
+        .aria_toggled(enabled.into())
+        .w_full()
+        .justify_between()
+        .rounded(theme::radius::control())
+        .bg(rgba(0))
+        .border_color(rgba(0))
+        .text_sm()
+        .child(div().flex_1().min_w_0().child(label))
         .child(
-            div()
-                .size(px(10.))
+            h_flex()
                 .flex_shrink_0()
+                .w(ui_px(36.))
+                .h(ui_px(21.))
+                .p(ui_px(2.))
                 .rounded_full()
                 .border_1()
-                .border_color(if value {
-                    accent
+                .border_color(if enabled { p.primary } else { p.border })
+                .bg(if enabled { p.primary } else { p.pill_bg })
+                .when(enabled, |d| d.justify_end())
+                .child(div().size(ui_px(15.)).rounded_full().bg(if enabled {
+                    p.primary_fg
                 } else {
-                    cx.theme().muted_foreground
-                })
-                .when(value, |d| d.bg(accent)),
+                    p.fg
+                })),
         )
-        .child(div().text_sm().child(label))
-        .on_click(move |_, w, cx| change(w, cx, update))
-        .into_any_element()
+        .on_click(|_, w, cx| change(w, cx, |v| v.underline = !v.underline))
 }
+
+fn choices(id: &'static str, label: &'static str, buttons: Div) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label)
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .child(buttons)
+}
+
+fn choice_row() -> Div {
+    h_flex().min_w_0().flex_wrap().gap(ui_px(controls::PILL_GAP))
+}
+
+fn nearest(steps: &[u8], value: f64) -> Option<u8> {
+    if !value.is_finite() {
+        return None;
+    }
+    let value = value.clamp(f64::from(*steps.first()?), f64::from(*steps.last()?));
+    steps.iter().copied().min_by(|a, b| {
+        (f64::from(*a) - value)
+            .abs()
+            .total_cmp(&(f64::from(*b) - value).abs())
+    })
+}
+
+fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f64> {
+    let value: f64 = match data? {
+        accesskit::ActionData::NumericValue(n) => *n,
+        accesskit::ActionData::Value(text) => {
+            let raw = text.trim();
+            raw.strip_suffix('%')
+                .or_else(|| raw.strip_suffix("px"))
+                .unwrap_or(raw)
+                .trim()
+                .parse().ok()?
+        }
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+fn requested_value(steps: &[u8], data: Option<&accesskit::ActionData>) -> Option<u8> {
+    nearest(steps, requested_number(data)?)
+}
+
+/// The appearance slider is continuous, unlike the reading presets. Use the
+/// same bounds and single steps as its keyboard and pointer handlers.
+#[allow(dead_code)]
+pub(crate) fn opacity_actions<T: 'static>(
+    control: Stateful<Div>,
+    cx: &Context<T>,
+    read: fn(&T) -> u8,
+    write: fn(&mut T, u8, &mut Window, &mut Context<T>),
+) -> Stateful<Div> {
+    use theme::{MAX_GLASS_OPACITY_PCT as MAX, MIN_GLASS_OPACITY_PCT as MIN};
+    let adjust = |key: &'static str| {
+        cx.listener(move |this, _: &(), w, cx| {
+            let current = read(this);
+            if let Some(next) = controls::opacity_key(current, key)
+                && next != current
+            {
+                write(this, next, w, cx);
+            }
+        })
+    };
+    let increase = adjust("right");
+    let decrease = adjust("left");
+    let set = cx.listener(move |this, next: &u8, w, cx| {
+        if read(this) != *next {
+            write(this, *next, w, cx);
+        }
+    });
+    control
+        .on_a11y_action(accesskit::Action::Increment, move |_, w, cx| increase(&(), w, cx))
+        .on_a11y_action(accesskit::Action::Decrement, move |_, w, cx| decrease(&(), w, cx))
+        .on_a11y_action(accesskit::Action::SetValue, move |data, w, cx| {
+            if let Some(value) = requested_number(data) {
+                let next = value.round().clamp(f64::from(MIN), f64::from(MAX)) as u8;
+                set(&next, w, cx);
+            }
+        })
+}
+
 fn slider(
+    scroll: &ScrollHandle,
     id: &'static str,
     label: &'static str,
     steps: &'static [u8],
-    now: u8,
+    read: fn(Options) -> Option<u8>,
+    default: u8,
     unit: &'static str,
     cx: &App,
     update: fn(&mut Options, u8),
 ) -> AnyElement {
-    let accent = cx.theme().primary;
+    let p = palette(cx);
     let mute = cx.theme().muted_foreground;
+    let setting = read(current());
+    let now = setting.unwrap_or(default);
     let min = f32::from(steps[0]);
     let max = f32::from(*steps.last().unwrap());
     let offset = move |n: u8| (f32::from(n) - min) / (max - min);
     let bounds = Rc::new(Cell::new(None::<(f32, f32)>));
     let track = bounds.clone();
-    let pick = move |x: f32, w: &mut Window, cx: &mut App| {
-        if let Some((left, width)) = bounds.get() {
-            let target = ((x - left) / width.max(1.)).clamp(0., 1.);
-            let next = *steps
-                .iter()
-                .min_by(|a, b| {
-                    (offset(**a) - target)
-                        .abs()
-                        .total_cmp(&(offset(**b) - target).abs())
-                })
-                .unwrap();
+    let pick = move |x: f32, left: f32, width: f32, w: &mut Window, cx: &mut App| {
+        let fraction = ((x - left) / width.max(1.)).clamp(0., 1.);
+        if let Some(next) = nearest(steps, f64::from(min + fraction * (max - min))) {
             change(w, cx, |s| update(s, next));
         }
     };
-    let down = pick.clone();
-    let value = format!("{now}{unit}");
-    div()
-        .flex()
-        .flex_col()
+    let adjust = move |key: &str, w: &mut Window, cx: &mut App| {
+        // Multiple requests can arrive before GPUI has rendered the next frame.
+        if let Some(next) = step(steps, read(current()).unwrap_or(default), key) {
+            change(w, cx, |s| update(s, next));
+            true
+        } else {
+            false
+        }
+    };
+    let value = if setting.is_some() {
+        format!("{now}{unit}")
+    } else {
+        format!("Auto · {now}{unit}")
+    };
+    let rail = if p.high_contrast { p.fg } else { p.border };
+    v_flex()
         .w_full()
+        .min_w_0()
         .gap_1()
         .child(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
+                .w_full()
+                .flex_wrap()
                 .justify_between()
-                .gap_2()
-                .text_sm()
-                .child(label)
+                .gap_1()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
                 .child(
                     div()
                         .flex_shrink_0()
+                        .rounded_full()
+                        .px_2()
+                        .py_0p5()
+                        .bg(p.pill_bg)
+                        .border_1()
+                        .border_color(p.hairline)
+                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(value.clone()),
                 ),
         )
         .child(
-            div()
+            h_flex()
                 .id(id)
                 .w_full()
+                .min_w_0()
                 .role(Role::Slider)
                 .focusable()
                 .tab_stop(true)
@@ -294,18 +573,34 @@ fn slider(
                 .aria_min_numeric_value(min as f64)
                 .aria_max_numeric_value(max as f64)
                 .aria_numeric_value(now as f64)
+                .on_a11y_action(accesskit::Action::Increment, move |_, w, cx| {
+                    adjust("right", w, cx);
+                })
+                .on_a11y_action(accesskit::Action::Decrement, move |_, w, cx| {
+                    adjust("left", w, cx);
+                })
+                .on_a11y_action(accesskit::Action::SetValue, move |data, w, cx| {
+                    if let Some(next) = requested_value(steps, data) {
+                        change(w, cx, |s| update(s, next));
+                    }
+                })
                 .cursor_pointer()
-                .rounded_lg()
+                .rounded(theme::radius::control())
                 .border_1()
-                .border_color(transparent_black())
-                .focus_visible(move |s| s.border_color(accent))
-                .px_2()
-                .py_1()
+                .border_color(rgba(0))
+                .focus_visible(move |s| s.border_color(p.fg))
+                .min_h(ui_px(controls::PILL_H))
+                .px(ui_px(6.))
+                .gap(ui_px(14.))
+                .text_xs()
+                .text_color(mute)
+                .child(div().flex_shrink_0().child(steps[0].to_string()))
                 .child(
                     div()
                         .relative()
-                        .w_full()
-                        .h(px(28.))
+                        .flex_1()
+                        .min_w_0()
+                        .h(ui_px(20.))
                         .child(
                             canvas(
                                 move |b, _, _| {
@@ -320,284 +615,522 @@ fn slider(
                             div()
                                 .absolute()
                                 .left_0()
-                                .top(px(12.))
+                                .top(ui_px(8.))
                                 .w_full()
-                                .h(px(4.))
-                                .bg(mute.opacity(0.35))
+                                .h(ui_px(4.))
+                                .bg(rail)
                                 .rounded_full(),
                         )
                         .child(
                             div()
                                 .absolute()
                                 .left_0()
-                                .top(px(12.))
+                                .top(ui_px(8.))
                                 .w(relative(offset(now)))
-                                .h(px(4.))
-                                .bg(accent)
+                                .h(ui_px(4.))
+                                .bg(p.primary)
                                 .rounded_full(),
                         )
-                        .children(steps.iter().map(move |n| {
-                            div()
-                                .absolute()
-                                .left(relative(offset(*n)))
-                                .top(px(9.))
-                                .h(px(10.))
-                                .w(px(1.))
-                                .bg(mute)
-                        }))
                         .child(
                             div()
                                 .absolute()
                                 .left(relative(offset(now)))
-                                .ml(px(-8.))
-                                .top(px(6.))
-                                .size(px(16.))
-                                .bg(cx.theme().foreground)
+                                .ml(ui_px(-8.))
+                                .top(ui_px(2.))
+                                .size(ui_px(16.))
+                                .bg(p.primary_fg)
                                 .border_2()
-                                .border_color(accent)
+                                .border_color(p.primary)
                                 .rounded_full(),
                         ),
                 )
                 .child(
                     div()
-                        .flex()
-                        .w_full()
-                        .justify_between()
-                        .text_xs()
-                        .text_color(mute)
-                        .child(format!("{}{unit}", steps[0]))
-                        .child(format!("{}{unit}", steps.last().unwrap())),
+                        .flex_shrink_0()
+                        .child(steps.last().unwrap().to_string()),
                 )
                 .on_key_down(move |e, w, cx| {
                     if !e.keystroke.modifiers.modified()
-                        && let Some(v) = step(steps, now, &e.keystroke.key)
+                        && adjust(&e.keystroke.key, w, cx)
                     {
                         cx.stop_propagation();
                         w.prevent_default();
-                        change(w, cx, |s| update(s, v));
                     }
                 })
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                    DRAG.set(Some(id));
-                    down(e.position.x.as_f32(), w, cx);
-                    cx.stop_propagation();
+                    if let Some((left, width)) = bounds.get() {
+                        DRAG.set(Some((w.window_handle().window_id(), id, left, width)));
+                        pick(e.position.x.as_f32(), left, width, w, cx);
+                    }
                 })
-                .on_mouse_move(move |e, w, cx| {
-                    if DRAG.get() == Some(id) && e.pressed_button == Some(MouseButton::Left) {
-                        pick(e.position.x.as_f32(), w, cx)
+                .on_mouse_move_all(move |e, phase, _, w, cx| {
+                    // Zoom can move the track away from the pointer during a drag.
+                    let Some((owner, active, left, width)) = DRAG.get() else {
+                        return;
+                    };
+                    if phase != DispatchPhase::Bubble || active != id
+                        || owner != w.window_handle().window_id()
+                    {
+                        return;
+                    }
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        pick(e.position.x.as_f32(), left, width, w, cx);
+                    } else {
+                        DRAG.set(None);
                     }
                 })
                 .on_mouse_up(MouseButton::Left, |_, _, _| DRAG.set(None))
-                .on_mouse_up_out(MouseButton::Left, |_, _, _| DRAG.set(None)),
+                .on_mouse_up_out(MouseButton::Left, |_, _, _| DRAG.set(None))
+                .map(|control| FocusTarget {
+                    id,
+                    scroll: scroll.clone(),
+                    control,
+                }),
         )
         .into_any_element()
 }
-fn transparent_black() -> Hsla {
-    hsla(0., 0., 0., 0.)
+
+fn section(files: bool, p: &theme::ActivePalette) -> Div {
+    let card = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
+    if files {
+        // Obliterate hosts settings in its welcome page, outside the modal hub.
+        card.p_3()
+            .rounded(theme::radius::surface())
+            .rounded_smoothing_ios()
+            .bg(p.glass_hub_card_bg())
+            .border_1()
+            .border_color(p.glass_border())
+    } else if theme::current_palette().is_dark == p.is_dark {
+        controls::settings_surface(card)
+    } else {
+        card.p_3()
+            .rounded(theme::radius::surface())
+            .rounded_smoothing_ios()
+            .bg(if p.is_dark && !p.high_contrast { p.row_hover } else { p.pill_bg })
+            .border_1()
+            .border_color(p.hairline)
+    }
 }
-pub fn panel<T: 'static>(en: bool, cx: &mut Context<T>) -> AnyElement {
-    let tr = |es: &'static str, eng: &'static str| if en { eng } else { es };
-    let s = current();
-    let accent = cx.theme().primary;
-    let fg = cx.theme().foreground;
-    let muted = cx.theme().muted_foreground;
-    let heading = |label: &'static str| {
-        div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_sm()
-            .child(label)
-    };
+
+fn heading(icon: IconName, label: &'static str, p: &theme::ActivePalette) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap_2()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(
+            Icon::new(icon)
+                .size(ui_px(15.))
+                .text_color(p.primary),
+        )
+        .child(div().min_w_0().child(label))
+}
+
+fn divider(p: &theme::ActivePalette) -> Div {
     div()
         .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
+        .h(px(1.))
         .flex_shrink_0()
-        .gap_3()
-        .text_color(fg)
+        .bg(p.hairline)
+}
+
+// Each binary uses a subset of these surfaces. Keep their defaults in step
+// with the actual chat rows, assistant summaries and file list.
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    Chat,
+    TeamChat,
+    Assistant,
+    Files,
+}
+
+impl Content {
+    fn font(self) -> u8 {
+        match self {
+            Self::Chat => 16,
+            Self::TeamChat => 14,
+            Self::Assistant | Self::Files => 12,
+        }
+    }
+
+    fn gap(self, compact: bool) -> u8 {
+        match self {
+            Self::Files => 0,
+            Self::Chat if compact => 6,
+            Self::Chat => 20,
+            Self::Assistant if !compact => 12,
+            Self::Assistant | Self::TeamChat if compact => 4,
+            _ => 8,
+        }
+    }
+}
+
+fn preview(en: bool, content: Content, s: Options, p: &theme::ActivePalette) -> Div {
+    let files = content == Content::Files;
+    let tr = |es: &'static str, eng: &'static str| if en { eng } else { es };
+    let sample = |icon: IconName, label: &'static str, link: bool| {
+        h_flex()
+            .min_w_0()
+            .w_full()
+            .gap(ui_px(density(8.)))
+            .py(ui_px(density(if s.compact { 2. } else { 5. })))
+            .when(files, |row| {
+                row.min_h(ui_px(density(if s.compact { 27. } else { 35. })))
+                    .child(Icon::new(icon).size(ui_px(13.)).text_color(p.primary))
+            })
+            .when(!files && !s.compact, |row| {
+                row.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .size(ui_px(density(26.)))
+                        .justify_center()
+                        .rounded_full()
+                        .bg(p.pill_active_bg)
+                        .child(Icon::new(icon).size(ui_px(14.)).text_color(p.primary)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_size(px(text(f32::from(content.font()))))
+                    .when(link, |d| {
+                        d.text_color(p.primary).font_weight(FontWeight::MEDIUM)
+                    })
+                    .when(link && s.underline, |d| d.underline())
+                    .child(label),
+            )
+    };
+    let body = v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(ui_px(group_gap(f32::from(content.gap(s.compact)))));
+    if files {
+        body.child(sample(
+            IconName::FolderOpen,
+            tr("Documentos", "Documents"),
+            true,
+        ))
+        .child(sample(
+            IconName::FileText,
+            tr("Informe.pdf", "Report.pdf"),
+            false,
+        ))
+    } else if content == Content::Assistant {
+        body.child(sample(
+            IconName::Bot,
+            tr("Sin pendientes", "No pending items"),
+            false,
+        ))
+        .child(sample(
+            IconName::FileText,
+            tr("Ver notas de la versión", "View release notes"),
+            true,
+        ))
+    } else {
+        body.child(sample(
+            IconName::MessageSquare,
+            tr("¿Dónde está el archivo?", "Where is the file?"),
+            false,
+        ))
+        .child(sample(
+            IconName::FileText,
+            tr("Ver archivo", "View file"),
+            true,
+        ))
+    }
+}
+
+#[allow(dead_code)]
+pub fn panel(en: bool, scroll: &ScrollHandle, cx: &App) -> AnyElement {
+    settings(en, Content::Chat, scroll, cx)
+}
+
+pub fn settings(en: bool, content: Content, scroll: &ScrollHandle, cx: &App) -> AnyElement {
+    let files = content == Content::Files;
+    let assistant = content == Content::Assistant;
+    let tr = |es: &'static str, eng: &'static str| if en { eng } else { es };
+    let s = current();
+    let p = palette(cx);
+    let muted = cx.theme().muted_foreground;
+    let font_label = if files {
+        tr("Tamaño del texto de la lista", "List text size")
+    } else if assistant {
+        tr("Tamaño del texto del asistente", "Assistant text size")
+    } else {
+        tr("Tamaño del texto del chat", "Chat text size")
+    };
+    let gap_label = if files {
+        tr("Espacio adicional entre filas", "Extra row spacing")
+    } else if assistant {
+        tr("Espacio entre secciones del asistente", "Assistant section spacing")
+    } else {
+        tr("Espacio entre grupos de mensajes", "Message group spacing")
+    };
+    let reset = control(
+        "access-reset",
+        tr("Restablecer accesibilidad", "Reset accessibility"),
+        Role::Button,
+        &p,
+    )
+    .px_2p5()
+    .py_1()
+    .child(
+        Icon::new(IconName::RefreshCw)
+            .size(ui_px(13.))
+            .text_color(muted),
+    )
+    .child(div().min_w_0().child(tr("Restablecer", "Reset")))
+    .on_click(|_, w, cx| change(w, cx, |s| *s = Options::default()));
+    let sample = section(files, &p)
+        .gap_2()
         .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(tr("Accesibilidad", "Accessibility")),
-        )
-        .child(
-            div()
+            h_flex()
                 .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(group_gap(8.)))
-                .p_3()
-                .rounded_xl()
-                .bg(muted.opacity(0.08))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr("Vista previa", "Preview")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(density(8.)))
-                        .text_size(px(text(16.)))
-                        .when(!s.compact, |d| {
-                            d.child(
-                                div()
-                                    .size(px(density(23.)))
-                                    .rounded_full()
-                                    .bg(accent.opacity(0.7)),
-                            )
-                        })
-                        .child(tr("¿Dónde está el archivo?", "Where is the file?")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(density(6.)))
-                        .text_size(px(text(16.)))
-                        .child(tr("Lo tienes aquí.", "Here it is."))
-                        .child(
-                            div()
-                                .text_color(accent)
-                                .when(s.underline, |d| d.underline())
-                                .child(tr("Ver archivo", "View file")),
-                        ),
-                ),
+                .min_w_0()
+                .flex_wrap()
+                .justify_between()
+                .gap_2()
+                .child(heading(IconName::Eye, tr("Vista previa", "Preview"), &p))
+                .child(FocusTarget {
+                    id: "access-reset",
+                    scroll: scroll.clone(),
+                    control: reset,
+                }),
         )
+        .child(divider(&p))
+        .child(preview(en, content, s, &p));
+    let layout = choices(
+        "access-format",
+        if files {
+            tr("Filas de la lista", "List rows")
+        } else if assistant {
+            tr("Vista del asistente", "Assistant view")
+        } else {
+            tr("Mensajes del chat", "Chat messages")
+        },
+        choice_row()
+            .child(choice(
+                scroll,
+                "access-normal",
+                if files {
+                    tr("Filas normales", "Default rows")
+                } else if assistant {
+                    tr("Vista normal del asistente", "Default assistant view")
+                } else {
+                    tr("Mensajes normales", "Default messages")
+                },
+                if assistant { tr("Normal", "Default") } else { tr("Normales", "Default") },
+                !s.compact,
+                &p,
+                |v| v.compact = false,
+            ))
+            .child(choice(
+                scroll,
+                "access-compact",
+                if files {
+                    tr("Filas compactas", "Compact rows")
+                } else if assistant {
+                    tr("Vista compacta del asistente", "Compact assistant view")
+                } else {
+                    tr("Mensajes compactos", "Compact messages")
+                },
+                if assistant {
+                    tr("Compacta", "Compact")
+                } else if files {
+                    tr("Compactas", "Compact")
+                } else {
+                    tr("Compactos", "Compact")
+                },
+                s.compact,
+                &p,
+                |v| v.compact = true,
+            )),
+    );
+    let reading = section(files, &p)
+        .child(heading(
+            if files {
+                IconName::FolderOpen
+            } else if assistant {
+                IconName::Bot
+            } else {
+                IconName::MessageSquare
+            },
+            tr("Lectura", "Reading"),
+            &p,
+        ))
         .child(slider(
+            scroll,
             "access-font",
-            tr("Tamaño del texto del chat", "Chat text size"),
+            font_label,
             FONT,
-            s.font.unwrap_or(16),
+            |s| s.font,
+            content.font(),
             " px",
             cx,
             |v, n| v.font = Some(n),
         ))
-        .child(pick(
-            "access-links",
-            tr("Subrayar siempre los enlaces", "Always underline links"),
-            s.underline,
-            cx,
-            |v| v.underline = !v.underline,
-        ))
-        .child(heading(tr("Densidad de la interfaz", "Interface density")))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(pick(
-                    "access-tight",
-                    tr("Compacta", "Compact"),
-                    s.density == Density::Tight,
-                    cx,
-                    |v| v.density = Density::Tight,
-                ))
-                .child(pick(
-                    "access-standard",
-                    tr("Normal", "Default"),
-                    s.density == Density::Standard,
-                    cx,
-                    |v| v.density = Density::Standard,
-                ))
-                .child(pick(
-                    "access-spacious",
-                    tr("Amplia", "Spacious"),
-                    s.density == Density::Spacious,
-                    cx,
-                    |v| v.density = Density::Spacious,
-                )),
-        )
-        .child(heading(tr("Mensajes del chat", "Chat messages")))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(pick(
-                    "access-normal",
-                    tr("Mensajes normales", "Default messages"),
-                    !s.compact,
-                    cx,
-                    |v| v.compact = false,
-                ))
-                .child(pick(
-                    "access-compact",
-                    tr("Mensajes compactos", "Compact messages"),
-                    s.compact,
-                    cx,
-                    |v| v.compact = true,
-                )),
-        )
+        .child(FocusTarget {
+            id: "access-links",
+            scroll: scroll.clone(),
+            control: link_switch(
+                tr("Subrayar siempre los enlaces", "Always underline links"),
+                s.underline,
+                &p,
+            ),
+        })
+        .child(divider(&p))
+        .child(layout)
         .child(slider(
+            scroll,
             "access-gap",
-            tr("Espacio entre grupos de mensajes", "Message group spacing"),
+            gap_label,
             GAP,
-            s.gap.unwrap_or(8),
+            |s| s.gap,
+            content.gap(s.compact),
             " px",
             cx,
             |v, n| v.gap = Some(n),
+        ));
+    let density_option = |id, label, value| {
+        choice(scroll, id, label, label, s.density == value, &p, move |v| {
+            v.density = value
+        })
+    };
+    let density = choices(
+        "access-density",
+        tr("Densidad de la interfaz", "Interface density"),
+        choice_row()
+            .child(density_option(
+                "access-tight",
+                tr("Compacta", "Compact"),
+                Density::Tight,
+            ))
+            .child(density_option(
+                "access-standard",
+                tr("Normal", "Default"),
+                Density::Standard,
+            ))
+            .child(density_option(
+                "access-spacious",
+                tr("Amplia", "Spacious"),
+                Density::Spacious,
+            )),
+    );
+    let interface = section(files, &p)
+        .child(heading(
+            IconName::SlidersHorizontal,
+            tr("Interfaz", "Interface"),
+            &p,
         ))
+        .child(density)
+        .child(divider(&p))
         .child(slider(
+            scroll,
             "access-zoom",
             tr("Zoom de la interfaz", "Interface zoom"),
             ZOOM,
-            s.zoom,
+            |s| Some(s.zoom),
+            100,
             "%",
             cx,
             |v, n| v.zoom = n,
         ))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .id("access-reset")
-                        .cursor_pointer()
-                        .role(Role::Button)
-                        .focusable()
-                        .tab_stop(true)
-                        .aria_label(tr("Restablecer accesibilidad", "Reset accessibility"))
-                        .px_3()
-                        .py_2()
-                        .rounded_full()
-                        .text_sm()
-                        .bg(accent.opacity(0.12))
-                        .focus_visible(move |d| d.border_1().border_color(accent))
-                        .child(tr("Restablecer", "Reset"))
-                        .on_click(|_, w, cx| change(w, cx, |s| *s = Options::default())),
-                )
-                .when(!cfg!(any(target_os = "ios", target_os = "android")), |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(if cfg!(target_os = "macos") {
-                                "⌘ + / − / 0"
-                            } else {
-                                "Ctrl + / − / 0"
-                            }),
-                    )
-                }),
-        )
+        .when(!cfg!(any(target_os = "ios", target_os = "android")), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if cfg!(target_os = "macos") {
+                        "⌘ +   /   ⌘ −   /   ⌘ 0"
+                    } else {
+                        "Ctrl +   /   Ctrl −   /   Ctrl 0"
+                    }),
+            )
+        });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .gap_4()
+        .text_color(p.fg)
+        .child(sample)
         .when(STATE.with_borrow(|s| s.failed), |d| {
-            d.child(div().text_sm().child(tr(
-                "No se guardó el cambio. Vuelve a intentarlo.",
-                "Could not save the change. Try again.",
-            )))
+            let message = tr(
+                "El cambio se aplicó solo en esta sesión. No se pudo guardar.",
+                "The change applies to this session only. It could not be saved.",
+            );
+            d.child(
+                div()
+                    .id("access-save-error")
+                    .role(Role::Alert)
+                    .aria_live(accesskit::Live::Assertive)
+                    .aria_label(message)
+                    .text_sm()
+                    .text_color(p.err)
+                    .child(message),
+            )
         })
+        .child(reading)
+        .child(interface)
         .into_any_element()
 }
+
 #[cfg(test)]
 mod tests {
-    use super::{Density,Options,FONT,GAP,ZOOM,step};
+    use super::{Content, Density, Options, FONT, GAP, ZOOM, nearest, requested_value, step};
+    use gpui::accesskit::ActionData;
+
+    #[test]
+    fn interface_lengths_and_input_coordinates_use_one_scale() {
+        let before = super::current();
+        for &zoom in ZOOM {
+            super::STATE.with_borrow_mut(|state| {
+                state.values = Options { zoom, font: Some(16), ..Options::default() };
+            });
+            for length in [4., 13., 16., 34., 44., 268., 1060.] {
+                let rendered = super::ui_px(length).as_f32();
+                assert!((super::logical(rendered) - length).abs() < 0.001);
+                assert!((rendered - length * f32::from(zoom) / 100.).abs() < 0.001);
+            }
+            assert_eq!(super::text(12.), super::ui_px(16.).as_f32());
+        }
+        super::STATE.with_borrow_mut(|state| state.values = before);
+    }
+
+    #[test]
+    fn every_initial_value_can_be_adjusted_from_the_keyboard() {
+        for content in [Content::Chat, Content::TeamChat, Content::Assistant, Content::Files] {
+            assert!(FONT.contains(&content.font()));
+            for compact in [false, true] {
+                assert!(GAP.contains(&content.gap(compact)));
+            }
+        }
+    }
+
+    #[test]
+    fn assistive_input_uses_the_same_stops_as_the_pointer() {
+        for stops in [FONT, GAP, ZOOM] {
+            for &value in stops {
+                let data = ActionData::NumericValue(f64::from(value));
+                assert_eq!(requested_value(stops, Some(&data)), Some(value));
+            }
+        }
+        let value = |v: &str| ActionData::Value(v.into());
+        assert_eq!(requested_value(ZOOM, Some(&value(" 124% "))), Some(120));
+        assert_eq!(requested_value(GAP, Some(&value("9 px"))), Some(8));
+        assert_eq!(requested_value(FONT, Some(&value("invalid"))), None);
+        assert_eq!(requested_value(FONT, None), None);
+        assert_eq!(nearest(GAP, -1.), Some(0));
+        assert_eq!(nearest(FONT, 13.), Some(12));
+        assert_eq!(nearest(ZOOM, 10.), Some(20));
+        assert_eq!(nearest(ZOOM, 300.), Some(200));
+        assert_eq!(nearest(ZOOM, f64::NAN), None);
+        assert_eq!(nearest(ZOOM, f64::INFINITY), None);
+    }
+
     #[test]
     fn steps_match_keyboard_limits() {
         for a in [FONT, GAP, ZOOM] {
@@ -628,7 +1161,7 @@ mod tests {
             compact: true,
             underline: true,
             density: Density::Spacious,
-            zoom: 125,
+            zoom: 120,
         };
         options.save(&file).unwrap();
         assert_eq!(Options::load(&file), options);

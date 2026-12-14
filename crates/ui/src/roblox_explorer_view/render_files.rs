@@ -1,5 +1,6 @@
 //! Cuerpo desplazable del Explorador universal de archivos del workspace y vista previa rápida.
 
+use crate::readability::ui_px;
 use super::super::*;
 use super::state::{
     DraggedRobloxNode, DraggedRobloxNodePreview, FsTreeNode, filter_fs_entries, flatten_fs_tree,
@@ -70,7 +71,7 @@ impl AgentCockpitApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .text_color(fg)
                                 .truncate()
                                 .child(format!("Carpeta activa: {ws_name}")),
@@ -101,7 +102,7 @@ impl AgentCockpitApp {
                             .track_scroll(&self.roblox_explorer.fs_scroll)
                             .px_2()
                             .py_1p5()
-                            .gap(px(1.))
+                            .gap(ui_px(1.))
                             .when(is_loading && visible_rows.is_empty(), |col| {
                                 col.child(
                                     h_flex()
@@ -133,7 +134,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .child(
                                             Icon::new(LucideIconName::Folder)
-                                                .size(px(18.))
+                                                .size(ui_px(18.))
                                                 .text_color(muted),
                                         )
                                         .child(div().text_xs().text_color(muted).child(
@@ -216,9 +217,9 @@ impl AgentCockpitApp {
         h_flex()
             .id(("fs-node-row", row_ix))
             .w_full()
-            .pl(px(indent_px))
+            .pl(ui_px(indent_px))
             .pr_1p5()
-            .py(px(3.5))
+            .py(ui_px(3.5))
             .gap_1()
             .rounded(crate::theme::radius::compact())
             .bg(row_bg)
@@ -245,8 +246,8 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id(("fs-node-chev", row_ix))
-                    .w(px(15.))
-                    .h(px(15.))
+                    .w(ui_px(15.))
+                    .h(ui_px(15.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -264,14 +265,14 @@ impl AgentCockpitApp {
                                 } else {
                                     LucideIconName::ChevronRight
                                 })
-                                .size(px(11.))
+                                .size(ui_px(11.))
                                 .text_color(muted),
                             )
                     }),
             )
             .child(
                 Icon::new(fs_entry_icon(&node.name, is_dir, is_exp))
-                    .size(px(12.5))
+                    .size(ui_px(12.5))
                     .text_color(icon_col)
                     .flex_shrink_0(),
             )
@@ -281,7 +282,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(ui_px(11.5))
                             .font_weight(if is_dir {
                                 gpui::FontWeight::MEDIUM
                             } else {
@@ -294,7 +295,7 @@ impl AgentCockpitApp {
                     .when(flat_mode, |c| {
                         c.child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(ui_px(9.5))
                                 .font_family(crate::theme::MONO_FONT)
                                 .text_color(muted)
                                 .truncate()
@@ -305,7 +306,7 @@ impl AgentCockpitApp {
             .when(!is_dir && node.size_bytes > 0, |r| {
                 r.child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(ui_px(9.5))
                         .font_family(crate::theme::MONO_FONT)
                         .text_color(muted)
                         .flex_shrink_0()
@@ -316,7 +317,7 @@ impl AgentCockpitApp {
                 r.child(
                     div()
                         .id(("fs-node-eye", row_ix))
-                        .p(px(2.))
+                        .p(ui_px(2.))
                         .rounded(crate::theme::radius::micro())
                         .flex_shrink_0()
                         .hover(move |s| s.bg(badge_bg))
@@ -330,7 +331,7 @@ impl AgentCockpitApp {
                         }))
                         .child(
                             Icon::new(LucideIconName::Eye)
-                                .size(px(11.))
+                                .size(ui_px(11.))
                                 .text_color(if is_previewed { fg } else { muted }),
                         ),
                 )
@@ -355,7 +356,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .max_h(px(230.))
+            .max_h(ui_px(230.))
             .border_t_1()
             .border_color(pal.hairline)
             .bg(if is_dark { rgba(0xffffff05) } else { rgba(0x00000003) })
@@ -371,7 +372,7 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .font_family(crate::theme::MONO_FONT)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(fg)
@@ -418,15 +419,15 @@ impl AgentCockpitApp {
                     .id("fs-prev-code")
                     .w_full()
                     .flex_1()
-                    .min_h(px(72.))
-                    .max_h(px(172.))
+                    .min_h(ui_px(72.))
+                    .max_h(ui_px(172.))
                     .overflow_y_scroll()
                     .p_2()
                     .rounded(crate::theme::radius::control())
                     .bg(code_bg)
                     .border_1()
                     .border_color(pal.hairline)
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .font_family(crate::theme::MONO_FONT)
                     .text_color(muted)
                     .whitespace_normal()

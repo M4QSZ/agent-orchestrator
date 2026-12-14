@@ -1,4 +1,5 @@
 //! Shared simple pet editor. Only the draft changes until Save.
+use crate::readability::ui_px;
 use super::{
     clip,
     simple::{COLORS, EYES, SHAPES, Simple},
@@ -27,7 +28,7 @@ pub(crate) fn picker<V: 'static>(
         let size = if swatch && !cfg!(any(target_os = "ios", target_os = "android")) { 32. } else { 44. };
         let sample = if swatch {
             div()
-                .size(px(22.))
+                .size(ui_px(22.))
                 .rounded_full()
                 .bg(rgb(design.color))
                 .into_any_element()
@@ -35,10 +36,10 @@ pub(crate) fn picker<V: 'static>(
             // Keep the whole contour and enough space for the selection ring.
             let sample = Simple { shape: 3, ..design };
             let pic = clip(&sample.id(), "paused", false, false).unwrap();
-            img(pic).size(px(40.)).into_any_element()
+            img(pic).size(ui_px(40.)).into_any_element()
         } else {
             let pic = clip(&design.id(), "paused", false, false).unwrap();
-            img(pic).size(px(38.)).into_any_element()
+            img(pic).size(ui_px(38.)).into_any_element()
         };
         div()
             .id((group, i))
@@ -46,9 +47,9 @@ pub(crate) fn picker<V: 'static>(
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .focusable().tab_stop(true)
-            .size(px(size))
+            .size(ui_px(size))
             .flex_shrink_0()
-            .rounded(px(if swatch { size / 2. } else { 12. }))
+            .rounded(ui_px(if swatch { size / 2. } else { 12. }))
             .border_2()
             .border_color(if on { fg } else { transparent_black() })
             .bg(muted.opacity(0.09))

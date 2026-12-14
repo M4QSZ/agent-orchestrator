@@ -1,5 +1,6 @@
 //! Cabecera minimalista de un turno del asistente: marca, modelo, estado y accesos.
 
+use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
@@ -50,7 +51,7 @@ impl AgentCockpitApp {
                                                         self.active_bot().display_emoji().to_owned(),
                                                         if is_active { "thinking" } else { "idle" },
                                                         self.theme_monochrome_accent, 32.))
-                                                    .child(div().max_w(px(145.)).truncate().text_sm()
+                                                    .child(div().max_w(ui_px(145.)).truncate().text_sm()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .child(self.active_bot().display_name().to_owned())))
                                                 .when(!personal, |row| row.child(crate::usage_ring::provider_mark_for_model(
@@ -83,10 +84,10 @@ impl AgentCockpitApp {
                                                             .items_center()
                                                             .gap_1()
                                                             .px_1p5()
-                                                            .py(px(1.))
+                                                            .py(ui_px(1.))
                                                             .rounded(crate::theme::radius::compact())
                                                             .bg(crate::theme::current_palette().pill_bg)
-                                                            .text_size(px(10.))
+                                                            .text_size(ui_px(10.))
                                                             .text_color(muted)
                                                             .tooltip({
                                                                 let tip = format!(
@@ -104,7 +105,7 @@ impl AgentCockpitApp {
                                                         div()
                                                             .min_w_0()
                                                             .truncate()
-                                                            .text_size(px(11.))
+                                                            .text_size(ui_px(11.))
                                                             .text_color(muted)
                                                             .child(
                                                                 turn.status_reason
@@ -127,10 +128,10 @@ impl AgentCockpitApp {
                                                             .items_center()
                                                             .gap_1()
                                                             .px_1p5()
-                                                            .py(px(2.))
+                                                            .py(ui_px(2.))
                                                             .rounded(crate::theme::radius::compact())
                                                             .cursor_pointer()
-                                                            .text_size(px(10.5))
+                                                            .text_size(ui_px(10.5))
                                                             .text_color(if show_thinking { fg } else { muted })
                                                             .hover(move |s| s.bg(header_hover).text_color(fg))
                                                             .tooltip(move |w, cx| {
@@ -172,7 +173,7 @@ impl AgentCockpitApp {
                                                                 } else {
                                                                     LucideIconName::ChevronRight
                                                                 })
-                                                                .size(px(11.)),
+                                                                .size(ui_px(11.)),
                                                             )
                                                             .child(if is_active {
                                                                 crate::i18n::t("Thinking…", "Pensando…")
@@ -186,12 +187,12 @@ impl AgentCockpitApp {
                                                             h_flex()
                                                                 .id(("toggle-analyzed", turn.id))
                                                                 .px_1p5()
-                                                                .py(px(2.))
+                                                                .py(ui_px(2.))
                                                                 .rounded(crate::theme::radius::compact())
                                                                 .items_center()
                                                                 .gap_1()
                                                                 .cursor_pointer()
-                                                                .text_size(px(10.5))
+                                                                .text_size(ui_px(10.5))
                                                                 .text_color(if show_analyzed { fg } else { muted })
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
                                                                 .tooltip(move |w, cx| {
@@ -221,7 +222,7 @@ impl AgentCockpitApp {
                                                                     } else {
                                                                         LucideIconName::ChevronDown
                                                                     })
-                                                                    .size(px(11.)),
+                                                                    .size(ui_px(11.)),
                                                                 ),
                                                         )
                                                     })
@@ -231,10 +232,10 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .id(("toggle-diffs", turn.id))
                                                                 .px_1p5()
-                                                                .py(px(2.))
+                                                                .py(ui_px(2.))
                                                                 .rounded(crate::theme::radius::compact())
                                                                 .cursor_pointer()
-                                                                .text_size(px(10.5))
+                                                                .text_size(ui_px(10.5))
                                                                 .text_color(if show_diffs { fg } else { muted })
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
                                                                 .on_click(cx.listener(
@@ -260,10 +261,10 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .id(("review-diffs-right", turn.id))
                                                                 .px_1p5()
-                                                                .py(px(2.))
+                                                                .py(ui_px(2.))
                                                                 .rounded(crate::theme::radius::compact())
                                                                 .cursor_pointer()
-                                                                .text_size(px(10.5))
+                                                                .text_size(ui_px(10.5))
                                                                 .text_color(muted)
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
                                                                 .tooltip(|w, cx| {
@@ -289,7 +290,7 @@ impl AgentCockpitApp {
                                                         row.child(
                                                             div()
                                                                 .id(("toggle-raw", turn.id))
-                                                                .h(px(24.))
+                                                                .h(ui_px(24.))
                                                                 .px_1p5()
                                                                 .gap_1()
                                                                 .rounded(crate::theme::radius::compact())
@@ -324,7 +325,7 @@ impl AgentCockpitApp {
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(Icon::new(LucideIconName::SquareTerminal).size(px(12.)))
+                                                                .child(Icon::new(LucideIconName::SquareTerminal).size(ui_px(12.)))
                                                                 .child(div().text_xs().child("Terminal")),
                                                         )
                                                     }),

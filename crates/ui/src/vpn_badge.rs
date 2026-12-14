@@ -1,3 +1,4 @@
+use crate::readability::ui_px;
 use gpui::{
     Anchor, Context, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _,
     px, rgb,
@@ -128,7 +129,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
     Popover::new("vpn-sidebar-popover")
         .anchor(Anchor::BottomLeft)
         .offset(px(6.))
-        .p(px(6.))
+        .p(ui_px(6.))
         .rounded(crate::theme::radius::surface())
         .rounded_smoothing_ios()
         .bg(pop_surface)
@@ -147,7 +148,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             .child(h_flex().items_center().gap_2()
                 .child(Icon::new(LucideIconName::Shield).small())
                 .child(div().text_sm().child("VPN"))
-                .child(div().size(px(6.)).rounded_full().bg(accent_color))))
+                .child(div().size(ui_px(6.)).rounded_full().bg(accent_color))))
         .content(move |_pop, _window, pop_cx| {
             let v1 = view.clone();
             let v2 = view.clone();
@@ -168,8 +169,8 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             let muted = pop_cx.theme().muted_foreground;
 
             v_flex()
-                .w(px(320.))
-                .p(px(4.))
+                .w(ui_px(320.))
+                .p(ui_px(4.))
                 .gap_2p5()
                 .child(
                     h_flex()
@@ -201,7 +202,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(muted)
                         .child(detail_line.clone()),
                 )
@@ -320,7 +321,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .child(crate::i18n::t("Mode", "Modo")),
                         )
