@@ -74,6 +74,7 @@ impl AgentCockpitApp {
             model_id: model.id.to_string(),
             model_label: model.label.to_string(),
             active_preset_id: self.active_preset_id.clone(),
+            mcp_profile: orchestrator_runtime::app_settings::load_snapshot().mcp_profile,
         }
     }
 

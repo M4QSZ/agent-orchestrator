@@ -122,6 +122,8 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
         "cockpit_app_status"
         | "cockpit_tool_search"
         | "cockpit_batch"
+        | "cockpit_search"
+        | "cockpit_execute"
         | "cockpit_resources"
         | "cockpit_terminal_status"
         | "cockpit_decide"
@@ -149,7 +151,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
                 // Omitted action defaults to "set" if any mutating setter key is present.
                 let has_setter = [
                     "simple_mode", "simple_fast_mode", "auto_mode", "coordinator_mode",
-                    "auto_include_go", "game_mode", "caveman_mode", "lean_mcp", "browser",
+                    "auto_include_go", "game_mode", "caveman_mode", "lean_mcp", "mcp_profile", "browser",
                     "pc_control", "sidebar_open", "right_panel_open", "isolate_next_chat_worktree",
                     "theme_preset", "theme_monochrome_accent", "theme_high_contrast",
                     "theme_glass", "theme_glass_opacity", "ui_language", "permission_profile",
@@ -359,6 +361,8 @@ pub(super) fn remote_tool_allowed(name: &str) -> bool {
             | "cockpit_video_keyframes"
             | "cockpit_tool_search"
             | "cockpit_batch"
+            | "cockpit_search"
+            | "cockpit_execute"
     )
 }
 
@@ -452,6 +456,8 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_app_status" => handle_app_status(args),
         "cockpit_tool_search" => handle_tool_search(args, allow_pc_control, depth),
         "cockpit_batch" => handle_batch(args, allow_pc_control, depth),
+        "cockpit_search" => handle_codemode_search(args, allow_pc_control, depth),
+        "cockpit_execute" => handle_codemode_execute(args, allow_pc_control, depth),
         "cockpit_suite_releases" if allow_pc_control && !is_remote_run_session() => {
             match crate::incident_inbox::suite_releases(args["repo"].as_str().unwrap_or(""), args["perPage"].as_u64().unwrap_or(16)) {
                 Ok(out) => ok_text(out),

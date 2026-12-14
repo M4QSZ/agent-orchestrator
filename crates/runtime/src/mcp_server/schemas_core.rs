@@ -49,7 +49,109 @@ pub(super) fn search_catalog(allow_pc_control: bool, depth: u32) -> Arc<[Value]>
     tools
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_MCP_PROFILE_OVERRIDE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_mcp_profile_for_test<T>(profile: &str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<String>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_MCP_PROFILE_OVERRIDE.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = TEST_MCP_PROFILE_OVERRIDE.with(|c| c.borrow_mut().replace(profile.to_string()));
+    let _reset = Reset(prev);
+    f()
+}
+
+pub(super) fn is_codemode_profile(mode: &str) -> bool {
+    matches!(
+        mode.trim().to_ascii_lowercase().as_str(),
+        "codemode" | "code_mode" | "code-mode" | "2tool" | "2-tool" | "cloudflare"
+    )
+}
+
+pub(super) fn effective_mcp_mode(depth: u32) -> String {
+    #[cfg(test)]
+    if let Some(ov) = TEST_MCP_PROFILE_OVERRIDE.with(|c| c.borrow().clone()) {
+        return ov;
+    }
+    if let Ok(profile) = std::env::var("COCKPIT_MCP_PROFILE")
+        && !profile.trim().is_empty()
+    {
+        return profile;
+    }
+    if let Ok(mode) = std::env::var("COCKPIT_MCP_MODE")
+        && !mode.trim().is_empty()
+    {
+        return mode;
+    }
+    #[cfg(not(test))]
+    if let Some(profile) = crate::app_settings::load_snapshot().mcp_profile
+        && !profile.trim().is_empty()
+    {
+        return profile;
+    }
+    if depth > 0 { "lazy".into() } else { "full".into() }
+}
+
+/// Fixed 2-tool Code Mode schema (<=350 tokens total, 100% KV-cache stable regardless of catalog size).
+pub(super) fn codemode_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "cockpit_search",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
+            "description": "Search tools/params. Returns compact TSV (cat\\tname\\targs\\tdesc). Pass detail:true for one tool schema.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "category": {"type": "string"},
+                    "limit": {"type": "integer"},
+                    "offset": {"type": "integer"},
+                    "detail": {"type": "boolean"}
+                }
+            }
+        }),
+        json!({
+            "name": "cockpit_execute",
+            "description": "Run ops:[{tool,args,id?,max_chars?}] in 1 turn. Supports $prev/$0.field refs. Returns compact TSV/MD. No nested execute.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ops": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "tool": {"type": "string"},
+                                "args": {"type": "object"},
+                                "max_chars": {"type": "integer"}
+                            },
+                            "required": ["tool"]
+                        }
+                    },
+                    "format": {"type": "string", "enum": ["tsv", "md"]},
+                    "continue_on_error": {"type": "boolean"},
+                    "summary_only": {"type": "boolean"},
+                    "limit": {"type": "integer"},
+                    "offset": {"type": "integer"}
+                },
+                "required": ["ops"]
+            }
+        }),
+    ]
+}
+
 pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> Vec<Value> {
+    let mode = effective_mcp_mode(depth);
+    if is_codemode_profile(&mode) {
+        return codemode_tool_definitions();
+    }
     let mut tools = tool_definitions_for_depth_full(allow_pc_control, depth);
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
         let ro = std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
@@ -60,9 +162,6 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
         });
         return minify_tool_definitions(tools);
     }
-    let mode = std::env::var("COCKPIT_MCP_MODE").unwrap_or_else(|_| {
-        if depth > 0 { "lazy".into() } else { "full".into() }
-    });
     let filtered = apply_mcp_mode(tools, &mode);
     if std::env::var("COCKPIT_MCP_MINIFY").as_deref() == Ok("0") {
         filtered
@@ -178,6 +277,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                     "game_mode": { "type": "boolean", "description": "Game Mode (offload heavy tasks to paired remote PC)." },
                     "caveman_mode": { "type": "boolean", "description": "Ultra-concise Caveman reply mode (or project override in project_set)." },
                     "lean_mcp": { "type": "boolean", "description": "Lean MCP mode (fewer external bridge schemas; or project override in project_set)." },
+                    "mcp_profile": { "type": "string", "description": "MCP profile: codemode (2tool/cloudflare) | full | lazy | code." },
                     "browser": { "type": "boolean", "description": "Enable/disable browser integration toggle." },
                     "pc_control": { "type": "boolean", "description": "Enable/disable PC control tools (`pc_*`)." },
                     "sidebar_open": { "type": "boolean", "description": "Show/hide left sidebar." },
@@ -579,6 +679,9 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
 }
 
 pub(super) fn apply_mcp_mode(mut tools: Vec<Value>, mode: &str) -> Vec<Value> {
+    if is_codemode_profile(mode) {
+        return codemode_tool_definitions();
+    }
     match mode.trim().to_ascii_lowercase().as_str() {
         "code" => {
             tools.retain(|t| matches!(t["name"].as_str(), Some("cockpit_tool_search" | "cockpit_batch" | "cockpit_tasks" | "cluster" | "cockpit_suite_releases")));

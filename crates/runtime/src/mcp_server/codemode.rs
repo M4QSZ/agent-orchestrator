@@ -1,0 +1,913 @@
+//! Cloudflare Code Mode MCP (`cockpit_search` + `cockpit_execute`) y compresión TSV/Markdown.
+//!
+//! Activable con `COCKPIT_MCP_PROFILE=codemode` (alias `2tool` / `cloudflare`) o vía
+//! `cockpit_settings(mcp_profile: "codemode")` sin romper el modo por defecto.
+
+use super::*;
+
+const MAX_EXECUTE_OPS: usize = 12;
+const MAX_EXECUTE_OUTPUT_CHARS: usize = 8_192;
+
+fn classify_tool_category(name: &str) -> &'static str {
+    if name.starts_with("fs_") {
+        "fs"
+    } else if name.starts_with("pc_") {
+        "pc"
+    } else if name == "cluster" {
+        "cluster"
+    } else if name.contains("roblox") || name.contains("blender") || name.contains("unity") {
+        "game"
+    } else if name.contains("media")
+        || name.contains("video")
+        || name.contains("image")
+        || name.contains("canva")
+    {
+        "media"
+    } else if name.contains("evolve") {
+        "evolve"
+    } else if name.contains("web")
+        || name.contains("browser")
+        || name.contains("gmail")
+        || name.contains("research")
+        || name.contains("whatsapp")
+    {
+        "web"
+    } else if name.contains("memory")
+        || name.contains("personal")
+        || name.contains("preset")
+        || name.contains("docs_lookup")
+    {
+        "brain"
+    } else if name.contains("lsp")
+        || name.contains("rts")
+        || name.contains("retrace")
+        || name.contains("diff_radar")
+        || name.contains("debug_probes")
+        || name.contains("git_bisect")
+        || name.contains("cartridge")
+        || name.contains("compiled_flow")
+        || name.contains("style_profile")
+        || name.contains("security_scan")
+    {
+        "dev"
+    } else {
+        "cockpit"
+    }
+}
+
+fn sanitize_tsv_cell(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_ws = false;
+    let mut count = 0usize;
+    for ch in raw.chars() {
+        let mapped = match ch {
+            '\t' | '\n' | '\r' => ' ',
+            other => other,
+        };
+        if mapped == ' ' {
+            if prev_ws || out.is_empty() {
+                continue;
+            }
+            prev_ws = true;
+        } else {
+            prev_ws = false;
+        }
+        if count >= max_chars {
+            if max_chars >= 3 {
+                while out.chars().count() > max_chars - 1 {
+                    out.pop();
+                }
+                out.push('…');
+            }
+            break;
+        }
+        out.push(mapped);
+        count += 1;
+    }
+    out.trim_end().to_string()
+}
+
+fn compact_args_signature(tool: &Value) -> String {
+    let required: std::collections::HashSet<&str> = tool["inputSchema"]["required"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let Some(props) = tool["inputSchema"]["properties"].as_object() else {
+        return "[]".into();
+    };
+    let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let mut items: Vec<String> = Vec::with_capacity(keys.len().min(8));
+    for key in keys.iter().take(7) {
+        if required.contains(key) {
+            items.push(format!("{key}*"));
+        } else {
+            items.push((*key).to_string());
+        }
+    }
+    if keys.len() > 7 {
+        items.push(format!("+{}", keys.len() - 7));
+    }
+    format!("[{}]", items.join(","))
+}
+
+/// Tool 1 (`cockpit_search`): descubrimiento `$0` en formato TSV ultra-compacto.
+/// Devuelve JSON Schema completo únicamente cuando `detail: true` para un tool concreto.
+pub(super) fn handle_codemode_search(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let category = args
+        .get("category")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let detail = args.get("detail").and_then(Value::as_bool).unwrap_or(false);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(15)
+        .clamp(1, 100) as usize;
+    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+
+    let all = search_catalog(allow_pc_control, depth);
+
+    // Exact detail lookup returns only the single requested tool schema.
+    if detail && !query.is_empty() {
+        if let Some(exact) = all
+            .iter()
+            .find(|t| t["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&query)))
+        {
+            return ok_text(serde_json::to_string(exact).unwrap_or_default());
+        }
+    }
+
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let mut scored: Vec<(usize, &'static str, &Value)> = all
+        .iter()
+        .filter_map(|tool| {
+            let name = tool["name"].as_str().unwrap_or("");
+            let cat = classify_tool_category(name);
+            if !category.is_empty() && cat != category && !cat.starts_with(&category) {
+                return None;
+            }
+            if tokens.is_empty() {
+                return Some((1, cat, tool));
+            }
+            let name_lc = name.to_ascii_lowercase();
+            let desc_lc = tool["description"]
+                .as_str()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let params_lc = tool["inputSchema"]["properties"]
+                .as_object()
+                .map(|m| {
+                    m.keys()
+                        .map(|k| k.to_ascii_lowercase())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let score = tokens.iter().fold(0usize, |acc, tok| {
+                let exact_bonus = usize::from(name_lc == *tok) * 10;
+                acc + exact_bonus
+                    + usize::from(name_lc.contains(tok)) * 4
+                    + usize::from(cat.contains(tok)) * 2
+                    + usize::from(params_lc.contains(tok)) * 2
+                    + usize::from(desc_lc.contains(tok))
+            });
+            (score > 0).then_some((score, cat, tool))
+        })
+        .collect();
+
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(b.1))
+            .then_with(|| {
+                a.2["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b.2["name"].as_str().unwrap_or(""))
+            })
+    });
+
+    if detail {
+        if let Some((_, _, first)) = scored.first() {
+            return ok_text(serde_json::to_string(first).unwrap_or_default());
+        }
+        return err_text(format!("No tool matched query `{query}`"));
+    }
+
+    let total = scored.len();
+    let mut lines = Vec::with_capacity(limit.min(total) + 2);
+    lines.push("cat\tname\targs\tdesc".to_string());
+    let shown: Vec<_> = scored.into_iter().skip(offset).take(limit).collect();
+    let shown_count = shown.len();
+    for (_, cat, tool) in shown {
+        let name = tool["name"].as_str().unwrap_or("");
+        let sig = compact_args_signature(tool);
+        let desc = sanitize_tsv_cell(tool["description"].as_str().unwrap_or(""), 90);
+        lines.push(format!("{cat}\t{name}\t{sig}\t{desc}"));
+    }
+    if total > offset + shown_count || offset > 0 {
+        lines.push(format!("# total={total} shown={shown_count} offset={offset}"));
+    }
+    ok_text(lines.join("\n"))
+}
+
+struct StepMemory {
+    id: String,
+    text: String,
+    parsed: Option<Value>,
+    is_err: bool,
+}
+
+impl StepMemory {
+    fn resolve_path(&self, path: &[&str]) -> Option<Value> {
+        if path.is_empty() {
+            return Some(
+                self.parsed
+                    .clone()
+                    .unwrap_or_else(|| Value::String(self.text.clone())),
+            );
+        }
+        // Allow optional `.result.` prefix (e.g. `$0.result.id` or `$0.id`).
+        let effective = if path.first() == Some(&"result") {
+            &path[1..]
+        } else {
+            path
+        };
+        if effective.is_empty() {
+            return Some(
+                self.parsed
+                    .clone()
+                    .unwrap_or_else(|| Value::String(self.text.clone())),
+            );
+        }
+        if effective == ["text"] {
+            return Some(Value::String(self.text.clone()));
+        }
+        if effective == ["ok"] {
+            return Some(Value::Bool(!self.is_err));
+        }
+        let mut cur = self.parsed.as_ref()?;
+        for seg in effective {
+            if let Ok(idx) = seg.parse::<usize>()
+                && let Some(arr) = cur.as_array()
+            {
+                cur = arr.get(idx)?;
+            } else {
+                cur = cur.get(*seg)?;
+            }
+        }
+        Some(cur.clone())
+    }
+}
+
+fn lookup_step_ref(expr: &str, history: &[StepMemory]) -> Option<Value> {
+    let clean = expr
+        .trim()
+        .trim_start_matches('$')
+        .trim_start_matches('{')
+        .trim_end_matches('}');
+    if clean.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = clean.split('.').filter(|s| !s.is_empty()).collect();
+    let head = *parts.first()?;
+    let tail = &parts[1..];
+    let step = if head == "prev" {
+        history.last()?
+    } else if let Ok(idx) = head.parse::<usize>() {
+        history.get(idx)?
+    } else {
+        history.iter().rev().find(|s| !s.id.is_empty() && s.id == head)?
+    };
+    step.resolve_path(tail)
+}
+
+fn value_to_inline_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn interpolate_string_refs(s: &str, history: &[StepMemory]) -> Value {
+    if history.is_empty() || !s.contains('$') {
+        return Value::String(s.to_string());
+    }
+    let trimmed = s.trim();
+    // Exact full-token ref preserves native JSON type (int/bool/array/object/string).
+    if trimmed.starts_with('$')
+        && !trimmed.contains(char::is_whitespace)
+        && trimmed.matches('$').count() == 1
+        && let Some(val) = lookup_step_ref(trimmed, history)
+    {
+        return val;
+    }
+    // Inline template interpolation for `$prev.foo`, `$0.result.id`, `${step1.path}`.
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                if let Some(rel_end) = s[i + 2..].find('}') {
+                    let token = &s[i + 2..i + 2 + rel_end];
+                    if let Some(val) = lookup_step_ref(token, history) {
+                        out.push_str(&value_to_inline_str(&val));
+                        i = i + 2 + rel_end + 1;
+                        continue;
+                    }
+                }
+            } else {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len() {
+                    let b = bytes[end];
+                    if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-' {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                while end > start && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                if end > start {
+                    let token = &s[start..end];
+                    if let Some(val) = lookup_step_ref(token, history) {
+                        out.push_str(&value_to_inline_str(&val));
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = s[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    Value::String(out)
+}
+
+fn resolve_args_refs(val: &Value, history: &[StepMemory]) -> Value {
+    match val {
+        Value::String(s) => interpolate_string_refs(s, history),
+        Value::Array(arr) => Value::Array(arr.iter().map(|v| resolve_args_refs(v, history)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), resolve_args_refs(v, history)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn looks_like_html(text: &str) -> bool {
+    let head: String = text.trim_start().chars().take(256).collect();
+    let low = head.to_ascii_lowercase();
+    low.starts_with("<!doctype html")
+        || low.starts_with("<html")
+        || low.contains("<body")
+        || (low.contains("<div") && low.contains("</div>"))
+        || (low.contains("<p>") && low.contains("</p>"))
+}
+
+fn strip_html_to_compact_text(html: &str) -> String {
+    // Strip <script> and <style> blocks first, then collapse HTML tags into clean lines.
+    let mut cleaned = String::with_capacity(html.len() / 2);
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0usize;
+    while pos < html.len() {
+        let rest_lc = &lower[pos..];
+        if let Some(rel) = rest_lc.find("<script").or_else(|| rest_lc.find("<style")) {
+            let tag_start = pos + rel;
+            cleaned.push_str(&html[pos..tag_start]);
+            let close_tag = if lower[tag_start..].starts_with("<script") {
+                "</script>"
+            } else {
+                "</style>"
+            };
+            if let Some(end_rel) = lower[tag_start..].find(close_tag) {
+                pos = tag_start + end_rel + close_tag.len();
+            } else {
+                break;
+            }
+        } else {
+            cleaned.push_str(&html[pos..]);
+            break;
+        }
+    }
+    let mut out = String::with_capacity(cleaned.len() / 2);
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in cleaned.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                tag_buf.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let t = tag_buf.trim().to_ascii_lowercase();
+                if t.starts_with("h1") || t.starts_with("h2") || t.starts_with("h3") {
+                    out.push_str("\n## ");
+                } else if t.starts_with("li") {
+                    out.push_str("\n- ");
+                } else if t.starts_with("tr")
+                    || t.starts_with("p")
+                    || t.starts_with("br")
+                    || t.starts_with("/p")
+                    || t.starts_with("/div")
+                    || t.starts_with("/li")
+                    || t.starts_with("/h")
+                {
+                    out.push('\n');
+                } else if t.starts_with("td") || t.starts_with("th") {
+                    out.push('\t');
+                }
+            }
+            _ if in_tag => {
+                if tag_buf.len() < 16 {
+                    tag_buf.push(ch);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"");
+    decoded
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn json_to_compact(val: &Value, format: &str) -> String {
+    let is_md = format == "md";
+    match val {
+        Value::Array(arr) if !arr.is_empty() && arr.iter().all(Value::is_object) => {
+            let mut cols: Vec<String> = Vec::new();
+            for item in arr.iter().take(20) {
+                if let Some(obj) = item.as_object() {
+                    for k in obj.keys() {
+                        if !cols.contains(k) && cols.len() < 10 {
+                            cols.push(k.clone());
+                        }
+                    }
+                }
+            }
+            if cols.is_empty() {
+                return "[]".into();
+            }
+            let mut lines = Vec::with_capacity(arr.len() + 2);
+            if is_md {
+                lines.push(format!("| {} |", cols.join(" | ")));
+                lines.push(format!(
+                    "| {} |",
+                    cols.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
+                ));
+                for item in arr {
+                    let cells: Vec<String> = cols
+                        .iter()
+                        .map(|c| {
+                            let raw = item.get(c).map(value_to_inline_str).unwrap_or_default();
+                            sanitize_tsv_cell(&raw, 80).replace('|', "\\|")
+                        })
+                        .collect();
+                    lines.push(format!("| {} |", cells.join(" | ")));
+                }
+            } else {
+                lines.push(cols.join("\t"));
+                for item in arr {
+                    let cells: Vec<String> = cols
+                        .iter()
+                        .map(|c| {
+                            let raw = item.get(c).map(value_to_inline_str).unwrap_or_default();
+                            sanitize_tsv_cell(&raw, 80)
+                        })
+                        .collect();
+                    lines.push(cells.join("\t"));
+                }
+            }
+            lines.join("\n")
+        }
+        Value::Object(map) => {
+            let mut lines = Vec::with_capacity(map.len() + 1);
+            if !is_md {
+                lines.push("key\tvalue".to_string());
+            }
+            for (k, v) in map {
+                let rendered = match v {
+                    Value::Array(a) if a.len() > 6 => format!("[{} items]", a.len()),
+                    other => sanitize_tsv_cell(&value_to_inline_str(other), 140),
+                };
+                if is_md {
+                    lines.push(format!("- **{k}**: {rendered}"));
+                } else {
+                    lines.push(format!("{k}\t{rendered}"));
+                }
+            }
+            lines.join("\n")
+        }
+        other => value_to_inline_str(other),
+    }
+}
+
+/// Compresión tipo "Cloudflare Markdown for Agents" para respuestas extensas (JSON/HTML/logs).
+pub(super) fn compress_agent_response(
+    raw: &str,
+    format: &str,
+    max_chars: usize,
+    limit: Option<usize>,
+    offset: usize,
+) -> String {
+    let trimmed = raw.trim();
+    let converted = if (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
+    {
+        json_to_compact(&parsed, format)
+    } else if looks_like_html(trimmed) {
+        strip_html_to_compact_text(trimmed)
+    } else if trimmed.len() > 1_200 {
+        crate::cli_filter::filter_cli_output(None, trimmed, Some(max_chars)).text
+    } else {
+        trimmed.to_string()
+    };
+
+    let paged = if offset > 0 || limit.is_some() {
+        let all_lines: Vec<&str> = converted.lines().collect();
+        let total = all_lines.len();
+        let take_n = limit.unwrap_or(total);
+        let slice: Vec<&str> = all_lines.into_iter().skip(offset).take(take_n).collect();
+        let shown = slice.len();
+        let mut s = slice.join("\n");
+        if total > offset + shown || offset > 0 {
+            s.push_str(&format!("\n# lines_total={total} shown={shown} offset={offset}"));
+        }
+        s
+    } else {
+        converted
+    };
+
+    if paged.chars().count() > max_chars {
+        let mut clipped: String = paged.chars().take(max_chars).collect();
+        clipped.push_str("…");
+        clipped
+    } else {
+        paged
+    }
+}
+
+/// Tool 2 (`cockpit_execute`): orquestación secuencial en 1 round-trip con referencias
+/// (`$prev`, `$0.result.id`, `$step_id.field`), bloqueo de recursión y salida TSV/Markdown.
+pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
+    let Some(ops) = args
+        .get("ops")
+        .or_else(|| args.get("steps"))
+        .and_then(Value::as_array)
+    else {
+        return err_text("Missing `ops` array".into());
+    };
+    if ops.is_empty() {
+        return err_text("`ops` cannot be empty".into());
+    }
+    if ops.len() > MAX_EXECUTE_OPS {
+        return err_text(format!(
+            "Execute exceeds limit of {MAX_EXECUTE_OPS} ops (received {}). No ops executed.",
+            ops.len()
+        ));
+    }
+
+    // Reject recursion & invalid tool names before running any op.
+    for (idx, op) in ops.iter().enumerate() {
+        let tool = op.get("tool").and_then(Value::as_str).unwrap_or("").trim();
+        if tool.is_empty() {
+            return err_text(format!("Op #{idx} is missing `tool`"));
+        }
+        if matches!(tool, "cockpit_execute" | "cockpit_batch") {
+            return err_text(format!(
+                "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx})."
+            ));
+        }
+    }
+
+    let format = match args
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("tsv")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "md" | "markdown" => "md",
+        _ => "tsv",
+    };
+    let continue_on_error = args
+        .get("continue_on_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let summary_only = args
+        .get("summary_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let page_limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n.clamp(1, 500) as usize);
+    let page_offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+
+    let mut history: Vec<StepMemory> = Vec::with_capacity(ops.len());
+    let mut summary_rows: Vec<(usize, String, String, bool, usize, String)> =
+        Vec::with_capacity(ops.len());
+    let mut aborted = false;
+    let mut last_max_chars = 2_400usize;
+
+    for (idx, op) in ops.iter().enumerate() {
+        let tool = op["tool"].as_str().unwrap_or("").trim().to_string();
+        let step_id = op
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let raw_args = op.get("args").cloned().unwrap_or_else(|| json!({}));
+        let resolved_args = resolve_args_refs(&raw_args, &history);
+        let max_chars = op
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .unwrap_or(2_400)
+            .clamp(80, 6_000) as usize;
+        last_max_chars = max_chars;
+
+        let res = call_tool_with_depth(&tool, &resolved_args, allow_pc_control, depth);
+        let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let text = res["content"][0]["text"].as_str().unwrap_or("").to_string();
+        let parsed = serde_json::from_str::<Value>(&text).ok();
+        let preview = sanitize_tsv_cell(&text, 72);
+
+        summary_rows.push((idx, step_id.clone(), tool, is_err, text.len(), preview));
+        history.push(StepMemory {
+            id: step_id,
+            text,
+            parsed,
+            is_err,
+        });
+
+        if is_err && !continue_on_error {
+            aborted = true;
+            break;
+        }
+    }
+
+    let mut out = String::new();
+    if format == "md" {
+        out.push_str("| # | id | tool | status | chars | preview |\n");
+        out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+        for (idx, id, tool, is_err, chars, preview) in &summary_rows {
+            let id_disp = if id.is_empty() { "-" } else { id.as_str() };
+            let st = if *is_err { "err" } else { "ok" };
+            let esc = preview.replace('|', "\\|");
+            out.push_str(&format!("| {idx} | {id_disp} | {tool} | {st} | {chars} | {esc} |\n"));
+        }
+    } else {
+        out.push_str("idx\tid\ttool\tstatus\tchars\tpreview\n");
+        for (idx, id, tool, is_err, chars, preview) in &summary_rows {
+            let id_disp = if id.is_empty() { "-" } else { id.as_str() };
+            let st = if *is_err { "err" } else { "ok" };
+            out.push_str(&format!("{idx}\t{id_disp}\t{tool}\t{st}\t{chars}\t{preview}\n"));
+        }
+    }
+
+    if !summary_only && let Some(last) = history.last() {
+        let compressed =
+            compress_agent_response(&last.text, format, last_max_chars, page_limit, page_offset);
+        if format == "md" {
+            out.push_str("\n### Result\n");
+        } else {
+            out.push_str("\n# result\n");
+        }
+        out.push_str(&compressed);
+    }
+
+    if out.len() > MAX_EXECUTE_OUTPUT_CHARS {
+        let clipped: String = out.chars().take(MAX_EXECUTE_OUTPUT_CHARS).collect();
+        out = format!("{clipped}\n…[capped at 8KB]");
+    }
+
+    if aborted {
+        err_text(out)
+    } else {
+        ok_text(out)
+    }
+}
+
+#[cfg(test)]
+mod codemode_tests {
+    use super::*;
+
+    #[test]
+    fn codemode_tools_list_exposes_exactly_two_tools_and_cuts_schema_over_90_percent() {
+        let full_tools = tool_definitions_for_depth_full(true, 0);
+        let full_json = serde_json::to_string(&full_tools).unwrap();
+        let full_bytes = full_json.len();
+        let full_tokens_est = full_bytes.div_ceil(4);
+
+        for alias in ["codemode", "2tool", "cloudflare"] {
+            with_mcp_profile_for_test(alias, || {
+                let list_resp = handle_request(json!(1), "tools/list", &json!({}), true);
+                let tools = list_resp["result"]["tools"].as_array().unwrap();
+                assert_eq!(tools.len(), 2, "alias `{alias}` must expose exactly 2 tools");
+                let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+                assert_eq!(names, vec!["cockpit_search", "cockpit_execute"]);
+
+                let cm_json = serde_json::to_string(tools).unwrap();
+                let cm_bytes = cm_json.len();
+                let cm_tokens_est = cm_bytes.div_ceil(4);
+                let reduction_pct = (1.0 - (cm_bytes as f64 / full_bytes as f64)) * 100.0;
+
+                if alias == "codemode" {
+                    eprintln!(
+                        "[CODEMODE METRICS] full={} tools ({} bytes / ~{} tokens) -> codemode=2 tools ({} bytes / ~{} tokens) | reduction={:.2}%",
+                        full_tools.len(),
+                        full_bytes,
+                        full_tokens_est,
+                        cm_bytes,
+                        cm_tokens_est,
+                        reduction_pct
+                    );
+                }
+
+                assert!(
+                    cm_tokens_est <= 350,
+                    "codemode tools/list exceeded 350 token cap: ~{cm_tokens_est} tokens ({cm_bytes} bytes)"
+                );
+                assert!(
+                    reduction_pct >= 90.0,
+                    "expected >=90% schema reduction, got {reduction_pct:.2}% ({full_bytes} -> {cm_bytes})"
+                );
+
+                // initialize instructions should advertise Code Mode flow.
+                let init = handle_request(json!(2), "initialize", &json!({}), true);
+                let instr = init["result"]["instructions"].as_str().unwrap();
+                assert!(instr.contains("cockpit_search") && instr.contains("cockpit_execute"));
+            });
+        }
+    }
+
+    #[test]
+    fn codemode_search_returns_compact_tsv_and_full_schema_only_on_detail() {
+        let tsv_res = call_tool(
+            "cockpit_search",
+            &json!({ "query": "read range", "category": "fs", "limit": 5 }),
+            false,
+        );
+        assert!(tsv_res["isError"].is_null());
+        let tsv = tsv_res["content"][0]["text"].as_str().unwrap();
+        assert!(tsv.starts_with("cat\tname\targs\tdesc\n"));
+        assert!(tsv.contains("fs\tfs_read_range\t["));
+        assert!(!tsv.contains("\"inputSchema\""), "TSV search must not dump JSON Schema");
+
+        // Full schema returned ONLY when detail:true is passed.
+        let detail_res = call_tool(
+            "cockpit_search",
+            &json!({ "query": "fs_read_range", "detail": true }),
+            false,
+        );
+        assert!(detail_res["isError"].is_null());
+        let detail_json: Value =
+            serde_json::from_str(detail_res["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(detail_json["name"], "fs_read_range");
+        assert!(detail_json["inputSchema"]["properties"].is_object());
+    }
+
+    #[test]
+    fn codemode_execute_chains_ops_with_refs_handles_errors_and_blocks_recursion() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("chain_demo.txt");
+        std::fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
+        let file_str = file.to_string_lossy().to_string();
+
+        // Chain 3 real ops in 1 round-trip using `$0.theme_preset` (JSON field ref) and `$prev`.
+        let chained = call_tool(
+            "cockpit_execute",
+            &json!({
+                "format": "tsv",
+                "ops": [
+                    { "id": "cfg", "tool": "cockpit_settings", "args": { "action": "get" } },
+                    { "id": "patch", "tool": "fs_patch", "args": { "path": file_str, "target": "beta", "replacement": "theme=$0.result.theme_preset" } },
+                    { "id": "read", "tool": "fs_read_range", "args": { "path": file_str, "start_line": 1, "end_line": 3, "force": true } }
+                ]
+            }),
+            false,
+        );
+        assert!(chained["isError"].is_null(), "chained execute failed: {chained}");
+        let out = chained["content"][0]["text"].as_str().unwrap();
+        assert!(out.starts_with("idx\tid\ttool\tstatus\tchars\tpreview\n"));
+        assert!(out.contains("0\tcfg\tcockpit_settings\tok\t"));
+        assert!(out.contains("1\tpatch\tfs_patch\tok\t"));
+        assert!(out.contains("2\tread\tfs_read_range\tok\t"));
+        assert!(out.contains("theme="), "expected $0.result.theme_preset interpolation in:\n{out}");
+        assert!(!out.contains("theme=$0.result.theme_preset"), "ref was not interpolated!");
+
+        // Recursion MUST be rejected before any op runs.
+        let marker = dir.path().join("should_not_exist.txt");
+        let rec_exec = call_tool(
+            "cockpit_execute",
+            &json!({
+                "ops": [
+                    { "tool": "fs_patch", "args": { "path": marker, "target": "", "replacement": "bad" } },
+                    { "tool": "cockpit_execute", "args": { "ops": [] } }
+                ]
+            }),
+            false,
+        );
+        assert_eq!(rec_exec["isError"], true);
+        assert!(rec_exec["content"][0]["text"].as_str().unwrap().contains("Recursion blocked"));
+        assert!(!marker.exists(), "no ops should run when recursion is detected");
+
+        let rec_batch = call_tool(
+            "cockpit_execute",
+            &json!({ "ops": [{ "tool": "cockpit_batch", "args": { "steps": [] } }] }),
+            false,
+        );
+        assert_eq!(rec_batch["isError"], true);
+
+        // Error handling: default stops on first error; continue_on_error:true runs remaining ops.
+        let missing = dir.path().join("nope.txt");
+        let stop_res = call_tool(
+            "cockpit_execute",
+            &json!({
+                "ops": [
+                    { "id": "bad", "tool": "fs_read_range", "args": { "path": missing, "force": true } },
+                    { "id": "after", "tool": "cockpit_search", "args": { "query": "fs_tree", "limit": 1 } }
+                ]
+            }),
+            false,
+        );
+        assert_eq!(stop_res["isError"], true);
+        assert!(!stop_res["content"][0]["text"].as_str().unwrap().contains("\tafter\t"));
+
+        let cont_res = call_tool(
+            "cockpit_execute",
+            &json!({
+                "format": "md",
+                "continue_on_error": true,
+                "ops": [
+                    { "id": "bad", "tool": "fs_read_range", "args": { "path": missing, "force": true } },
+                    { "id": "after", "tool": "cockpit_search", "args": { "query": "fs_tree", "limit": 1 } }
+                ]
+            }),
+            false,
+        );
+        assert!(cont_res["isError"].is_null());
+        let md = cont_res["content"][0]["text"].as_str().unwrap();
+        assert!(md.contains("| 0 | bad | fs_read_range | err |"));
+        assert!(md.contains("| 1 | after | cockpit_search | ok |"));
+
+        // SafeReadOnly permission boundary is enforced inside cockpit_execute.
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            let blocked = call_tool(
+                "cockpit_execute",
+                &json!({
+                    "ops": [{ "tool": "fs_patch", "args": { "path": file_str, "target": "alpha", "replacement": "x" } }]
+                }),
+                false,
+            );
+            assert_eq!(blocked["isError"], true);
+        });
+    }
+
+    #[test]
+    fn agent_response_compression_shrinks_html_and_json_to_compact_tsv_md() {
+        let html = "<!DOCTYPE html><html><head><style>.a{color:red}</style><script>console.log(1)</script></head><body><div class=\"wrap\"><h1>Title</h1><p>Hello   world</p><ul><li>Item 1</li><li>Item 2</li></ul></div></body></html>";
+        let compact_html = compress_agent_response(html, "md", 2_000, None, 0);
+        assert!(compact_html.contains("## Title"));
+        assert!(compact_html.contains("Hello world"));
+        assert!(!compact_html.contains("<script>") && !compact_html.contains("console.log"));
+        assert!(compact_html.len() * 2 < html.len(), "expected >50% HTML compression");
+
+        let json_rows = json!([
+            {"id": 1, "name": "alpha", "status": "ok"},
+            {"id": 2, "name": "beta", "status": "ok"}
+        ])
+        .to_string();
+        let tsv = compress_agent_response(&json_rows, "tsv", 2_000, None, 0);
+        assert!(tsv.contains("id\tname\tstatus"));
+        assert!(tsv.contains("1\talpha\tok"));
+        assert!(tsv.len() < json_rows.len());
+    }
+}

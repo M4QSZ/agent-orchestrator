@@ -277,6 +277,7 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         "game_mode",
         "caveman_mode",
         "lean_mcp",
+        "mcp_profile",
         "browser",
         "pc_control",
         "sidebar_open",
@@ -451,6 +452,16 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             if let Some(preset) = args.get("preset").and_then(Value::as_str).map(str::trim) {
                 patch.preset = Some(preset.to_string());
                 applied.push(format!("preset={preset}"));
+            }
+            if let Some(raw_prof) = args.get("mcp_profile").and_then(Value::as_str) {
+                if let Some(norm) = app_settings::normalize_mcp_profile(raw_prof) {
+                    patch.mcp_profile = Some(norm.to_string());
+                    applied.push(format!("mcp_profile={norm}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown mcp_profile `{raw_prof}` (use codemode | full | lazy | code)"
+                    ));
+                }
             }
 
             if let Some(bridge_map) = args.get("bridges").and_then(Value::as_object)

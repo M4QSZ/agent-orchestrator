@@ -47,7 +47,7 @@ pub fn run_stdio(allow_pc_control: bool) {
                 && (tasks_blocking_wait
                     || matches!(
                         tool_name,
-                        Some("cockpit_delegate_agent" | "cockpit_batch" | "cockpit_benchmark_models" | "cockpit_self_rebuild" | "cockpit_media_studio" | "cockpit_generate_image" | "cockpit_git_bisect" | "cockpit_evolve" | "cockpit_colab")
+                        Some("cockpit_delegate_agent" | "cockpit_batch" | "cockpit_execute" | "cockpit_benchmark_models" | "cockpit_self_rebuild" | "cockpit_media_studio" | "cockpit_generate_image" | "cockpit_git_bisect" | "cockpit_evolve" | "cockpit_colab")
                     ));
             if is_long_running {
                 // Run slow/delegated MCP calls concurrently so parallel subagents run in parallel
@@ -390,7 +390,9 @@ pub(super) fn handle_request_with_depth(
                         "name": "cockpit",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": if depth > 0 || is_remote_run_session() {
+                    "instructions": if is_codemode_profile(&effective_mcp_mode(depth)) {
+                        "Code Mode (2 tools): call cockpit_search(query?,category?,limit?,detail?) for compact TSV discovery, then cockpit_execute(ops:[{tool,args}],format:'tsv'|'md') to chain ops in 1 turn ($prev/$0.field refs; no nested execute). Common ops: fs_fast_context, fs_read_range, fs_patch, fs_search, cockpit_app_status, cockpit_tasks, cockpit_settings."
+                    } else if depth > 0 || is_remote_run_session() {
                         "Use only listed tools within your assigned scope."
                     } else if coordination_allowed(depth) {
                         "Discover tools with cockpit_tool_search. Prefer fs_fast_context and cockpit_batch. Check cockpit_app_status before delegating."
@@ -571,6 +573,8 @@ pub(super) fn should_skip_loop_guard(name: &str, args: &Value) -> bool {
             | "cockpit_terminal_status"
             | "cockpit_tool_search"
             | "cockpit_batch"
+            | "cockpit_search"
+            | "cockpit_execute"
             | "cockpit_list_peers"
     ) || (name == "pc_run_command_queued" && matches!(action.as_deref(), Some("status" | "list" | "wait" | "cancel")))
         || (name == "cockpit_tasks"

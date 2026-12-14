@@ -44,7 +44,13 @@ Antes de elegir o delegar, llama a **`cockpit_app_status`** para ver las cuentas
 ---
 
 ## 3. Cheat-Sheet de Herramientas MCP y Comandos `/slash` (Úsalos Primero)
-Todas las herramientas corren a **`$0` / `0` GPU** en Windows, macOS y Linux. Llama `cockpit_tool_search(summary_only:true)` para ver el catálogo completo:
+
+### Code Mode MCP (2 tools: `search -> execute`, -90%+ tokens en `tools/list`)
+- **Activar:** `COCKPIT_MCP_PROFILE=codemode` (alias `2tool`/`cloudflare`) o `cockpit_settings(mcp_profile:"codemode")`.
+- **Flujo:** 1) `cockpit_search(query?, category?, limit?, detail?)` → tabla TSV ultra-compacta (`cat\tname\targs\tdesc`; usa `detail:true` solo para 1 schema exacto). 2) `cockpit_execute(ops:[{tool,args,id?}], format:"tsv"|"md", continue_on_error?, summary_only?)` → encadena múltiples ops en **1 round-trip** referenciando salidas previas (`$0.result.id`, `$prev`, `$id.field`; sin `execute` anidado).
+- **Ops más frecuentes (sin gastar `search`):** `fs_fast_context` (buscar símbolos), `fs_read_range` (leer líneas/símbolo), `fs_patch` (editar/crear archivo), `fs_search` / `fs_skeleton`, `cockpit_app_status` (cuotas), `cockpit_tasks` (checklist), `cockpit_settings` (ajustes/reglas), `cockpit_self_rebuild` (test/build).
+
+Todas las herramientas corren a **`$0` / `0` GPU** en Windows, macOS y Linux. Llama `cockpit_tool_search(summary_only:true)` (o `cockpit_search()` en `codemode`) para ver el catálogo completo:
 
 | Área | Herramientas MCP clave | Cuándo usarlas |
 |---|---|---|

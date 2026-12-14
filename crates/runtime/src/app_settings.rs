@@ -119,6 +119,19 @@ pub fn normalize_ui_language(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// Normaliza el perfil MCP a `"codemode" | "full" | "lazy" | "code"`.
+pub fn normalize_mcp_profile(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "codemode" | "code_mode" | "code-mode" | "2tool" | "2-tool" | "cloudflare" => {
+            Some("codemode")
+        }
+        "full" | "default" | "normal" | "none" | "off" => Some("full"),
+        "lazy" => Some("lazy"),
+        "code" => Some("code"),
+        _ => None,
+    }
+}
+
 /// Snapshot vivo de los ajustes de Cockpit escrito por la UI para lectura inmediata vía MCP.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSettingsSnapshot {
@@ -170,6 +183,8 @@ pub struct AppSettingsSnapshot {
     pub model_label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_profile: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -235,6 +250,7 @@ impl Default for AppSettingsSnapshot {
             model_id: String::new(),
             model_label: String::new(),
             active_preset_id: None,
+            mcp_profile: None,
         }
     }
 }
@@ -295,6 +311,8 @@ pub struct AppSettingsPatch {
     pub reload_bridges: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload_rules: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_profile: Option<String>,
 }
 
 impl AppSettingsPatch {
@@ -324,6 +342,7 @@ impl AppSettingsPatch {
             && self.preset.is_none()
             && self.reload_bridges.is_none()
             && self.reload_rules.is_none()
+            && self.mcp_profile.is_none()
     }
 
     /// Aplica optimistamente el patch sobre un snapshot en disco para consultas inmediatas.
@@ -407,6 +426,14 @@ impl AppSettingsPatch {
                 snap.active_preset_id = None;
             } else {
                 snap.active_preset_id = Some(clean.to_string());
+            }
+        }
+        if let Some(ref v) = self.mcp_profile {
+            let clean = v.trim();
+            if clean.is_empty() || clean.eq_ignore_ascii_case("default") || clean.eq_ignore_ascii_case("none") || clean.eq_ignore_ascii_case("off") {
+                snap.mcp_profile = None;
+            } else {
+                snap.mcp_profile = Some(clean.to_string());
             }
         }
     }
@@ -555,6 +582,13 @@ pub fn format_settings_summary(snap: &AppSettingsSnapshot, enabled_bridges: &[St
     map.insert(
         "active_preset_id",
         snap.active_preset_id
+            .clone()
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null),
+    );
+    map.insert(
+        "mcp_profile",
+        snap.mcp_profile
             .clone()
             .map(serde_json::Value::String)
             .unwrap_or(serde_json::Value::Null),
