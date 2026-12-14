@@ -181,6 +181,9 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
     assert!(bootstrap.contains("MAYA_TIER=2.51"));
     assert!(bootstrap.contains("MAYA_HOST=127.0.0.1"));
     assert!(bootstrap.contains("MAYA_PORT=8090"));
+    assert!(bootstrap.contains("sha256sum -c -"));
+    assert!(bootstrap.contains("/colab-g4-glm53/start.sh"));
+    assert!(!bootstrap.contains("/setup.sh"));
 
     // ProxyCommand SSH nativo en Windows cuando `colab.exe` es nativo.
     let proxy_win_native = build_colab_proxy_ssh_tunnel_command(

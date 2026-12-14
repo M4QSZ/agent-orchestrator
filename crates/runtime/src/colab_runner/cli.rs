@@ -400,6 +400,14 @@ pub fn query_colab_usage_with_capabilities() -> Result<ColabUsageSnapshot, Strin
 
 /// Ejecuta un script Python en una sesión existente vía `colab exec -s <session_id> --timeout 900 -f <tmp.py>`.
 pub fn run_colab_exec_script(session_id: &str, python_code: &str) -> Result<String, String> {
+    run_colab_exec_script_with_timeout(session_id, python_code, 900)
+}
+
+pub(super) fn run_colab_exec_script_with_timeout(
+    session_id: &str,
+    python_code: &str,
+    timeout_secs: u32,
+) -> Result<String, String> {
     let ts = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let pid = std::process::id();
     let tmp_path = std::env::temp_dir().join(format!("cockpit_colab_exec_{pid}_{ts}.py"));
@@ -411,7 +419,7 @@ pub fn run_colab_exec_script(session_id: &str, python_code: &str) -> Result<Stri
         "-s".into(),
         session_id.to_string(),
         "--timeout".into(),
-        "900".into(),
+        timeout_secs.to_string(),
         "-f".into(),
         path_str,
     ]);

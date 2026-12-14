@@ -7,7 +7,7 @@ use orchestrator_core::AgentKind;
 use super::cli::{
     HostPlatform, build_colab_proxy_ssh_tunnel_command, extract_session_id, hidden_command,
     query_colab_usage_with_capabilities, resolve_effective_colab_bin, run_colab_cli,
-    run_colab_exec_script, sh_quote, validate_local_endpoint,
+    run_colab_exec_script_with_timeout, sh_quote, validate_local_endpoint,
 };
 use super::types::{
     ColabGpu, ColabLlmSize, ColabProfile, ColabStatePhase, ColabStatusSnapshot,
@@ -44,12 +44,8 @@ pub fn build_start_g4_args() -> Vec<String> {
 pub fn build_glm53_remote_bootstrap_cmd(tier: Glm53Tier, ctx: u32) -> String {
     let tier_code = tier.code();
     format!(
-        "mkdir -p /content/maya && \
-         cd /content/maya && \
-         export MAYA_TIER={tier_code} MAYA_CTX={ctx} MAYA_PORT={DEFAULT_MAYA_REMOTE_PORT} MAYA_HOST=127.0.0.1 && \
-         if [ ! -d /content/tools ]; then git clone --depth 1 https://github.com/alesha-pro/tools.git /content/tools; fi && \
-         nohup bash /content/tools/colab-g4-glm53/setup.sh --tier {tier_code} --ctx {ctx} --port {DEFAULT_MAYA_REMOTE_PORT} \
-         >/content/maya/server.log 2>&1 &"
+        "export MAYA_TIER={tier_code} MAYA_CTX={ctx} MAYA_PORT={DEFAULT_MAYA_REMOTE_PORT} MAYA_HOST=127.0.0.1\n{}",
+        include_str!("../../../../scripts/colab/g4.sh")
     )
 }
 
@@ -372,7 +368,9 @@ pub fn start_llm_adaptive(
             "import subprocess\ncmd = {}\nsubprocess.run(['bash', '-lc', cmd], check=True)\nprint('COCKPIT_COLAB_LLM_LAUNCHED')\n",
             serde_json::to_string(&bootstrap_cmd).map_err(|e| e.to_string())?
         );
-        let report = run_colab_exec_script(&session_id, &bootstrap_py)?;
+        let provision_secs = if plan.uses_maya { 2_100 } else { 900 };
+        let report =
+            run_colab_exec_script_with_timeout(&session_id, &bootstrap_py, provision_secs)?;
         if !report.contains("COCKPIT_COLAB_LLM_LAUNCHED") {
             return Err("Colab no confirmó el inicio del modelo.".into());
         }
