@@ -1159,7 +1159,7 @@ impl AgentCockpitApp {
             sidebar_menu_scroll: ScrollHandle::new(),
             modal_menu_scroll: ScrollHandle::new(),
             accessibility_scroll: ScrollHandle::new(),
-            sidebar_menu_section: None,
+            sidebar_menu_section: Some("toggles"),
             sidebar_menu_collapsed_groups: HashSet::new(),
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,

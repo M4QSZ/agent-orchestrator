@@ -304,6 +304,7 @@ impl Render for AgentCockpitApp {
                         self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
                     }
                     if let Some(grp) = extras_overlay::menu_group_for_modal(next) {
+                        self.sidebar_menu_collapsed_groups.remove(grp);
                         self.sidebar_menu_section = Some(grp);
                     }
                 } else {

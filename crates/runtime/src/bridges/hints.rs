@@ -76,7 +76,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
                 }
             }
         };
-        parts.push(format!("Browser[{tag}]: `chrome-devtools`/`playwright` for web apps; `cockpit_web_read` ($0) static"));
+        parts.push(format!("Browser[{tag}]: `chrome-devtools`/`playwright` for web apps (omit `filePath`/`filename` to return inline or save inside active workspace; serve local files over `http://127.0.0.1`, never `file://`); `cockpit_web_read` ($0) static"));
     }
     if !office_active.is_empty() {
         parts.push(format!("Office/Design: {}", office_active.join(", ")));
@@ -152,7 +152,7 @@ pub fn active_bridge_guardrail_hint(
     }
     if browser_active {
         lines.push(format!(
-            "- Browser: local Chrome :9222 or `--autoConnect` first, then Work Chrome `127.0.0.1:{CHROME_WORK_CDP_PORT}` (remote) or `browser-work-profile`. Use `new_page(url)` or `list_pages` before `select_page`/`navigate_page`. Never guess page IDs."
+            "- Browser: local Chrome :9222 or `--autoConnect` first, then Work Chrome `127.0.0.1:{CHROME_WORK_CDP_PORT}` (remote) or `browser-work-profile`. Use `new_page(url)` or `list_pages` before `select_page`/`navigate_page`. Never guess page IDs. For screenshots/`browser_evaluate`, omit `filePath`/`filename` (returns inline) or save inside the active workspace (never outside allowed roots like `~/.gemini/.../scratch`); use `http://127.0.0.1` instead of `file://`."
         ));
     }
     if lines.is_empty() {

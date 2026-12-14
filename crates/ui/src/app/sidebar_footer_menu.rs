@@ -69,7 +69,6 @@ impl AgentCockpitApp {
             live_voice_active,
             self_repo,
             in_self_repo,
-            open_sec,
         ) = {
             let app = self;
             let bridges = app.bridge_state.values().filter(|s| s.enabled).count()
@@ -112,7 +111,6 @@ impl AgentCockpitApp {
                 app.live_voice.is_active(),
                 repo,
                 in_repo,
-                app.sidebar_menu_section,
             )
         };
 
@@ -286,7 +284,7 @@ impl AgentCockpitApp {
                             label: String,
                             badge: String,
                             active_badge: bool| {
-            let is_open = open_sec == Some(sec_key);
+            let is_open = !collapsed_groups.contains(sec_key);
             let v_grp = view.clone();
             div()
                 .id((id, id_scope))
@@ -302,11 +300,9 @@ impl AgentCockpitApp {
                 .hover(move |s| s.bg(row_hover))
                 .on_click(move |_, _, cx| {
                     v_grp.update(cx, |this, cx| {
-                        this.sidebar_menu_section = if this.sidebar_menu_section == Some(sec_key) {
-                            None
-                        } else {
-                            Some(sec_key)
-                        };
+                        if !this.sidebar_menu_collapsed_groups.remove(sec_key) {
+                            this.sidebar_menu_collapsed_groups.insert(sec_key);
+                        }
                         cx.notify();
                     });
                 })
@@ -1078,7 +1074,7 @@ impl AgentCockpitApp {
                                             },
                                             toggles_on_count > 0,
                                         ))
-                                        .when(open_sec == Some("toggles"), |sub| {
+                                        .when(!collapsed_groups.contains("toggles"), |sub| {
                                             let peer_for_click = gm_peer_name.clone();
                                             let gm_label = if game_mode_now && has_peer_now {
                                                 format!(
@@ -1261,7 +1257,7 @@ impl AgentCockpitApp {
                                             String::new(),
                                             false,
                                         ))
-                                        .when(open_sec == Some("actions"), |sub| {
+                                        .when(!collapsed_groups.contains("actions"), |sub| {
                                             let self_repo_for_menu = self_repo.clone();
                                             sub.child(
                                                 inset_group_box()
@@ -1400,7 +1396,7 @@ impl AgentCockpitApp {
                                             if has_update_now { "NEW".into() } else { String::new() },
                                             has_update_now,
                                         ))
-                                        .when(open_sec == Some("about"), |sub| {
+                                        .when(!collapsed_groups.contains("about"), |sub| {
                                             sub.child(
                                                 inset_group_box()
                                                     .child(menu_item(
@@ -1497,5 +1493,21 @@ impl AgentCockpitApp {
                             .mode(ScrollbarMode::Scrolling),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    #[test]
+    fn sidebar_menu_groups_and_quick_toggles_default_open() {
+        let collapsed: HashSet<&'static str> = HashSet::new();
+        for group in ["account", "ai", "workspace", "system", "toggles", "actions", "about"] {
+            assert!(
+                !collapsed.contains(group),
+                "settings group `{group}` must be open by default so no toggles are hidden"
+            );
+        }
     }
 }

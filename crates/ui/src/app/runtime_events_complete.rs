@@ -2,6 +2,12 @@
 
 use super::*;
 
+const OPENCODE_DRAIN_RETRY_REASON: &str = "⚡ OpenCode · sesión reiniciada (reintentando en sesión limpia)";
+
+pub(in crate::app) fn is_opencode_drain_session_error(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("failed to drain session")
+}
+
 /// Decide si al terminar un turno debe despacharse inmediatamente el siguiente mensaje en cola.
 ///
 /// - Cuando el usuario pulsa **Enviar de una vez / Interrumpir y enviar** (`interrupted = true`),
@@ -215,6 +221,10 @@ impl AgentCockpitApp {
                         thread.cli_synced_turns[slot] = turn_ix + 1;
                     }
                     if let Some(error) = err_hint.as_deref() {
+                        if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(error) {
+                            // Clear stale OpenCode session ID so retries start on a clean session.
+                            thread.cli_sessions[slot] = None;
+                        }
                         if !thread.queued_prompts.is_empty() {
                             thread.queue_paused = true;
                         }
@@ -488,11 +498,17 @@ impl AgentCockpitApp {
                         self.right_panel_open = true;
                     }
                     self.sync_tray_attention_badge();
+                    let retried_oc = !manually_stopped
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_retry_opencode_stale_session(t_id, turn_ix, turn_kind, hint, cx)
+                        });
                     let failed_over = !manually_stopped
+                        && !retried_oc
                         && err_hint.as_deref().is_some_and(|hint| {
                             self.try_hot_failover(t_id, turn_ix, turn_kind, hint, cx)
                         });
-                    let scheduled_resume = !failed_over
+                    let scheduled_resume = !retried_oc
+                        && !failed_over
                         && err_hint.as_deref().is_some_and(|hint| {
                             self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, hint)
                         });
@@ -503,13 +519,13 @@ impl AgentCockpitApp {
                         turn_ok,
                         manually_stopped,
                         err_hint.as_deref(),
-                        failed_over || scheduled_resume,
+                        retried_oc || failed_over || scheduled_resume,
                         cx,
                     );
                     // Guaranteed Guiar fallback: if the user steered mid-turn but the engine only
                     // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
                     // note at the front so the correction is NEVER silently dropped.
-                    if !manually_stopped && !scheduled_resume && !failed_over {
+                    if !manually_stopped && !scheduled_resume && !failed_over && !retried_oc {
                         let steers = self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
                             .map(turn_steer_fork::take_steers).unwrap_or_default();
                         if !steers.is_empty() {
@@ -552,7 +568,7 @@ impl AgentCockpitApp {
                     {
                         m.active = false;
                     }
-                    if !manually_stopped && !scheduled_resume && !failed_over {
+                    if !manually_stopped && !scheduled_resume && !failed_over && !retried_oc {
                         // Modo Maratón continuo: si no hay mensajes en cola y el maratón sigue activo,
                         // verifica [MARATHON_DONE]/[MARATHON_BLOCKED], auto-compacta contexto periódicamente
                         // para evitar degradación y encola el siguiente paso sin esperar confirmación humana.
@@ -658,7 +674,7 @@ impl AgentCockpitApp {
                         editing_queue,
                         has_queued,
                         scheduled_resume,
-                        failed_over,
+                        retried_oc || failed_over,
                     ) {
                         self.pop_and_run_next_queued(t_id, cx);
                     } else {
@@ -669,6 +685,7 @@ impl AgentCockpitApp {
                             && !manually_stopped
                             && !scheduled_resume
                             && !failed_over
+                            && !retried_oc
                             && !long_run_handled
                         {
                             self.threads.iter().find(|t| t.id == t_id).and_then(|th| {
@@ -756,6 +773,9 @@ impl AgentCockpitApp {
                         // Self-heal stale AGY conversation_id so retries don't loop `interrupted` 10x.
                         thread.cli_sessions[kind_slot(turn_kind)] = None;
                         chosen = "Antigravity devolvió 'interrupted' en la sesión previa; sesión reiniciada automáticamente (pulsa Continuar donde quedó o escribe para retomar en sesión limpia).".into();
+                    } else if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(&chosen) {
+                        // Self-heal stale OpenCode session ID so the automatic retry runs on a fresh session.
+                        thread.cli_sessions[kind_slot(turn_kind)] = None;
                     } else if chosen.contains("UNAUTHENTICATED") || chosen.contains("Eligibility check failed") {
                         chosen = format!(
                             "{chosen} — Sesión AGY expirada en este equipo: ejecuta `agy auth login` o reconecta tu cuenta en Cuentas."
@@ -835,9 +855,17 @@ impl AgentCockpitApp {
                     std::thread::spawn(move || {
                         orchestrator_runtime::telemetry::append_trajectory_trace(&err_trace);
                     });
-                    let failed_over =
-                        self.try_hot_failover(t_id, turn_ix, turn_kind, &msg_for_limit, cx);
-                    let scheduled_resume = !failed_over
+                    let retried_oc = self.try_retry_opencode_stale_session(
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        &msg_for_limit,
+                        cx,
+                    );
+                    let failed_over = !retried_oc
+                        && self.try_hot_failover(t_id, turn_ix, turn_kind, &msg_for_limit, cx);
+                    let scheduled_resume = !retried_oc
+                        && !failed_over
                         && self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, &msg_for_limit);
                     let _ = self.handle_long_run_turn_finished(
                         t_id,
@@ -846,13 +874,97 @@ impl AgentCockpitApp {
                         false,
                         false,
                         Some(&msg_for_limit),
-                        failed_over || scheduled_resume,
+                        retried_oc || failed_over || scheduled_resume,
                         cx,
                     );
                     self.save_workspace_snapshot();
                     return is_active;
                 }
                 false
+    }
+
+    /// Al recibir `Failed to drain Session` de OpenCode, limpia el ID de sesión obsoleto (`--session`)
+    /// y reintenta automáticamente una sola vez el mismo turno en una sesión limpia.
+    pub(in crate::app) fn try_retry_opencode_stale_session(
+        &mut self,
+        thread_id: ThreadId,
+        turn_ix: usize,
+        turn_kind: AgentKind,
+        err_text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if turn_kind != AgentKind::OpenCode || !is_opencode_drain_session_error(err_text) {
+            return false;
+        }
+        let (turn_id, model_label, orig_prompt, attachments) = {
+            let Some(thread) = self.threads.iter().find(|t| t.id == thread_id && !t.is_trashed()) else {
+                return false;
+            };
+            let Some(turn) = thread.turns.get(turn_ix) else {
+                return false;
+            };
+            if self.failover_attempted_turns.contains(&turn.id)
+                || !turn.markdown_text.trim().is_empty()
+                || turn.status_reason.as_deref() == Some(OPENCODE_DRAIN_RETRY_REASON)
+            {
+                return false;
+            }
+            let already_retried = thread.turns[..turn_ix]
+                .iter()
+                .rev()
+                .find(|t| !t.is_user)
+                .is_some_and(|prev| prev.status_reason.as_deref() == Some(OPENCODE_DRAIN_RETRY_REASON));
+            if already_retried {
+                return false;
+            }
+            let up_to = turn_ix.min(thread.turns.len().saturating_sub(1));
+            let Some(ut) = thread.turns[..=up_to]
+                .iter()
+                .rev()
+                .find(|u| u.is_user && !u.user_text.trim().is_empty())
+            else {
+                return false;
+            };
+            let clean_prompt = ut
+                .user_text
+                .split("\n\n[Adjuntos:")
+                .next()
+                .unwrap_or(&ut.user_text)
+                .trim()
+                .to_string();
+            if clean_prompt.is_empty() {
+                return false;
+            }
+            (turn.id, turn.model_label.clone(), clean_prompt, ut.attachments.clone())
+        };
+
+        self.failover_attempted_turns.insert(turn_id);
+        let slot = kind_slot(AgentKind::OpenCode);
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            th.cli_sessions[slot] = None;
+            th.queue_paused = false;
+            if let Some(turn) = th.turns.get_mut(turn_ix) {
+                turn.status_reason = Some(OPENCODE_DRAIN_RETRY_REASON.into());
+            }
+        }
+
+        let model = self
+            .available_models()
+            .into_iter()
+            .find(|m| m.kind == AgentKind::OpenCode && m.label == model_label)
+            .unwrap_or_else(|| self.thread_model(thread_id));
+        self.dispatch_turn_in_thread(
+            Some(thread_id),
+            orig_prompt,
+            model,
+            AgentKind::OpenCode,
+            slot,
+            attachments,
+            None,
+            Some("OpenCode · sesión limpia (reintento 1/1)".into()),
+            cx,
+        );
+        true
     }
 
     /// Nivel B: precalcula en segundo plano (`$0`, 0ms al enviar) el `CompactionAnchor`
@@ -969,5 +1081,19 @@ impl AgentCockpitApp {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod opencode_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn detects_opencode_failed_to_drain_session_case_insensitively() {
+        assert!(is_opencode_drain_session_error("Failed to drain Session"));
+        assert!(is_opencode_drain_session_error(
+            "Error: failed to drain session (exit 1)"
+        ));
+        assert!(!is_opencode_drain_session_error("rate limit exceeded"));
     }
 }

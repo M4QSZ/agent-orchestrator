@@ -65,6 +65,75 @@ pub fn read_url_markdown(url: &str, token_budget: usize, max_chars: usize) -> Re
     })
 }
 
+pub fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
+pub fn search_web_markdown(
+    query: &str,
+    token_budget: usize,
+    max_chars: usize,
+) -> Result<WebReadResult, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err("Empty `query` for web search.".into());
+    }
+    let budget = token_budget.clamp(500, 30_000);
+    let char_cap = max_chars.clamp(1_000, 60_000);
+    let byte_cap = (char_cap.saturating_mul(4)).clamp(64 * 1024, 512 * 1024);
+    let encoded = encode_query_component(trimmed);
+
+    // 1. Primary: DuckDuckGo lightweight HTML search (no API key, $0)
+    let ddg_url = format!("https://html.duckduckgo.com/html/?q={encoded}");
+    if let Ok(body) = fetch_url_text(&ddg_url, &[("Accept", "text/html")], byte_cap.saturating_mul(2))
+        && !body.trim().is_empty()
+    {
+        let cleaned = strip_html_to_text(&body);
+        if !cleaned.trim().is_empty() {
+            let (content, truncated) = clamp_chars(&cleaned, char_cap);
+            return Ok(WebReadResult {
+                url: ddg_url,
+                source: "duckduckgo_html",
+                char_count: content.chars().count(),
+                truncated,
+                content,
+            });
+        }
+    }
+
+    // 2. Fallback: Jina Search
+    let jina_search_url = format!("https://s.jina.ai/{encoded}");
+    let budget_str = budget.to_string();
+    let text = fetch_url_text(
+        &jina_search_url,
+        &[
+            ("Accept", "text/markdown"),
+            ("X-Token-Budget", budget_str.as_str()),
+        ],
+        byte_cap,
+    )?;
+    let (content, truncated) = clamp_chars(&text, char_cap);
+    Ok(WebReadResult {
+        url: jina_search_url,
+        source: "jina_search",
+        char_count: content.chars().count(),
+        truncated,
+        content,
+    })
+}
+
 fn clamp_chars(s: &str, max_chars: usize) -> (String, bool) {
     let mut out = String::new();
     let mut count = 0usize;
@@ -196,5 +265,14 @@ mod tests {
         assert!(read_url_markdown("http://127.0.0.1:8080/secret", 1000, 2000).is_err());
         assert!(read_url_markdown("http://169.254.169.254/latest/meta-data/", 1000, 2000).is_err());
         assert!(read_url_markdown("http://localhost/admin", 1000, 2000).is_err());
+    }
+
+    #[test]
+    fn encodes_web_search_queries_safely() {
+        assert_eq!(
+            encode_query_component("alma tienda site:vercel.app café"),
+            "alma+tienda+site%3Avercel.app+caf%C3%A9"
+        );
+        assert!(search_web_markdown("   ", 1000, 2000).is_err());
     }
 }

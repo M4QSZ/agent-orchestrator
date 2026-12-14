@@ -282,6 +282,35 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.109",
+        date: "2026-12-14",
+        headline_es: "Estabilidad OpenCode, Playwright/Chrome sin bloqueos, MCPs tolerantes y ajustes siempre visibles",
+        headline_en: "OpenCode session recovery, crash-free Playwright/Chrome, resilient MCPs & always-visible settings",
+        items: &[
+            ReleaseHighlight {
+                badge_es: "OpenCode", badge_en: "OpenCode",
+                title_es: "Auto-recuperación en «Failed to drain Session»",
+                title_en: "Automatic recovery on “Failed to drain Session”",
+                detail_es: "Si OpenCode falla al drenar una sesión previa, Cockpit limpia automáticamente el ID de sesión obsoleto y reintenta una vez en sesión limpia con diagnóstico claro.",
+                detail_en: "When OpenCode fails to drain a stale session, Cockpit automatically clears the old session ID and retries once cleanly on a fresh session with clear diagnostics.",
+            },
+            ReleaseHighlight {
+                badge_es: "Navegador", badge_en: "Browser",
+                title_es: "Playwright y Chrome DevTools sin bloqueos CDP ni falsos errores de auth",
+                title_en: "Playwright & Chrome DevTools without stale CDP hangs or false auth tags",
+                detail_es: "Playwright ya solo usa `--cdp-endpoint` cuando `/json/version` responde en vivo y cae a su perfil persistente aislado sin colgar `initializeServer`; los avisos de rutas, `file://`, elementos, puertos locales, fuentes y GitHub 403/404 dan recuperación accionable.",
+                detail_en: "Playwright now attaches via `--cdp-endpoint` only when HTTP `/json/version` is actually live and falls back cleanly to its persistent profile instead of crashing on `initializeServer`; path, `file://`, stale element, local server, font timeout and GitHub 403/404 errors now surface actionable recovery.",
+            },
+            ReleaseHighlight {
+                badge_es: "Herramientas", badge_en: "Tools & UI",
+                title_es: "MCPs más claros, Stop-Gate sin bloques vacíos y ajustes rápidos visibles",
+                title_en: "Clearer MCP errors, empty Stop-Gate guard & always-visible quick toggles",
+                detail_es: "`fs_patch` indica el formato exacto ante `edits: [null]`, `cockpit_web_read` admite `query` como búsqueda web, `cockpit_delegate_agent` normaliza rutas Windows (`\\\\?\\`, mayúsculas y barras), Stop-Gate omite auto-reparación si la salida está vacía y todos los ajustes rápidos abren visibles por defecto.",
+                detail_en: "`fs_patch` returns the exact required hunk shape on `edits: [null]`, `cockpit_web_read` supports `query` fallback web search, `cockpit_delegate_agent` normalizes Windows paths (`\\\\?\\`, casing & slashes), Stop-Gate skips empty error output, and all quick settings open visible by default.",
+            },
+        ],
+    },
+    ReleaseNotesEntry {
         version: "0.2.107",
         date: "2026-12-13",
         headline_es: "Zoom 20%–200%, 4 IAs favoritas, Grok/CLIs libres y optimización RAM/tokens",

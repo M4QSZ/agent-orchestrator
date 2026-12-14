@@ -265,6 +265,67 @@ fn fs_patch_atomic_multi_edit_succeeds_and_rolls_back_on_error() {
 }
 
 #[test]
+fn fs_patch_rejects_null_and_non_object_edits_with_actionable_shape() {
+    let dir = std::env::temp_dir().join(format!("cockpit-multiedit-null-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("demo.rs");
+    let initial = "const A: i32 = 1;\n";
+    std::fs::write(&file, initial).unwrap();
+    let path_str = file.to_string_lossy().to_string();
+
+    for bad_edits in [
+        json!([null]),
+        json!([null, null, null, null]),
+        json!(["not-an-object"]),
+        json!([{ "target": 123, "replacement": "ok" }]),
+        json!([{ "target": "const A: i32 = 1;" }]),
+    ] {
+        let res = handle_fs_patch(&json!({
+            "path": path_str,
+            "edits": bad_edits,
+        }));
+        assert_eq!(res.get("isError").and_then(Value::as_bool), Some(true));
+        let txt = res["content"][0]["text"].as_str().unwrap();
+        assert!(
+            txt.contains(r#"{"edits":[{"target":"exact old text","replacement":"new text"}]}"#),
+            "expected shape hint in: {txt}"
+        );
+        assert!(
+            txt.contains("top-level `target` and `replacement`"),
+            "expected single-edit hint in: {txt}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), initial);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn handle_web_read_accepts_query_fallback_and_guides_when_both_missing() {
+    // 1. Neither `url` nor `query` -> helpful guidance naming both `url` and `query` / `cockpit_research`.
+    let missing = handle_web_read(&json!({}));
+    assert_eq!(missing.get("isError").and_then(Value::as_bool), Some(true));
+    let missing_txt = missing["content"][0]["text"].as_str().unwrap();
+    assert!(missing_txt.contains("url") && missing_txt.contains("query") && missing_txt.contains("cockpit_research"), "got: {missing_txt}");
+
+    // 2. `query` provided without `url` (offline test mode) -> does NOT fail with legacy "Missing `url`" error.
+    let q_res = handle_web_read(&json!({
+        "query": "alma tienda site:vercel.app",
+        "_offline_test": true
+    }));
+    let q_txt = q_res["content"][0]["text"].as_str().unwrap();
+    assert!(!q_txt.contains("Missing `url`"), "got: {q_txt}");
+    assert!(q_txt.contains("alma tienda site:vercel.app") && q_txt.contains("cockpit_research"), "got: {q_txt}");
+
+    // 3. `query` containing an SSRF/loopback URL is still safely rejected by `is_safe_public_url`.
+    let ssrf = handle_web_read(&json!({ "query": "http://127.0.0.1:4350/secret" }));
+    assert_eq!(ssrf.get("isError").and_then(Value::as_bool), Some(true));
+    let ssrf_txt = ssrf["content"][0]["text"].as_str().unwrap();
+    assert!(!ssrf_txt.contains("Missing `url`"), "got: {ssrf_txt}");
+}
+
+#[test]
 fn subagent_permission_profile_supports_three_levels_capped_by_parent() {
     use orchestrator_core::PermissionProfile;
     // Parent ReadOnly caps everything to SafeReadOnly.

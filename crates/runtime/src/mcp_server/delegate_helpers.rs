@@ -275,15 +275,93 @@ pub(super) fn format_delegated_report(header: &str, read_only: bool, res: &agent
     out
 }
 
-fn strip_windows_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf {
-    #[cfg(windows)]
-    {
-        let raw = path.to_string_lossy();
-        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-            return std::path::PathBuf::from(stripped);
-        }
+fn strip_windows_verbatim_str(raw: &str) -> String {
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        raw.to_string()
     }
-    path
+}
+
+fn strip_windows_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    let stripped = strip_windows_verbatim_str(&raw);
+    if stripped != raw {
+        std::path::PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+fn normalize_path_for_scope(raw: &str, case_insensitive: bool) -> String {
+    let stripped = strip_windows_verbatim_str(raw.trim()).replace('\\', "/");
+    let trimmed = if stripped.len() > 1 && !(stripped.len() == 3 && stripped.as_bytes()[1] == b':') {
+        stripped.trim_end_matches('/')
+    } else {
+        stripped.as_str()
+    };
+    if case_insensitive {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn path_within_scope(
+    candidate: &std::path::Path,
+    project: &std::path::Path,
+    case_insensitive: bool,
+) -> bool {
+    let cand = normalize_path_for_scope(&candidate.to_string_lossy(), case_insensitive);
+    let proj = normalize_path_for_scope(&project.to_string_lossy(), case_insensitive);
+    if proj.is_empty() {
+        return false;
+    }
+    if cand == proj {
+        return true;
+    }
+    if proj.ends_with('/') {
+        cand.starts_with(&proj)
+    } else {
+        cand.starts_with(&format!("{proj}/"))
+    }
+}
+
+fn strip_scope_prefix_normalized(
+    requested: &str,
+    root: &std::path::Path,
+    case_insensitive: bool,
+) -> Option<String> {
+    let req_slashed = strip_windows_verbatim_str(requested.trim()).replace('\\', "/");
+    let req_clean = if req_slashed.len() > 1 && !(req_slashed.len() == 3 && req_slashed.as_bytes()[1] == b':') {
+        req_slashed.trim_end_matches('/')
+    } else {
+        req_slashed.as_str()
+    };
+    let req_cmp = if case_insensitive {
+        req_clean.to_ascii_lowercase()
+    } else {
+        req_clean.to_string()
+    };
+    let root_cmp = normalize_path_for_scope(&root.to_string_lossy(), case_insensitive);
+    if root_cmp.is_empty() {
+        return None;
+    }
+    if req_cmp == root_cmp {
+        return Some(String::new());
+    }
+    let prefix = if root_cmp.ends_with('/') {
+        root_cmp
+    } else {
+        format!("{root_cmp}/")
+    };
+    if req_cmp.starts_with(&prefix) {
+        Some(req_clean[prefix.len()..].to_string())
+    } else {
+        None
+    }
 }
 
 // A Drive folder can disappear during a turn. Only the folder explicitly
@@ -322,15 +400,41 @@ pub(super) fn delegate_project(scope: &std::path::Path, requested: Option<&str>)
     let scope = coordinator_root(scope)?;
     let project = scope.canonicalize().map_err(|e| format!("{}: {e}", scope.display()))?;
     if !project.is_dir() { return Err("La carpeta activa del Coordinador no es un directorio.".into()); }
-    if let Some(path) = requested {
-        let requested = std::path::Path::new(path);
-        let relative = requested.strip_prefix(original).unwrap_or(requested);
-        let candidate = scope.join(relative).canonicalize().map_err(|_| "La carpeta solicitada para el subagente no existe.".to_string())?;
-        if !candidate.is_dir() { return Err("La carpeta solicitada para el subagente no es un directorio.".into()); }
-        if !candidate.starts_with(&project) {
-            return Err("El subagente solo puede trabajar en la carpeta activa del Coordinador.".into());
+    let allowed_display = strip_windows_verbatim_prefix(project.clone());
+    if let Some(raw_path) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw_path == "." {
+            return Ok(scope.to_path_buf());
         }
-        return Ok(if candidate == project {
+        let case_insensitive = cfg!(windows);
+        let stripped_rel = strip_scope_prefix_normalized(raw_path, original, case_insensitive)
+            .or_else(|| strip_scope_prefix_normalized(raw_path, &scope, case_insensitive))
+            .or_else(|| strip_scope_prefix_normalized(raw_path, &project, case_insensitive));
+        let candidate_raw = match stripped_rel {
+            Some(ref rel) if rel.is_empty() || rel == "." => return Ok(scope.to_path_buf()),
+            Some(rel) => scope.join(rel),
+            None => {
+                let req_path = std::path::Path::new(raw_path);
+                let relative = req_path.strip_prefix(original).unwrap_or(req_path);
+                scope.join(relative)
+            }
+        };
+        let candidate = candidate_raw.canonicalize().map_err(|_| {
+            format!(
+                "La carpeta solicitada para el subagente (`{raw_path}`) no existe. Carpeta permitida del Coordinador: `{}`.",
+                allowed_display.display()
+            )
+        })?;
+        if !candidate.is_dir() { return Err("La carpeta solicitada para el subagente no es un directorio.".into()); }
+        if !path_within_scope(&candidate, &project, case_insensitive) {
+            return Err(format!(
+                "El subagente solo puede trabajar en la carpeta activa del Coordinador (`{}`). Omite `working_dir` o usa una subcarpeta dentro de `{}`.",
+                allowed_display.display(),
+                allowed_display.display()
+            ));
+        }
+        let same_root = normalize_path_for_scope(&candidate.to_string_lossy(), case_insensitive)
+            == normalize_path_for_scope(&project.to_string_lossy(), case_insensitive);
+        return Ok(if same_root {
             scope.to_path_buf()
         } else {
             strip_windows_verbatim_prefix(candidate)
@@ -450,7 +554,60 @@ mod relocation_tests {
         assert!(delegate_project(&path, Some("..")).is_err());
         #[cfg(unix)] {
             std::os::unix::fs::symlink(dir.path(), path.join("outside")).unwrap();
-            assert!(delegate_project(&path, Some("outside")).is_err());
+            let err = delegate_project(&path, Some("outside")).unwrap_err();
+            assert!(err.contains("El subagente solo puede trabajar en la carpeta activa del Coordinador"));
+            assert!(err.contains("Nueva carpeta de Drive"), "err={err}");
         }
+    }
+
+    #[test]
+    fn delegate_project_handles_windows_prefixes_casing_slashes_and_includes_allowed_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Caribe Jewels");
+        let sub = root.join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        // Cross-platform Windows verbatim + casing + slash normalization helpers.
+        let win_root = std::path::Path::new(r"\\?\C:\Users\Miguel\Documents\Caribe Jewels\");
+        let win_sub_mixed = std::path::Path::new("c:/users/miguel/documents/caribe jewels/src");
+        assert!(path_within_scope(win_sub_mixed, win_root, true));
+        assert!(!path_within_scope(
+            std::path::Path::new("c:/users/miguel/documents/caribe jewels-other"),
+            win_root,
+            true
+        ));
+        assert_eq!(
+            strip_scope_prefix_normalized(
+                "c:/users/miguel/documents/caribe jewels/",
+                win_root,
+                true
+            )
+            .as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            strip_scope_prefix_normalized(
+                "c:/users/miguel/documents/caribe jewels/src/ui",
+                win_root,
+                true
+            )
+            .as_deref(),
+            Some("src/ui")
+        );
+
+        // Trailing slash, ".", empty string, and valid subfolder resolve cleanly.
+        let with_trailing = format!("{}/", root.display());
+        assert_eq!(delegate_project(&root, Some(&with_trailing)).unwrap(), root);
+        assert_eq!(delegate_project(&root, Some(".")).unwrap(), root);
+        assert_eq!(delegate_project(&root, Some("   ")).unwrap(), root);
+        assert_eq!(
+            delegate_project(&root, Some("src")).unwrap(),
+            strip_windows_verbatim_prefix(sub.canonicalize().unwrap())
+        );
+
+        // Out-of-bounds path fails and names the allowed coordinator directory.
+        let err = delegate_project(&root, Some("..")).unwrap_err();
+        assert!(err.contains("El subagente solo puede trabajar en la carpeta activa del Coordinador"));
+        assert!(err.contains("Caribe Jewels"), "err={err}");
     }
 }

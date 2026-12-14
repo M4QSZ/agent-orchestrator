@@ -593,16 +593,17 @@ pub(super) fn reconcile_chrome_devtools_args(
 }
 
 /// Reconcilia los argumentos administrados de `@playwright/mcp`.
-/// - `PersonalCdp`: `--cdp-endpoint http://127.0.0.1:9222`
+/// - `PersonalCdp`: `--cdp-endpoint http://127.0.0.1:9222` (solo cuando HTTP `/json/version` está vivo)
 /// - `WorkCdp`: `--cdp-endpoint http://127.0.0.1:9223`
-/// - `PersonalAutoConnect`: `--cdp-endpoint chrome` (lee `DevToolsActivePort` del Chrome abierto)
-/// - `IsolatedProfile`: `--browser chrome --user-data-dir <pw_dir>`
+/// - `PersonalAutoConnect` / `IsolatedProfile`: `--browser chrome --user-data-dir <pw_dir>`
+///   (nunca `--cdp-endpoint chrome`, porque Chrome 144+ bloquea `initializeServer` sin aprobación interactiva)
 pub(super) fn reconcile_playwright_args(
     args: &mut Vec<String>,
     mode: ChromeAttachMode,
     pw_dir: &std::path::Path,
     has_chrome: bool,
 ) -> bool {
+    let mode = super::tools::playwright_attach_mode(mode);
     let orig = args.clone();
     if has_browser_option(args, &[
         "--extension", "--endpoint", "--config", "--executable-path", "--isolated", "--headless",
@@ -635,12 +636,7 @@ pub(super) fn reconcile_playwright_args(
                 args.push("--cdp-endpoint".into());
                 args.push(format!("http://127.0.0.1:{port}"));
             }
-            ChromeAttachMode::PersonalAutoConnect(_) => {
-                strip_browser_chrome_flag(args);
-                args.push("--cdp-endpoint".into());
-                args.push("chrome".into());
-            }
-            ChromeAttachMode::IsolatedProfile => {
+            ChromeAttachMode::PersonalAutoConnect(_) | ChromeAttachMode::IsolatedProfile => {
                 if has_chrome
                     && !args
                         .iter()
@@ -792,10 +788,11 @@ pub fn sanitize_antigravity_mcp_config() {
                     low.contains("@playwright/mcp") || low.contains("@playwright\\mcp")
                 });
             if is_playwright {
-                if chrome_mode == ChromeAttachMode::IsolatedProfile {
+                let pw_mode = super::tools::playwright_attach_mode(chrome_mode);
+                if pw_mode == ChromeAttachMode::IsolatedProfile {
                     let _ = std::fs::create_dir_all(&pw_dir);
                 }
-                if reconcile_playwright_args(&mut args, chrome_mode, &pw_dir, has_chrome) {
+                if reconcile_playwright_args(&mut args, pw_mode, &pw_dir, has_chrome) {
                     obj.insert("args".into(), serde_json::json!(&args));
                     changed = true;
                 }

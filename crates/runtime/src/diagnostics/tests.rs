@@ -587,3 +587,121 @@ fn connector_failures_keep_evidence_and_offer_scoped_recovery() {
     auth_entry.message = "AuthRequired".into();
     assert_eq!(humanize_entry(&auth_entry).tag, "Sesión / Auth");
 }
+
+#[test]
+fn classifies_and_recovers_opencode_drain_session_browser_and_github_production_bugs() {
+    // 1. OpenCode `Failed to drain Session`
+    assert_eq!(
+        classify_failure("Failed to drain Session"),
+        FailureKind::Interrupted
+    );
+    let mut oc = sample_entry();
+    oc.category = Category::Agent;
+    oc.engine = "OpenCode".into();
+    oc.tool = None;
+    oc.message = "Failed to drain Session".into();
+    let oc_summary = humanize_entry(&oc);
+    assert_eq!(oc_summary.tag, "OpenCode · Sesión");
+    assert_eq!(recovery::for_entry(&oc), Some(recovery::Recovery::OpenCodeSession));
+    assert!(oc_summary.hint.contains("ID de sesión"));
+
+    // 2. Filesystem path denial must NOT be misclassified as FailureKind::Access (401/Auth)
+    assert_eq!(
+        classify_failure("Error: Access denied: path \"C:/Users/Miguel/.gemini/scratch/play.png\""),
+        FailureKind::Other
+    );
+    assert_eq!(
+        classify_failure("File access denied: C:\\Users\\Miguel\\scratch\\out.json is outside allowed roots."),
+        FailureKind::Other
+    );
+
+    // 3. Browser & GitHub MCP production incidents recover with targeted hints
+    let mut entry = sample_entry();
+    entry.category = Category::Agent;
+    for (tool, message, expected_tag, expected_recovery, hint_needle) in [
+        (
+            "chrome-devtools/take_screenshot",
+            "Error: Access denied: path \"C:/Users/Miguel/.gemini/scratch/play_00.png\"",
+            "Navegador · Rutas",
+            recovery::Recovery::BrowserPath,
+            "workspace",
+        ),
+        (
+            "playwright/browser_evaluate",
+            "File access denied: C:\\Users\\Miguel\\scratch\\ig_posts.json is outside allowed roots.",
+            "Navegador · Rutas",
+            recovery::Recovery::BrowserPath,
+            "filePath/filename",
+        ),
+        (
+            "playwright/browser_navigate",
+            "Error: Access to \"file:\" protocol is blocked. Attempted URL: \"file:///C:/index.html\"",
+            "Navegador · Protocolo",
+            recovery::Recovery::BrowserFileProtocol,
+            "http://127.0.0.1",
+        ),
+        (
+            "playwright/browser_resize",
+            "async initializeServer: Could not connect to chrome. Make sure chrome is running with remote debugging enabled.",
+            "Navegador · Conexión",
+            recovery::Recovery::BrowserConnection,
+            ":9223",
+        ),
+        (
+            "chrome-devtools/list_pages",
+            "Tool \"list_pages\" timed out after 60000ms waiting for the browser connection to be established.",
+            "Navegador · Conexión",
+            recovery::Recovery::BrowserConnection,
+            "Chrome Trabajo",
+        ),
+        (
+            "chrome_devtools/click",
+            "Error: Element with uid 2_41 no longer exists on the page.",
+            "Navegador · Elemento",
+            recovery::Recovery::BrowserElement,
+            "take_snapshot",
+        ),
+        (
+            "chrome-devtools/click",
+            "Error: Failed to interact with the element with uid 6_7. The element did not become interactive within the configured timeout.",
+            "Navegador · Elemento",
+            recovery::Recovery::BrowserElement,
+            "take_snapshot",
+        ),
+        (
+            "chrome_devtools/new_page",
+            "Error: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:4350/",
+            "Navegador · Servidor local",
+            recovery::Recovery::BrowserServerDown,
+            "127.0.0.1",
+        ),
+        (
+            "playwright/browser_take_screenshot",
+            "TimeoutError: Timeout 5000ms exceeded. - taking page screenshot - waiting for fonts to load...",
+            "Navegador · Captura",
+            recovery::Recovery::BrowserScreenshotTimeout,
+            "fuentes",
+        ),
+        (
+            "github/create_repository",
+            "failed to create repository: POST https://api.github.com/user/repos: 403 Resource not accessible by personal access token []",
+            "GitHub · Permisos",
+            recovery::Recovery::GitHubTokenScope,
+            "gh",
+        ),
+        (
+            "github/list_commits",
+            "failed to list commits: main: GET https://api.github.com/repos/M4QSZ/Pagina-Jose-Quevedo/commits?sha=main: 404 Not Found []",
+            "GitHub · Repositorio",
+            recovery::Recovery::GitHubNotFound,
+            "rama",
+        ),
+    ] {
+        entry.tool = Some(tool.into());
+        entry.message = message.into();
+        let summary = humanize_entry(&entry);
+        assert_eq!(summary.tag, expected_tag, "{message}");
+        assert!(summary.hint.contains(hint_needle), "{message}: {:?}", summary.hint);
+        assert_eq!(recovery::for_entry(&entry), Some(expected_recovery), "{message}");
+    }
+}

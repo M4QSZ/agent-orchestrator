@@ -145,15 +145,15 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
         tools.push(json!({
             "name": "cockpit_web_read",
             "annotations": {"readOnlyHint": true},
-            "description": "Token-saving Web Reader ($0 / 0-GPU): fetches clean Markdown via Jina Reader (r.jina.ai) with X-Token-Budget + pure-Rust HTML strip fallback (-80% to -90% tokens vs browser DOM).",
+            "description": "Token-saving Web Reader ($0 / 0-GPU): fetches clean Markdown for a `url` via Jina Reader (r.jina.ai) + pure-Rust HTML strip fallback (-80% to -90% tokens vs browser DOM), or performs a clean web search when `query` is provided without `url`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "HTTP(S) URL to read." },
+                    "query": { "type": "string", "description": "Optional web search query when no exact URL is known yet." },
                     "token_budget": { "type": "integer", "description": "Optional Jina X-Token-Budget (default 3500)." },
                     "max_chars": { "type": "integer", "description": "Max returned chars (default 14000)." }
-                },
-                "required": ["url"]
+                }
             }
         }));
         tools.push(document_schema());

@@ -247,29 +247,79 @@ pub(super) fn handle_evolve(args: &Value) -> Value {
 }
 
 pub(super) fn handle_web_read(args: &Value) -> Value {
-    let Some(url) = args.get("url").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
-        return err_text("Missing `url` for `cockpit_web_read`.".into());
-    };
+    let url = args
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let budget = args.get("token_budget").and_then(Value::as_u64).unwrap_or(3500) as usize;
     let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(14_000) as usize;
-    match crate::web_read::read_url_markdown(url, budget, max_chars) {
-        Ok(res) => {
-            let safe = crate::hooks::sanitize_and_fence_untrusted(&res.url, &res.content);
-            if !safe.findings.is_empty() {
-                mark_session_tainted();
+
+    let effective_url = url.or_else(|| {
+        query.filter(|q| {
+            let low = q.to_ascii_lowercase();
+            low.starts_with("http://") || low.starts_with("https://")
+        })
+    });
+
+    if let Some(target_url) = effective_url {
+        return match crate::web_read::read_url_markdown(target_url, budget, max_chars) {
+            Ok(res) => {
+                let safe = crate::hooks::sanitize_and_fence_untrusted(&res.url, &res.content);
+                if !safe.findings.is_empty() {
+                    mark_session_tainted();
+                }
+                ok_text(format!(
+                    "# {} (source={}, chars={}, truncated={}, injection_flags={})\n\n{}",
+                    res.url,
+                    res.source,
+                    res.char_count,
+                    res.truncated,
+                    safe.findings.len(),
+                    safe.fenced
+                ))
             }
-            ok_text(format!(
-                "# {} (source={}, chars={}, truncated={}, injection_flags={})\n\n{}",
-                res.url,
-                res.source,
-                res.char_count,
-                res.truncated,
-                safe.findings.len(),
-                safe.fenced
-            ))
-        }
-        Err(e) => err_text(e),
+            Err(e) => err_text(e),
+        };
     }
+
+    if let Some(search_query) = query {
+        #[cfg(test)]
+        if args.get("_offline_test").and_then(Value::as_bool) == Some(true) {
+            return err_text(format!(
+                "Web search fallback unavailable offline for query `{search_query}`. Pass `url: \"https://...\"` directly to `cockpit_web_read`, or use `cockpit_research` to store sources."
+            ));
+        }
+        return match crate::web_read::search_web_markdown(search_query, budget, max_chars) {
+            Ok(res) => {
+                let safe = crate::hooks::sanitize_and_fence_untrusted(&res.url, &res.content);
+                if !safe.findings.is_empty() {
+                    mark_session_tainted();
+                }
+                ok_text(format!(
+                    "# Search: {} (source={}, chars={}, truncated={}, injection_flags={})\n\n{}",
+                    search_query,
+                    res.source,
+                    res.char_count,
+                    res.truncated,
+                    safe.findings.len(),
+                    safe.fenced
+                ))
+            }
+            Err(e) => err_text(format!(
+                "Web search for `{search_query}` failed ({e}). Pass `url: \"https://...\"` to `cockpit_web_read` to read a specific page, or use `cockpit_research`."
+            )),
+        };
+    }
+
+    err_text(
+        "Missing `url` (or `query`) for `cockpit_web_read`. Pass `url: \"https://...\"` to read a page, or `query: \"...\"` for a web search (or use `cockpit_research`).".into(),
+    )
 }
 
 pub(super) fn handle_doc(args: &Value) -> Value {

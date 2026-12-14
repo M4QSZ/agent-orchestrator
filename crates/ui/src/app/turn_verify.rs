@@ -110,6 +110,18 @@ fn resolve_manifest_root(
     fallback
 }
 
+pub(in crate::app) fn build_stop_gate_repair_prompt(err_txt: &str) -> Option<String> {
+    let trimmed = err_txt.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "[Stop-Gate · Verificación automática falló]\n\
+         Corrige estos errores exactos sin debilitar ni silenciar tests y vuelve a verificar:\n\
+         ```text\n{trimmed}\n```"
+    ))
+}
+
 pub(in crate::app) fn has_verifiable_code_files(files: &[String]) -> bool {
     files.iter().any(|f| {
         let l = f.to_ascii_lowercase();
@@ -414,7 +426,26 @@ impl AgentCockpitApp {
                                     &combined,
                                     Some(900),
                                 );
-                                (TurnCheckState::Failed(filtered.text), true)
+                                let detail = if !filtered.text.trim().is_empty() {
+                                    filtered.text
+                                } else {
+                                    clip_chars(combined.trim(), 900)
+                                };
+                                if detail.trim().is_empty() {
+                                    let code_txt = out
+                                        .status
+                                        .code()
+                                        .map(|c| format!("exit {c}"))
+                                        .unwrap_or_else(|| "exit ?".into());
+                                    (
+                                        TurnCheckState::Failed(format!(
+                                            "`{hint}` terminó con error ({code_txt}) sin salida diagnóstica."
+                                        )),
+                                        false,
+                                    )
+                                } else {
+                                    (TurnCheckState::Failed(detail), true)
+                                }
                             }
                         }
                         Err(e) => (
@@ -438,6 +469,11 @@ impl AgentCockpitApp {
                 app.turn_checks.insert(turn_id, outcome);
 
                 if let (Some(tid), Some(err_txt)) = (thread_id, fail_err_for_gate) {
+                    let Some(repair_prompt) = build_stop_gate_repair_prompt(&err_txt) else {
+                        tracing::debug!(turn_id, "Stop-Gate skipped auto-repair: empty error output");
+                        cx.notify();
+                        return;
+                    };
                     let retries = app.turn_verify_auto_retries.get(&tid).copied().unwrap_or(0);
                     let can_enqueue = retries < 1
                         && app.threads.iter().find(|t| t.id == tid).is_some_and(|th| {
@@ -460,11 +496,7 @@ impl AgentCockpitApp {
                             .unwrap_or_else(|| app.current_model());
                         if let Some(th) = app.threads.iter_mut().find(|t| t.id == tid) {
                             th.queued_prompts.push(QueuedPrompt {
-                                text: format!(
-                                    "[Stop-Gate · Verificación automática falló]\n\
-                                     Corrige estos errores exactos sin debilitar ni silenciar tests y vuelve a verificar:\n\
-                                     ```text\n{err_txt}\n```"
-                                ),
+                                text: repair_prompt,
                                 attachments: Vec::new(),
                                 model_kind: repair_model.kind,
                                 model_id: repair_model.id.to_string(),
@@ -690,5 +722,14 @@ mod tests {
         assert!(dirs.iter().any(|d| d == &cargo_bin));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stop_gate_never_builds_repair_prompt_for_empty_error_output() {
+        assert_eq!(build_stop_gate_repair_prompt(""), None);
+        assert_eq!(build_stop_gate_repair_prompt("   \n\t\r\n  "), None);
+        let prompt = build_stop_gate_repair_prompt("  error[E0425]: cannot find value `x`  \n").unwrap();
+        assert!(prompt.starts_with("[Stop-Gate · Verificación automática falló]"));
+        assert!(prompt.contains("```text\nerror[E0425]: cannot find value `x`\n```"));
     }
 }

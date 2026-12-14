@@ -306,6 +306,18 @@ pub(super) fn select_chrome_mode(
     }
 }
 
+/// Playwright solo debe usar `--cdp-endpoint` cuando HTTP `/json/version` responde en vivo
+/// (`WorkCdp` o `PersonalCdp`), nunca en `PersonalAutoConnect` donde Chrome 144+ bloquea
+/// `initializeServer` sin aprobación interactiva.
+pub(crate) fn playwright_attach_mode(mode: ChromeAttachMode) -> ChromeAttachMode {
+    match mode {
+        ChromeAttachMode::WorkCdp | ChromeAttachMode::PersonalCdp(_) => mode,
+        ChromeAttachMode::PersonalAutoConnect(_) | ChromeAttachMode::IsolatedProfile => {
+            ChromeAttachMode::IsolatedProfile
+        }
+    }
+}
+
 /// En local, prioriza el Chrome abierto del usuario. En remoto, solo el de trabajo.
 pub fn detect_chrome_attach_mode() -> ChromeAttachMode {
     let mode = select_chrome_mode(
@@ -715,7 +727,11 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
                     ChromeAttachMode::WorkCdp => format!("live(:{CHROME_WORK_CDP_PORT} trabajo · 0-popup)"),
                     ChromeAttachMode::PersonalCdp(port) => format!("live(:{port} tu Chrome · CDP)"),
                     ChromeAttachMode::PersonalAutoConnect(port) => {
-                        format!("live(:{port} tu Chrome · popup Allow)")
+                        if bridge_id == "playwright" {
+                            "ready (perfil persistente)".into()
+                        } else {
+                            format!("live(:{port} tu Chrome · popup Allow)")
+                        }
                     }
                     ChromeAttachMode::IsolatedProfile => "ready".into(),
                 }

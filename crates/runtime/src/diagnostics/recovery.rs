@@ -8,8 +8,17 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Recovery {
     Canva(super::canva::CanvaIssue),
+    OpenCodeSession,
     ChromePage,
     ChromeUpload,
+    BrowserPath,
+    BrowserFileProtocol,
+    BrowserConnection,
+    BrowserElement,
+    BrowserServerDown,
+    BrowserScreenshotTimeout,
+    GitHubTokenScope,
+    GitHubNotFound,
     Capture,
     Reset,
     TransportClosed,
@@ -48,6 +57,53 @@ impl Recovery {
         let tool = name.as_str();
         if let Some(issue) = super::canva::detect(tool, &cause, args) {
             return Some(Self::Canva(issue));
+        }
+        if (tool.is_empty() || tool.starts_with("opencode"))
+            && cause.contains("failed to drain session")
+        {
+            return Some(Self::OpenCodeSession);
+        }
+        let is_browser_tool = tool.starts_with("chrome_devtools/")
+            || tool.starts_with("chrome-devtools/")
+            || tool.starts_with("playwright/");
+        if is_browser_tool {
+            if cause.contains("outside allowed roots")
+                || cause.contains("access denied: path")
+                || cause.contains("file access denied")
+            {
+                return Some(Self::BrowserPath);
+            }
+            if cause.contains("file:") && cause.contains("protocol is blocked") {
+                return Some(Self::BrowserFileProtocol);
+            }
+            if cause.contains("could not connect to chrome")
+                || cause.contains("waiting for the browser connection")
+            {
+                return Some(Self::BrowserConnection);
+            }
+            if cause.contains("err_connection_refused") {
+                return Some(Self::BrowserServerDown);
+            }
+            if cause.contains("waiting for fonts to load") {
+                return Some(Self::BrowserScreenshotTimeout);
+            }
+            if cause.contains("no longer exists on the page")
+                || cause.contains("failed to interact with the element with uid")
+                || cause.contains("did not become interactive")
+                || (cause.contains("element uid") && cause.contains("not found"))
+            {
+                return Some(Self::BrowserElement);
+            }
+        }
+        if tool.starts_with("github/") {
+            if cause.contains("resource not accessible by personal access token") {
+                return Some(Self::GitHubTokenScope);
+            }
+            if matches!(tool, "github/create_repository" | "github/list_commits")
+                && cause.contains("404")
+            {
+                return Some(Self::GitHubNotFound);
+            }
         }
         match tool {
             "chrome_devtools/upload_file" | "chrome-devtools/upload_file"
@@ -154,6 +210,11 @@ impl Recovery {
     pub(crate) fn summary(self) -> HumanSummary {
         let (tag, title, hint) = match self {
             Self::Canva(issue) => return issue.summary(),
+            Self::OpenCodeSession => (
+                "OpenCode · Sesión",
+                "OpenCode no pudo drenar la sesión previa",
+                "Cockpit limpia automáticamente el ID de sesión de OpenCode y reintenta en sesión nueva. Si persiste, cambia de modelo o proveedor en OpenCode.",
+            ),
             Self::ChromePage => (
                 "Navegador · Pestaña",
                 "Chrome no tiene seleccionada una pestaña abierta",
@@ -163,6 +224,46 @@ impl Recovery {
                 "Navegador · Archivos",
                 "El elemento seleccionado no acepta archivos",
                 "Verifica si la carga ya ocurrió. Actualiza take_snapshot y usa el uid de un input de archivo o del botón que abre el selector. Comprueba si admite varios archivos. No repitas la carga sobre el mismo control fallido.",
+            ),
+            Self::BrowserPath => (
+                "Navegador · Rutas",
+                "El navegador bloqueó escribir fuera de las carpetas permitidas",
+                "Omite filePath/filename para recibir la captura en línea, o guarda dentro del workspace activo (nunca fuera de raíces permitidas como ~/.gemini/.../scratch).",
+            ),
+            Self::BrowserFileProtocol => (
+                "Navegador · Protocolo",
+                "El navegador bloqueó el protocolo file://",
+                "Sirve los archivos localmente sobre http://127.0.0.1 (por ejemplo con un servidor HTTP local) en lugar de abrir rutas file://.",
+            ),
+            Self::BrowserConnection => (
+                "Navegador · Conexión",
+                "El puente no pudo conectarse al navegador",
+                "Abre Chrome Trabajo (:9223) desde Puentes MCP, acepta el permiso de depuración remota en Chrome o deja que Playwright use su perfil aislado.",
+            ),
+            Self::BrowserElement => (
+                "Navegador · Elemento",
+                "El elemento cambió o ya no está disponible en la página",
+                "Ejecuta primero un take_snapshot nuevo para refrescar el DOM y usa el uid vigente; descarta los uid anteriores.",
+            ),
+            Self::BrowserServerDown => (
+                "Navegador · Servidor local",
+                "No hay ningún servidor respondiendo en el puerto local",
+                "Inicia o verifica primero que el servidor local esté escuchando en http://127.0.0.1 antes de navegar.",
+            ),
+            Self::BrowserScreenshotTimeout => (
+                "Navegador · Captura",
+                "La captura expiró esperando fuentes o animaciones remotas",
+                "Reintenta la captura desactivando animaciones o sin esperar fuentes remotas bloqueadas (p. ej. fullPage:false o esperando carga local).",
+            ),
+            Self::GitHubTokenScope => (
+                "GitHub · Permisos",
+                "GitHub denegó la operación al token personal (403)",
+                "Usa la CLI local autenticada `gh` (p. ej. `gh repo create`) o amplía el permiso `repo`/Contents del token en Puentes MCP.",
+            ),
+            Self::GitHubNotFound => (
+                "GitHub · Repositorio",
+                "GitHub devolvió 404 (repositorio, rama o permisos)",
+                "Comprueba el nombre del repositorio y la rama por defecto (p. ej. `main` vs `master` o repo sin commits) o usa la CLI local `gh` autenticada.",
             ),
             Self::Capture => (
                 "Computer Use · Captura",
@@ -267,7 +368,7 @@ pub(super) fn for_entry(entry: &super::Entry) -> Option<Recovery> {
         return None;
     }
     let code = Recovery::detect(
-        entry.tool.as_deref()?,
+        entry.tool.as_deref().unwrap_or(""),
         &entry.message,
         entry.arguments.as_deref(),
     )?;
@@ -341,6 +442,15 @@ pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
                     | Recovery::Docs
                     | Recovery::Assemblies
                     | Recovery::Canva(_)
+                    | Recovery::OpenCodeSession
+                    | Recovery::BrowserPath
+                    | Recovery::BrowserFileProtocol
+                    | Recovery::BrowserConnection
+                    | Recovery::BrowserElement
+                    | Recovery::BrowserServerDown
+                    | Recovery::BrowserScreenshotTimeout
+                    | Recovery::GitHubTokenScope
+                    | Recovery::GitHubNotFound
             )
         {
             continue;

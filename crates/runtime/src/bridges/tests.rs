@@ -121,6 +121,8 @@ fn lean_mcp_skips_optional_bridges_and_keeps_cockpit() {
     assert!(
         all.contains("browser-work-profile")
             && all.contains(&format!("127.0.0.1:{CHROME_WORK_CDP_PORT}"))
+            && all.contains("filePath")
+            && all.contains("file://")
     );
 }
 
@@ -526,17 +528,27 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
     assert!(pw_args.windows(2).any(|w| w == ["--browser", "chrome"]));
     assert!(pw_args.iter().any(|a| a == "--user-data-dir"));
 
-    // 6. Playwright: attaches to user's open Chrome via `--cdp-endpoint chrome` (reads `DevToolsActivePort`).
+    // 6. Playwright: PersonalAutoConnect NEVER passes `--cdp-endpoint chrome` (Chrome 144+ blocks
+    //    `initializeServer` without interactive approval); falls back cleanly to persistent `--user-data-dir`.
+    let mut pw_stale_chrome = vec![
+        "--exec-hidden".into(),
+        "node.exe".into(),
+        "cli.js".into(),
+        "--cdp-endpoint".into(),
+        "chrome".into(),
+    ];
     assert!(reconcile_playwright_args(
-        &mut pw_args,
+        &mut pw_stale_chrome,
         ChromeAttachMode::PersonalAutoConnect(9222),
         pw_dir,
         true
     ));
-    assert!(pw_args.windows(2).any(|w| w == ["--cdp-endpoint", "chrome"]));
-    assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
+    assert!(!pw_stale_chrome.iter().any(|a| a == "--cdp-endpoint" || a == "chrome" && pw_stale_chrome.windows(2).any(|w| w == ["--cdp-endpoint", "chrome"])));
+    assert!(!pw_stale_chrome.iter().any(|a| a == "--cdp-endpoint"));
+    assert!(pw_stale_chrome.windows(2).any(|w| w == ["--browser", "chrome"]));
+    assert!(pw_stale_chrome.iter().any(|a| a == "--user-data-dir"));
 
-    // 7. Playwright: switches cleanly from `chrome` to Work Chrome `:9223`.
+    // 7. Playwright: switches cleanly to Work Chrome `:9223` (or PersonalCdp `:9222`) when HTTP `/json/version` is live.
     assert!(reconcile_playwright_args(
         &mut pw_args,
         ChromeAttachMode::WorkCdp,
@@ -544,6 +556,15 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
         true
     ));
     assert!(pw_args.windows(2).any(|w| w[0] == "--cdp-endpoint" && w[1] == format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}")));
+    assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
+
+    assert!(reconcile_playwright_args(
+        &mut pw_args,
+        ChromeAttachMode::PersonalCdp(9222),
+        pw_dir,
+        true
+    ));
+    assert!(pw_args.windows(2).any(|w| w == ["--cdp-endpoint", "http://127.0.0.1:9222"]));
     assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
 }
 

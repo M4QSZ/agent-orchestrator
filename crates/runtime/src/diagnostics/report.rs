@@ -487,9 +487,14 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
             "\n- [{}{}] [{}] {} / {} ({} · {})\n  Error: {}\n",
             count_prefix, d.timestamp, g.tag, d.engine, d.model, exit, d.mode, g.clean_msg
         ));
-        if g.tag.starts_with("Computer Use ·") || g.tag.starts_with("Canva ·")
-            || matches!(g.tag, "Navegador · Pestaña" | "Navegador · Archivos"
-                | "GitHub · Versiones" | "Roblox · Documentación" | "Roblox · Sesión")
+        if g.tag.starts_with("Computer Use ·")
+            || g.tag.starts_with("Canva ·")
+            || g.tag.starts_with("Navegador ·")
+            || g.tag.starts_with("GitHub ·")
+            || matches!(
+                g.tag,
+                "OpenCode · Sesión" | "Roblox · Documentación" | "Roblox · Sesión"
+            )
         {
             buf.push_str(&format!("  {}\n", g.hint));
         }

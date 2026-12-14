@@ -72,7 +72,11 @@ pub fn classify_failure(message: &str) -> FailureKind {
         "contexto demasiado largo",
     ]) {
         FailureKind::Context
-    } else if has(&[
+    } else if !has(&[
+        "access denied: path",
+        "file access denied",
+        "outside allowed roots",
+    ]) && has(&[
         "403 forbidden",
         "http 403",
         "status 403",
@@ -125,7 +129,10 @@ pub fn classify_failure(message: &str) -> FailureKind {
         "tokens per minute limit",
     ]) {
         FailureKind::Quota
-    } else if has(&["se cerró la app/pc mientras respondía"]) {
+    } else if has(&[
+        "se cerró la app/pc mientras respondía",
+        "failed to drain session",
+    ]) {
         FailureKind::Interrupted
     } else {
         FailureKind::Other

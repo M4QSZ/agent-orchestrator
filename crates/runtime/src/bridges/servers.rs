@@ -258,12 +258,13 @@ pub(super) fn configure_browser_args(id: &str, args: &mut Vec<String>, mode: Chr
         }
         "playwright" => {
             let pw_dir = playwright_work_profile_dir();
-            let has_chrome = mode == ChromeAttachMode::IsolatedProfile
+            let pw_mode = super::tools::playwright_attach_mode(mode);
+            let has_chrome = pw_mode == ChromeAttachMode::IsolatedProfile
                 && !cfg!(test) && find_chrome_executable().is_some();
-            if mode == ChromeAttachMode::IsolatedProfile {
+            if pw_mode == ChromeAttachMode::IsolatedProfile {
                 let _ = std::fs::create_dir_all(&pw_dir);
             }
-            super::sync::reconcile_playwright_args(args, mode, &pw_dir, has_chrome);
+            super::sync::reconcile_playwright_args(args, pw_mode, &pw_dir, has_chrome);
         }
         _ => {}
     }

@@ -211,9 +211,18 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
 
     let verify_inline = args.get("verify").and_then(|v| v.as_bool()).unwrap_or(false);
 
+    const EDITS_SHAPE_HINT: &str = "Required shape: {\"edits\":[{\"target\":\"exact old text\",\"replacement\":\"new text\"}]} (or pass top-level `target` and `replacement` for a single edit).";
+
+    if let Some(edits_val) = args.get("edits")
+        && !edits_val.is_null()
+        && !edits_val.is_array()
+    {
+        return err_text(format!("`edits` must be a JSON array. {EDITS_SHAPE_HINT}"));
+    }
+
     if let Some(edits_arr) = args.get("edits").and_then(|v| v.as_array()) {
         if edits_arr.is_empty() {
-            return err_text("`edits` array is empty.".into());
+            return err_text(format!("`edits` array is empty. {EDITS_SHAPE_HINT}"));
         }
         let Ok(src) = std::fs::read_to_string(path) else {
             return err_text(format!("Cannot read `{path}`"));
@@ -228,17 +237,35 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
 
         for (idx, item) in edits_arr.iter().enumerate() {
             let hunk_no = idx + 1;
-            let Some(t) = item.get("target").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            let Some(obj) = item.as_object() else {
+                let got = if item.is_null() {
+                    "null"
+                } else if item.is_string() {
+                    "string"
+                } else if item.is_array() {
+                    "array"
+                } else if item.is_number() {
+                    "number"
+                } else if item.is_boolean() {
+                    "boolean"
+                } else {
+                    "non-object"
+                };
                 return err_text(format!(
-                    "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing non-empty `target`."
+                    "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): expected JSON object with string `target` and `replacement`, got `{got}`. {EDITS_SHAPE_HINT}"
                 ));
             };
-            let Some(r) = item.get("replacement").and_then(|v| v.as_str()) else {
+            let Some(t) = obj.get("target").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
                 return err_text(format!(
-                    "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing `replacement`."
+                    "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing non-empty string `target`. {EDITS_SHAPE_HINT}"
                 ));
             };
-            let ra = item.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let Some(r) = obj.get("replacement").and_then(|v| v.as_str()) else {
+                return err_text(format!(
+                    "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing string `replacement`. {EDITS_SHAPE_HINT}"
+                ));
+            };
+            let ra = obj.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
             let t_lf = t.replace("\r\n", "\n");
             let r_lf = r.replace("\r\n", "\n");
             match apply_single_hunk_lf(&cur_lf, &t_lf, &r_lf, ra) {

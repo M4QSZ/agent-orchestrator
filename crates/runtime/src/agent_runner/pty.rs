@@ -401,7 +401,8 @@ pub(super) fn emit_normalized_line(
 }
 
 pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {
-    if !line.contains("level=ERROR") {
+    let has_drain_err = line.to_ascii_lowercase().contains("failed to drain session");
+    if !line.contains("level=ERROR") && !has_drain_err {
         return None;
     }
     let raw_err = if let Some(idx) = line.find("error.error=\"") {
@@ -410,6 +411,8 @@ pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {
     } else if let Some(idx) = line.find("message=\"") {
         let rest = &line[idx + "message=\"".len()..];
         rest.split('"').next().unwrap_or(rest)
+    } else if has_drain_err {
+        "Failed to drain Session"
     } else {
         line
     };
@@ -420,6 +423,25 @@ pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {
 #[cfg(test)]
 mod pty_utf8_tests {
     use super::*;
+
+    #[test]
+    fn extract_opencode_stderr_error_detects_failed_to_drain_session() {
+        assert_eq!(
+            extract_opencode_stderr_error(
+                "timestamp=2026-12-14T06:14:01Z level=ERROR message=\"Failed to drain Session\""
+            )
+            .as_deref(),
+            Some("Failed to drain Session")
+        );
+        assert_eq!(
+            extract_opencode_stderr_error("Error: Failed to drain Session").as_deref(),
+            Some("Failed to drain Session")
+        );
+        assert_eq!(
+            extract_opencode_stderr_error("timestamp=2026-12-14T06:14:01Z level=INFO message=\"ok\""),
+            None
+        );
+    }
 
     #[test]
     fn read_pty_stream_recovers_from_invalid_utf8_without_stalling() {
