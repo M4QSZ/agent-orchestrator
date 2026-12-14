@@ -295,7 +295,7 @@ impl AgentCockpitApp {
             .border_color(primary.opacity(if is_dark { 0.34 } else { 0.28 }))
             .relative()
             .overflow_hidden()
-            .child(div().absolute().inset_0().bg(banner_bg))
+            .child(div().absolute().inset_0().rounded(crate::theme::radius::panel_inner()).bg(banner_bg))
             // Perched live animated Pet + Name + Status dot!
             .child(
                 h_flex()
@@ -415,6 +415,7 @@ impl AgentCockpitApp {
                                                         .child(
                                                             Icon::new(preset.icon())
                                                                 .size(ui_px(10.5))
+                                                                .flex_shrink_0()
                                                                 .text_color(if on {
                                                                     primary
                                                                 } else {
@@ -727,33 +728,8 @@ impl AgentCockpitApp {
                             } else {
                                 // Empty Chat (regular AND Assistant Chat): cleanly centered both
                                 // vertically & horizontally with scrollable overflow protection.
-                                let composer_slot = if personal {
-                                    let bot = self.active_bot();
-                                    let is_dark = cx.theme().is_dark();
-                                    let (primary, _, _) = Self::assistant_aura_colors(
-                                        bot.accent_rgb_u32(),
-                                        is_dark,
-                                        self.theme_monochrome_accent,
-                                        cx.theme().muted_foreground,
-                                    );
-                                    div()
-                                        .w_full()
-                                        .max_w(ui_px(786.))
-                                        .min_w_0()
-                                        .p(ui_px(3.))
-                                        .rounded(crate::theme::radius::panel())
-                                        .when(!cfg!(target_os = "windows"), |d| {
-                                            d.rounded_smoothing_ios()
-                                        })
-                                        .bg(primary.opacity(if is_dark { 0.10 } else { 0.08 }))
-                                        .border_1()
-                                        .border_color(primary.opacity(if is_dark { 0.28 } else { 0.24 }))
-                                        .child(self.render_composer_dock(true, false, chat_area_width, cx))
-                                        .into_any_element()
-                                } else {
-                                    self.render_composer_dock(true, false, chat_area_width, cx)
-                                        .into_any_element()
-                                };
+                                let composer_slot = self.render_composer_dock(true, false, chat_area_width, cx)
+                                    .into_any_element();
                                 div()
                                     .id("chat-welcome-scroll")
                                     .relative()

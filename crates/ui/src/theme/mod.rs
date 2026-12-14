@@ -25,6 +25,15 @@ pub(crate) const UI_FONT: &str = "Plus Jakarta Sans";
 /// Alias unificado hacia Plus Jakarta Sans para bloques técnicos, diffs y códigos OTP.
 pub(crate) const MONO_FONT: &str = "Plus Jakarta Sans";
 
+/// System font fallback for keyboard shortcut glyphs (`⌘`, `⌃`, `⇧`, `⌥`, `↵`) missing from Plus Jakarta Sans.
+pub(crate) const SHORTCUT_FONT: &str = if cfg!(target_os = "macos") {
+    ".AppleSystemUIFont"
+} else if cfg!(target_os = "windows") {
+    "Segoe UI Symbol"
+} else {
+    "sans-serif"
+};
+
 /// Registra los 6 pesos estáticos de Plus Jakarta Sans (Light..ExtraBold) en el sistema de texto de GPUI.
 pub(crate) fn register_fonts(cx: &mut gpui::App) {
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![

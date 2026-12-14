@@ -182,7 +182,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .h(ui_px(HEADER_HEIGHT))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(78.).max(ui_px(78.)) } else { ui_px(ACTION_CENTER - NAV_ICON / 2.) })
+                    .pl(if left_traffic_inset { px(88.).max(ui_px(88.)) } else { ui_px(ACTION_CENTER - NAV_ICON / 2.) })
                     .pr(ui_px(HEADER_INSET))
                     .gap_1p5()
                     .items_center()
@@ -316,6 +316,7 @@ impl AgentCockpitApp {
                                         this.sidebar_menu_open = false;
                                         this.sidebar_open = false;
                                         this.sidebar_auto_collapsed = false;
+                                        this.save_workspace_snapshot();
                                         cx.notify();
                                     })),
                             ),
@@ -428,6 +429,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
+                                            .font_family(crate::theme::SHORTCUT_FONT)
                                             .text_size(ui_px(10.))
                                             .text_color(muted)
                                             .child(new_chat_shortcut),
@@ -641,13 +643,23 @@ impl AgentCockpitApp {
                                     crate::i18n::tr(lang, "Error", "Error").into(),
                                     err_col,
                                 ));
-                            } else if let Some(ref attn) = th.needs_attention {
+                            } else if !dismissed_cur
+                                && let Some(ref attn) = th.needs_attention
+                            {
                                 let lower_attn = attn.to_ascii_lowercase();
                                 let needs_auth = lower_attn.contains("permis")
                                     || lower_attn.contains("aprob")
                                     || lower_attn.contains("autoriz");
+                                let is_paused_or_offline = lower_attn.contains("unavailable")
+                                    || lower_attn.contains("no está disponible")
+                                    || lower_attn.contains("offline")
+                                    || lower_attn.contains("pausado")
+                                    || lower_attn.contains("interrump")
+                                    || lower_attn.contains("corte/reinicio");
                                 let (prio, tag, dot) = if needs_auth {
                                     (1, crate::i18n::tr(lang, "Approve", "Permiso").into(), warn_col)
+                                } else if is_paused_or_offline {
+                                    (2, crate::i18n::tr(lang, "Paused", "Pausado").into(), warn_col)
                                 } else {
                                     (2, crate::i18n::tr(lang, "Ready", "Listo").into(), ok_col)
                                 };
@@ -1106,6 +1118,7 @@ impl AgentCockpitApp {
                                                         .hover(move |s| s.bg(row_hover_bg))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.recents_collapsed = !this.recents_collapsed;
+                                                            this.save_workspace_snapshot();
                                                             cx.notify();
                                                         }))
                                                         .child(
@@ -1219,6 +1232,7 @@ impl AgentCockpitApp {
                                                     .hover(move |s| s.bg(row_hover_bg))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.sidebar_more_open = !this.sidebar_more_open;
+                                                        this.save_workspace_snapshot();
                                                         cx.notify();
                                                     }))
                                                     .child(
@@ -1259,6 +1273,7 @@ impl AgentCockpitApp {
                                                                 .hover(move |s| s.bg(row_hover_bg))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                                     this.sidebar_archived_open = !this.sidebar_archived_open;
+                                                                    this.save_workspace_snapshot();
                                                                     cx.notify();
                                                                 }))
                                                                 .child(

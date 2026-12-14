@@ -453,8 +453,20 @@ impl AgentCockpitApp {
                                 make_wrapped_tooltip(
                                     crate::i18n::tr(
                                         lang,
-                                        "Native Liquid Glass across every background, sidebar, modal, and card. Pauses in Game Mode.",
-                                        "Vidrio líquido nativo en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego.",
+                                        if cfg!(target_os = "macos") {
+                                            "Native Liquid Glass across every background, sidebar, modal, and card. Pauses in Game Mode."
+                                        } else if cfg!(target_os = "windows") {
+                                            "Native Acrylic / Mica glass across every background, sidebar, modal, and card. Pauses in Game Mode."
+                                        } else {
+                                            "Compositor translucency across every background, sidebar, modal, and card. Pauses in Game Mode."
+                                        },
+                                        if cfg!(target_os = "macos") {
+                                            "Vidrio líquido nativo en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
+                                        } else if cfg!(target_os = "windows") {
+                                            "Vidrio Acrylic / Mica nativo en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
+                                        } else {
+                                            "Translucidez del compositor en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
+                                        },
                                     )
                                     .into(),
                                     w,

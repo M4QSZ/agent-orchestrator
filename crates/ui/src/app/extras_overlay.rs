@@ -447,7 +447,6 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_shrink_0()
                                     .occlude()
-                                    .bg(modal_bg)
                                     .pt(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
                                     .pb(ui_px(6.))
                                     .pl(if narrow_vp { ui_px(12.) } else { ui_px(16.) })

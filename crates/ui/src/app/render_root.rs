@@ -38,7 +38,7 @@ fn cycle_modal_focus(
     cx.stop_propagation();
 }
 
-pub(in crate::app) const SIDEBAR_MIN_W: f32 = 260.0;
+pub(in crate::app) const SIDEBAR_MIN_W: f32 = 270.0;
 pub(in crate::app) const RIGHT_PANEL_MIN_W: f32 = 260.0;
 pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
 pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 860.0;
@@ -796,6 +796,7 @@ impl Render for AgentCockpitApp {
                                     if ev.click_count >= 2 {
                                         this.right_panel_width = 380.0;
                                         this.right_panel_drag_preview = None;
+                                        this.save_workspace_snapshot();
                                     } else {
                                         this.right_panel_drag_preview = Some(crate::readability::logical(ev.position.x.as_f32()));
                                     }
@@ -977,6 +978,7 @@ impl Render for AgentCockpitApp {
                                     if ev.click_count >= 2 {
                                         this.sidebar_width = 280.0;
                                         this.sidebar_drag_preview = None;
+                                        this.save_workspace_snapshot();
                                     } else {
                                         this.sidebar_drag_preview = Some(this.sidebar_width);
                                     }
@@ -1086,6 +1088,7 @@ impl Render for AgentCockpitApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         if let Some(p) = this.sidebar_drag_preview.take() {
                             this.sidebar_width = p.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+                            this.save_workspace_snapshot();
                             cx.notify();
                         }
                     }))
@@ -1113,11 +1116,13 @@ impl Render for AgentCockpitApp {
                         let next = crate::readability::logical(ev.position.x.as_f32()).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                         this.sidebar_width = next;
                         this.sidebar_drag_preview = None;
+                        this.save_workspace_snapshot();
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         if let Some(p) = this.sidebar_drag_preview.take() {
                             this.sidebar_width = p.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+                            this.save_workspace_snapshot();
                             cx.notify();
                         }
                     }))
@@ -1167,6 +1172,7 @@ impl Render for AgentCockpitApp {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
                             this.right_panel_width = (vp_w - x).clamp(min_right_panel_w, max_right_panel_w);
+                            this.save_workspace_snapshot();
                             cx.notify();
                         }
                     }))
@@ -1192,11 +1198,13 @@ impl Render for AgentCockpitApp {
                         let w = (vp_w - crate::readability::logical(ev.position.x.as_f32())).clamp(min_right_panel_w, max_right_panel_w);
                         this.right_panel_width = w;
                         this.right_panel_drag_preview = None;
+                        this.save_workspace_snapshot();
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
                             this.right_panel_width = (vp_w - x).clamp(min_right_panel_w, max_right_panel_w);
+                            this.save_workspace_snapshot();
                             cx.notify();
                         }
                     }))
@@ -1517,7 +1525,7 @@ mod responsive_layout_tests {
     #[test]
     fn side_panels_enforce_260px_minimum() {
         let lay = compute_responsive_layout(1280.0, 180.0, 180.0, true, true);
-        assert!(lay.sidebar_w >= 260.0, "sidebar_w={} < 260", lay.sidebar_w);
+        assert!(lay.sidebar_w >= 270.0, "sidebar_w={} < 270", lay.sidebar_w);
         assert!(lay.right_panel_w >= 260.0, "right_panel_w={} < 260", lay.right_panel_w);
         assert!(lay.min_right_panel_w >= 260.0);
     }

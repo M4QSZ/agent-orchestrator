@@ -1162,6 +1162,7 @@ pub fn settings(en: bool, content: Content, scroll: &ScrollHandle, cx: &App) -> 
             d.child(
                 div()
                     .text_xs()
+                    .font_family(crate::theme::SHORTCUT_FONT)
                     .text_color(muted)
                     .child(if cfg!(target_os = "macos") {
                         "⌘ +   /   ⌘ −   /   ⌘ 0"

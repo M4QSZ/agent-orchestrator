@@ -46,6 +46,6 @@ pub use split_store::{
 pub use types::{
     ARCHIVE_RETENTION_DAYS, AppDataCleanupReport, CliRecoveryResult, MergeReport, ProjectSection,
     SavedAttachment, SavedMarathonState, SavedModelSelection, SavedModifiedFile, SavedQueuedPrompt,
-    SavedThread, SavedTurn, SavedUsageTotals, SavedWorkspaceState, TRASH_RETENTION_DAYS, TodoItem,
+    SavedThread, SavedTurn, SavedUsageTotals, SavedWindowBounds, SavedWorkspaceState, TRASH_RETENTION_DAYS, TodoItem,
     TrashedProject, purge_expired_workspace_items, retention_days_remaining,
 };

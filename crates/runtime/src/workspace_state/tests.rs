@@ -90,6 +90,14 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         ui_language: "en".into(),
         todos: Vec::new(),
         trashed_projects: Vec::new(),
+        sidebar_width: None,
+        sidebar_open: None,
+        recents_collapsed: false,
+        sidebar_more_open: false,
+        sidebar_archived_open: false,
+        right_panel_open: false,
+        right_panel_width: None,
+        window_bounds: None,
         threads: vec![SavedThread {
             id: "00000000-0000-0000-0000-000000000001".into(),
             title: "Refactor UI".into(),
@@ -137,6 +145,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             marathon: None,
             compaction_anchor: None,
             epoch_base_sha: None,
+            attention_dismissed_turns: None,
             turns: [
                 "Rate limit reached on OTPM; try again in 23s",
                 "HTTP 403: network_edge_blocked · unsupported region",
@@ -269,6 +278,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             marathon: None,
             compaction_anchor: None,
             epoch_base_sha: None,
+            attention_dismissed_turns: None,
             turns: (0..6).map(make_turn).collect(),
         }],
         ..Default::default()

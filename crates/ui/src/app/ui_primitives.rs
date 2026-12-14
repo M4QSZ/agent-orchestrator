@@ -141,6 +141,8 @@ pub(in crate::app) fn menu_pill_badge(
     } else {
         (pal.pill_bg, muted)
     };
+    let text: gpui::SharedString = text.into();
+    let uses_shortcut_glyph = text.contains('⌘') || text.contains('⌃') || text.contains('⇧') || text.contains('⌥') || text.contains('↵');
     div()
         .flex_shrink_0()
         .px_2()
@@ -156,10 +158,11 @@ pub(in crate::app) fn menu_pill_badge(
                 theme_pal.border
             })
         })
+        .when(uses_shortcut_glyph, |d| d.font_family(crate::theme::SHORTCUT_FONT))
         .text_size(ui_px(crate::theme::controls::CAPTION))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(col)
-        .child(text.into())
+        .child(text)
 }
 
 /// Unified elevated rounded-14px menu surface for all Cockpit popovers (concentric with 18px panels).
@@ -170,6 +173,7 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
         .p(ui_px(6.))
         .rounded(crate::theme::radius::surface())
         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+        .overflow_hidden()
         .bg(pal.menu_bg)
         .border_1()
         .border_color(pal.border)

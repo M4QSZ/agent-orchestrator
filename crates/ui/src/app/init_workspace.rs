@@ -26,6 +26,13 @@ pub(in crate::app) struct RestoredWorkspace {
     pub(in crate::app) restored_threads: Vec<ChatThread>,
     pub(in crate::app) restored_active_thread: Option<ThreadId>,
     pub(in crate::app) next_turn_uid: usize,
+    pub(in crate::app) sidebar_width: f32,
+    pub(in crate::app) sidebar_open: bool,
+    pub(in crate::app) recents_collapsed: bool,
+    pub(in crate::app) sidebar_more_open: bool,
+    pub(in crate::app) sidebar_archived_open: bool,
+    pub(in crate::app) right_panel_open: bool,
+    pub(in crate::app) right_panel_width: f32,
 }
 
 pub(in crate::app) fn restore_saved_workspace(
@@ -76,6 +83,13 @@ fn restore_workspace_in(
             restored_threads,
             restored_active_thread,
             next_turn_uid,
+            sidebar_width,
+            sidebar_open,
+            recents_collapsed,
+            sidebar_more_open,
+            sidebar_archived_open,
+            right_panel_open,
+            right_panel_width,
         ) = if let Some(mut ws) = saved_ws {
             let now_unix = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -241,14 +255,19 @@ fn restore_workspace_in(
                     (st.auto_resume_at, st.auto_resume_prompt)
                 };
                 let paused = paused || !available || stale_or_crash_resume;
-                let restored_attention = (!available && st.trashed_at.is_none())
-                    .then(|| unavailable_project(language).to_owned())
-                    .or_else(|| active_long_run.as_ref().map(|_| "Trabajo largo pausado".to_string()))
-                    .or_else(|| {
-                        stale_or_crash_resume.then(|| {
-                            "Pausado tras corte/reinicio para proteger cuota · usa /resume".to_string()
+                let attention_already_dismissed = st.attention_dismissed_turns == Some(turns.len());
+                let restored_attention = if attention_already_dismissed {
+                    None
+                } else {
+                    (!available && st.trashed_at.is_none())
+                        .then(|| unavailable_project(language).to_owned())
+                        .or_else(|| active_long_run.as_ref().map(|_| "Trabajo largo pausado".to_string()))
+                        .or_else(|| {
+                            stale_or_crash_resume.then(|| {
+                                "Pausado tras corte/reinicio para proteger cuota · usa /resume".to_string()
+                            })
                         })
-                    });
+                };
                 if let Some(ref lr) = active_long_run
                     && let Some(last_t) = turns.last_mut().filter(|t| !t.is_user)
                     && last_t.status_reason.is_none()
@@ -303,7 +322,7 @@ fn restore_workspace_in(
                     ).unwrap_or(st.pinned_rules),
                     worktree: st.worktree,
                     needs_attention: restored_attention,
-                    attention_dismissed_turns: None,
+                    attention_dismissed_turns: st.attention_dismissed_turns,
                     action_plan: restored_action_plan,
                     action_plan_collapsed: st.action_plan_collapsed,
                     marathon: st.marathon,
@@ -372,6 +391,13 @@ fn restore_workspace_in(
                 threads,
                 active_tid,
                 max_uid,
+                ws.sidebar_width.unwrap_or(280.0).clamp(270.0, 420.0),
+                ws.sidebar_open.unwrap_or(true),
+                ws.recents_collapsed,
+                ws.sidebar_more_open,
+                ws.sidebar_archived_open,
+                ws.right_panel_open,
+                ws.right_panel_width.unwrap_or(380.0).clamp(260.0, 720.0),
             )
         } else {
             (
@@ -398,6 +424,13 @@ fn restore_workspace_in(
                 Vec::new(),
                 None,
                 1usize,
+                280.0,
+                true,
+                false,
+                false,
+                false,
+                false,
+                380.0,
             )
         };
         RestoredWorkspace {
@@ -424,6 +457,13 @@ fn restore_workspace_in(
             restored_threads,
             restored_active_thread,
             next_turn_uid,
+            sidebar_width,
+            sidebar_open,
+            recents_collapsed,
+            sidebar_more_open,
+            sidebar_archived_open,
+            right_panel_open,
+            right_panel_width,
         }
 }
 
@@ -465,4 +505,65 @@ fn offline_project_keeps_its_chat_queue_and_files_when_another_project_is_open()
     assert_eq!(online.restored_active_thread, Some(id));
     assert_eq!(online.restored_threads[0].working_dir, offline);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+
+#[test]
+fn session_restore_persists_layout_and_suppresses_dismissed_attention() {
+    let id = ThreadId::new();
+    let root = std::env::temp_dir().join(format!("cockpit-restore-{id}"));
+    let proj = root.join("proj");
+    let offline = root.join("missing-proj");
+    std::fs::create_dir_all(&proj).unwrap();
+
+    let saved: SavedWorkspaceState = serde_json::from_value(serde_json::json!({
+        "active_working_dir": proj,
+        "open_projects": [proj, offline],
+        "active_thread_id": id.to_string(),
+        "ui_language": "en",
+        "sidebar_width": 210.0,
+        "sidebar_open": false,
+        "recents_collapsed": true,
+        "sidebar_more_open": true,
+        "sidebar_archived_open": true,
+        "right_panel_open": true,
+        "right_panel_width": 440.0,
+        "threads": [{
+            "id": id.to_string(),
+            "title": "Dismissed Offline Chat",
+            "working_dir": offline,
+            "last_kind": AgentKind::CodexCli,
+            "last_model_label": "Test",
+            "attention_dismissed_turns": 1,
+            "turns": [{
+                "id": 1,
+                "is_user": false,
+                "user_text": "",
+                "markdown_text": "Completed response",
+                "kind": AgentKind::CodexCli,
+                "model_label": "Test",
+                "working_dir": offline,
+                "was_active": false
+            }]
+        }]
+    }))
+    .unwrap();
+
+    let restored = restore_workspace_in(Some(saved), proj.clone(), &root);
+    assert!(restored.sidebar_width >= 270.0, "sidebar_width must clamp to >= 270px");
+    assert!(!restored.sidebar_open);
+    assert!(restored.recents_collapsed);
+    assert!(restored.sidebar_more_open);
+    assert!(restored.sidebar_archived_open);
+    assert!(restored.right_panel_open);
+    assert!((restored.right_panel_width - 440.0).abs() < 0.01);
+    assert_eq!(restored.restored_threads.len(), 1);
+    let th = &restored.restored_threads[0];
+    assert_eq!(th.attention_dismissed_turns, Some(1));
+    assert!(
+        th.needs_attention.is_none(),
+        "dismissed attention must not resurrect as unsolicited Ready/Paused on restart"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }

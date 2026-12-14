@@ -125,7 +125,7 @@ impl AgentCockpitApp {
         let is_compact = chat_area_w < 540.0;
         let is_tight = chat_area_w < 420.0;
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
-            let base = if pal.glass && !pal.high_contrast { 78. } else { 82. };
+            let base = 88.;
             px(base).max(ui_px(base))
         } else if docked_sidebar_open {
             if is_compact { ui_px(10.) } else { ui_px(16.) }
@@ -202,6 +202,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.sidebar_open = true;
                                             this.sidebar_auto_collapsed = false;
+                                            this.save_workspace_snapshot();
                                             cx.notify();
                                         })),
                                 )

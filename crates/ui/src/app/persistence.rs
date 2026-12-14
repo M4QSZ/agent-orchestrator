@@ -4,9 +4,29 @@ use super::*;
 
 impl AgentCockpitApp {
     pub(crate) fn save_workspace_on_close(&self, cx: &gpui::App) {
+        self.save_workspace_on_close_with_bounds(None, cx);
+    }
+
+    pub(crate) fn save_workspace_on_close_with_bounds(
+        &self,
+        window_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+        cx: &gpui::App,
+    ) {
         let live_draft = self.prompt_input.read(cx).value().to_string();
         self.flush_draft_index(&live_draft);
         let mut snap = self.build_workspace_snapshot();
+        if let Some(b) = window_bounds {
+            let w = b.size.width.as_f32();
+            let h = b.size.height.as_f32();
+            if w >= 340.0 && h >= 420.0 {
+                snap.window_bounds = Some(orchestrator_runtime::workspace_state::SavedWindowBounds {
+                    x: b.origin.x.as_f32(),
+                    y: b.origin.y.as_f32(),
+                    width: w,
+                    height: h,
+                });
+            }
+        }
         if let drafts::Owner::Chat(tid) = self.composers.owner {
             let tid_s = tid.to_string();
             if let Some(t) = snap.threads.iter_mut().find(|t| t.id == tid_s) {
@@ -227,6 +247,7 @@ impl AgentCockpitApp {
                 marathon: t.marathon.clone(),
                 compaction_anchor: t.compaction_anchor.clone(),
                 epoch_base_sha: t.epoch_base_sha.clone(),
+                attention_dismissed_turns: t.attention_dismissed_turns,
                 turns: t
                     .turns
                     .iter()
@@ -296,6 +317,14 @@ impl AgentCockpitApp {
             ui_language: self.ui_language.code().to_string(),
             todos: self.todos.clone(),
             trashed_projects: self.trashed_projects.clone(),
+            sidebar_width: Some(self.sidebar_width),
+            sidebar_open: Some(self.sidebar_open),
+            recents_collapsed: self.recents_collapsed,
+            sidebar_more_open: self.sidebar_more_open,
+            sidebar_archived_open: self.sidebar_archived_open,
+            right_panel_open: self.right_panel_open,
+            right_panel_width: Some(self.right_panel_width),
+            window_bounds: None,
             threads: saved_threads,
         }
     }

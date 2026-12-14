@@ -284,6 +284,7 @@ pub(super) fn reconstruct_thread_from_turns(
         marathon: None,
         compaction_anchor: None,
         epoch_base_sha: None,
+        attention_dismissed_turns: None,
         turns,
     }
 }

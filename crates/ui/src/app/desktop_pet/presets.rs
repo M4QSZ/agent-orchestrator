@@ -50,7 +50,7 @@ impl PetPreset {
         match self {
             Self::BasicTasks => LucideIconName::List,
             Self::CreativeDesigner => LucideIconName::Palette,
-            Self::Coding => LucideIconName::Terminal,
+            Self::Coding => LucideIconName::SquareTerminal,
         }
     }
 

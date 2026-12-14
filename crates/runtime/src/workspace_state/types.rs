@@ -207,6 +207,8 @@ pub struct SavedThread {
     pub compaction_anchor: Option<crate::compact_context::CompactionAnchor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch_base_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention_dismissed_turns: Option<usize>,
     #[serde(default)]
     pub turns: Vec<SavedTurn>,
 }
@@ -304,6 +306,15 @@ pub struct ProjectSection {
     pub collapsed: bool,
 }
 
+/// Persisted window geometry (logical pixels) for exact session restore.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct SavedWindowBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 fn default_theme_glass() -> bool {
     true
 }
@@ -361,6 +372,22 @@ pub struct SavedWorkspaceState {
     pub todos: Vec<TodoItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trashed_projects: Vec<TrashedProject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_open: Option<bool>,
+    #[serde(default)]
+    pub recents_collapsed: bool,
+    #[serde(default)]
+    pub sidebar_more_open: bool,
+    #[serde(default)]
+    pub sidebar_archived_open: bool,
+    #[serde(default)]
+    pub right_panel_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_panel_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_bounds: Option<SavedWindowBounds>,
     #[serde(default)]
     pub threads: Vec<SavedThread>,
 }
@@ -391,6 +418,14 @@ impl Default for SavedWorkspaceState {
             ui_language: String::new(),
             todos: Vec::new(),
             trashed_projects: Vec::new(),
+            sidebar_width: None,
+            sidebar_open: None,
+            recents_collapsed: false,
+            sidebar_more_open: false,
+            sidebar_archived_open: false,
+            right_panel_open: false,
+            right_panel_width: None,
+            window_bounds: None,
             threads: Vec::new(),
         }
     }

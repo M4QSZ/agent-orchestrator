@@ -260,8 +260,36 @@ fn main() {
                     size(px(w), px(h))
                 })
                 .unwrap_or_else(|| size(px(1280.), px(820.)));
-            let bounds = Bounds::centered(None, init_size, cx);
-            let initial_glass = orchestrator_runtime::workspace_state::load_workspace_state()
+            let saved_ws = orchestrator_runtime::workspace_state::load_workspace_state();
+            let bounds = saved_ws
+                .as_ref()
+                .and_then(|ws| ws.window_bounds)
+                .filter(|b| b.width.is_finite() && b.height.is_finite() && b.x.is_finite() && b.y.is_finite())
+                .map(|b| {
+                    let (max_w, max_h, min_x, min_y) = cx
+                        .primary_display()
+                        .map(|d| {
+                            let db = d.bounds();
+                            (
+                                db.size.width.as_f32().max(720.0),
+                                db.size.height.as_f32().max(520.0),
+                                db.origin.x.as_f32(),
+                                db.origin.y.as_f32(),
+                            )
+                        })
+                        .unwrap_or((1920.0, 1080.0, 0.0, 0.0));
+                    let w = b.width.clamp(680.0, max_w);
+                    let h = b.height.clamp(500.0, max_h);
+                    let x = b.x.clamp(min_x, (min_x + max_w - w).max(min_x));
+                    let y = b.y.clamp(min_y, (min_y + max_h - h).max(min_y));
+                    Bounds {
+                        origin: gpui::point(px(x), px(y)),
+                        size: size(px(w), px(h)),
+                    }
+                })
+                .unwrap_or_else(|| Bounds::centered(None, init_size, cx));
+            let initial_glass = saved_ws
+                .as_ref()
                 .map_or(true, |ws| ws.theme_glass)
                 && !orchestrator_runtime::offload::is_game_mode();
             let mut options = WindowOptions {
@@ -316,7 +344,7 @@ fn main() {
                 .detach();
                 let app_for_close = app_entity.clone();
                 window.on_window_should_close(cx, move |window, cx| {
-                    app_for_close.read(cx).save_workspace_on_close(cx);
+                    app_for_close.read(cx).save_workspace_on_close_with_bounds(Some(window.bounds()), cx);
                     orchestrator_runtime::system_audio::stop();
                     macos_glass::cleanup_window_glass(window);
                     #[cfg(target_os = "windows")]

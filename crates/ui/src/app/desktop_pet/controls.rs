@@ -478,6 +478,7 @@ impl DesktopPet {
                 div()
                     .absolute()
                     .inset_0()
+                    .rounded(crate::theme::radius::panel_inner())
                     .bg(top_glow),
             )
             .when(is_glass, |el| {
@@ -489,6 +490,7 @@ impl DesktopPet {
                         .left_0()
                         .right_0()
                         .h(ui_px(1.5))
+                        .rounded_t(crate::theme::radius::panel_inner())
                         .bg(glass_rim_highlight),
                 )
             })
@@ -620,6 +622,7 @@ impl DesktopPet {
                                                 .child(
                                                     gpui_kit::component::Icon::new(preset.icon())
                                                         .size(ui_px(10.5))
+                                                        .flex_shrink_0()
                                                         .text_color(if on { fg } else { muted }),
                                                 )
                                                 .child(

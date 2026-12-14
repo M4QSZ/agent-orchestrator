@@ -302,6 +302,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Icon::new(preset.icon())
                                             .size(ui_px(13.))
+                                            .flex_shrink_0()
                                             .text_color(if on { fg } else { muted }),
                                     )
                                     .child(
