@@ -56,25 +56,28 @@ pub fn build_glm53_remote_bootstrap_cmd(tier: Glm53Tier, ctx: u32) -> String {
 /// Genera el comando remoto para instalar Ollama en `/content/ollama` (0 GB en el PC local),
 /// descargar el modelo adecuado a la VRAM (`T4`/`L4`/`A100`/`H100`), crear el alias de Cockpit
 /// y exponer `/v1` + `/v1/messages` únicamente en `127.0.0.1:8090` una vez descargado.
-pub fn build_ollama_remote_bootstrap_cmd(
-    ollama_tag: &str,
-    model_alias: &str,
-    ctx: u32,
-) -> String {
+pub fn build_ollama_remote_bootstrap_cmd(ollama_tag: &str, model_alias: &str, ctx: u32) -> String {
     let tag_q = sh_quote(ollama_tag);
     let alias_q = sh_quote(model_alias);
     format!(
-        "mkdir -p /content/ollama && \
-         export OLLAMA_MODELS=/content/ollama OLLAMA_KEEP_ALIVE=30m OLLAMA_CONTEXT_LENGTH={ctx} && \
-         if ! command -v ollama >/dev/null 2>&1; then curl -fsSL https://ollama.com/install.sh | sh >/content/ollama/install.log 2>&1; fi && \
-         OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/content/ollama/pull.log 2>&1 & \
-         PULL_PID=$!; \
-         for i in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break; sleep 1; done && \
-         OLLAMA_HOST=127.0.0.1:11434 ollama pull {tag_q} >/content/ollama/model_pull.log 2>&1 && \
-         OLLAMA_HOST=127.0.0.1:11434 ollama cp {tag_q} {alias_q} >/dev/null 2>&1 && \
-         kill $PULL_PID >/dev/null 2>&1 || true; sleep 1; \
-         OLLAMA_HOST=127.0.0.1:{DEFAULT_MAYA_REMOTE_PORT} OLLAMA_MODELS=/content/ollama OLLAMA_KEEP_ALIVE=30m OLLAMA_CONTEXT_LENGTH={ctx} \
-         nohup ollama serve >/content/ollama/server.log 2>&1 &"
+        r#"set -euo pipefail
+mkdir -p /content/ollama
+export OLLAMA_MODELS=/content/ollama OLLAMA_KEEP_ALIVE=15m OLLAMA_CONTEXT_LENGTH={ctx}
+export OLLAMA_HOST=127.0.0.1:{DEFAULT_MAYA_REMOTE_PORT}
+if ! command -v ollama >/dev/null; then
+    if ! command -v zstd >/dev/null; then
+        apt-get -qq update
+        apt-get -qq install -y --no-install-recommends zstd
+    fi
+    curl -fsSL --retry 2 https://ollama.com/download/ollama-linux-amd64.tar.zst | tar --zstd -xf - -C /usr/local
+fi
+nohup ollama serve </dev/null >/content/ollama/server.log 2>&1 &
+for i in $(seq 1 30); do
+    if curl -fsS "http://$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+ollama pull {tag_q} >/content/ollama/pull.log 2>&1 || {{ tail -c 400 /content/ollama/pull.log; exit 1; }}
+ollama cp {tag_q} {alias_q}"#
     )
 }
 
@@ -124,21 +127,21 @@ pub fn register_colab_llm_plan(
     );
 
     // 1. Registrar en custom-models.json para Claude Code y OpenCode (chat + subagentes).
-    let _ = crate::models::upsert_custom_model(crate::models::CustomModel {
+    crate::models::upsert_custom_model(crate::models::CustomModel {
         id: model_id.clone(),
         label: format!("{} (Claude)", plan.display_label),
         kind: AgentKind::ClaudeCode,
         hint: hint.clone(),
-    });
-    let _ = crate::models::upsert_custom_model(crate::models::CustomModel {
+    })?;
+    crate::models::upsert_custom_model(crate::models::CustomModel {
         id: format!("{opencode_prefix}/{model_id}"),
         label: format!("{} (OpenCode)", plan.display_label),
         kind: AgentKind::OpenCode,
         hint,
-    });
+    })?;
 
     // 2. Registrar proveedores loopback estrictos en external-providers.json (reutilizando universal.rs).
-    let _ = crate::provider_api::upsert_custom_provider(crate::provider_api::ExternalProviderConfig {
+    crate::provider_api::upsert_custom_provider(crate::provider_api::ExternalProviderConfig {
         id: "colab-llm-openai".into(),
         name: format!("Google Colab {} (OpenAI /v1)", plan.gpu.short_label()),
         protocol: crate::provider_api::UniversalProtocol::OpenAiCompat,
@@ -147,8 +150,8 @@ pub fn register_colab_llm_plan(
         default_model: model_id.clone(),
         prompt_caching: true,
         is_local: true,
-    });
-    let _ = crate::provider_api::upsert_custom_provider(crate::provider_api::ExternalProviderConfig {
+    })?;
+    crate::provider_api::upsert_custom_provider(crate::provider_api::ExternalProviderConfig {
         id: "colab-llm-anthropic".into(),
         name: format!(
             "Google Colab {} (Anthropic /v1/messages)",
@@ -160,14 +163,15 @@ pub fn register_colab_llm_plan(
         default_model: model_id.clone(),
         prompt_caching: true,
         is_local: true,
-    });
+    })?;
 
     Ok(model_id)
 }
 
 /// Registra el modelo Colab GLM-5.3 en `custom-models.json` y los proveedores loopback en `external-providers.json`.
 pub fn register_colab_llm_model(tier: Glm53Tier, local_port: u16) -> Result<String, String> {
-    let plan = ColabLlmSize::Ultra.resolve_for(&[ColabGpu::G4], &[], Some(100.0), tier, None, None)?;
+    let plan =
+        ColabLlmSize::Ultra.resolve_for(&[ColabGpu::G4], &[], Some(100.0), tier, None, None)?;
     register_colab_llm_plan(&plan, local_port)
 }
 
@@ -179,17 +183,36 @@ pub fn unregister_colab_llm_models() {
         let _ = crate::models::remove_custom_model(AgentKind::OpenCode, &format!("colab-g4/{id}"));
         let _ = crate::models::remove_custom_model(AgentKind::OpenCode, &format!("colab/{id}"));
     }
-    for size in [ColabLlmSize::Small, ColabLlmSize::Medium, ColabLlmSize::Large] {
+    for size in [
+        ColabLlmSize::Small,
+        ColabLlmSize::Medium,
+        ColabLlmSize::Large,
+    ] {
         let id = size.model_id(Glm53Tier::T251);
         let _ = crate::models::remove_custom_model(AgentKind::ClaudeCode, &id);
         let _ = crate::models::remove_custom_model(AgentKind::OpenCode, &format!("colab/{id}"));
     }
+    let provider_path = crate::provider_api::universal::custom_providers_path();
+    if let Ok(raw) = std::fs::read(&provider_path)
+        && let Ok(mut entries) = serde_json::from_slice::<Vec<serde_json::Value>>(&raw)
+    {
+        let before = entries.len();
+        entries.retain(|p| {
+            !matches!(
+                p["id"].as_str(),
+                Some("colab-llm-openai" | "colab-llm-anthropic")
+            ) || !p["is_local"].as_bool().unwrap_or(false)
+        });
+        if entries.len() != before
+            && let Ok(data) = serde_json::to_vec_pretty(&entries)
+        {
+            let _ = std::fs::write(provider_path, data);
+        }
+    }
     if let Some(active_id) = load_state().model_id {
         let _ = crate::models::remove_custom_model(AgentKind::ClaudeCode, &active_id);
-        let _ = crate::models::remove_custom_model(
-            AgentKind::OpenCode,
-            &format!("colab/{active_id}"),
-        );
+        let _ =
+            crate::models::remove_custom_model(AgentKind::OpenCode, &format!("colab/{active_id}"));
         let _ = crate::models::remove_custom_model(
             AgentKind::OpenCode,
             &format!("colab-g4/{active_id}"),
@@ -226,11 +249,19 @@ pub fn start_llm_adaptive(
     ctx_override: Option<u32>,
     port_override: Option<u16>,
 ) -> Result<ColabStatusSnapshot, String> {
+    let _reservation = super::reserve_runner()?;
     let local_port = port_override.unwrap_or(DEFAULT_COLAB_LLM_PORT);
     let _ = validate_local_endpoint(&format!("http://127.0.0.1:{local_port}/v1"))?;
     let now = chrono::Utc::now().timestamp();
 
     let mut state = load_state();
+    if state.session_id.is_some() || state.phase.is_active() {
+        return Err(
+            "Hay otra sesión de Cockpit. Consulta /colab status antes de iniciar otra.".into(),
+        );
+    }
+    // Never mistake a local service already on this port for a successful tunnel.
+    std::net::TcpListener::bind(("127.0.0.1", local_port)).map_err(|e| e.to_string())?;
     // 0. Consultar capacidades reales de la cuenta (`eligibleGpus` + saldo CU) para adaptar automáticamente.
     let live_usage = query_colab_usage_with_capabilities()
         .ok()
@@ -240,7 +271,7 @@ pub fn start_llm_adaptive(
         state.last_usage = Some(live_usage.clone());
     }
 
-    let plan = match size.resolve_for(
+    let mut plan = match size.resolve_for(
         &live_usage.eligible_gpus,
         &live_usage.ineligible_gpus,
         live_usage.remaining_cu,
@@ -278,7 +309,34 @@ pub fn start_llm_adaptive(
     let _ = save_state(&state);
 
     // 1. Provisionar VM con la GPU adaptada (`colab new -s cockpit-llm --gpu <GPU>`).
-    let start_out = match run_colab_cli(&build_start_gpu_args(plan.gpu)) {
+    let mut start = run_colab_cli(&build_start_gpu_args(plan.gpu));
+    // A 503 indicates unavailable capacity, not a guarantee that all GPUs are busy.
+    // Retry at most once on the smaller T4 only when no GPU or size was requested.
+    if size == ColabLlmSize::Auto
+        && gpu_override.is_none()
+        && plan.gpu != ColabGpu::T4
+        && live_usage.eligible_gpus.contains(&ColabGpu::T4)
+        && start.as_ref().is_err_and(|e| e.contains("HTTP 503"))
+    {
+        plan = ColabLlmSize::Small.resolve_for(
+            &live_usage.eligible_gpus,
+            &live_usage.ineligible_gpus,
+            live_usage.remaining_cu,
+            tier,
+            Some(ColabGpu::T4),
+            None,
+        )?;
+        state.active_profile = Some(ColabProfile::Llm {
+            size: plan.effective_size,
+            gpu: plan.gpu,
+            model_id: plan.model_id.clone(),
+            ctx: plan.ctx,
+            local_port,
+        });
+        state.gpu = Some(plan.gpu.label().into());
+        start = run_colab_cli(&build_start_gpu_args(plan.gpu));
+    }
+    let start_out = match start {
         Ok(out) => out,
         Err(e) => {
             state.phase = ColabStatePhase::Error;
@@ -292,69 +350,89 @@ pub fn start_llm_adaptive(
     state.session_id = Some(session_id.clone());
     let _ = save_state(&state);
 
-    // 2. Arrancar servidor LLM en `/content` remoto (Ollama para T4/L4/A100/H100 o Project Maya para G4 Ultra).
-    let bootstrap_cmd = if plan.uses_maya {
-        build_glm53_remote_bootstrap_cmd(plan.glm53_tier.unwrap_or(tier), plan.ctx)
-    } else {
-        build_ollama_remote_bootstrap_cmd(&plan.backend_model, &plan.model_id, plan.ctx)
-    };
-    let bootstrap_py = format!(
-        "import subprocess\ncmd = {bootstrap_cmd:?}\nsubprocess.Popen(['bash', '-lc', cmd], start_new_session=True)\nprint('COCKPIT_COLAB_LLM_LAUNCHED')\n"
-    );
-    if let Err(e) = run_colab_exec_script(&session_id, &bootstrap_py) {
-        state.phase = ColabStatePhase::Error;
-        state.last_error = Some(e.clone());
+    // A provisioned VM must also be released if setup, registration or SSH fails.
+    let started = (|| -> Result<String, String> {
+        // 2. Arrancar servidor LLM en `/content` remoto (Ollama para T4/L4/A100/H100 o Project Maya para G4 Ultra).
+        let bootstrap_cmd = if plan.uses_maya {
+            build_glm53_remote_bootstrap_cmd(plan.glm53_tier.unwrap_or(tier), plan.ctx)
+        } else {
+            build_ollama_remote_bootstrap_cmd(&plan.backend_model, &plan.model_id, plan.ctx)
+        };
+        let bootstrap_py = format!(
+            "import subprocess\ncmd = {}\nsubprocess.run(['bash', '-lc', cmd], check=True)\nprint('COCKPIT_COLAB_LLM_LAUNCHED')\n",
+            serde_json::to_string(&bootstrap_cmd).map_err(|e| e.to_string())?
+        );
+        let report = run_colab_exec_script(&session_id, &bootstrap_py)?;
+        if !report.contains("COCKPIT_COLAB_LLM_LAUNCHED") {
+            return Err("Colab no confirmó el inicio del modelo.".into());
+        }
+
+        // 3. Abrir túnel SSH local estricto 127.0.0.1:<local_port> -> 127.0.0.1:8090 vía `colab ssh --proxy-mode`.
+        state.phase = ColabStatePhase::Tunneling;
         let _ = save_state(&state);
-        return Err(e);
-    }
 
-    // 3. Abrir túnel SSH local estricto 127.0.0.1:<local_port> -> 127.0.0.1:8090 vía `colab ssh --proxy-mode`.
-    state.phase = ColabStatePhase::Tunneling;
-    let _ = save_state(&state);
+        let platform = HostPlatform::current();
+        let effective_colab_bin = resolve_effective_colab_bin(platform);
+        let wsl_distro = std::env::var("COCKPIT_COLAB_WSL_DISTRO").ok();
+        let identity_opt = resolve_existing_colab_ssh_key();
+        let tunnel_inv = build_colab_proxy_ssh_tunnel_command(
+            &session_id,
+            local_port,
+            DEFAULT_MAYA_REMOTE_PORT,
+            effective_colab_bin.as_deref(),
+            identity_opt.as_deref(),
+            platform,
+            wsl_distro.as_deref(),
+        );
+        let child = hidden_command(&tunnel_inv.program)
+            .args(&tunnel_inv.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| {
+                state.phase = ColabStatePhase::Error;
+                state.last_error = Some(format!("No se pudo lanzar el túnel SSH local: {e}"));
+                let _ = save_state(&state);
+                format!("No se pudo lanzar el túnel SSH local: {e}")
+            })?;
+        state.tunnel_pid = Some(child.id());
+        let _ = save_state(&state);
 
-    let platform = HostPlatform::current();
-    let effective_colab_bin = resolve_effective_colab_bin(platform);
-    let wsl_distro = std::env::var("COCKPIT_COLAB_WSL_DISTRO").ok();
-    let identity_opt = resolve_existing_colab_ssh_key();
-    let tunnel_inv = build_colab_proxy_ssh_tunnel_command(
-        &session_id,
-        local_port,
-        DEFAULT_MAYA_REMOTE_PORT,
-        effective_colab_bin.as_deref(),
-        identity_opt.as_deref(),
-        platform,
-        wsl_distro.as_deref(),
-    );
-    let child = hidden_command(&tunnel_inv.program)
-        .args(&tunnel_inv.args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| {
+        // 4. Esperar `200 OK` en `/v1/models` (permite override corto para pruebas/cold start largo).
+        let default_wait = if plan.uses_maya { 1_200 } else { 600 };
+        let wait_secs = std::env::var("COCKPIT_COLAB_READY_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(default_wait);
+        wait_for_local_models_ready(local_port, wait_secs)?;
+        register_colab_llm_plan(&plan, local_port)
+    })();
+    let model_id = match started {
+        Ok(id) => id,
+        Err(e) => {
+            if let Some(pid) = state.tunnel_pid.take() {
+                kill_pid_hidden(pid);
+            }
+            unregister_colab_llm_models();
+            let result = run_colab_cli(&["stop".into(), "-s".into(), session_id.clone()]);
+            let detail = match result {
+                Ok(_) => {
+                    state.session_id = None;
+                    state.gpu = None;
+                    state.active_profile = None;
+                    state.started_at_utc = None;
+                    e
+                }
+                Err(err) => format!("{e}. No se pudo detener {session_id}: {err}"),
+            };
             state.phase = ColabStatePhase::Error;
-            state.last_error = Some(format!("No se pudo lanzar el túnel SSH local: {e}"));
+            state.last_error = Some(detail.clone());
+            state.last_usage = query_colab_usage_with_capabilities().ok();
             let _ = save_state(&state);
-            format!("No se pudo lanzar el túnel SSH local: {e}")
-        })?;
-    state.tunnel_pid = Some(child.id());
-    let _ = save_state(&state);
-
-    // 4. Esperar `200 OK` en `/v1/models` (permite override corto para pruebas/cold start largo).
-    let default_wait = if plan.uses_maya { 1_200 } else { 600 };
-    let wait_secs = std::env::var("COCKPIT_COLAB_READY_TIMEOUT_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(default_wait);
-    if let Err(e) = wait_for_local_models_ready(local_port, wait_secs) {
-        state.phase = ColabStatePhase::Error;
-        state.last_error = Some(e.clone());
-        let _ = save_state(&state);
-        return Err(e);
-    }
-
-    // 5. Registrar modelo automáticamente en custom-models.json + external-providers.json.
-    let model_id = register_colab_llm_plan(&plan, local_port)?;
+            return Err(detail);
+        }
+    };
     state.model_id = Some(model_id);
     state.phase = ColabStatePhase::Ready;
     state.last_activity_utc = chrono::Utc::now().timestamp();
@@ -395,59 +473,42 @@ fn resolve_existing_colab_ssh_key() -> Option<String> {
 /// Detiene una sesión Colab específica (o la activa), mata túneles, limpia modelos y verifica `0.00/hr`.
 pub fn stop_session(session_id_override: Option<&str>) -> Result<ColabStatusSnapshot, String> {
     let mut state = load_state();
-    state.phase = ColabStatePhase::Stopping;
-    let _ = save_state(&state);
-
-    if let Some(pid) = state.tunnel_pid.take() {
-        kill_pid_hidden(pid);
-    }
-
     let target = session_id_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| state.session_id.clone());
-
-    let stop_args = match target {
-        Some(ref sid) => vec!["stop".to_string(), "-s".into(), sid.clone()],
-        None => vec!["stop".to_string(), "--all".into()],
-    };
-    let stop_res = run_colab_cli(&stop_args);
-
-    unregister_colab_llm_models();
-
-    let usage_after = query_colab_usage_with_capabilities().unwrap_or_default();
-
+        .or(state.session_id.as_deref())
+        .ok_or("No hay una sesión propia de Cockpit para detener.")?
+        .to_string();
+    let ours = state.session_id.as_deref() == Some(&target);
+    if ours {
+        state.phase = ColabStatePhase::Stopping;
+        let _ = save_state(&state);
+    }
+    let stopped = run_colab_cli(&["stop".into(), "-s".into(), target]);
+    if !ours {
+        stopped?;
+        return Ok(super::refresh_status_snapshot());
+    }
+    if let Err(e) = stopped {
+        state.phase = ColabStatePhase::Error;
+        state.last_error = Some(e.clone());
+        let _ = save_state(&state);
+        return Err(e);
+    }
+    if let Some(pid) = state.tunnel_pid.take() {
+        kill_pid_hidden(pid);
+    }
+    if state.model_id.is_some() {
+        unregister_colab_llm_models();
+    }
+    state.phase = ColabStatePhase::Stopped;
     state.active_profile = None;
     state.session_id = None;
     state.gpu = None;
     state.model_id = None;
     state.started_at_utc = None;
-    state.last_usage = Some(usage_after.clone());
-
-    match stop_res {
-        Ok(_) => {
-            state.phase = ColabStatePhase::Stopped;
-            if !usage_after.is_zero_burn() {
-                state.last_error = Some(format!(
-                    "Aviso: `colab usage` aún reporta {:.2} CU/hr tras `colab stop`. Verifica con `/colab stop`.",
-                    usage_after.cu_per_hour
-                ));
-            } else {
-                state.last_error = None;
-            }
-            let _ = save_state(&state);
-            Ok(status_snapshot_from_state(state, true))
-        }
-        Err(e) => {
-            state.phase = if usage_after.is_zero_burn() {
-                ColabStatePhase::Stopped
-            } else {
-                ColabStatePhase::Error
-            };
-            state.last_error = Some(e.clone());
-            let _ = save_state(&state);
-            Err(e)
-        }
-    }
+    state.last_error = None;
+    state.last_usage = None;
+    save_state(&state)?;
+    Ok(status_snapshot_from_state(state, true))
 }

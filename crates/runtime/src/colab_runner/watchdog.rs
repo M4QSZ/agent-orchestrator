@@ -7,10 +7,15 @@ use super::{load_state, save_state, status_snapshot_from_state};
 
 /// Calcula segundos restantes antes del auto-stop cuando hay sesión activa.
 pub fn idle_remaining_secs(state: &ColabRunnerState, now_utc: i64) -> Option<u64> {
-    if !matches!(state.phase, ColabStatePhase::Ready | ColabStatePhase::Tunneling) {
+    if !matches!(
+        state.phase,
+        ColabStatePhase::Ready | ColabStatePhase::Tunneling
+    ) {
         return None;
     }
-    let timeout_secs = i64::from(ColabRunnerState::clamp_idle_timeout(state.idle_timeout_mins)) * 60;
+    let timeout_secs = i64::from(ColabRunnerState::clamp_idle_timeout(
+        state.idle_timeout_mins,
+    )) * 60;
     let anchor = if state.last_activity_utc > 0 {
         state.last_activity_utc
     } else {
@@ -22,10 +27,15 @@ pub fn idle_remaining_secs(state: &ColabRunnerState, now_utc: i64) -> Option<u64
 
 /// Devuelve `true` cuando una sesión activa superó el tiempo máximo de inactividad.
 pub fn should_auto_stop(state: &ColabRunnerState, now_utc: i64) -> bool {
-    if !matches!(state.phase, ColabStatePhase::Ready | ColabStatePhase::Tunneling) {
+    if !matches!(
+        state.phase,
+        ColabStatePhase::Ready | ColabStatePhase::Tunneling
+    ) {
         return false;
     }
-    let timeout_secs = i64::from(ColabRunnerState::clamp_idle_timeout(state.idle_timeout_mins)) * 60;
+    let timeout_secs = i64::from(ColabRunnerState::clamp_idle_timeout(
+        state.idle_timeout_mins,
+    )) * 60;
     let anchor = if state.last_activity_utc > 0 {
         state.last_activity_utc
     } else {
@@ -40,11 +50,15 @@ pub fn check_idle_and_autostop(now_utc: i64) -> Option<ColabStatusSnapshot> {
     if !should_auto_stop(&state, now_utc) {
         return None;
     }
-    let sid = state.session_id.clone();
-    match stop_session(sid.as_deref()) {
-        Ok(snap) => Some(snap),
-        Err(_) => force_stop_all().ok(),
+    // The idle watchdog must never stop other runtimes on the account.
+    // A job still holding this lock is doing work, even during a long model download.
+    let _reservation = super::reserve_runner().ok()?;
+    let state = load_state();
+    if !should_auto_stop(&state, now_utc) {
+        return None;
     }
+    let sid = state.session_id.as_deref()?;
+    stop_session(Some(sid)).ok()
 }
 
 /// Parada forzada de emergencia: mata túneles, detiene TODAS las sesiones Colab activas,

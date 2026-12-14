@@ -22,7 +22,8 @@ sess-l4-02    L4     active   1.96/hr     3m
     assert_eq!(parsed[1].gpu, "L4");
     assert_eq!(parsed[1].cu_per_hour, Some(1.96));
 
-    let json_raw = r#"[{"id":"s-99","gpu":"A100","status":"running","cu_per_hour":6.89,"uptime":"5m"}]"#;
+    let json_raw =
+        r#"[{"id":"s-99","gpu":"A100","status":"running","cu_per_hour":6.89,"uptime":"5m"}]"#;
     let parsed_json = parse_colab_sessions(json_raw);
     assert_eq!(parsed_json.len(), 1);
     assert_eq!(parsed_json[0].id, "s-99");
@@ -57,13 +58,15 @@ Current burn rate: 10.05 CU/hr
     assert_eq!(uj.remaining_cu, Some(200.0));
 
     // Formato real de `google-colab-cli 0.8.1`:
-    let real_v08 = "Current balance: 0.00 compute units\nUsage rate: 0.00/hr\nActive assignments: 0\n";
+    let real_v08 =
+        "Current balance: 0.00 compute units\nUsage rate: 0.00/hr\nActive assignments: 0\n";
     let uv08 = parse_colab_usage(real_v08);
     assert!(uv08.is_zero_burn());
     assert_eq!(uv08.remaining_cu, Some(0.0));
     assert_eq!(uv08.active_sessions, 0);
 
-    let real_v08_active = "Current balance: 94.12 compute units\nUsage rate: 10.05/hr\nActive assignments: 2\n";
+    let real_v08_active =
+        "Current balance: 94.12 compute units\nUsage rate: 10.05/hr\nActive assignments: 2\n";
     let uv08_a = parse_colab_usage(real_v08_active);
     assert!(!uv08_a.is_zero_burn());
     assert_eq!(uv08_a.remaining_cu, Some(94.12));
@@ -191,13 +194,17 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
     );
     assert_eq!(proxy_win_native.program, "ssh.exe");
     assert_eq!(proxy_win_native.mode, "native-ssh");
-    assert!(proxy_win_native
-        .args
-        .contains(&"127.0.0.1:18100:127.0.0.1:8090".into()));
-    assert!(proxy_win_native
-        .args
-        .iter()
-        .any(|a| a.contains("ssh --proxy-mode -s cockpit-llm")));
+    assert!(
+        proxy_win_native
+            .args
+            .contains(&"127.0.0.1:18100:127.0.0.1:8090".into())
+    );
+    assert!(
+        proxy_win_native
+            .args
+            .iter()
+            .any(|a| a.contains("ssh --proxy-mode -s cockpit-llm"))
+    );
 
     // ProxyCommand SSH en WSL2 cuando no hay binario Windows.
     let proxy_win_wsl = build_colab_proxy_ssh_tunnel_command(
@@ -211,11 +218,13 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
     );
     assert_eq!(proxy_win_wsl.program, "wsl.exe");
     assert_eq!(proxy_win_wsl.mode, "wsl2-ssh");
-    assert!(proxy_win_wsl
-        .args
-        .last()
-        .unwrap()
-        .contains("ssh --proxy-mode -s cockpit-llm"));
+    assert!(
+        proxy_win_wsl
+            .args
+            .last()
+            .unwrap()
+            .contains("ssh --proxy-mode -s cockpit-llm")
+    );
 
     // ProxyCommand SSH nativo en Unix.
     let proxy_unix = build_colab_proxy_ssh_tunnel_command(
@@ -228,9 +237,11 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
         None,
     );
     assert_eq!(proxy_unix.program, "ssh");
-    assert!(proxy_unix
-        .args
-        .contains(&"127.0.0.1:18100:127.0.0.1:8090".into()));
+    assert!(
+        proxy_unix
+            .args
+            .contains(&"127.0.0.1:18100:127.0.0.1:8090".into())
+    );
 
     let ssh_unix = build_ssh_tunnel_command(
         "colab-s1",
@@ -241,7 +252,11 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
         None,
     );
     assert_eq!(ssh_unix.program, "ssh");
-    assert!(ssh_unix.args.contains(&"127.0.0.1:18100:127.0.0.1:8090".into()));
+    assert!(
+        ssh_unix
+            .args
+            .contains(&"127.0.0.1:18100:127.0.0.1:8090".into())
+    );
     assert!(ssh_unix.args.contains(&COLAB_SSH_KEY_PATH.into()));
 
     let ssh_win = build_ssh_tunnel_command(
@@ -253,19 +268,18 @@ fn builds_g4_start_without_high_mem_and_strict_local_ssh_tunnel() {
         None,
     );
     assert_eq!(ssh_win.program, "wsl.exe");
-    assert!(ssh_win
-        .args
-        .last()
-        .unwrap()
-        .contains("127.0.0.1:18100:127.0.0.1:8090"));
+    assert!(
+        ssh_win
+            .args
+            .last()
+            .unwrap()
+            .contains("127.0.0.1:18100:127.0.0.1:8090")
+    );
 }
 
 #[test]
 fn auto_detects_windows_colab_exe_in_home_local_bin() {
-    let tmp = std::env::temp_dir().join(format!(
-        "cockpit_colab_test_home_{}",
-        std::process::id()
-    ));
+    let tmp = std::env::temp_dir().join(format!("cockpit_colab_test_home_{}", std::process::id()));
     let bin_dir = tmp.join(".local").join("bin");
     let _ = std::fs::create_dir_all(&bin_dir);
     let fake_exe = bin_dir.join("colab.exe");
@@ -279,13 +293,11 @@ fn auto_detects_windows_colab_exe_in_home_local_bin() {
 
 #[test]
 fn plans_ephemeral_3d_and_audio_jobs_with_stop_guaranteed() {
-    let seq = plan_ephemeral_3d_commands(
-        ColabGpu::L4,
-        "s3d",
-        Some("hero.png"),
-        "out/hero.glb",
+    let seq = plan_ephemeral_3d_commands(ColabGpu::L4, "s3d", Some("hero.png"), "out/hero.glb");
+    assert_eq!(
+        seq.first().unwrap(),
+        &vec!["new", "-s", "s3d", "--gpu", "L4"]
     );
-    assert_eq!(seq.first().unwrap(), &vec!["new", "-s", "s3d", "--gpu", "L4"]);
     assert_eq!(seq.last().unwrap(), &vec!["stop", "-s", "s3d"]);
 
     let py3d = build_3d_remote_command(
@@ -315,7 +327,9 @@ fn parses_ccu_info_eligible_gpus_and_adapts_llm_sizes_globally() {
 2026-12-08 02:21:20,755 - colab_cli.client - DEBUG - Response Body: )]}'
 {"currentBalance":0, "consumptionRateHourly":0, "assignmentsCount":0, "eligibleGpus":["T4"], "ineligibleGpus":["H100", "G4", "A100", "L4"], "eligibleTpus":["V5E1"], "ineligibleTpus":["V6E1"]}
 "#;
-    let mut usage = parse_colab_usage("Current balance: 0.00 compute units\nUsage rate: 0.00/hr\nActive assignments: 0\n");
+    let mut usage = parse_colab_usage(
+        "Current balance: 0.00 compute units\nUsage rate: 0.00/hr\nActive assignments: 0\n",
+    );
     merge_ccu_capabilities_from_text(&mut usage, stderr_log);
     assert_eq!(usage.eligible_gpus, vec![ColabGpu::T4]);
     assert_eq!(
@@ -409,4 +423,83 @@ fn parses_ccu_info_eligible_gpus_and_adapts_llm_sizes_globally() {
     assert!(ollama_cmd.contains("OLLAMA_MODELS=/content/ollama"));
     assert!(ollama_cmd.contains("127.0.0.1:8090"));
     assert!(ollama_cmd.contains("ollama cp"));
+}
+
+#[test]
+fn actual_colab_cli_names_and_dedicated_identity() {
+    let output = "[colab] Creating session 'cockpit-llm'...\n[colab] Session READY.";
+    assert_eq!(cli::extract_session_id(output), None);
+    let list = parse_colab_sessions(
+        "[cockpit-llm] gpu-t4-example | Hardware: T4 | Shape: Standard | Variant: GPU",
+    );
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, "cockpit-llm");
+    assert_eq!(list[0].gpu, "T4");
+    assert!(parse_colab_sessions(output).is_empty());
+    let inv = build_colab_proxy_ssh_tunnel_command(
+        "cockpit-llm",
+        18100,
+        8090,
+        Some("/bin/colab"),
+        Some("/test keys/id_ed25519_colab"),
+        HostPlatform::Unix,
+        None,
+    );
+    assert!(
+        inv.args
+            .iter()
+            .any(|s| s.contains("--identity '/test keys/id_ed25519_colab'"))
+    );
+    assert!(
+        inv.args
+            .windows(2)
+            .any(|w| w[0] == "-i" && w[1] == "/test keys/id_ed25519_colab")
+    );
+}
+
+#[test]
+fn colab_payloads_preserve_python_blocks_and_data() {
+    let unusual = "quote \" ' \\ and newline\nprint(1)\0";
+    let aud = build_audio_remote_command(
+        ColabAudioTask::Stems,
+        ColabAudioModel::Demucs,
+        Some(unusual),
+        Some("sample.wav"),
+        "/content/test.tar.gz",
+        1,
+    );
+    let mesh = build_3d_remote_command(
+        Colab3dModel::Hunyuan3d2,
+        Some("sample.png"),
+        Some(unusual),
+        "/content/test.glb",
+    );
+    let media = build_media_remote_command("upscale", unusual, "/content/test.png");
+    assert!(aud.contains("demucs':\n    "));
+    for script in [aud, mesh, media] {
+        assert!(script.contains(&serde_json::to_string(unusual).unwrap()));
+        if let Ok(status) = cli::hidden_command("python3")
+            .args([
+                "-c",
+                "import sys; compile(sys.argv[1], '<colab>', 'exec')",
+                &script,
+            ])
+            .status()
+        {
+            assert!(status.success());
+        }
+    }
+}
+
+#[test]
+fn invalid_media_inputs_fail_before_allocation() {
+    assert!(run_media_job("unknown", "x", None, None, None).is_err());
+    assert!(run_media_job("upscale", "", None, None, None).is_err());
+    assert!(run_media_job("cutout", "photo.jpg", Some("bad.mp4"), None, None).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("real.png");
+    std::fs::write(&original, b"original").unwrap();
+    let f = original.to_str().unwrap();
+    assert!(run_media_job("upscale", f, Some(f), None, None).is_err());
+    assert_eq!(std::fs::read(original).unwrap(), b"original");
 }

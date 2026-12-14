@@ -31,7 +31,7 @@ pub(super) fn handle_colab(args: &Value) -> Value {
                 .get("size")
                 .and_then(Value::as_str)
                 .and_then(ColabLlmSize::parse)
-                .unwrap_or(ColabLlmSize::Auto);
+                .unwrap_or_else(|| crate::colab_runner::load_state().preferred_llm_size);
             let tier = args
                 .get("tier")
                 .and_then(Value::as_str)
@@ -92,6 +92,16 @@ pub(super) fn handle_colab(args: &Value) -> Value {
                 Err(e) => err_text(e),
             }
         }
+        "run_media" => {
+            let task = args.get("task").and_then(Value::as_str).unwrap_or_default();
+            let input = args.get("input_path").and_then(Value::as_str).unwrap_or_default();
+            let output = args.get("output_path").and_then(Value::as_str);
+            let gpu = args.get("gpu").and_then(Value::as_str).and_then(ColabGpu::parse);
+            match crate::colab_runner::run_media_job(task, input, output, gpu, working_dir.as_deref()) {
+                Ok(res) => ok_text(serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_text(e),
+            }
+        }
         "run_audio" => {
             let task = args
                 .get("task")
@@ -143,7 +153,7 @@ pub(super) fn handle_colab(args: &Value) -> Value {
         "stop" => {
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             let session_id = args.get("session_id").and_then(Value::as_str);
-            let res = if force || session_id.is_none() {
+            let res = if force {
                 crate::colab_runner::force_stop_all()
             } else {
                 crate::colab_runner::stop_session(session_id)
@@ -165,7 +175,7 @@ pub(super) fn handle_colab(args: &Value) -> Value {
             }
         }
         other => err_text(format!(
-            "Acción desconocida `{other}` en `cockpit_colab`. Usa: status, start_llm, run_3d, run_audio, stop, set_idle."
+            "Acción desconocida `{other}` en `cockpit_colab`. Usa: status, start_llm, run_3d, run_audio, run_media, stop, set_idle."
         )),
     }
 }

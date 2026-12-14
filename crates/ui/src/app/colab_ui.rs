@@ -255,11 +255,7 @@ impl AgentCockpitApp {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
-                        colab_runner::stop_session(Some(&sid))
-                    } else {
-                        colab_runner::force_stop_all()
-                    }
+                    colab_runner::stop_session(session_id.as_deref())
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -339,7 +335,10 @@ impl AgentCockpitApp {
     /// Intérprete del comando de chat `/colab ...`.
     pub(in crate::app) fn execute_colab_slash(&mut self, args: &str, cx: &mut Context<Self>) {
         let trimmed = args.trim();
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        let Some(parts) = colab_words(trimmed) else {
+            self.command_result(crate::i18n::t("Close the quote in the file path.", "Cierra las comillas de la ruta.").into(), cx);
+            return;
+        };
         let sub = parts.first().copied().unwrap_or("help").to_ascii_lowercase();
         let ws = self.current_project().display().to_string();
 
@@ -418,7 +417,7 @@ impl AgentCockpitApp {
             "run" => {
                 let Some(kind) = parts.get(1).map(|s| s.to_ascii_lowercase()) else {
                     self.command_result(
-                        "Usa `/colab run 3d <imagen.png|prompt> [salida.glb]` o `/colab run audio <sfx|music|tts|stems> <prompt|archivo>`.".into(),
+                        "Usa `/colab run media <upscale|cutout|transcribe|video> archivo`, `/colab run 3d foto.png` o `/colab run audio stems mezcla.wav`.".into(),
                         cx,
                     );
                     return;
@@ -461,6 +460,30 @@ impl AgentCockpitApp {
                         });
                     })
                     .detach();
+                } else if kind == "media" {
+                    if !(2..=3).contains(&rest.len()) {
+                        self.command_result("/colab run media <upscale|cutout|transcribe|video> input [output]".into(), cx);
+                        return;
+                    }
+                    let task = rest[0].to_ascii_lowercase();
+                    let input = rest[1].to_owned();
+                    let output = rest.get(2).map(|s| s.to_string());
+                    self.colab_busy = true;
+                    cx.notify();
+                    cx.spawn(async move |weak, cx| {
+                        let res = cx.background_executor().spawn(async move {
+                            colab_runner::run_media_job(&task, &input, output.as_deref(), None, Some(&ws))
+                        }).await;
+                        let _ = weak.update(cx, |this, cx| {
+                            this.colab_busy = false;
+                            this.colab_status = colab_runner::cached_status_snapshot();
+                            this.command_result(match res {
+                                Ok(job) => job.summary,
+                                Err(e) => format!("Colab: {e}"),
+                            }, cx);
+                            cx.notify();
+                        });
+                    }).detach();
                 } else if kind == "audio" {
                     if rest.len() < 2 {
                         self.command_result(
@@ -503,7 +526,7 @@ impl AgentCockpitApp {
                 } else {
                     self.command_result(
                         format!(
-                            "Perfil `{kind}` no reconocido en `/colab run`. Usa `3d` o `audio`."
+                            "Perfil `{kind}` no reconocido en `/colab run`. Usa `3d`, `audio` o `media`."
                         ),
                         cx,
                     );
@@ -878,8 +901,8 @@ impl AgentCockpitApp {
                                     .label(crate::i18n::t("Stop (0.00/hr)", "Detener (0.00/hr)"))
                                     .disabled(self.colab_busy)
                                     .tooltip(crate::i18n::t(
-                                        "Kills SSH tunnels, shuts down all Colab VMs, and verifies `colab usage` = 0.00 CU/hr",
-                                        "Mata túneles SSH, apaga toda VM de Colab y verifica `colab usage` = 0.00 CU/hr",
+                                        "Stops the Cockpit session and checks Colab usage",
+                                        "Detiene la sesión de Cockpit y consulta el consumo de Colab",
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.stop_colab_async(None, false, cx);
@@ -1430,6 +1453,25 @@ fn format_colab_status_report(snap: &colab_runner::ColabStatusSnapshot) -> Strin
     )
 }
 
+// Quoted paths can contain spaces, including on Windows. No shell evaluation.
+fn colab_words(mut line: &str) -> Option<Vec<&str>> {
+    let mut words = Vec::new();
+    while !line.trim_start().is_empty() {
+        line = line.trim_start();
+        if let Some(quote) = line.chars().next().filter(|c| matches!(c, '\'' | '"')) {
+            let (word, tail) = line[1..].split_once(quote)?;
+            if !tail.is_empty() && !tail.starts_with(char::is_whitespace) { return None; }
+            words.push(word);
+            line = tail;
+        } else {
+            let end = line.find(char::is_whitespace).unwrap_or(line.len());
+            words.push(&line[..end]);
+            line = &line[end..];
+        }
+    }
+    Some(words)
+}
+
 fn parse_slash_3d_args(rest: &[&str], working_dir: String) -> Colab3dJobRequest {
     let mut model = Colab3dModel::Hunyuan3d2;
     let mut gpu: Option<ColabGpu> = None;
@@ -1512,7 +1554,11 @@ fn parse_slash_audio_args(rest: &[&str], working_dir: String) -> ColabAudioJobRe
         .rev()
         .find(|t| {
             let low = t.to_ascii_lowercase();
-            low.ends_with(".wav") || low.ends_with(".ogg") || low.ends_with(".tar.gz")
+            if task == ColabAudioTask::Stems {
+                low.ends_with(".tar.gz")
+            } else {
+                low.ends_with(".wav") || low.ends_with(".ogg")
+            }
         })
         .map(|s| (*s).to_string())
         .unwrap_or_else(|| {
@@ -1541,5 +1587,20 @@ fn parse_slash_audio_args(rest: &[&str], working_dir: String) -> ColabAudioJobRe
         duration_secs: None,
         gpu,
         working_dir: Some(working_dir),
+    }
+}
+
+#[cfg(test)]
+mod colab_command_tests {
+    use super::*;
+
+    #[test]
+    fn paths_and_stems() {
+        let words = colab_words(r#"stems "my file.wav" "four tracks.tar.gz""#).unwrap();
+        let req = parse_slash_audio_args(&words, String::new());
+        assert_eq!(req.input_path.as_deref(), Some("my file.wav"));
+        assert_eq!(req.output_path, "four tracks.tar.gz");
+        assert_eq!(colab_words(r#"media video "my file.mp4""#).unwrap()[2], "my file.mp4");
+        assert!(colab_words(r#"media video "unfinished"#).is_none());
     }
 }

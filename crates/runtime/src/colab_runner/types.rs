@@ -598,6 +598,10 @@ pub enum ColabProfile {
         model: Colab3dModel,
         gpu: ColabGpu,
     },
+    JobMedia {
+        task: String,
+        gpu: Option<ColabGpu>,
+    },
     JobAudio {
         task: ColabAudioTask,
         model: ColabAudioModel,
@@ -616,6 +620,7 @@ impl ColabProfile {
             } => format!("llm/{} · {} ({})", size.code(), model_id, gpu.label()),
             Self::LlmGlm53 { tier, .. } => format!("llm-glm53 ({})", tier.code()),
             Self::Job3d { model, gpu } => format!("3d · {} ({})", model.label(), gpu.label()),
+            Self::JobMedia { task, .. } => format!("media/{task}"),
             Self::JobAudio { task, model, gpu } => {
                 format!("audio/{task:?} · {} ({})", model.id(), gpu.label())
             }

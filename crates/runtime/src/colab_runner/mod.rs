@@ -32,8 +32,8 @@ pub use cli::{
     validate_local_endpoint, windows_path_to_wsl, wsl_path_to_windows,
 };
 pub use jobs::{
-    build_3d_remote_command, build_audio_remote_command, plan_ephemeral_3d_commands, run_3d_job,
-    run_audio_job,
+    build_3d_remote_command, build_audio_remote_command, build_media_remote_command,
+    plan_ephemeral_3d_commands, run_3d_job, run_audio_job, run_media_job,
 };
 pub use llm::{
     COLAB_SSH_KEY_PATH, build_glm53_remote_bootstrap_cmd, build_ollama_remote_bootstrap_cmd,
@@ -41,11 +41,31 @@ pub use llm::{
     start_llm_adaptive, start_llm_glm53, stop_session, unregister_colab_llm_models,
 };
 pub use types::*;
-pub use watchdog::{check_idle_and_autostop, force_stop_all, idle_remaining_secs, should_auto_stop};
+pub use watchdog::{
+    check_idle_and_autostop, force_stop_all, idle_remaining_secs, should_auto_stop,
+};
 
 /// Ruta de persistencia del estado de Colab GPU (`app_data_dir()/colab_state.json`).
 pub fn state_path() -> PathBuf {
     crate::skills::app_data_dir().join("colab_state.json")
+}
+
+// The app and MCP bridge share this account, so a process-local mutex is insufficient.
+pub(super) fn reserve_runner() -> Result<std::fs::File, String> {
+    let path = state_path().with_extension("lock");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|_| "Ya hay una operación de Colab en curso.".to_string())?;
+    Ok(file)
 }
 
 /// Carga el estado persistido del runner (sin lanzar subprocesos).
@@ -63,7 +83,11 @@ pub fn save_state(state: &ColabRunnerState) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
     std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
     if std::fs::rename(&tmp, &path).is_err() {
         std::fs::write(&path, json).map_err(|e| e.to_string())?;
@@ -116,39 +140,43 @@ pub fn refresh_status_snapshot() -> ColabStatusSnapshot {
     let mut sessions = Vec::new();
     let mut usage = state.last_usage.clone().unwrap_or_default();
 
-    if cli_ok {
-        if let Ok(raw_s) = cli::run_colab_cli(&["sessions".into()]) {
-            sessions = parse_colab_sessions(&raw_s);
-        }
-        if let Ok(mut live_u) = cli::query_colab_usage_with_capabilities() {
-            if !sessions.is_empty() && live_u.active_sessions == 0 {
-                live_u.active_sessions = sessions.len();
+    let mut checked = false;
+    if cli_ok
+        && let Ok(raw) = cli::run_colab_cli(&["sessions".into()])
+        && let Ok(mut live) = cli::query_colab_usage_with_capabilities()
+    {
+        checked = true;
+        sessions = parse_colab_sessions(&raw);
+        live.active_sessions = live.active_sessions.max(sessions.len());
+        usage = live;
+        // A refresh may overlap a new job. Never replace the session ID with the
+        // first assignment from the account; it could belong to a notebook.
+        state = load_state();
+        state.last_usage = Some(usage.clone());
+        if sessions.is_empty()
+            && usage.is_zero_burn()
+            && matches!(state.phase, ColabStatePhase::Ready | ColabStatePhase::Error)
+            && state
+                .started_at_utc
+                .is_none_or(|t| t < chrono::Utc::now().timestamp() - 5)
+        {
+            if state.model_id.is_some() {
+                unregister_colab_llm_models();
             }
-            usage = live_u;
-            state.last_usage = Some(usage.clone());
-        }
-        if sessions.is_empty() && usage.is_zero_burn() && state.phase == ColabStatePhase::Ready {
-            // La VM se apagó externamente: reflejarlo limpiamente y limpiar modelos temporales.
             state.phase = ColabStatePhase::Stopped;
             state.session_id = None;
             state.active_profile = None;
             state.model_id = None;
-            unregister_colab_llm_models();
-        } else if let Some(first) = sessions.first() {
-            state.session_id = Some(first.id.clone());
-            if state.gpu.is_none() {
-                state.gpu = Some(first.gpu.clone());
-            }
-            if matches!(state.phase, ColabStatePhase::Idle | ColabStatePhase::Stopped) {
-                state.phase = ColabStatePhase::Ready;
-            }
+            state.gpu = None;
+            state.tunnel_pid = None;
+            state.started_at_utc = None;
         }
         let _ = save_state(&state);
     }
 
     let now = chrono::Utc::now().timestamp();
     let idle_rem = idle_remaining_secs(&state, now);
-    let zero_burn_verified = usage.is_zero_burn() && sessions.is_empty();
+    let zero_burn_verified = checked && usage.is_zero_burn() && sessions.is_empty();
     ColabStatusSnapshot {
         state,
         sessions,
@@ -170,7 +198,8 @@ pub(crate) fn status_snapshot_from_state(
     }
     let now = chrono::Utc::now().timestamp();
     let usage = state.last_usage.clone().unwrap_or_default();
-    let zero_burn_verified = !state.phase.is_active() && usage.is_zero_burn();
+    let zero_burn_verified =
+        state.last_usage.is_some() && !state.phase.is_active() && usage.is_zero_burn();
     let idle_rem = idle_remaining_secs(&state, now);
     ColabStatusSnapshot {
         state,
@@ -202,8 +231,10 @@ pub fn active_llm_env_for_model(kind: AgentKind, model: Option<&str>) -> Vec<(St
     let Some(m) = model.filter(|m| is_colab_model_id(m)) else {
         return Vec::new();
     };
-    let _ = m;
     let state = load_state();
+    if state.phase != ColabStatePhase::Ready || state.model_id.as_deref() != m.rsplit('/').next() {
+        return Vec::new();
+    }
     let port = if state.local_port == 0 {
         DEFAULT_COLAB_LLM_PORT
     } else {
@@ -230,47 +261,24 @@ pub fn active_llm_env_for_model(kind: AgentKind, model: Option<&str>) -> Vec<(St
 
 /// Guía clara y concisa para `/colab` y documentación interactiva.
 pub fn format_help_markdown(snap: &ColabStatusSnapshot) -> String {
-    let status_line = if snap.has_live_gpu() {
-        format!(
-            "Estado actual: **{}** · GPU `{}` · `{:.2} CU/hr`",
-            snap.state.phase.label_es(),
-            snap.active_gpu_label(),
-            snap.usage.cu_per_hour
-        )
+    let usage = if snap.cli_available {
+        format!("{:.2} CU/hr", snap.usage.cu_per_hour)
     } else {
-        format!(
-            "Estado actual: **Apagada** · `0.00 CU/hr` · Auto-stop: **{} min**",
-            snap.state.idle_timeout_mins
-        )
+        "usa /colab status para verificar el consumo".into()
     };
-    let cli_line = if snap.cli_available {
-        format!("CLI `colab`: **detectado** (`{}`)", snap.cli_mode)
-    } else {
-        format!("CLI `colab`: **pendiente** — {}", snap.cli_install_hint)
-    };
-    let eligible_line = format!(
-        "GPUs habilitadas en tu cuenta: **{}**",
-        snap.usage.eligible_gpus_summary()
-    );
     format!(
-        "### Google Colab GPU en Cockpit (0 GB en tu PC)\n\
-         {status_line}\n\
-         {eligible_line}\n\
-         {cli_line}\n\n\
-         **¿Cómo funciona?** Cockpit detecta automáticamente qué GPUs tiene habilitadas tu cuenta de Google (`T4` gratis, `L4`/`A100` Pro o `H100`/`G4` Pro+) y adapta el tamaño del modelo. Todo corre en `/content` efímero en la nube (`0 GB` en tu disco y `0 GB` en Google Drive) con túnel SSH local `127.0.0.1` (nunca `ngrok`).\n\n\
-         **Perfiles disponibles:**\n\
-         - **LLM Adaptativo (`auto|small|medium|large|ultra`):** `/colab start [auto|small|medium|large|ultra] [2.51|3.05|4.05] [--gpu t4|l4|a100|h100|g4]`\n\
-           - `small` (`T4 16GB`, **Gratis/Pro**): `Qwen2.5-Coder 7B` (32K ctx).\n\
-           - `medium` (`L4 24GB`, Pro): `Qwen2.5-Coder 14B` (64K ctx).\n\
-           - `large` (`A100/H100`, Pro+): `Qwen2.5-Coder 32B` (64K ctx).\n\
-           - `ultra` (`G4 96GB`, Pro+): `GLM-5.3` Project Maya (131K–262K ctx).\n\
-         - **3D Efímero (`Hunyuan3D-2` / `TRELLIS` / `TripoSG`):** `/colab run 3d <imagen.png|prompt> [salida.glb] [--gpu auto|t4|l4|a100|h100|g4]` — adapta GPU automáticamente y **apaga la VM sola**.\n\
-         - **Audio Efímero (SFX / Música / TTS / Demucs):** `/colab run audio <sfx|music|tts|stems> <prompt o ruta>` — descarga `.wav`/`.ogg` y **apaga la VM sola**.\n\n\
-         **Control y costos:**\n\
-         - `/colab status` — ver sesiones activas, GPUs habilitadas y `CU/hr` en vivo.\n\
-         - `/colab stop [session_id]` — mata túneles, detiene la VM y verifica `0.00 CU/hr`.\n\
-         - `/colab idle <min>` — cambia el auto-stop por inactividad (5–120 min; actual: **{} min**).\n\
-         - También puedes elegir tamaño y gestionar todo con botones desde **Usos → Google Colab GPU**.",
+        "### Google Colab en Cockpit\n{} · {} · {}\n\n\
+         - Consulta las sesiones y el saldo con `/colab status`.\n\
+         - Inicia el modelo de código en una T4 con `/colab start small`. También puedes elegir medium, large, ultra o auto.\n\
+         - Imagen 4K proporcional o fondo transparente con `/colab run media upscale foto.jpg` o `/colab run media cutout foto.jpg`.\n\
+         - Subtítulos SRT con `/colab run media transcribe clip.mp4` y video H.264 con `/colab run media video clip.mp4`.\n\
+         - Modelo GLB con `/colab run 3d objeto.png modelo.glb`.\n\
+         - Audio con `/colab run audio stems mezcla.wav`, sfx, music o tts.\n\
+         - Pon las rutas con espacios entre comillas. Los trabajos envían el archivo elegido a Colab, guardan el resultado y cierran su sesión.\n\
+         - `/colab stop` cierra la sesión de Cockpit. `/colab idle 15` cambia la espera del modelo, ahora de {} min.",
+        snap.state.phase.label_es(),
+        usage,
+        snap.usage.eligible_gpus_summary(),
         snap.state.idle_timeout_mins
     )
 }

@@ -398,7 +398,7 @@ pub fn query_colab_usage_with_capabilities() -> Result<ColabUsageSnapshot, Strin
     Ok(parse_colab_usage(&raw))
 }
 
-/// Ejecuta un script Python en una sesión existente vía `colab exec -s <session_id> --timeout 0 -f <tmp.py>`.
+/// Ejecuta un script Python en una sesión existente vía `colab exec -s <session_id> --timeout 900 -f <tmp.py>`.
 pub fn run_colab_exec_script(session_id: &str, python_code: &str) -> Result<String, String> {
     let ts = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let pid = std::process::id();
@@ -411,7 +411,7 @@ pub fn run_colab_exec_script(session_id: &str, python_code: &str) -> Result<Stri
         "-s".into(),
         session_id.to_string(),
         "--timeout".into(),
-        "0".into(),
+        "900".into(),
         "-f".into(),
         path_str,
     ]);
@@ -433,12 +433,14 @@ pub fn build_colab_proxy_ssh_tunnel_command(
     let forward = format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}");
     let clean_bin = colab_bin.map(str::trim).filter(|s| !s.is_empty());
     let clean_id = identity_file.map(str::trim).filter(|s| !s.is_empty());
+    // The proxy authorizes the public key and OpenSSH must sign with the same identity.
+    let identity = clean_id.map(|p| format!(" --identity {}", sh_quote(p))).unwrap_or_default();
 
     match platform {
         HostPlatform::Unix => {
             let bin = clean_bin.unwrap_or("colab");
             let proxy_cmd = format!(
-                "{} ssh --proxy-mode -s {}",
+                "{} ssh --proxy-mode -s {}{identity}",
                 sh_quote(bin),
                 sh_quote(session_id)
             );
@@ -472,7 +474,8 @@ pub fn build_colab_proxy_ssh_tunnel_command(
         }
         HostPlatform::Windows => {
             if let Some(bin) = clean_bin.filter(|b| looks_like_windows_binary(b)) {
-                let proxy_cmd = format!("\"{bin}\" ssh --proxy-mode -s {session_id}");
+                let identity = clean_id.map(|p| format!(" --identity \"{p}\"")).unwrap_or_default();
+                let proxy_cmd = format!("\"{bin}\" ssh --proxy-mode -s {session_id}{identity}");
                 let mut ssh_args = vec![
                     "-N".to_string(),
                     "-o".into(),
@@ -503,7 +506,7 @@ pub fn build_colab_proxy_ssh_tunnel_command(
             }
 
             let bin_part = clean_bin.map(sh_quote).unwrap_or_else(|| "colab".into());
-            let proxy_cmd = format!("{bin_part} ssh --proxy-mode -s {}", sh_quote(session_id));
+            let proxy_cmd = format!("{bin_part} ssh --proxy-mode -s {}{identity}", sh_quote(session_id));
             let mut ssh_args = vec![
                 "-N".to_string(),
                 "-o".into(),
@@ -691,7 +694,12 @@ pub fn parse_colab_sessions(output: &str) -> Vec<ColabSessionInfo> {
         if cols.is_empty() {
             continue;
         }
-        let id = cols[0].trim_end_matches(':').to_string();
+        // CLI 0.8 reports "[name] endpoint | Hardware: ...". Do not use
+        // the brackets, or mistake its [colab] log prefix for a session ID.
+        if cols[0] == "[colab]" {
+            continue;
+        }
+        let id = cols[0].trim_end_matches(':').trim_matches(['[', ']']).to_string();
         if id.len() < 2 {
             continue;
         }
@@ -699,7 +707,7 @@ pub fn parse_colab_sessions(output: &str) -> Vec<ColabSessionInfo> {
             .iter()
             .find(|t| {
                 let u = t.to_ascii_uppercase();
-                matches!(u.as_str(), "G4" | "A100" | "L4" | "T4" | "V100" | "CPU" | "TPU")
+                matches!(u.as_str(), "G4" | "A100" | "H100" | "L4" | "T4" | "V100" | "CPU" | "TPU")
                     || u.starts_with("G4")
                     || u.starts_with("A100")
                     || u.starts_with("L4")
@@ -1006,5 +1014,6 @@ pub fn extract_session_id(output: &str) -> Option<String> {
             }
         }
     }
-    parse_colab_sessions(output).into_iter().next().map(|s| s.id)
+    // "Session READY." contains no ID. The requested -s name remains authoritative.
+    None
 }

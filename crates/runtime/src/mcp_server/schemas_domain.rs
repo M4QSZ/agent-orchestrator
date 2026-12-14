@@ -209,21 +209,21 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "cockpit_colab",
-            "description": "Native adaptive Google Colab GPU runner (google-colab-cli; 0 GB local disk; strict 127.0.0.1 SSH tunnel; auto-stop idle watchdog): detects account eligibleGpus (Free T4 through Pro+ G4/H100), starts adaptive LLM (auto|small|medium|large|ultra), runs ephemeral 3D (Hunyuan3D-2/TRELLIS/TripoSG -> .glb) or Audio (Stable Audio Open/ACE-Step/AudioGen/Chatterbox/F5-TTS/Demucs -> .wav/.ogg), or force stops & verifies 0.00 CU/hr.",
+            "description": "Use Google Colab on demand for code models, 3D, audio, image resizing or cutout, subtitles and video. Upload only the selected file. Jobs close their runtime after download. Stop targets the Cockpit session unless force is explicitly set.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["status", "start_llm", "run_3d", "run_audio", "stop", "set_idle"] },
+                    "action": { "type": "string", "enum": ["status", "start_llm", "run_3d", "run_audio", "run_media", "stop", "set_idle"] },
                     "size": { "type": "string", "enum": ["auto", "small", "medium", "large", "ultra"], "description": "Adaptive LLM size: auto (adapts to eligibleGpus), small (T4 16GB 7B), medium (L4 24GB 14B), large (A100/H100 32B), ultra (G4 96GB GLM-5.3)." },
                     "tier": { "type": "string", "enum": ["2.51", "3.05", "4.05"], "description": "GLM-5.3 quant tier when size='ultra' on G4 (default '2.51')." },
                     "ctx": { "type": "integer", "description": "Context window override for start_llm." },
                     "local_port": { "type": "integer", "description": "Loopback port (default 18100)." },
-                    "task": { "type": "string", "enum": ["sfx", "music", "tts", "stems"], "description": "Audio task for run_audio." },
+                    "task": { "type": "string", "enum": ["sfx", "music", "tts", "stems", "upscale", "cutout", "transcribe", "video"], "description": "run_audio: sfx/music/tts/stems. run_media: upscale/cutout/transcribe/video." },
                     "model": { "type": "string", "description": "3D: hunyuan3d2|trellis|triposg; Audio: stable_audio_open|ace_step|audiogen|chatterbox|f5_tts|demucs." },
                     "gpu": { "type": "string", "enum": ["auto", "t4", "l4", "a100", "h100", "g4"], "description": "Optional GPU override (default 'auto' adapts to account eligibleGpus)." },
-                    "input_path": { "type": "string", "description": "Input image (3D) or audio (stems/TTS ref)." },
+                    "input_path": { "type": "string", "description": "Selected local image, audio or video file to send to Colab." },
                     "prompt": { "type": "string", "description": "Prompt text for 3D or Audio generation." },
-                    "output_path": { "type": "string", "description": "Local output path (.glb/.wav/.ogg/.tar.gz)." },
+                    "output_path": { "type": "string", "description": "Local output path (.glb/.wav/.ogg/.tar.gz/.png/.srt/.mp4)." },
                     "duration_secs": { "type": "integer", "description": "Audio duration in seconds (1..180)." },
                     "polish_roblox": { "type": "boolean", "description": "Run local Blender Roblox polish (<10k tris, Z=0) after 3D download (default true)." },
                     "session_id": { "type": "string", "description": "Optional session ID for stop." },
