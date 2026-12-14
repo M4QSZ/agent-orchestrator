@@ -156,6 +156,22 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
             .contains("[LoopGuard TRIPPED]"),
         "tripped={tripped}"
     );
+
+    // Legitimate repeated build/test waves (`cockpit_resources` -> `pc_run_command_queued(submit)`)
+    // across native file edits must NOT false-positive LoopGuard period-3 when succeeding.
+    reset_session_loop_guard();
+    let res_args = json!({});
+    let q1 = json!({"action": "submit", "command": "cargo test -p cluster"});
+    let q2 = json!({"action": "submit", "command": "cargo test -p cockpit"});
+    for _ in 0..3 {
+        let r0 = apply_loop_guard("cockpit_resources", &res_args, ok_out.clone());
+        let r1 = apply_loop_guard("pc_run_command_queued", &q1, ok_out.clone());
+        let r2 = apply_loop_guard("pc_run_command_queued", &q2, ok_out.clone());
+        for r in [r0, r1, r2] {
+            assert_ne!(r.get("isError").and_then(Value::as_bool), Some(true), "r={r}");
+            assert!(!r["content"][0]["text"].as_str().unwrap().contains("LoopGuard TRIPPED"));
+        }
+    }
     reset_session_loop_guard();
 
     // Dead owner_pid on a persisted "running" job reconciles cleanly to "interrupted".

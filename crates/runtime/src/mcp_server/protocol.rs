@@ -528,11 +528,12 @@ pub(super) fn should_skip_loop_guard(name: &str, args: &Value) -> bool {
     matches!(
         name,
         "cockpit_app_status"
+            | "cockpit_resources"
             | "cockpit_terminal_status"
             | "cockpit_tool_search"
             | "cockpit_batch"
             | "cockpit_list_peers"
-    ) || (name == "pc_run_command_queued" && action.as_deref() == Some("status"))
+    ) || (name == "pc_run_command_queued" && matches!(action.as_deref(), Some("status" | "cancel")))
         || (name == "cockpit_tasks"
             && (is_bg_id
                 || matches!(
@@ -597,7 +598,16 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
 
 pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> Value {
     let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-    if should_skip_loop_guard(name, args) || (!is_err && is_external_bridge_probe(name, args)) {
+    let is_ok_queued_submit = !is_err
+        && name == "pc_run_command_queued"
+        && args
+            .get("action")
+            .and_then(Value::as_str)
+            .is_some_and(|a| a.eq_ignore_ascii_case("submit"));
+    if should_skip_loop_guard(name, args)
+        || is_ok_queued_submit
+        || (!is_err && is_external_bridge_probe(name, args))
+    {
         return result;
     }
     let err_snip = if is_err {
