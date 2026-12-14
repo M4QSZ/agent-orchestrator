@@ -84,90 +84,9 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| self.working_dir.clone());
         let trust_status = orchestrator_runtime::hooks::check_workspace_trust(&active_dir);
         let trust_dir_click = active_dir.clone();
-        let pending_steers: Vec<(usize, String)> = self
-            .active_thread_ref()
-            .map(|th| {
-                th.turns
-                    .iter()
-                    .filter(|t| turn_steer_fork::pending_steer(t))
-                    .map(|t| (t.id, clip_chars(t.user_text.trim(), 72)))
-                    .collect()
-            })
-            .unwrap_or_default();
         v_flex()
             .w_full()
             .gap_1p5()
-            // #26: Pending Guide messages can be cancelled/edited in 1 click before tokens are spent.
-            .when(!pending_steers.is_empty(), |col| {
-                let pal = crate::theme::current_palette();
-                let fg = cx.theme().foreground;
-                col.children(pending_steers.into_iter().map(|(turn_id, preview)| {
-                    h_flex()
-                        .id(("pending-steer-cancel-bar", turn_id))
-                        .w_full()
-                        .px_3()
-                        .py_1p5()
-                        .gap_2()
-                        .rounded_full()
-                        .bg(pal.accent_tint)
-                        .border_1()
-                        .border_color(pal.accent_border)
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap_1p5()
-                                .child(div().size(ui_px(6.)).rounded_full().bg(pal.primary).flex_shrink_0())
-                                .child(
-                                    div()
-                                        .text_size(ui_px(10.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(pal.primary)
-                                        .flex_shrink_0()
-                                        .child(crate::i18n::t("Guide queued", "Guía en cola")),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(ui_px(11.))
-                                        .text_color(fg)
-                                        .child(preview),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new(("cancel-edit-steer", turn_id))
-                                        .xsmall()
-                                        .ghost()
-                                        .rounded_full()
-                                        .label(crate::i18n::t("Cancel & edit", "Cancelar y editar"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.cancel_pending_steer(turn_id, true, window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("discard-steer", turn_id))
-                                        .xsmall()
-                                        .ghost()
-                                        .rounded_full()
-                                        .icon(LucideIconName::Close)
-                                        .tooltip(crate::i18n::t("Discard guide message", "Descartar mensaje de Guía"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.cancel_pending_steer(turn_id, false, window, cx);
-                                        })),
-                                ),
-                        )
-                }))
-            })
             .when(trust_status.needs_user_approval(), |col| {
                 let msg = match trust_status {
                     orchestrator_runtime::hooks::TrustStatus::HooksModified => crate::i18n::t(

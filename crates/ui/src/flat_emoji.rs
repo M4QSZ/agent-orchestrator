@@ -520,6 +520,15 @@ fn lookup_handcrafted_svg(key: &str) -> Option<&'static str> {
         "🌸" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="8.5" r="5.2" fill="#FFB3CC"/><circle cx="23.2" cy="13.8" r="5.2" fill="#FFB3CC"/><circle cx="20.5" cy="22.2" r="5.2" fill="#FFB3CC"/><circle cx="11.5" cy="22.2" r="5.2" fill="#FFB3CC"/><circle cx="8.8" cy="13.8" r="5.2" fill="#FFB3CC"/><circle cx="16" cy="16" r="4" fill="#FFDC4A"/></svg>"##,
         "🌵" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><rect x="12.5" y="5" width="7" height="23" rx="3.5" fill="#5FD68E"/><path d="M12.5 18H8.5C6.8 18 5.5 16.7 5.5 15V11.5" stroke="#5FD68E" stroke-width="4.5" stroke-linecap="round"/><path d="M19.5 15H23.5C25.2 15 26.5 13.7 26.5 12V9.5" stroke="#5FD68E" stroke-width="4.5" stroke-linecap="round"/></svg>"##,
         "🦋" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="9.5" cy="12" r="6.2" fill="#4CC2FF"/><circle cx="22.5" cy="12" r="6.2" fill="#4CC2FF"/><circle cx="10.5" cy="21" r="4.8" fill="#AC72F5"/><circle cx="21.5" cy="21" r="4.8" fill="#AC72F5"/><rect x="14.6" y="7" width="2.8" height="18" rx="1.4" fill="#22242E"/></svg>"##,
+        "🪐" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="8.5" fill="#FFB83D"/><path d="M9.5 12.8C13.5 11.2 18.5 11.2 22.5 12.8" stroke="#F47A4C" stroke-width="2" stroke-linecap="round"/><ellipse cx="16" cy="16.5" rx="13.5" ry="4.4" transform="rotate(-22 16 16.5)" stroke="#E6ECF8" stroke-width="2.6"/><path d="M10.2 11.2C13 9.2 19 9.2 21.8 11.2C23.5 12.5 24.4 14.2 24.5 16" stroke="#FFB83D" stroke-width="3" stroke-linecap="round"/></svg>"##,
+        "🫧" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="13.5" cy="17.5" r="8.5" fill="#4CC2FF" fill-opacity="0.28" stroke="#4CC2FF" stroke-width="2"/><circle cx="10.8" cy="14.2" r="2.1" fill="#FFFFFF"/><circle cx="23" cy="10.5" r="5" fill="#AC72F5" fill-opacity="0.28" stroke="#AC72F5" stroke-width="1.8"/><circle cx="21.4" cy="8.8" r="1.2" fill="#FFFFFF"/><circle cx="23.5" cy="22.5" r="3.4" fill="#0EC7B0" fill-opacity="0.32" stroke="#0EC7B0" stroke-width="1.6"/></svg>"##,
+        "🌙" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M21.5 22.8C15.5 22.8 11 18.2 11 12.2C11 9.5 12 7 13.7 5.2C8.4 6.2 4.5 10.8 4.5 16.4C4.5 22.7 9.6 27.8 15.9 27.8C20.9 27.8 25.1 24.6 26.6 20.2C25.1 21.8 23.4 22.8 21.5 22.8Z" fill="#FFDC4A"/></svg>"##,
+        "🌈" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M4 23C4 16.4 9.4 11 16 11C22.6 11 28 16.4 28 23" stroke="#F2443A" stroke-width="3" stroke-linecap="round"/><path d="M7 23C7 18 11 14 16 14C21 14 25 18 25 23" stroke="#FFDC4A" stroke-width="3" stroke-linecap="round"/><path d="M10 23C10 19.7 12.7 17 16 17C19.3 17 22 19.7 22 23" stroke="#4CC2FF" stroke-width="3" stroke-linecap="round"/></svg>"##,
+        "💎" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M9 6H23L28 13L16 27L4 13L9 6Z" fill="#4CC2FF"/><path d="M9 6L12 13L16 27L20 13L23 6" fill="#8AE0FF" fill-opacity="0.5"/><path d="M4 13H28" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.7"/></svg>"##,
+        "🍀" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="12" cy="11.5" r="5" fill="#5FD68E"/><circle cx="20" cy="11.5" r="5" fill="#5FD68E"/><circle cx="12" cy="19.5" r="5" fill="#5FD68E"/><circle cx="20" cy="19.5" r="5" fill="#5FD68E"/><path d="M16 18V27.5" stroke="#0EC7B0" stroke-width="2.6" stroke-linecap="round"/></svg>"##,
+        "🎨" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M16 5C9.4 5 4 9.8 4 15.8C4 21.8 9.2 26.5 15.5 26.5C18.2 26.5 19.8 25 19.8 23.2C19.8 22.1 19.2 21.3 19.2 20.5C19.2 19.3 20.1 18.6 21.5 18.6H23.2C26 18.6 28 16.6 28 13.8C28 8.8 22.6 5 16 5Z" fill="#FFD5C2"/><circle cx="10.5" cy="14" r="2.2" fill="#F2443A"/><circle cx="14.5" cy="10" r="2.2" fill="#FFDC4A"/><circle cx="20" cy="10.5" r="2.2" fill="#4CC2FF"/><circle cx="23.2" cy="14.5" r="2" fill="#5FD68E"/></svg>"##,
+        "🎵" | "🎶" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M12 22V9L24 7V20" stroke="#AC72F5" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="22.5" r="3.5" fill="#AC72F5"/><circle cx="21.5" cy="20.5" r="3.5" fill="#4CC2FF"/></svg>"##,
+        "🧠" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="12" cy="12" r="5.5" fill="#FFB3CC"/><circle cx="20" cy="12" r="5.5" fill="#FFB3CC"/><circle cx="11" cy="19" r="5" fill="#FFB3CC"/><circle cx="21" cy="19" r="5" fill="#FFB3CC"/><path d="M16 7.5V24.5" stroke="#FF7A96" stroke-width="1.8" stroke-linecap="round"/></svg>"##,
 
         // ── Flat color circles & squares ──────────────────────────────────────────────────────
         "🔴" => r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="13" fill="#F2443A"/></svg>"##,
@@ -862,6 +871,21 @@ fn split_word_tokens(text: &str) -> Vec<&str> {
     out
 }
 
+/// Extracts the visible trimmed word and preserves leading/trailing ASCII space advance
+/// as explicit pixel margins (GPUI flex children collapse trailing spaces in single-line divs).
+fn word_token_margins(tok: &str, size_px: f32) -> (&str, f32, f32) {
+    let space_w = (size_px * 0.27).max(3.0);
+    let trimmed_start = tok.trim_start_matches(' ');
+    let lead_spaces = tok.len() - trimmed_start.len();
+    let trimmed = trimmed_start.trim_end_matches(' ');
+    let trail_spaces = trimmed_start.len() - trimmed.len();
+    (
+        trimmed,
+        lead_spaces as f32 * space_w,
+        trail_spaces as f32 * space_w,
+    )
+}
+
 /// Renders `text` with every Unicode emoji replaced inline by a crisp flat 2D SVG emoji.
 pub(crate) fn render_text_with_flat_emojis(
     text: &str,
@@ -880,7 +904,7 @@ pub(crate) fn render_text_with_flat_emojis(
             .into_any_element();
     }
 
-    let emoji_px = (size_px * 1.18).clamp(13.0, 44.0);
+    let emoji_px = (size_px * 1.12).clamp(13.0, 42.0);
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() == 1 {
         return render_inline_line(text, size_px, emoji_px, text_color, Some(window));
@@ -915,7 +939,7 @@ pub(crate) fn render_text_with_flat_emojis_auto(
             .into_any_element();
     }
 
-    let emoji_px = (size_px * 1.18).clamp(13.0, 44.0);
+    let emoji_px = (size_px * 1.12).clamp(13.0, 42.0);
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() == 1 {
         return render_inline_line(text, size_px, emoji_px, text_color, None);
@@ -956,7 +980,22 @@ fn render_inline_line(
         match seg {
             EmojiSegment::Text(txt) => {
                 for tok in split_word_tokens(txt) {
-                    row = row.child(div().child(tok.to_owned()));
+                    let (word, lead_px, trail_px) = word_token_margins(tok, size_px);
+                    if word.is_empty() {
+                        let w = lead_px + trail_px;
+                        if w > 0.0 {
+                            row = row.child(div().w(px(w)).flex_shrink_0());
+                        }
+                    } else {
+                        let mut el = div().child(word.to_owned());
+                        if lead_px > 0.0 {
+                            el = el.ml(px(lead_px));
+                        }
+                        if trail_px > 0.0 {
+                            el = el.mr(px(trail_px));
+                        }
+                        row = row.child(el);
+                    }
                 }
             }
             EmojiSegment::Emoji(em) => {
@@ -968,6 +1007,7 @@ fn render_inline_line(
                     div()
                         .flex_shrink_0()
                         .px(px(1.5))
+                        .pb(px(1.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1173,7 +1213,7 @@ pub(crate) fn render_emoji_markdown_block(
         Some(_) => crate::readability::text(15.5),
         None => crate::readability::text(15.0),
     };
-    let emoji_px = (base_px * 1.18).clamp(14.0, 34.0);
+    let emoji_px = (base_px * 1.12).clamp(14.0, 32.0);
     let is_heading = data.heading_level.is_some();
 
     let mut container = v_flex()
@@ -1217,6 +1257,7 @@ pub(crate) fn render_emoji_markdown_block(
                             div()
                                 .flex_shrink_0()
                                 .px(px(1.5))
+                                .pb(px(1.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1225,6 +1266,14 @@ pub(crate) fn render_emoji_markdown_block(
                     }
                     EmojiSegment::Text(txt) => {
                         for (tok_ix, tok) in split_word_tokens(txt).into_iter().enumerate() {
+                            let (word, lead_px, trail_px) = word_token_margins(tok, base_px);
+                            if word.is_empty() {
+                                let w = lead_px + trail_px;
+                                if w > 0.0 {
+                                    row = row.child(div().w(px(w)).flex_shrink_0());
+                                }
+                                continue;
+                            }
                             if let Some(url) = &span.link_url {
                                 let url_owned = url.clone();
                                 let open = open_link.clone();
@@ -1239,19 +1288,23 @@ pub(crate) fn render_emoji_markdown_block(
                                         .cursor_pointer()
                                         .text_color(link_color)
                                         .underline()
+                                        .when(lead_px > 0.0, |d| d.ml(px(lead_px)))
+                                        .when(trail_px > 0.0, |d| d.mr(px(trail_px)))
                                         .when(span.bold, |d| d.font_weight(FontWeight::BOLD))
                                         .when(span.italic, |d| d.italic())
                                         .when(span.strike, |d| d.line_through())
                                         .on_click(move |_, w, cx| open(&url_owned, w, cx))
-                                        .child(tok.to_owned()),
+                                        .child(word.to_owned()),
                                 );
                             } else {
                                 row = row.child(
                                     div()
+                                        .when(lead_px > 0.0, |d| d.ml(px(lead_px)))
+                                        .when(trail_px > 0.0, |d| d.mr(px(trail_px)))
                                         .when(span.bold, |d| d.font_weight(FontWeight::BOLD))
                                         .when(span.italic, |d| d.italic())
                                         .when(span.strike, |d| d.line_through())
-                                        .child(tok.to_owned()),
+                                        .child(word.to_owned()),
                                 );
                             }
                         }

@@ -287,9 +287,26 @@ impl DesktopPet {
         let card_height = s.current_bubble_height();
 
         let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
+        let is_glass = pal.glass && !pal.high_contrast;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let bg = cx.theme().background;
+        let bubble_bg: gpui::Background = if is_glass {
+            pal.glass_surface(pal.card, 0.88).into()
+        } else {
+            bg.into()
+        };
+        let bubble_border: Hsla = if is_glass {
+            gpui::rgb_to_hsla(pal.glass_border())
+        } else {
+            accent.opacity(if is_dark { 0.42 } else { 0.34 })
+        };
+        let glass_rim_highlight = linear_gradient(
+            90.,
+            linear_color_stop(hsla(0., 0., 1., if is_dark { 0.06 } else { 0.30 }), 0.0),
+            linear_color_stop(hsla(0., 0., 1., if is_dark { 0.36 } else { 0.78 }), 0.5),
+        );
         let surface_bg = if is_dark {
             hsla(0., 0., 1., 0.055)
         } else {
@@ -451,9 +468,9 @@ impl DesktopPet {
             .gap_2()
             .rounded(crate::theme::radius::panel())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .bg(bg)
+            .bg(bubble_bg)
             .border_1()
-            .border_color(accent.opacity(if is_dark { 0.42 } else { 0.34 }))
+            .border_color(bubble_border)
             .text_color(fg)
             .text_xs()
             .child(
@@ -463,6 +480,18 @@ impl DesktopPet {
                     .inset_0()
                     .bg(top_glow),
             )
+            .when(is_glass, |el| {
+                // Top specular rim highlight for Liquid Glass depth.
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(ui_px(1.5))
+                        .bg(glass_rim_highlight),
+                )
+            })
             // Airy Header: Pet name + live status dot + compact mood/energy pills + circular controls.
             .child(
                 h_flex()
@@ -645,7 +674,15 @@ impl DesktopPet {
                     .text_size(ui_px(12.5))
                     .line_height(ui_px(17.5))
                     .whitespace_normal()
-                    .child(displayed_text),
+                    .child(if crate::flat_emoji::contains_emoji(&displayed_text) {
+                        crate::flat_emoji::render_text_with_flat_emojis_auto(
+                            &displayed_text,
+                            crate::readability::text(12.5),
+                            fg,
+                        )
+                    } else {
+                        displayed_text.into_any_element()
+                    }),
             )
             // Cleanly grouped Action Toolbar (Play & Care on left, Window & Behavior on right).
             .child(

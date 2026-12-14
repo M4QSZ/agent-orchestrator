@@ -158,16 +158,16 @@ pub(crate) fn opacity_key(current: u8, key: &str) -> Option<u8> {
 
 #[test]
 fn opacity_keyboard_stays_in_range_and_leaves_navigation_keys_alone() {
-    assert_eq!(opacity_key(75, "left"), Some(74));
-    assert_eq!(opacity_key(75, "up"), Some(76));
-    assert_eq!(opacity_key(75, "home"), Some(55));
-    assert_eq!(opacity_key(75, "end"), Some(95));
-    assert_eq!(opacity_key(55, "down"), Some(55));
+    assert_eq!(opacity_key(55, "left"), Some(54));
+    assert_eq!(opacity_key(55, "up"), Some(56));
+    assert_eq!(opacity_key(55, "home"), Some(20));
+    assert_eq!(opacity_key(55, "end"), Some(95));
+    assert_eq!(opacity_key(20, "down"), Some(20));
     assert_eq!(opacity_key(95, "right"), Some(95));
     assert_eq!(opacity_key(93, "pageup"), Some(95));
-    assert_eq!(opacity_key(58, "pagedown"), Some(55));
-    assert_eq!(opacity_key(75, "tab"), None);
-    assert_eq!(opacity_key(75, "escape"), None);
+    assert_eq!(opacity_key(23, "pagedown"), Some(20));
+    assert_eq!(opacity_key(55, "tab"), None);
+    assert_eq!(opacity_key(55, "escape"), None);
 }
 
 #[cfg(test)]

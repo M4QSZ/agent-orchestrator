@@ -388,31 +388,23 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
-        // On Windows, Acrylic blur stays active across maximized, fullscreen, and unfocused
-        // states (matching the user's expectation that transparency never vanishes in fullscreen).
+        // Keep Liquid Glass translucent even when unfocused (only fullscreen on non-Windows goes solid).
         let chat_translucent = glass_panels_floating
-            && (!is_fullscreen || cfg!(target_os = "windows"))
-            && (is_window_active || cfg!(target_os = "windows"));
+            && (!is_fullscreen || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // Consistent 2-depth frosted glass hierarchy across Windows & Linux:
-        // - Center chat + 8px outer gutters: deep, highly readable frosted theme canvas (0.80..0.96).
+        // Consistent 2-depth Liquid Glass hierarchy across Windows & Linux:
+        // - Center chat + 8px outer gutters: airy translucent theme canvas across 20%..=95%.
         // - Floating left sidebar & right panel: punched cleanly out of `body` (matching macOS's
-        //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
+        //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their liquid glass cards.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if cfg!(target_os = "windows") {
-            // Smooth S-curve frost floor on Windows so glass is always legible Liquid Glass
-            // (never 100% transparent) with zero abrupt jumps across 55%..=95%.
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
-            if is_dark {
-                (0.74 + 0.19 * smooth_t).clamp(0.74, 0.93)
-            } else {
-                (0.78 + 0.16 * smooth_t).clamp(0.78, 0.94)
-            }
+            (0.38 + 0.52 * smooth_t).clamp(0.38, 0.90)
         } else if is_dark {
-            (0.78 + 0.17 * full_glass_t).clamp(0.78, 0.95)
+            (0.36 + 0.54 * full_glass_t).clamp(0.36, 0.90)
         } else {
-            (0.82 + 0.14 * full_glass_t).clamp(0.82, 0.96)
+            (0.44 + 0.48 * full_glass_t).clamp(0.44, 0.92)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
@@ -1243,6 +1235,7 @@ impl Render for AgentCockpitApp {
         let root_el = div()
             .id("cockpit-root-drop")
             .font_family(crate::theme::UI_FONT)
+            .font_weight(gpui::FontWeight::LIGHT)
             .when(window.has_active_dialog(cx), |root| root.aria_hidden())
             .relative()
             .size_full()

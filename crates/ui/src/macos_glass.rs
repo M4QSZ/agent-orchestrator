@@ -544,13 +544,12 @@ mod imp {
             let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
             let b = f64::from(bg_hex & 0xff) / 255.0;
             let is_light = (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5;
-            let solid_mode = is_fullscreen || !is_active;
+            let _ = is_active;
+            let solid_mode = is_fullscreen;
 
             if solid_mode {
-                // Fullscreen Spaces or unfocused windows:
-                // collapse behind-window blur & native NSGlassEffectView panels to 0x0 + hidden
-                // (freeing ~50-80 MB GPU IOSurfaces) and paint an unbroken solid theme canvas
-                // while preserving outer corner radius (26pt windowed, 0pt fullscreen).
+                // Fullscreen Spaces: collapse behind-window blur & native NSGlassEffectView panels
+                // to 0x0 + hidden and paint an unbroken solid theme canvas (0pt corner radius).
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);
                 collapse_and_hide_view(right_glass);
@@ -558,9 +557,11 @@ mod imp {
                 set_bg_view_color(bg_tint_view, bg_hex, 1.0);
                 update_gutter_scrims(bg_tint_view, gutter_scrims, last_layout, bg_hex, true);
             } else {
-                // Active windowed Frosted Glass: main chat canvas uses behind-window frosted blur
-                // with readable theme tint tracking Soft (55%) -> Frosted (95%), while floating
-                // sidebars use regular frosted NSGlassEffectView with continuous theme tinting.
+                // Windowed Liquid Glass (active AND unfocused): main chat canvas uses behind-window
+                // blur (`NSVisualEffectStateActive`) with airy theme tint tracking Liquid (20%) -> Frosted (95%),
+                // while floating sidebars use clear (t < 0.42) or regular frosted (t >= 0.42) NSGlassEffectView.
+                let send_set_isize: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
+                    std::mem::transmute(objc_msgSend as *const ());
                 set_bg_mask_attached(bg_view, bg_mask_layer, true);
                 if !bg_blur_view.is_null() {
                     if let Some(layout) = last_layout {
@@ -572,26 +573,27 @@ mod imp {
                         };
                         send_set_frame(bg_blur_view, sel_registerName(c"setFrame:".as_ptr()), full);
                     }
+                    send_set_isize(bg_blur_view, sel_registerName(c"setState:".as_ptr()), 1);
                     send_set_bool(bg_blur_view, sel_registerName(c"setHidden:".as_ptr()), 0);
                 }
                 let chat_alpha = if is_light {
-                    (0.80 + 0.16 * t).clamp(0.80, 0.96)
+                    (0.42 + 0.50 * t).clamp(0.42, 0.92)
                 } else {
-                    (0.76 + 0.19 * t).clamp(0.76, 0.95)
+                    (0.34 + 0.56 * t).clamp(0.34, 0.90)
                 };
                 set_bg_view_color(bg_tint_view, bg_hex, chat_alpha);
 
-                // Always use regular frosted glass (`style = 0`), never ultra-clear (`1`),
-                // and apply smooth theme tinting across the full slider range for crisp legibility.
+                // Clear Liquid Glass (`style = 1`) when `t < 0.42`, regular frosted (`style = 0`) when `t >= 0.42`.
+                let glass_style: isize = if t < 0.42 { 1 } else { 0 };
                 let sb_tint_a = if is_light {
-                    (0.28 + 0.34 * t).clamp(0.28, 0.62)
+                    (0.10 + 0.36 * t).clamp(0.10, 0.46)
                 } else {
-                    (0.24 + 0.34 * t).clamp(0.24, 0.58)
+                    (0.06 + 0.34 * t).clamp(0.06, 0.40)
                 };
                 configure_glass_panel(
                     sidebar_glass,
                     color_cls,
-                    0,
+                    glass_style,
                     PANEL_CORNER_RADIUS,
                     r,
                     g,
@@ -599,15 +601,11 @@ mod imp {
                     sb_tint_a,
                 );
 
-                let rp_tint_a = if is_light {
-                    (0.32 + 0.34 * t).clamp(0.32, 0.66)
-                } else {
-                    (0.28 + 0.34 * t).clamp(0.28, 0.62)
-                };
+                let rp_tint_a = (sb_tint_a + 0.04).clamp(0.10, 0.50);
                 configure_glass_panel(
                     right_glass,
                     color_cls,
-                    0,
+                    glass_style,
                     PANEL_CORNER_RADIUS,
                     r,
                     g,
@@ -951,10 +949,10 @@ mod imp {
                         );
                         if !b_v.is_null() {
                             send_set_usize(b_v, sel_registerName(c"setAutoresizingMask:".as_ptr()), 18);
-                            // UnderWindowBackground (21), BehindWindow (0), FollowsWindowActiveState (0).
+                            // UnderWindowBackground (21), BehindWindow (0), Active (1) so Liquid Glass stays live unfocused.
                             send_set_isize(b_v, sel_registerName(c"setMaterial:".as_ptr()), 21);
                             send_set_isize(b_v, sel_registerName(c"setBlendingMode:".as_ptr()), 0);
-                            send_set_isize(b_v, sel_registerName(c"setState:".as_ptr()), 0);
+                            send_set_isize(b_v, sel_registerName(c"setState:".as_ptr()), 1);
                             send_add_subview_simple(
                                 bg_v,
                                 sel_registerName(c"addSubview:".as_ptr()),
@@ -1245,7 +1243,8 @@ mod imp {
             send_set_frame(container_view, set_frame_sel, full);
             send_set_frame(container_host, set_frame_sel, full);
 
-            let solid_mode = is_fullscreen || !is_active;
+            let _ = is_active;
+            let solid_mode = is_fullscreen;
             if solid_mode {
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);

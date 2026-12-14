@@ -531,10 +531,11 @@ fn apply_windows_backdrop_inner(
 
         if !native_dwm_backdrop_ok {
             if glass {
-                // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with a
-                // legible theme-tinted frost floor (never 100% clear) modulated smoothly by slider.
+                // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur scaling
+                // smoothly across 20%..=95% from genuine clear liquid glass to frosted tint.
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
-                let wca_alpha = ((64.0 + 80.0 * t).round() as u32).clamp(0x40, 0x90);
+                let smooth_t = t * t * (3.0 - 2.0 * t);
+                let wca_alpha = ((24.0 + 136.0 * smooth_t).round() as u32).clamp(0x18, 0xA0);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
                 apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
             } else {

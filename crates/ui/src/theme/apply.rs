@@ -5,14 +5,14 @@ use std::sync::{LazyLock, RwLock};
 use gpui::{Background, Hsla, Rgba, hsla, linear_color_stop, linear_gradient, rgb, rgba};
 use gpui_kit::component::{Theme, ThemeMode};
 
-/// Opacidad mínima del modo vidrio esmerilado (Suave = 55%, siempre legible).
-pub(crate) const MIN_GLASS_OPACITY_PCT: u8 = 55;
-/// Opacidad máxima del modo vidrio esmerilado (Esmerilado = 95%).
+/// Opacidad mínima del modo vidrio líquido (Líquido = 20%, máxima translucidez).
+pub(crate) const MIN_GLASS_OPACITY_PCT: u8 = 20;
+/// Opacidad máxima del modo vidrio líquido (Esmerilado = 95%).
 pub(crate) const MAX_GLASS_OPACITY_PCT: u8 = 95;
-/// Opacidad por defecto (%) del modo vidrio esmerilado (75% = Equilibrado).
-pub(crate) const DEFAULT_GLASS_OPACITY_PCT: u8 = 75;
+/// Opacidad por defecto (%) del modo vidrio líquido (55% = Equilibrado).
+pub(crate) const DEFAULT_GLASS_OPACITY_PCT: u8 = 55;
 
-/// Normaliza el porcentaje de opacidad de vidrio al rango `55..=95` (`0` -> defecto `75`).
+/// Normaliza el porcentaje de opacidad de vidrio al rango `20..=95` (`0` -> defecto `55`).
 pub(crate) fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     if raw == 0 {
         DEFAULT_GLASS_OPACITY_PCT
@@ -30,12 +30,12 @@ pub(crate) fn glass_opacity_t(opacity_pct: u8) -> f32 {
     .clamp(0.0, 1.0)
 }
 
-/// Calcula los alphas `(fondo_chat_y_hubs, sidebar)` para modo opaco o vidrio esmerilado.
+/// Calcula los alphas `(fondo_chat_y_hubs, sidebar)` para modo opaco o vidrio líquido.
 ///
-/// Jerarquía óptica de 2 profundidades (legibilidad garantizada en todo el rango `55%..=95%`):
-/// - **Sidebar / paneles laterales**: translucidez equilibrada para dejar pasar un matiz suave
-///   del escritorio sin comprometer jamás el contraste de filas ni iconos.
-/// - **Chat y Hubs**: alta opacidad esmerilada (`0.76..0.95`) para lectura nítida de código y texto.
+/// Jerarquía óptica de 2 profundidades en todo el rango `20%..=95%`:
+/// - **Sidebar / paneles laterales**: translucidez aérea de vidrio líquido para dejar pasar
+///   luz y profundidad del escritorio sin comprometer la legibilidad.
+/// - **Chat y Hubs**: lienzo translúcido equilibrado (`0.34..0.90` nativo, `0.40..0.92` fallback).
 pub(crate) fn glass_surface_alphas_for(
     glass: bool,
     opacity_pct: u8,
@@ -46,12 +46,12 @@ pub(crate) fn glass_surface_alphas_for(
     }
     let t = glass_opacity_t(opacity_pct);
     if native_glass {
-        let bg_a = (0.76 + 0.19 * t).clamp(0.76, 0.95);
-        let sidebar_a = (0.36 + 0.34 * t).clamp(0.36, 0.70);
+        let bg_a = (0.34 + 0.56 * t).clamp(0.34, 0.90);
+        let sidebar_a = (0.10 + 0.36 * t).clamp(0.10, 0.46);
         (bg_a, sidebar_a)
     } else {
-        let bg_a = (0.78 + 0.17 * t).clamp(0.78, 0.95);
-        let sidebar_a = (0.40 + 0.32 * t).clamp(0.40, 0.72);
+        let bg_a = (0.40 + 0.52 * t).clamp(0.40, 0.92);
+        let sidebar_a = (0.18 + 0.38 * t).clamp(0.18, 0.56);
         (bg_a, sidebar_a)
     }
 }
@@ -179,13 +179,13 @@ impl ActivePalette {
         )
     }
 
-    /// Borde especular nítido de vidrio esmerilado para tarjetas, popovers, hubs y cápsulas.
+    /// Borde especular nítido de vidrio líquido para tarjetas, popovers, hubs y cápsulas.
     pub(crate) fn glass_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             if self.is_dark {
-                rgba(0xffffff3e)
+                rgba(0xffffff4c)
             } else {
-                rgba(0x00000024)
+                rgba(0x00000022)
             }
         } else {
             self.border
@@ -227,54 +227,49 @@ impl ActivePalette {
         }
     }
 
-    /// Material de vidrio esmerilado para la barra lateral izquierda flotante:
-    /// combina el desenfoque nativo del SO con tinte legible del tema en todo el rango `55%..=95%`.
+    /// Material de vidrio líquido para la barra lateral izquierda flotante:
+    /// combina el desenfoque nativo del SO con un brillo especular superior sutil en todo `20%..=95%`.
     pub(crate) fn glass_sidebar_bg(&self) -> Background {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_glass_view();
-            if native {
-                let overlay_a = if self.is_dark {
-                    (0.18 + 0.28 * t).clamp(0.18, 0.46)
-                } else {
-                    (0.24 + 0.28 * t).clamp(0.24, 0.52)
-                };
-                return Rgba { alpha: overlay_a, ..self.card }.into();
-            }
-            let (top, bot) = if cfg!(target_os = "windows") {
-                // Windows Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) blurs behind the swapchain;
-                // use a smooth, legible Liquid Glass tint floor (never 100% clear even at 55%)
-                // so sidebar labels stay crisp over bright wallpapers and across theme switches.
-                let smooth_t = t * t * (3.0 - 2.0 * t);
+            let (top, bot) = if native {
                 if self.is_dark {
-                    let top_a = (0.32 + 0.34 * smooth_t).clamp(0.32, 0.66);
-                    let bot_a = (0.26 + 0.32 * smooth_t).clamp(0.26, 0.58);
+                    let top_a = (0.08 + 0.20 * t).clamp(0.08, 0.28);
+                    let bot_a = (0.04 + 0.16 * t).clamp(0.04, 0.20);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
+                        Rgba { alpha: bot_a, ..self.card },
+                    )
+                } else {
+                    let top_a = (0.12 + 0.22 * t).clamp(0.12, 0.34);
+                    let bot_a = (0.07 + 0.18 * t).clamp(0.07, 0.25);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.22) },
+                    )
+                }
+            } else {
+                let u = if cfg!(target_os = "windows") {
+                    t * t * (3.0 - 2.0 * t)
+                } else {
+                    t
+                };
+                if self.is_dark {
+                    let top_a = (0.22 + 0.32 * u).clamp(0.22, 0.54);
+                    let bot_a = (0.18 + 0.32 * u).clamp(0.18, 0.50);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.43 + 0.31 * smooth_t).clamp(0.43, 0.74);
-                    let bot_a = (0.32 + 0.34 * smooth_t).clamp(0.32, 0.66);
+                    let top_a = (0.30 + 0.32 * u).clamp(0.30, 0.62);
+                    let bot_a = (0.26 + 0.30 * u).clamp(0.26, 0.56);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.64) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.34) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.62) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
                     )
                 }
-            } else if self.is_dark {
-                let top_a = (0.42 + 0.30 * t).clamp(0.42, 0.72);
-                let bot_a = (0.34 + 0.32 * t).clamp(0.34, 0.66);
-                (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.12) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.03) },
-                )
-            } else {
-                let top_a = (0.56 + 0.28 * t).clamp(0.56, 0.84);
-                let bot_a = (0.48 + 0.30 * t).clamp(0.48, 0.78);
-                (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
-                )
             };
             linear_gradient(
                 165.,
@@ -286,51 +281,49 @@ impl ActivePalette {
         }
     }
 
-    /// Material de vidrio esmerilado para el panel lateral derecho flotante:
-    /// densidad óptica armonizada con la barra lateral izquierda y alta legibilidad en código/diff.
+    /// Material de vidrio líquido para el panel lateral derecho flotante:
+    /// gradiente luminoso armonizado (`+0.03` alpha sobre el sidebar) para lectura nítida de código/diff.
     pub(crate) fn glass_panel_bg(&self) -> Background {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_glass_view();
-            if native {
-                let overlay_a = if self.is_dark {
-                    (0.22 + 0.28 * t).clamp(0.22, 0.50)
-                } else {
-                    (0.28 + 0.28 * t).clamp(0.28, 0.56)
-                };
-                return Rgba { alpha: overlay_a, ..self.card }.into();
-            }
-            let (top, bot) = if cfg!(target_os = "windows") {
-                let smooth_t = t * t * (3.0 - 2.0 * t);
+            let (top, bot) = if native {
                 if self.is_dark {
-                    let top_a = (0.35 + 0.35 * smooth_t).clamp(0.35, 0.70);
-                    let bot_a = (0.29 + 0.33 * smooth_t).clamp(0.29, 0.62);
+                    let top_a = (0.11 + 0.20 * t).clamp(0.11, 0.31);
+                    let bot_a = (0.07 + 0.16 * t).clamp(0.07, 0.23);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
+                        Rgba { alpha: bot_a, ..self.card },
+                    )
+                } else {
+                    let top_a = (0.15 + 0.22 * t).clamp(0.15, 0.37);
+                    let bot_a = (0.10 + 0.18 * t).clamp(0.10, 0.28);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.22) },
+                    )
+                }
+            } else {
+                let u = if cfg!(target_os = "windows") {
+                    t * t * (3.0 - 2.0 * t)
+                } else {
+                    t
+                };
+                if self.is_dark {
+                    let top_a = (0.25 + 0.32 * u).clamp(0.25, 0.57);
+                    let bot_a = (0.21 + 0.32 * u).clamp(0.21, 0.53);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.46 + 0.30 * smooth_t).clamp(0.46, 0.76);
-                    let bot_a = (0.37 + 0.31 * smooth_t).clamp(0.37, 0.68);
+                    let top_a = (0.33 + 0.32 * u).clamp(0.33, 0.65);
+                    let bot_a = (0.29 + 0.30 * u).clamp(0.29, 0.59);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.62) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
                     )
                 }
-            } else if self.is_dark {
-                let top_a = (0.46 + 0.28 * t).clamp(0.46, 0.74);
-                let bot_a = (0.38 + 0.30 * t).clamp(0.38, 0.68);
-                (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.12) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.03) },
-                )
-            } else {
-                let top_a = (0.58 + 0.26 * t).clamp(0.58, 0.84);
-                let bot_a = (0.50 + 0.28 * t).clamp(0.50, 0.78);
-                (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
-                )
             };
             linear_gradient(
                 165.,
@@ -342,12 +335,12 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.91–0.98).
+    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio líquido luminoso y legible).
     pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let floor_a = (min_alpha - 0.02).max(0.91);
-            let ceil_a = (min_alpha + 0.06).min(0.98);
+            let floor_a = (min_alpha - 0.20).clamp(0.62, 0.80);
+            let ceil_a = (min_alpha - 0.04).clamp(0.82, 0.94);
             let lifted = Self::lift_rgba(color, self.is_dark, if self.is_dark { 0.05 } else { 0.16 });
             Rgba {
                 alpha: (floor_a + (ceil_a - floor_a).max(0.0) * t).clamp(0.0, 1.0),
@@ -364,9 +357,9 @@ impl ActivePalette {
             let t = self.glass_t();
             let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.07 } else { 0.22 });
             let alpha = if self.is_dark {
-                (0.56 + 0.28 * t).clamp(0.56, 0.84)
+                (0.30 + 0.38 * t).clamp(0.30, 0.68)
             } else {
-                (0.64 + 0.24 * t).clamp(0.64, 0.88)
+                (0.40 + 0.36 * t).clamp(0.40, 0.76)
             };
             Rgba { alpha, ..lifted }
         } else {
@@ -374,12 +367,16 @@ impl ActivePalette {
         }
     }
 
-    /// Tarjetas de Project Hub y vistas de hub: menos transparentes para lectura y gestión clara.
+    /// Tarjetas de Project Hub y vistas de hub: vidrio líquido traslúcido y legible.
     pub(crate) fn glass_hub_card_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.05 } else { 0.18 });
-            let alpha = (0.72 + 0.20 * t).clamp(0.72, 0.92);
+            let alpha = if self.is_dark {
+                (0.42 + 0.36 * t).clamp(0.42, 0.78)
+            } else {
+                (0.50 + 0.32 * t).clamp(0.50, 0.82)
+            };
             Rgba { alpha, ..lifted }
         } else {
             self.card
@@ -387,11 +384,15 @@ impl ActivePalette {
     }
 
     /// Superficie principal de modales/hubs flotantes (Apariencia, Proyectos, Bridges, etc.):
-    /// baja transparencia con sutil esmerilado para máxima legibilidad sobre texto del chat.
+    /// profundidad luminosa de vidrio líquido sobre el chat.
     pub(crate) fn glass_hub_modal_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let alpha = (0.94 + 0.04 * t).clamp(0.94, 0.98);
+            let alpha = if self.is_dark {
+                (0.64 + 0.26 * t).clamp(0.64, 0.90)
+            } else {
+                (0.72 + 0.22 * t).clamp(0.72, 0.94)
+            };
             Rgba { alpha, ..self.card }
         } else {
             self.card
@@ -404,15 +405,15 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante en reposo (cápsula limpia y legible sobre el chat).
+    /// Capa 2: Composer flotante en reposo (cápsula de vidrio líquido sobre el chat).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.24 });
             let alpha = if self.is_dark {
-                (0.74 + 0.18 * t).clamp(0.74, 0.92)
+                (0.46 + 0.34 * t).clamp(0.46, 0.80)
             } else {
-                (0.80 + 0.15 * t).clamp(0.80, 0.95)
+                (0.54 + 0.30 * t).clamp(0.54, 0.84)
             };
             Rgba { alpha, ..lifted }
         } else {
@@ -421,7 +422,7 @@ impl ActivePalette {
     }
 
     /// Capa 2b: Composer, barra de cola, aprobaciones y cápsulas cuando flotan sobre contenido.
-    /// Se oscurece y sube la opacidad (0.94–0.98) para que el texto detrás nunca opaque la barra.
+    /// Se oscurece y eleva la densidad (`0.72..0.92`) manteniendo profundidad de vidrio líquido.
     pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let darkened = if self.is_dark {
@@ -429,7 +430,7 @@ impl ActivePalette {
             } else {
                 Self::darken_rgba(self.card, 0.06)
             };
-            let alpha = (0.94 + 0.04 * self.glass_t()).clamp(0.94, 0.98);
+            let alpha = (0.72 + 0.20 * self.glass_t()).clamp(0.72, 0.92);
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card
@@ -438,11 +439,11 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 1b: Burbuja de mensaje del usuario en modo vidrio esmerilado.
+    /// Capa 1b: Burbuja de mensaje del usuario en modo vidrio líquido.
     pub(crate) fn glass_user_bubble(&self, opaque: gpui::Hsla, is_steer: bool) -> gpui::Hsla {
         if self.glass && !self.high_contrast {
-            let base_a = if is_steer { 0.62 } else { 0.52 };
-            let alpha = (base_a + 0.26 * self.glass_t()).clamp(0.52, 0.86);
+            let base_a = if is_steer { 0.44 } else { 0.36 };
+            let alpha = (base_a + 0.34 * self.glass_t()).clamp(0.36, 0.78);
             gpui::Hsla { alpha, ..opaque }
         } else {
             opaque
@@ -948,24 +949,24 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha
         theme.radius = crate::theme::radius::control();
         theme.radius_lg = crate::theme::radius::surface();
         theme.colors.background = hex_hsla(0x18181c, bg_alpha);
-        theme.colors.foreground = hex(0xececf1);
+        theme.colors.foreground = hex(0xccced6);
         theme.colors.title_bar = hex_hsla(0x18181c, bg_alpha);
         theme.colors.title_bar_border = hex_hsla(0x18181c, 0.0);
         theme.colors.sidebar = hex_hsla(0x121215, sidebar_alpha);
-        theme.colors.sidebar_foreground = hex(0xdcdce4);
+        theme.colors.sidebar_foreground = hex(0xc0c2cc);
         theme.colors.sidebar_border = hex_hsla(0x121215, 0.0);
         theme.colors.sidebar_accent = hex(0x222229);
-        theme.colors.sidebar_accent_foreground = hex(0xf4f4f6);
+        theme.colors.sidebar_accent_foreground = hex(0xd6d8e0);
         theme.colors.muted = hex(0x1e1e23);
-        theme.colors.muted_foreground = hex(0x9898a3);
+        theme.colors.muted_foreground = hex(0x8a8b98);
         theme.colors.secondary = hex(0x202026);
         theme.colors.secondary_hover = hex(0x2a2a32);
         theme.colors.secondary_active = hex(0x32323c);
-        theme.colors.secondary_foreground = hex(0xececf1);
+        theme.colors.secondary_foreground = hex(0xccced6);
         theme.colors.accent = hex(0x26262d);
-        theme.colors.accent_foreground = hex(0xf4f4f6);
+        theme.colors.accent_foreground = hex(0xd6d8e0);
         theme.colors.popover = hex(0x16181c);
-        theme.colors.popover_foreground = hex(0xececf1);
+        theme.colors.popover_foreground = hex(0xccced6);
         theme.tokens.popover = hex(0x16181c).into();
         theme.colors.border = hex(0x2b2b34);
         theme.colors.input = hex(0x2b2b33);
@@ -975,18 +976,18 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha
         theme.colors.button = hex(0x202026);
         theme.colors.button_hover = hex(0x2a2a32);
         theme.colors.button_active = hex(0x32323c);
-        theme.colors.button_foreground = hex(0xececf1);
+        theme.colors.button_foreground = hex(0xccced6);
         theme.colors.primary = hex(0xe8e8ed);
         theme.colors.primary_hover = hex(0xd8d8e0);
         theme.colors.primary_active = hex(0xc8c8d2);
-        theme.colors.primary_foreground = hex(0x111113);
+        theme.colors.primary_foreground = hex(0x16161a);
         theme.colors.button_primary = hex(0xe8e8ed);
         theme.colors.button_primary_hover = hex(0xd8d8e0);
         theme.colors.button_primary_active = hex(0xc8c8d2);
-        theme.colors.button_primary_foreground = hex(0x111113);
+        theme.colors.button_primary_foreground = hex(0x16161a);
         theme.colors.table = hex(0x16171d);
         theme.colors.table_head = hex(0x21232d);
-        theme.colors.table_head_foreground = hex(0xf3f4f8);
+        theme.colors.table_head_foreground = hex(0xd4d6de);
         theme.colors.table_even = hex(0x1b1c24);
         theme.colors.table_hover = hex(0x242632);
         theme.colors.table_row_border = hex_hsla(0x2a2c37, 0.0);

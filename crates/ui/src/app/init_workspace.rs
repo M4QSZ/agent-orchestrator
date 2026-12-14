@@ -390,7 +390,7 @@ fn restore_workspace_in(
                 crate::theme::ThemePreset::default(),
                 false,
                 false,
-                false,
+                true,
                 crate::theme::DEFAULT_GLASS_OPACITY_PCT,
                 crate::i18n::UiLanguage::Es,
                 Vec::new(),

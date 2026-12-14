@@ -25,9 +25,12 @@ pub(crate) const UI_FONT: &str = "Plus Jakarta Sans";
 /// Alias unificado hacia Plus Jakarta Sans para bloques técnicos, diffs y códigos OTP.
 pub(crate) const MONO_FONT: &str = "Plus Jakarta Sans";
 
-/// Registra los 5 pesos estáticos de Plus Jakarta Sans en el sistema de texto de GPUI.
+/// Registra los 6 pesos estáticos de Plus Jakarta Sans (Light..ExtraBold) en el sistema de texto de GPUI.
 pub(crate) fn register_fonts(cx: &mut gpui::App) {
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+        std::borrow::Cow::Borrowed(include_bytes!(
+            "../../assets/fonts/PlusJakartaSans-Light.ttf"
+        )),
         std::borrow::Cow::Borrowed(include_bytes!(
             "../../assets/fonts/PlusJakartaSans-Regular.ttf"
         )),

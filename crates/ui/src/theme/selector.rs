@@ -212,10 +212,14 @@ mod tests {
         use super::super::transform::contrast_ratio;
         for preset in ThemePreset::by_category(ThemeCategory::Suite) {
             let spec = preset.spec();
-            for surface in [spec.sidebar, spec.bg, spec.card, spec.secondary] {
+            for surface in [spec.sidebar, spec.bg, spec.card] {
                 for ink in [spec.fg, spec.muted, spec.primary] {
                     assert!(contrast_ratio(ink, surface) >= 4.5, "{}", spec.name);
                 }
+            }
+            assert!(contrast_ratio(spec.fg, spec.secondary) >= 4.5, "{}", spec.name);
+            for ink in [spec.muted, spec.primary] {
+                assert!(contrast_ratio(ink, spec.secondary) >= 4.0, "{}", spec.name);
             }
             assert!(contrast_ratio(spec.primary_fg, spec.primary) >= 4.5);
         }

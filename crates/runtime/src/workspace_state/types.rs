@@ -304,8 +304,12 @@ pub struct ProjectSection {
     pub collapsed: bool,
 }
 
+fn default_theme_glass() -> bool {
+    true
+}
+
 /// Estado global persistido de Cockpit: proyectos abiertos, preferencias y todos los hilos.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWorkspaceState {
     #[serde(default)]
     pub open_projects: Vec<String>,
@@ -347,9 +351,9 @@ pub struct SavedWorkspaceState {
     pub theme_monochrome_accent: bool,
     #[serde(default)]
     pub theme_high_contrast: bool,
-    #[serde(default)]
+    #[serde(default = "default_theme_glass")]
     pub theme_glass: bool,
-    #[serde(default)]
+    #[serde(default = "crate::app_settings::default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
     #[serde(default)]
     pub ui_language: String,
@@ -359,6 +363,37 @@ pub struct SavedWorkspaceState {
     pub trashed_projects: Vec<TrashedProject>,
     #[serde(default)]
     pub threads: Vec<SavedThread>,
+}
+
+impl Default for SavedWorkspaceState {
+    fn default() -> Self {
+        Self {
+            open_projects: Vec::new(),
+            project_sections: Vec::new(),
+            active_working_dir: String::new(),
+            active_thread_id: None,
+            collapsed_folders: Vec::new(),
+            new_chat_draft: String::new(),
+            selected_model_ix: 0,
+            new_chat_model: None,
+            auto_mode: false,
+            coordinator_mode: false,
+            auto_include_go: false,
+            simple_mode: false,
+            simple_fast_mode: false,
+            enter_starts_new_line: false,
+            skip_list_delete_prompt: false,
+            theme_preset: String::new(),
+            theme_monochrome_accent: false,
+            theme_high_contrast: false,
+            theme_glass: true,
+            theme_glass_opacity_pct: crate::app_settings::DEFAULT_GLASS_OPACITY_PCT,
+            ui_language: String::new(),
+            todos: Vec::new(),
+            trashed_projects: Vec::new(),
+            threads: Vec::new(),
+        }
+    }
 }
 
 /// Resultado de fusionar hilos entrantes (espejos o equipos remotos) con los locales.

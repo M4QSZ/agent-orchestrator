@@ -154,7 +154,7 @@ pub struct AppSettingsSnapshot {
     pub theme_monochrome_accent: bool,
     #[serde(default)]
     pub theme_high_contrast: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub theme_glass: bool,
     #[serde(default = "default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
@@ -192,9 +192,9 @@ fn default_effort() -> String {
     "auto".into()
 }
 
-pub const MIN_GLASS_OPACITY_PCT: u8 = 55;
+pub const MIN_GLASS_OPACITY_PCT: u8 = 20;
 pub const MAX_GLASS_OPACITY_PCT: u8 = 95;
-pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 75;
+pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 55;
 
 pub fn default_glass_opacity_pct() -> u8 {
     DEFAULT_GLASS_OPACITY_PCT
@@ -227,7 +227,7 @@ impl Default for AppSettingsSnapshot {
             theme_preset: default_theme(),
             theme_monochrome_accent: false,
             theme_high_contrast: false,
-            theme_glass: false,
+            theme_glass: true,
             theme_glass_opacity_pct: default_glass_opacity_pct(),
             ui_language: default_ui_language(),
             permission_profile: default_profile(),
@@ -591,8 +591,9 @@ mod tests {
         assert_eq!(normalize_ui_language("fr"), None);
 
         assert_eq!(clamp_glass_opacity_pct(0), DEFAULT_GLASS_OPACITY_PCT);
+        assert_eq!(clamp_glass_opacity_pct(10), MIN_GLASS_OPACITY_PCT);
         assert_eq!(clamp_glass_opacity_pct(20), MIN_GLASS_OPACITY_PCT);
-        assert_eq!(clamp_glass_opacity_pct(50), MIN_GLASS_OPACITY_PCT);
+        assert_eq!(clamp_glass_opacity_pct(55), DEFAULT_GLASS_OPACITY_PCT);
         assert_eq!(clamp_glass_opacity_pct(75), 75);
         assert_eq!(clamp_glass_opacity_pct(100), MAX_GLASS_OPACITY_PCT);
     }

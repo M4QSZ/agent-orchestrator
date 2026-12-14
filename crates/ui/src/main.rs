@@ -262,7 +262,7 @@ fn main() {
                 .unwrap_or_else(|| size(px(1280.), px(820.)));
             let bounds = Bounds::centered(None, init_size, cx);
             let initial_glass = orchestrator_runtime::workspace_state::load_workspace_state()
-                .is_some_and(|ws| ws.theme_glass)
+                .map_or(true, |ws| ws.theme_glass)
                 && !orchestrator_runtime::offload::is_game_mode();
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
