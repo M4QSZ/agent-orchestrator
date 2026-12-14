@@ -209,7 +209,12 @@ pub(super) fn assess_model(
                 CostTier::UltraLow => 10.0,
                 _ => 0.0,
             };
-            code * 0.72 + speed * 0.18 + cost
+            let fast_strong_bonus = if code >= 88.0 && speed >= 80.0 {
+                2.0
+            } else {
+                0.0
+            };
+            code * 0.72 + speed * 0.18 + cost + fast_strong_bonus
         }
         TaskClass::DeepArchitecture => {
             let flagship = if reasoning >= 92.0 || code >= 93.0 {

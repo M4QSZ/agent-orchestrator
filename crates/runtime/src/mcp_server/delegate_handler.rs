@@ -42,6 +42,79 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     if !coordination_allowed(current_delegate_depth()) {
         return err_text("Coordinator disabled for this turn.".into());
     }
+    // Support parallel batch delegation (`tasks: [...]`, max 5 workers) in 1 MCP call.
+    const MAX_PARALLEL_DELEGATE_WORKERS: usize = 5;
+    if let Some(batch) = args.get("tasks").and_then(Value::as_array) {
+        if batch.is_empty() {
+            return err_text("`tasks` array is empty.".into());
+        }
+        if batch.len() > MAX_PARALLEL_DELEGATE_WORKERS {
+            return err_text(format!(
+                "At most {MAX_PARALLEL_DELEGATE_WORKERS} parallel workers may be launched per `tasks` batch."
+            ));
+        }
+        let mut workers = Vec::with_capacity(batch.len());
+        let mut task_ids = Vec::with_capacity(batch.len());
+        for (idx, item) in batch.iter().enumerate() {
+            let mut sub_args = if item.is_object() {
+                item.clone()
+            } else if let Some(s) = item.as_str() {
+                json!({ "task": s })
+            } else {
+                return err_text(format!("Invalid worker spec at tasks[{idx}]."));
+            };
+            if let Some(obj) = sub_args.as_object_mut() {
+                obj.insert("background".into(), Value::Bool(true));
+                // Inherit shared batch defaults if omitted on individual worker item.
+                for shared_key in ["working_dir", "read_only", "permission_profile", "engine", "model", "effort", "bridges", "concise", "lean", "isolate_worktree", "timeout_secs"] {
+                    if !obj.contains_key(shared_key)
+                        && let Some(val) = args.get(shared_key)
+                    {
+                        obj.insert(shared_key.into(), val.clone());
+                    }
+                }
+            }
+            let res = handle_delegate_agent_single(&sub_args);
+            let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+            let text = res["content"][0]["text"].as_str().unwrap_or("");
+            if is_err {
+                workers.push(json!({ "index": idx, "ok": false, "error": text }));
+            } else if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                if let Some(tid) = parsed.get("task_id").and_then(Value::as_str) {
+                    task_ids.push(tid.to_string());
+                }
+                workers.push(parsed);
+            } else {
+                workers.push(json!({ "index": idx, "ok": true, "raw": text }));
+            }
+        }
+        let any_ok = !task_ids.is_empty();
+        let hint = if task_ids.is_empty() {
+            "No background workers started; inspect errors above.".to_string()
+        } else {
+            format!(
+                "Poll all workers together with cockpit_tasks(action:'delegate_status', ids:{}, wait_secs:30).",
+                serde_json::to_string(&task_ids).unwrap_or_default()
+            )
+        };
+        let payload = json!({
+            "ok": any_ok,
+            "parallel": true,
+            "launched": task_ids.len(),
+            "task_ids": task_ids,
+            "workers": workers,
+            "hint": hint,
+        });
+        return if any_ok {
+            ok_text(payload.to_string())
+        } else {
+            err_text(payload.to_string())
+        };
+    }
+    handle_delegate_agent_single(args)
+}
+
+fn handle_delegate_agent_single(args: &Value) -> Value {
     let Some(task) = args.get("task").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
         return err_text("Missing `task`".into());
     };
@@ -154,7 +227,7 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
             Err(e) => return err_text(e),
         }
     } else if engine_raw.eq_ignore_ascii_case("auto") {
-        let tel = collect_live_telemetry_array(proxy.as_deref());
+        let tel = collect_live_telemetry_array_cached(proxy.as_deref());
         let bench = router::load_benchmarks();
         let disc = models::load_discovered_models();
         let Some((k, m, why)) = router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc) else { return err_text("No hay modelos disponibles con cuota sana y login activo.".into()); };
@@ -296,9 +369,16 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     };
     spec.allowed_bridges = allowed_bridges;
     spec.model = Some(model.clone());
+    let delegate_task_class = router::classify_prompt(task, false);
+    let delegate_intent = router::classify_delegate_intent(task, read_only);
     let pin_effort = std::env::var("COCKPIT_PIN_EFFORT").ok();
     spec.effort = args.get("effort").and_then(Value::as_str)
         .or_else(|| (pin_model.as_deref() == Some(model.as_str())).then_some(pin_effort.as_deref()).flatten())
+        .or_else(|| {
+            (explicit_model.is_none() && engine_raw.eq_ignore_ascii_case("auto")).then(|| {
+                router::recommend_delegate_effort(task, read_only, delegate_intent, delegate_task_class)
+            })
+        })
         .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
         .map(str::to_owned);
     if let Ok(parent) = std::env::var("COCKPIT_RUN_ID") { spec.env.push(("COCKPIT_PARENT_RUN".into(), parent)); }
@@ -313,8 +393,7 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     spec.pc_control = false;
     spec.proxy_url = proxy;
 
-    let delegate_task_class = router::classify_prompt(task, false);
-    let cascade_enabled = explicit_model.is_none() && spec.effort.is_none()
+    let cascade_enabled = explicit_model.is_none() && args.get("effort").is_none()
         && engine_raw.eq_ignore_ascii_case("auto")
         && args
             .get("cascade")

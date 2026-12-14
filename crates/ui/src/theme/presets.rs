@@ -6,6 +6,24 @@
 use super::presets_catalog::{spec_classic, spec_neutral};
 use super::presets_catalog_warm::{spec_light, spec_warm};
 
+/// Paleta cromática firma de 10 matices vibrantes compartida por toda la suite Cockpit.
+#[allow(dead_code)]
+pub(crate) mod signature_hues {
+    pub(crate) const ICE: u32 = 0xe3e7f6;
+    pub(crate) const SAKURA: u32 = 0xf4609e;
+    pub(crate) const ORCHID: u32 = 0xcd5bd7;
+    pub(crate) const VIOLET: u32 = 0x9956ff;
+    pub(crate) const PERIWINKLE: u32 = 0x4f79ff;
+    pub(crate) const SKY: u32 = 0x15aef4;
+    pub(crate) const MINT: u32 = 0x15b79d;
+    pub(crate) const LIME: u32 = 0xaed421;
+    pub(crate) const AMBER: u32 = 0xffc43b;
+    pub(crate) const CORAL: u32 = 0xff775c;
+    pub(crate) const ALL: [u32; 10] = [
+        ICE, SAKURA, ORCHID, VIOLET, PERIWINKLE, SKY, MINT, LIME, AMBER, CORAL,
+    ];
+}
+
 /// Categoría visual del selector de paletas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThemeCategory {

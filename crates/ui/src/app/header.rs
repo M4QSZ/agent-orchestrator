@@ -134,7 +134,6 @@ impl AgentCockpitApp {
         } else {
             ui_px(12.)
         };
-        let closed_sep_color = pal.hairline;
         let new_chat_tip = if cfg!(target_os = "macos") {
             crate::i18n::t("New chat (⌘N)", "Nuevo chat (⌘N)")
         } else {
@@ -170,9 +169,7 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_1()
-                                .when(left_traffic_inset, |r| {
-                                    r.pl_2().border_l_1().border_color(closed_sep_color)
-                                })
+                                .when(left_traffic_inset, |r| r.pl_1p5())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(
                                     div()

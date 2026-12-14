@@ -205,10 +205,10 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                         // Unified top search bar (back + borderless search input + clear + benchmark shortcut)
                         h_flex()
                             .w_full()
-                            .h(ui_px(34.))
-                            .px_1()
-                            .border_b_1()
-                            .border_color(hairline)
+                            .h(ui_px(36.))
+                            .px_2()
+                            .rounded_full()
+                            .bg(surface_subtle)
                             .items_center()
                             .gap_1()
                             .child(
@@ -323,7 +323,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .id(("model-prov-tab", pi))
                                     .flex_1()
                                     .py(ui_px(4.5))
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded_full()
                                     .border_1()
                                     .border_color(tab_border)
                                     .bg(tab_bg)
@@ -377,32 +377,12 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .gap_1()
-                                    .when(!pinned_ais.is_empty(), |col| {
-                                        col.child(render_pinned_ais_section(
-                                            view.clone(),
-                                            pinned_ais,
-                                            pinned_total,
-                                            selected_ix,
-                                            auto_mode,
-                                            "stage2-pinned-ai",
-                                            "stage2-unpin-ai",
-                                            is_dark,
-                                            muted,
-                                            fg,
-                                            hairline,
-                                            hover_bg,
-                                            dismiss,
-                                            pop_cx,
-                                        ))
-                                    })
+                                    .gap_1p5()
                                     .when_some(pinned_active, |col, (sel_ix, sel_m)| {
                                         col.child(
                                             v_flex()
                                                 .w_full()
                                                 .pb_1()
-                                                .border_b_1()
-                                                .border_color(hairline)
                                                 .gap(ui_px(2.))
                                                 .child(
                                                     div()
@@ -423,6 +403,25 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                                     pop_cx,
                                                 )),
                                         )
+                                    })
+                                    // #4: Pinned favorite AIs live inside the model selector directly below CURRENT.
+                                    .when(!pinned_ais.is_empty(), |col| {
+                                        col.child(render_pinned_ais_section(
+                                            view.clone(),
+                                            pinned_ais,
+                                            pinned_total,
+                                            selected_ix,
+                                            auto_mode,
+                                            "stage2-pinned-ai",
+                                            "stage2-unpin-ai",
+                                            is_dark,
+                                            muted,
+                                            fg,
+                                            hairline,
+                                            hover_bg,
+                                            dismiss,
+                                            pop_cx,
+                                        ))
                                     })
                                     .when(!has_any_visible, |col| {
                                         col.child(
@@ -468,17 +467,15 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                         // Quiet minimal footer actions
                         h_flex()
                             .pt_1p5()
-                            .border_t_1()
-                            .border_color(hairline)
                             .justify_between()
                             .items_center()
                             .gap_1p5()
                             .child(
                                 h_flex()
                                     .id("pop-sync-live-btn")
-                                    .px_2()
+                                    .px_2p5()
                                     .py_1()
-                                    .rounded(crate::theme::radius::compact())
+                                    .rounded_full()
                                     .items_center()
                                     .gap_1p5()
                                     .cursor_pointer()

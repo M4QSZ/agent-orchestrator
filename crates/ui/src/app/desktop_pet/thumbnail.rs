@@ -1,5 +1,5 @@
-//! Reusable thumbnails and sprite strips for paired devices.
-use super::{ART, META, decode, simple};
+//! Reusable vector thumbnails and sprite strips for paired devices.
+use super::simple;
 use std::{
     collections::VecDeque,
     sync::{LazyLock, Mutex},
@@ -9,37 +9,16 @@ use std::{
 // the tenth is a blink. Paired clients animate locally without pointer traffic.
 fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
     use image::GenericImage;
-    let pet = simple::Simple::parse(id);
-    let sheet = if pet.is_none() {
-        Some(decode(&ART["pets"][id]["atlas"])?)
-    } else {
-        None
-    };
-    let side = if pet.is_some() {
-        128
-    } else {
-        META["frame"].as_u64()? as u32
-    };
+    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
+    let side = 128u32;
     let mut strip = image::RgbaImage::new(side * 5, side * 2);
-    let states = META["states"].as_array()?;
-    let idle = states.iter().position(|s| s["id"] == "idle")? as u32;
     for frame in 0..10 {
-        let sprite = if let Some(pet) = pet {
-            pet.render(
-                if frame == 9 { 4 } else { frame as usize },
-                frame == 9,
-                0,
-                false,
-            )
-        } else {
-            let (row, col) = match frame {
-                4 => (idle, 0),
-                9 => (idle, 3),
-                _ => (states.len() as u32 + frame, 0),
-            };
-            image::imageops::crop_imm(sheet.as_ref()?, col * side, row * side, side, side)
-                .to_image()
-        };
+        let sprite = pet.render(
+            if frame == 9 { 4 } else { frame as usize },
+            frame == 9,
+            0,
+            false,
+        );
         strip
             .copy_from(&sprite, frame % 5 * side, frame / 5 * side)
             .ok()?;
@@ -51,47 +30,25 @@ fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
 // clock, so motion never depends on the network snapshot refresh rate.
 fn mobile_stride(id: &str) -> Option<image::RgbaImage> {
     use image::GenericImage;
-    let pet = simple::Simple::parse(id);
-    let side = if pet.is_some() {
-        128
-    } else {
-        META["frame"].as_u64()? as u32
-    };
-    let sheet = if pet.is_none() {
-        Some(decode(&ART["pets"][id]["atlas"])?)
-    } else {
-        None
-    };
-    let states = META["states"].as_array()?;
-    let row = states.iter().position(|s| s["id"] == "walk")?;
-    let count = states[row]["frames"].as_u64()? as u32;
+    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
+    let side = 128u32;
+    let clip = super::art::desktop_clip(&pet.id(), "walk", false)?;
+    let count = clip.frame_count() as u32;
     let mut strip = image::RgbaImage::new(side * 4, side);
     for i in 0..4 {
-        let sprite = if pet.is_some() {
-            let clip = super::art::desktop_clip(id, "walk", false)?;
-            let mut frame = image::RgbaImage::from_raw(side, side, clip.as_bytes((i * count / 4) as usize)?.to_vec())?;
-            for pixel in frame.pixels_mut() {
-                pixel.0.swap(0, 2);
-            }
-            frame
-        } else {
-            image::imageops::crop_imm(
-                sheet.as_ref()?,
-                i * count / 4 * side,
-                row as u32 * side,
-                side,
-                side,
-            )
-            .to_image()
-        };
-        strip.copy_from(&sprite, i * side, 0).ok()?;
+        let idx = ((i * count) / 4) as usize;
+        let mut frame = image::RgbaImage::from_raw(side, side, clip.as_bytes(idx)?.to_vec())?;
+        for pixel in frame.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        strip.copy_from(&frame, i * side, 0).ok()?;
     }
     Some(strip)
 }
 
 #[test]
 fn mobile_walk_is_a_moving_four_frame_strip() {
-    for id in ["rana", "simple:4:1:f56ba8"] {
+    for id in ["simple:4:1:f56ba8", "simple:12:0:5984ff", "simple:15:2:15bfa7"] {
         let strip = mobile_stride(id).unwrap();
         let side = strip.height();
         assert_eq!(strip.width(), side * 4);
@@ -126,16 +83,9 @@ pub(in crate::app) fn mobile_icon(id: &str, action: &'static str, accent: u32) -
         mobile_gaze(id)?
     } else if action == "head" {
         simple::glyph(Some(id), accent)
-    } else if let Some(pet) = simple::Simple::parse(id) {
-        pet.render(4, false, 0, false)
     } else {
-        let sheet = decode(&ART["pets"][id]["atlas"])?;
-        let row = META["states"]
-            .as_array()?
-            .iter()
-            .position(|s| s["id"] == action)?;
-        let side = META["frame"].as_u64()? as u32;
-        image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image()
+        let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, accent))?;
+        pet.render(4, false, 0, false)
     };
     // Filter repeated scanlines across neighboring poses to keep paired snapshots small.
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};

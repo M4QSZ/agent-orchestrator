@@ -1,13 +1,15 @@
-//! Pixel art shared by the desktop companion and the assistant preview.
+//! Smooth plush-vector pet art shared by desktop companions and assistant previews.
+//! All legacy pixel-art / bitmap sprites have been retired.
 #[path = "head.rs"]
 mod head;
-pub(crate) use head::{icon, tracking};
+pub(crate) use head::{icon, tracking_with_pose};
 #[path = "simple.rs"]
 pub(crate) mod simple;
 #[path = "picker.rs"]
 mod picker;
 pub(crate) use picker::picker;
 use gpui::RenderImage;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // GPUI's img deliberately pauses on inactive windows. The floating pet is
@@ -68,13 +70,18 @@ fn canonical_action(action: &'static str) -> &'static str {
         "wall-left" | "wall-right" => "climb",
         "ceiling" | "ceiling-right" | "walk-left" => "walk",
         "greet-left" => "greet",
+        "hop-sync-left" => "hop-sync",
+        "curious-left" => "curious",
         other => other,
     }
 }
 
 pub(crate) fn orient(mut pixels: image::RgbaImage, pose: &str) -> image::RgbaImage {
     use image::imageops;
-    if matches!(pose, "wall-left" | "walk-left" | "ceiling-right" | "greet-left") {
+    if matches!(
+        pose,
+        "wall-left" | "walk-left" | "ceiling-right" | "greet-left" | "hop-sync-left" | "curious-left"
+    ) {
         imageops::flip_horizontal_in_place(&mut pixels);
     }
     match pose {
@@ -85,247 +92,57 @@ pub(crate) fn orient(mut pixels: image::RgbaImage, pose: &str) -> image::RgbaIma
     }
 }
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
-};
-
-pub(super) static META: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    let mut meta: serde_json::Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/assets/pets/pets.json"
-    )))
-    .unwrap();
-    if let Some(effects) = ART["effects"].as_array() {
-        meta["states"].as_array_mut().unwrap().extend(effects.iter().cloned());
-    }
-    meta
-});
-
-pub(super) static ART: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/assets/pets/v4.json"
-    )))
-    .unwrap()
-});
-
-pub(super) fn decode(value: &serde_json::Value) -> Option<image::RgbaImage> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(value.as_str()?)
-        .ok()?;
-    Some(image::load_from_memory(&bytes).ok()?.into_rgba8())
-}
-
-static SCENES: LazyLock<Vec<image::RgbaImage>> = LazyLock::new(|| {
-    ART["scenes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| decode(value).unwrap())
-        .collect()
-});
-
 #[path = "cache.rs"]
 mod cache;
-type Clips = cache::Clips<(String, &'static str, bool, bool, bool)>;
 
-// Only offer designs the renderer understands. Older profiles may instead
-// contain a text avatar. Preview the assistant glyph without rewriting the ID.
+/// Only original procedural vector pets (`simple:<shape>:<eyes>:<rrggbb>`) are supported
+/// in the catalog & picker. Pixel-art sprites are completely eliminated.
 pub(crate) fn has_art(id: &str) -> bool {
-    simple::Simple::parse(id).is_some() || ART["pets"][id]["atlas"].is_string()
+    simple::Simple::parse(id).is_some()
 }
 
 pub(super) fn clip(
     id: &str,
     action: &'static str,
     mono: bool,
-    large: bool,
+    _large: bool,
 ) -> Option<Arc<RenderImage>> {
-    cached_clip(id, action, mono, large, false)
+    cached_clip(id, action, mono, false)
 }
 
 pub(super) fn desktop_clip(id: &str, action: &'static str, mono: bool) -> Option<Arc<RenderImage>> {
-    cached_clip(id, action, mono, true, true)
+    cached_clip(id, action, mono, true)
 }
 
 fn cached_clip(
     id: &str,
     action: &'static str,
     mono: bool,
-    large: bool,
     grounded: bool,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(pet) = simple::Simple::parse(id) {
-        return Some(simple::animation(pet, action, mono, grounded));
-    }
-    static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(|| Mutex::new(Clips::new(48 << 20)));
-    let mut cache = CACHE.lock().ok()?;
-    let key = (id.to_owned(), action, mono, large, grounded);
-    if let Some(image) = cache.get(&key) {
-        return Some(image);
-    }
-    let art = &ART["pets"][id];
-    // Reuse the decoded atlas across poses and across instances of one species,
-    // while capping retained atlases so browsing all pets never bloats RAM.
-    const MAX_CACHED_SHEETS: usize = 8;
-    struct SheetCache {
-        clock: u64,
-        entries: HashMap<String, (u64, Arc<image::RgbaImage>)>,
-    }
-    static SHEETS: LazyLock<Mutex<SheetCache>> = LazyLock::new(|| {
-        Mutex::new(SheetCache {
-            clock: 0,
-            entries: HashMap::new(),
-        })
-    });
-    let mut guard = SHEETS.lock().ok()?;
-    let sheets = &mut *guard;
-    let sheet = if let Some((used, sheet)) = sheets.entries.get_mut(id) {
-        sheets.clock = sheets.clock.wrapping_add(1);
-        *used = sheets.clock;
-        sheet.clone()
-    } else {
-        let sheet = Arc::new(decode(&art["atlas"])?);
-        if sheets.entries.len() >= MAX_CACHED_SHEETS
-            && let Some(oldest_key) = sheets
-                .entries
-                .iter()
-                .min_by_key(|(_, (used, _))| *used)
-                .map(|(k, _)| k.clone())
-        {
-            sheets.entries.remove(&oldest_key);
-        }
-        sheets.clock = sheets.clock.wrapping_add(1);
-        let stamp = sheets.clock;
-        sheets.entries.insert(id.to_owned(), (stamp, sheet.clone()));
-        sheet
-    };
-    drop(guard);
-    let surface = action;
-    let action = canonical_action(action);
-    let gaze = action
-        .strip_prefix("look-")
-        .and_then(|n| n.parse::<usize>().ok());
-    let frozen = action == "paused";
-    let portrait = action == "portrait";
-    let action = if portrait || gaze.is_some() || frozen {
-        "idle"
-    } else {
-        action
-    };
-    let (row, spec) = META["states"]
-        .as_array()?
-        .iter()
-        .enumerate()
-        .find(|(_, item)| item["id"] == action)?;
-    let row = gaze.map_or(row, |index| {
-        META["states"].as_array().unwrap().len() + index
-    });
-    let pet = META["pets"]
-        .as_array()?
-        .iter()
-        .find(|item| item["id"] == id)?;
-    let tempo = pet["motion"]["tempo"].as_f64()?;
-    let frame_ms = if matches!(action, "walk" | "climb") { 105. } else { spec["ms"].as_f64()? } * tempo;
-    let side = META["frame"].as_u64()? as u32;
-    let mut frames = Vec::new();
-    let count = if frozen {
-        1
-    } else {
-        spec["frames"].as_u64()? as u32
-    };
-    // Shift the entire clip together so animated feet retain their stride.
-    // Only the roaming pet touches an edge. Sidebar portraits stay centered.
-    let inset = if grounded {
-        (0..side)
-            .find(|gap| {
-                (0..side * count)
-                    .any(|x| sheet.get_pixel(x, (row as u32 + 1) * side - 1 - gap)[3] != 0)
-            })
-            .unwrap_or(0)
-    } else {
-        0
-    };
-    for col in 0..count {
-        let mut pixels =
-            image::imageops::crop_imm(&*sheet, col * side, row as u32 * side, side, side).to_image();
-        if inset > 0 {
-            let mut aligned = image::RgbaImage::new(side, side);
-            image::imageops::overlay(&mut aligned, &pixels, 0, inset.into());
-            pixels = aligned;
-        }
-        pixels = orient(pixels, surface);
-        for pixel in pixels.pixels_mut() {
-            if mono {
-                let gray = ((54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32)
-                    >> 8) as u8;
-                pixel.0[..3].fill(gray);
-            } else {
-                pixel.0.swap(0, 2);
-            }
-        }
-        if portrait {
-            // Fade the landscape (never the sprite) into either light or dark glass.
-            let mut scene = SCENES.get(art["scene"].as_u64()? as usize)?.clone();
-            for (x, y, pixel) in scene.enumerate_pixels_mut() {
-                if mono {
-                    let gray = ((54 * pixel[0] as u32
-                        + 183 * pixel[1] as u32
-                        + 19 * pixel[2] as u32)
-                        >> 8) as u8;
-                    pixel.0[..3].fill(gray);
-                } else {
-                    pixel.0.swap(0, 2);
-                }
-                let edge = (x.min(119_u32.saturating_sub(y)).min(y) as f32 / 13.).min(1.);
-                let fade = ((143 - x) as f32 / 64.).min(1.);
-                let a = edge * fade;
-                pixel[3] = (241. * a * a * (3. - 2. * a)) as u8;
-            }
-            let sprite =
-                image::imageops::resize(&pixels, 96, 96, image::imageops::FilterType::Nearest);
-            image::imageops::overlay(&mut scene, &sprite, 14, 12);
-            pixels = scene;
-        } else if large {
-            // Pre-scale oversized sprites on the pixel grid before GPUI's linear sampling.
-            pixels = image::imageops::resize(
-                &pixels,
-                side * 4,
-                side * 4,
-                image::imageops::FilterType::Nearest,
-            );
-        }
-        // A short blink after a long open-eyed hold, including the tiny sidebar avatar.
-        let ms = match (action, col) {
-            ("idle", 0) => 1850.,
-            ("idle", 3) => 100.,
-            ("done", 9) => 2000.,
-            _ => frame_ms,
-        };
-        let delay = image::Delay::from_numer_denom_ms(ms.round() as u32, 1);
-        frames.push(image::Frame::from_parts(pixels, 0, 0, delay));
-    }
-    let image = Arc::new(RenderImage::new(frames));
-    cache.insert(key, image.clone());
-    Some(image)
+    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
+    Some(simple::animation(pet, action, mono, grounded))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn editor_accepts_saved_designs_and_atlas_characters_only() {
+    fn editor_accepts_vector_designs_only_and_rejects_pixel_pets() {
         assert!(has_art("simple:11:3:00acfe"));
-        assert!(has_art("rana"));
-        for id in ["", "unknown", "simple:11:3:bad", "\u{1f43e}"] {
-            assert!(!has_art(id));
+        assert!(has_art("simple:12:0:5984ff")); // Nimbus
+        assert!(has_art("simple:13:2:ffcb43")); // Luma
+        assert!(has_art("simple:14:0:15b7f5")); // Dew
+        assert!(has_art("simple:15:1:f56ba8")); // Mochi
+        for id in ["", "unknown", "rana", "gato", "robot", "simple:16:0:00acfe", "simple:11:3:bad", "\u{1f43e}"] {
+            assert!(!has_art(id), "expected {id:?} to be rejected from catalog");
         }
     }
+
     #[test]
     fn inactive_player_loops_and_freezes_for_reduced_motion() {
-        for id in ["rana", "simple:4:1:f56ba8"] {
+        for id in ["simple:4:1:f56ba8", "simple:12:0:5984ff", "simple:15:2:15bfa7"] {
             let clip = desktop_clip(id, "walk", false).unwrap();
             let mut clock = Playback::default();
             assert_eq!(clock.show(&clip, false), 0);
@@ -340,7 +157,7 @@ mod tests {
 
     #[test]
     fn stationary_playback_waits_for_the_next_visible_change() {
-        for id in ["rana", "simple:4:1:f56ba8"] {
+        for id in ["simple:4:1:f56ba8", "simple:13:2:ffcb43"] {
             let idle = desktop_clip(id, "idle", false).unwrap();
             let paused = desktop_clip(id, "paused", false).unwrap();
             let mut clock = Playback::default();
@@ -353,14 +170,15 @@ mod tests {
             assert_eq!(clock.frame_delay(), None);
         }
     }
+
     #[test]
     fn roaming_clips_touch_their_supporting_surface() {
         for (pose, edge) in ["walk", "wall-left", "wall-right", "ceiling"]
             .into_iter()
             .zip(0..)
         {
-            let clip = desktop_clip("rana", pose, false).unwrap();
-            let side = 192;
+            let clip = desktop_clip("simple:14:0:15b7f5", pose, false).unwrap();
+            let side = 128;
             assert!(
                 (0..clip.frame_count()).any(|i| {
                     let data = clip.as_bytes(i).unwrap();
@@ -378,38 +196,37 @@ mod tests {
             );
         }
     }
+
     #[test]
-    fn portrait_edges_fade_without_fading_the_sprite() {
-        let pic = clip("rana", "portrait", false, false).unwrap();
-        let pixels = pic.as_bytes(0).unwrap();
-        assert_eq!(pixels.len(), 144 * 120 * 4);
-        let alpha = |x: usize, y: usize| pixels[(y * 144 + x) * 4 + 3];
-        for y in 0..120 {
-            assert_eq!(alpha(0, y) + alpha(143, y), 0);
+    fn expressive_and_social_clips_render_distinct_animated_frames() {
+        let id = "simple:12:0:5984ff";
+        for pose in [
+            "idle",
+            "thinking",
+            "permission",
+            "error",
+            "done",
+            "pet",
+            "eat",
+            "sleep",
+            "dizzy",
+            "greet",
+            "greet-left",
+            "hop-sync",
+            "hop-sync-left",
+            "curious",
+            "curious-left",
+            "coding",
+            "creative",
+            "basic",
+        ] {
+            let pic = desktop_clip(id, pose, false).unwrap();
+            assert!(pic.frame_count() >= 4, "{pose}");
+            assert!(
+                (1..pic.frame_count()).any(|i| pic.as_bytes(i) != pic.as_bytes(0)),
+                "{pose} should animate across frames"
+            );
         }
-        for x in 0..144 {
-            assert_eq!(alpha(x, 0) + alpha(x, 119), 0);
-        }
-        assert_eq!(alpha(62, 60), 255);
-    }
-    #[test]
-    fn all_characters_have_visible_actions_and_directional_eyes() {
-        for (id, art) in ART["pets"].as_object().unwrap() {
-            let sheet = decode(&art["atlas"]).unwrap();
-            let tile = |row, column| {
-                image::imageops::crop_imm(&sheet, column * 48u32, row * 48u32, 48, 48).to_image()
-            };
-            for (row, spec) in META["states"].as_array().unwrap().iter().enumerate() {
-                for col in 0..spec["frames"].as_u64().unwrap() as u32 {
-                    assert!(
-                        tile(row as u32, col).pixels().filter(|p| p[3] > 0).count() > 100,
-                        "{id} {row} {col}"
-                    );
-                }
-            }
-            let gaze = META["states"].as_array().unwrap().len() as u32;
-            assert_ne!(tile(gaze+3, 0), tile(gaze+5, 0), "{id}");
-            assert_eq!(clip(id, "paused", false, false).unwrap().frame_count(), 1);
-        }
+        assert_eq!(clip(id, "paused", false, false).unwrap().frame_count(), 1);
     }
 }

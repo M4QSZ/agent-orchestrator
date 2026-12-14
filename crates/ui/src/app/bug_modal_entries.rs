@@ -243,7 +243,11 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::Copy
                                         })
-                                        .label(if copied_this { "✓" } else { crate::i18n::t("Copy", "Copiar") })
+                                        .label(if copied_this {
+                                            crate::i18n::t("Copied", "Copiado")
+                                        } else {
+                                            crate::i18n::t("Copy", "Copiar")
+                                        })
                                         .tooltip(crate::i18n::t(
                                             "Copy compact report (saves tokens)",
                                             "Copiar reporte compacto (ahorra tokens)",

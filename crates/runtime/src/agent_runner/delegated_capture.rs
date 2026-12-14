@@ -21,6 +21,9 @@ use super::worktree_diff::{
     git_diff_stat_for_files, normalize_rel_path, snapshot_worktree,
 };
 
+const MAX_CAPTURE_MD_BYTES: usize = 256 * 1024;
+const MAX_CAPTURE_FILES: usize = 256;
+
 #[derive(Default, Clone)]
 pub(super) struct OutCapture {
     pub md: String,
@@ -87,7 +90,19 @@ pub(super) fn spawn_stdout_capture(
                                         aborted = true;
                                         break;
                                     }
-                                    cap.md.push_str(&markdown);
+                                    if cap.md.len() < MAX_CAPTURE_MD_BYTES {
+                                        let remaining = MAX_CAPTURE_MD_BYTES.saturating_sub(cap.md.len());
+                                        if markdown.len() <= remaining {
+                                            cap.md.push_str(&markdown);
+                                        } else {
+                                            let mut cut = remaining;
+                                            while cut > 0 && !markdown.is_char_boundary(cut) {
+                                                cut -= 1;
+                                            }
+                                            cap.md.push_str(&markdown[..cut]);
+                                            cap.md.push_str("\n[... output truncated for RAM efficiency ...]");
+                                        }
+                                    }
                                 }
                                 AgentEvent::ThinkingDelta { thought, .. } => {
                                     let t_trim = thought.trim();
@@ -112,8 +127,10 @@ pub(super) fn spawn_stdout_capture(
                                 }
                                 AgentEvent::FileTouched { path, modified, .. } => {
                                     if modified {
-                                        cap.mod_files.push(path);
-                                    } else {
+                                        if cap.mod_files.len() < MAX_CAPTURE_FILES {
+                                            cap.mod_files.push(path);
+                                        }
+                                    } else if cap.read_files.len() < MAX_CAPTURE_FILES {
                                         cap.read_files.push(path);
                                     }
                                 }

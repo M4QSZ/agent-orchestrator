@@ -3,7 +3,72 @@
 use crate::readability::ui_px;
 use super::*;
 
+/// #7: Compact, readable Gemini-style short label for attachments inside composer pills & chat.
+pub(in crate::app) fn compact_attachment_label(name: &str, ix: usize) -> String {
+    let trimmed = name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("screenshot") || lower.starts_with("captura") || lower.starts_with("screen shot") {
+        let ext = Path::new(trimmed)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png");
+        return format!("shot-{}.{}", ix + 1, ext.to_ascii_lowercase());
+    }
+    if lower.starts_with("texto-pegado") {
+        return format!("paste-{}.txt", ix + 1);
+    }
+    let stem = Path::new(trimmed)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(trimmed);
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str());
+    let clean_stem: String = stem.chars().take(14).collect();
+    if let Some(ext) = ext.filter(|e| !e.is_empty() && e.len() <= 5) {
+        if stem.chars().count() > 14 {
+            format!("{clean_stem}….{}", ext.to_ascii_lowercase())
+        } else {
+            format!("{clean_stem}.{}", ext.to_ascii_lowercase())
+        }
+    } else if stem.chars().count() > 16 {
+        format!("{clean_stem}…")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 impl AgentCockpitApp {
+    /// #7: Insert an inline `@short_name` attachment reference at the current cursor position.
+    pub(in crate::app) fn insert_inline_attachment_ref(
+        &mut self,
+        short_label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let token = format!("@{short_label} ");
+        self.prompt_input.update(cx, |input, cx| {
+            let val = input.value().to_string();
+            let mut cur = input.cursor().min(val.len());
+            while cur > 0 && !val.is_char_boundary(cur) {
+                cur -= 1;
+            }
+            let prefix = &val[..cur];
+            let suffix = &val[cur..];
+            let pad_left = if prefix.is_empty() || prefix.ends_with(char::is_whitespace) {
+                ""
+            } else {
+                " "
+            };
+            let next = format!("{prefix}{pad_left}{token}{suffix}");
+            input.set_value(next, window, cx);
+            input.focus(window, cx);
+        });
+        self.draft_was_empty = false;
+        self.schedule_draft_write(false, cx);
+        cx.notify();
+    }
+
     pub(in crate::app) fn render_composer_banners(
         &self,
         preparing_attachments: bool,
@@ -19,9 +84,90 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| self.working_dir.clone());
         let trust_status = orchestrator_runtime::hooks::check_workspace_trust(&active_dir);
         let trust_dir_click = active_dir.clone();
+        let pending_steers: Vec<(usize, String)> = self
+            .active_thread_ref()
+            .map(|th| {
+                th.turns
+                    .iter()
+                    .filter(|t| turn_steer_fork::pending_steer(t))
+                    .map(|t| (t.id, clip_chars(t.user_text.trim(), 72)))
+                    .collect()
+            })
+            .unwrap_or_default();
         v_flex()
             .w_full()
             .gap_1p5()
+            // #26: Pending Guide messages can be cancelled/edited in 1 click before tokens are spent.
+            .when(!pending_steers.is_empty(), |col| {
+                let pal = crate::theme::current_palette();
+                let fg = cx.theme().foreground;
+                col.children(pending_steers.into_iter().map(|(turn_id, preview)| {
+                    h_flex()
+                        .id(("pending-steer-cancel-bar", turn_id))
+                        .w_full()
+                        .px_3()
+                        .py_1p5()
+                        .gap_2()
+                        .rounded_full()
+                        .bg(pal.accent_tint)
+                        .border_1()
+                        .border_color(pal.accent_border)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(div().size(ui_px(6.)).rounded_full().bg(pal.primary).flex_shrink_0())
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(pal.primary)
+                                        .flex_shrink_0()
+                                        .child(crate::i18n::t("Guide queued", "Guía en cola")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ui_px(11.))
+                                        .text_color(fg)
+                                        .child(preview),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(("cancel-edit-steer", turn_id))
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .label(crate::i18n::t("Cancel & edit", "Cancelar y editar"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.cancel_pending_steer(turn_id, true, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("discard-steer", turn_id))
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .icon(LucideIconName::Close)
+                                        .tooltip(crate::i18n::t("Discard guide message", "Descartar mensaje de Guía"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.cancel_pending_steer(turn_id, false, window, cx);
+                                        })),
+                                ),
+                        )
+                }))
+            })
             .when(trust_status.needs_user_approval(), |col| {
                 let msg = match trust_status {
                     orchestrator_runtime::hooks::TrustStatus::HooksModified => crate::i18n::t(
@@ -170,48 +316,73 @@ impl AgentCockpitApp {
                 },
             )
             .when(!self.attachments.is_empty(), |col| {
+                let pal = crate::theme::current_palette();
+                let hover_bg = pal.row_hover;
                 col.child(
                     h_flex()
                         .gap_1p5()
                         .flex_wrap()
                         .children(self.attachments.iter().enumerate().map(|(ix, att)| {
                             let path = att.path.clone();
-                            let chip_bg = crate::theme::current_palette().pill_bg;
+                            let short_name = compact_attachment_label(&att.name, ix);
+                            let short_for_insert = short_name.clone();
+                            let chip_bg = pal.pill_bg;
+                            let tip_inline = format!(
+                                "{} ({})\n{}",
+                                att.name,
+                                attachments::fmt_bytes(att.size_bytes),
+                                crate::i18n::t(
+                                    "Click to insert @reference inline between words",
+                                    "Haz clic para insertar @referencia inline entre palabras",
+                                )
+                            );
                             h_flex()
-                                .px_2()
-                                .py_1()
-                                .gap_1()
-                                .rounded(crate::theme::radius::control())
+                                .id(("att-pill", ix))
+                                .pl_1p5()
+                                .pr_2()
+                                .py(ui_px(3.))
+                                .gap_1p5()
+                                .rounded_full()
                                 .bg(chip_bg)
                                 .border_1()
                                 .border_color(hairline)
                                 .items_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .tooltip(move |w, cx| make_wrapped_tooltip(tip_inline.clone(), w, cx))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.insert_inline_attachment_ref(&short_for_insert, window, cx);
+                                }))
                                 .when(att.is_image, |chip| chip.child(
                                     crate::thumb_cache::thumbnail_img(att.path.clone(), 48.0)
-                                        .w(ui_px(36.))
-                                        .h(ui_px(30.))
-                                        .rounded(crate::theme::radius::compact()),
+                                        .size(ui_px(20.))
+                                        .rounded_full()
+                                        .object_fit(gpui::ObjectFit::Cover),
                                 ))
                                 .when(!att.is_image, |chip| chip.child(
-                                    Icon::new(LucideIconName::FileText)
-                                        .xsmall()
-                                        .text_color(muted),
+                                    div()
+                                        .size(ui_px(20.))
+                                        .rounded_full()
+                                        .bg(pal.accent_tint)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(LucideIconName::FileText)
+                                                .size(ui_px(11.))
+                                                .text_color(pal.primary),
+                                        ),
                                 ))
                                 .child(
-                                    v_flex().min_w_0().max_w(ui_px(148.))
-                                        .child(div().text_size(ui_px(11.)).font_weight(gpui::FontWeight::MEDIUM).truncate().child(att.name.clone()))
-                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(if att.compressed {
-                                            format!(
-                                                "{} · {}",
-                                                attachments::fmt_bytes(att.size_bytes),
-                                                crate::i18n::t("resized", "reducida")
-                                            )
-                                        } else {
-                                            attachments::fmt_bytes(att.size_bytes)
-                                        })),
+                                    div()
+                                        .max_w(ui_px(120.))
+                                        .text_size(ui_px(11.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(format!("@{short_name}")),
                                 )
                                 .when(attachments::can_reduce_image(att), |chip| {
-                                    chip.child(Button::new(("reduce-att", ix)).xsmall().ghost()
+                                    chip.child(Button::new(("reduce-att", ix)).xsmall().ghost().rounded_full()
                                         .icon(LucideIconName::Minimize2)
                                         .accessibility_label(format!("{}: {}", crate::i18n::t("Resize image", "Reducir imagen"), att.name))
                                         .disabled(preparing_attachments)
@@ -219,17 +390,26 @@ impl AgentCockpitApp {
                                             "Resize to 1600 px to send less detail",
                                             "Reducir a 1600 px para enviar menos detalle",
                                         ))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.reduce_attachment(&path, cx))))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.reduce_attachment(&path, cx);
+                                        })))
                                 })
                                 .child(
                                     div()
                                         .id(("rm-att", ix))
                                         .map(|b| cockpit_button::keyboard_button(b, format!("{}: {}", crate::i18n::t("Remove attachment", "Quitar adjunto"), att.name)))
                                         .cursor_pointer()
+                                        .size(ui_px(16.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .hover(|s| s.text_color(cx.theme().danger))
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
                                             if ix < this.attachments.len() {
                                                 this.attachments.remove(ix);
                                                 this.schedule_draft_write(false, cx);

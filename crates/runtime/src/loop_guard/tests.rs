@@ -183,3 +183,77 @@ fn thinking_loop_breaker_and_consecutive_fail_guard_trip_deterministically() {
     fg.record_success();
     assert!(fg.record_failure("fs_patch", "Target not found at app.rs:45").is_none());
 }
+
+#[test]
+fn async_queue_and_polling_tools_never_false_positive_when_healthy() {
+    // 1. Alternating submit -> status -> submit -> status (period 2) returns Ok.
+    let mut g = LoopGuard::new();
+    for _ in 0..4 {
+        assert_eq!(
+            g.record_call(
+                "pc_run_command_queued",
+                r#"{"action":"submit","command":"echo build step"}"#,
+                None
+            ),
+            GuardVerdict::Ok
+        );
+        assert_eq!(
+            g.record_call(
+                "pc_run_command_queued",
+                r#"{"action":"status","id":"job-1"}"#,
+                None
+            ),
+            GuardVerdict::Ok
+        );
+    }
+
+    // 2. Consecutive submits with distinct commands + list/wait polling return Ok.
+    let mut g2 = LoopGuard::new();
+    for cmd in [
+        "cargo check -p orchestrator-core",
+        "cargo test -p orchestrator-core",
+        "cargo test -p orchestrator-runtime -- loop_guard",
+        "cargo clippy -p orchestrator-runtime",
+    ] {
+        let args = serde_json::json!({"action": "submit", "command": cmd}).to_string();
+        assert_eq!(g2.record_call("pc_run_command_queued", &args, None), GuardVerdict::Ok);
+        assert_eq!(
+            g2.record_call("pc_run_command_queued", r#"{"action":"list"}"#, None),
+            GuardVerdict::Ok
+        );
+        assert_eq!(
+            g2.record_call("pc_run_command_queued", r#"{"action":"wait","id":"job-9"}"#, None),
+            GuardVerdict::Ok
+        );
+    }
+
+    // 3. Alternating cockpit_resources + cockpit_tasks(delegate_status|get) returns Ok.
+    let mut g3 = LoopGuard::new();
+    for _ in 0..4 {
+        assert_eq!(g3.record_call("cockpit_resources", "{}", None), GuardVerdict::Ok);
+        assert_eq!(
+            g3.record_call("cockpit_tasks", r#"{"action":"delegate_status","id":"bg-1"}"#, None),
+            GuardVerdict::Ok
+        );
+        assert_eq!(
+            g3.record_call("cockpit_tasks", r#"{"action":"get"}"#, None),
+            GuardVerdict::Ok
+        );
+    }
+
+    // 4. Repeated actual errors on pc_run_command_queued MUST still trip LoopGuard!
+    let mut g4 = LoopGuard::new();
+    let fail_args = r#"{"action":"submit","command":"cargo test --bad-flag"}"#;
+    assert_eq!(
+        g4.record_call("pc_run_command_queued", fail_args, Some("error: unexpected argument '--bad-flag'")),
+        GuardVerdict::Ok
+    );
+    assert_eq!(
+        g4.record_call("pc_run_command_queued", fail_args, Some("error: unexpected argument '--bad-flag'")),
+        GuardVerdict::Ok
+    );
+    assert!(matches!(
+        g4.record_call("pc_run_command_queued", fail_args, Some("error: unexpected argument '--bad-flag'")),
+        GuardVerdict::Tripped(_)
+    ));
+}

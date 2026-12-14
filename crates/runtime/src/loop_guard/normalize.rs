@@ -2,12 +2,52 @@
 
 use std::collections::HashSet;
 
+pub(super) fn is_queue_poll_only_action(tool: &str, normalized_args: &str) -> bool {
+    if matches!(tool, "cockpit_resources" | "cockpit_terminal_status") {
+        return true;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(normalized_args) else {
+        return false;
+    };
+    let action = v
+        .get("action")
+        .and_then(|a| a.as_str())
+        .map(|s| s.trim().to_ascii_lowercase());
+    if tool == "pc_run_command_queued" {
+        return matches!(action.as_deref(), Some("status" | "list" | "wait" | "cancel"));
+    }
+    if tool == "cockpit_tasks" {
+        let is_bg_id = v
+            .get("id")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s.trim().starts_with("bg-"))
+            || v.get("ids").and_then(|a| a.as_array()).is_some();
+        return is_bg_id
+            || matches!(
+                action.as_deref(),
+                Some("delegate_status" | "delegates" | "delegate" | "get")
+            );
+    }
+    false
+}
+
+pub(super) fn is_async_queue_or_poll_call(tool: &str, normalized_args: &str) -> bool {
+    tool == "pc_run_command_queued" || is_queue_poll_only_action(tool, normalized_args)
+}
+
 pub(super) fn extract_test_command_signature(tool: &str, normalized_args: &str) -> Option<u64> {
     if tool == "cockpit_rts" {
         return Some(fnv1a64(format!("rts:{normalized_args}").as_bytes()));
     }
     if tool == "pc_run_command_queued" {
         let v: serde_json::Value = serde_json::from_str(normalized_args).ok()?;
+        let action = v
+            .get("action")
+            .and_then(|a| a.as_str())
+            .map(|s| s.trim().to_ascii_lowercase());
+        if matches!(action.as_deref(), Some("status" | "list" | "wait" | "cancel")) {
+            return None;
+        }
         let cmd = v.get("command")?.as_str()?.trim().to_ascii_lowercase();
         let is_test = cmd.contains("cargo test")
             || cmd.contains("cargo check")

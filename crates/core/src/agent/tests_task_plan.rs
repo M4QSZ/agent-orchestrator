@@ -342,3 +342,52 @@ Sin casillas aquí, no debe crear parte vacía.
     assert!(summary.contains("[x] Parte 1: Base de datos (2/2)"));
     assert!(summary.contains("[>] Parte 2: API y Webhooks (0/2)"));
 }
+
+#[test]
+fn complete_and_advance_skips_blocked_steps_and_tracks_active_id() {
+    let mut plan = TaskPlan {
+        title: Some("Release".into()),
+        tasks: vec![
+            TaskNode {
+                id: "1".into(),
+                title: "Build core".into(),
+                status: TaskStatus::InProgress,
+                active_label: None,
+                blocked_by: vec![],
+                children: vec![],
+            },
+            TaskNode {
+                id: "2".into(),
+                title: "Deploy (blocked on 3)".into(),
+                status: TaskStatus::Pending,
+                active_label: None,
+                blocked_by: vec!["3".into()],
+                children: vec![],
+            },
+            TaskNode {
+                id: "3".into(),
+                title: "Run tests".into(),
+                status: TaskStatus::Pending,
+                active_label: None,
+                blocked_by: vec!["1".into()],
+                children: vec![],
+            },
+        ],
+    };
+    assert_eq!(plan.active_task_id().as_deref(), Some("1"));
+    assert_eq!(plan.remaining_pending_count(), 3);
+
+    // Completing "1" must skip "2" (blocked by "3") and promote "3" (now unblocked).
+    assert!(plan.complete_and_advance("1"));
+    assert_eq!(plan.active_task_id().as_deref(), Some("3"));
+    assert_eq!(plan.remaining_pending_count(), 2);
+
+    // Completing "3" unblocks and promotes "2".
+    assert!(plan.complete_and_advance("3"));
+    assert_eq!(plan.active_task_id().as_deref(), Some("2"));
+    assert_eq!(plan.remaining_pending_count(), 1);
+
+    assert!(plan.complete_and_advance("2"));
+    assert_eq!(plan.active_task_id(), None);
+    assert_eq!(plan.remaining_pending_count(), 0);
+}

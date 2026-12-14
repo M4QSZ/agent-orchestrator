@@ -12,9 +12,9 @@ use super::types::{
     OrchestrationTopology, PromptOptimizeLanguage, PromptOptimizeOutcome, clip_text,
 };
 
-/// Política de coordinación técnica con delegación consciente de niveles y cuotas.
+/// Política de coordinación técnica con delegación consciente de niveles, paralelismo automático y cuotas.
 pub fn coordinator_context() -> &'static str {
-    "[Coordinator] Handle short tasks directly. Use cockpit_delegate_agent for independent work, up to 3 with separate files. Inherit the selected model and effort unless the user explicitly specifies another. Honor requests to work alone. No opencode-go/* or groq/qwen3.8-27b. Include goal, paths and checks. Use read_only for review. Poll background work with cockpit_tasks."
+    "[Coordinator] Handle short single-focus tasks directly. When a prompt contains multiple distinct tasks (bullets, numbered items, 'and also'/'además'/'también', or multi-module scope), AUTOMATICALLY decompose into independent workstreams with disjoint file scopes and launch up to 5 parallel workers in the same turn via cockpit_delegate_agent(background:true) (or tasks:[...]), then wait with cockpit_tasks(action:'delegate_status', ids:[...], wait_secs:30). Inherit pinned model/effort unless overridden; use engine:'auto' for domain-optimal routing when unpinned. Honor requests to work alone. Never use opencode-go/* or groq/qwen3.8-27b. Include goal, exact paths and verification check in every brief; use read_only:true for review."
 }
 
 /// Política simplificada para el Modo Simple sin exponer jerga técnica al usuario.
@@ -166,33 +166,100 @@ pub fn optimize_prompt_with_ai(
     Err(last_err)
 }
 
-/// Decide si una tarea debe mantenerse en agente único o paralelizarse con coordinador central.
-pub fn recommend_topology(prompt: &str) -> OrchestrationTopology {
-    let low = prompt.to_ascii_lowercase();
+/// Detecta si un prompt contiene múltiples tareas independientes/paraleizables y estima
+/// cuántos workstreams paralelos (1..=5) conviene lanzar.
+pub fn detect_multi_task_signals(prompt: &str) -> (bool, usize) {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return (false, 1);
+    }
+    let low = trimmed.to_ascii_lowercase();
     let parallel_signals = [
         "en paralelo",
         "in parallel",
         "subagentes",
         "subagents",
         "múltiples módulos",
+        "multiples modulos",
         "multiple modules",
         "fan out",
         "fases independientes",
         "independent tasks",
+        "tareas independientes",
         "audita y construye",
+        "al mismo tiempo",
+        "at the same time",
+        "frontend y backend",
+        "frontend and backend",
+        "ui y runtime",
+        "ui and runtime",
+        "core y ui",
+        "core and ui",
+        "api y ui",
+        "api and ui",
     ];
     let has_parallel_signal = parallel_signals.iter().any(|s| low.contains(s));
-    let bullet_items = prompt
+
+    let list_items = trimmed
         .lines()
         .filter(|l| {
             let t = l.trim_start();
-            t.starts_with("- ")
-                || t.starts_with("* ")
-                || t.starts_with("1.")
-                || t.starts_with("2.")
+            let is_bullet = t.starts_with("- ") || t.starts_with("* ") || t.starts_with("• ");
+            let is_numbered = {
+                let bytes = t.as_bytes();
+                let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+                digits >= 1
+                    && digits <= 2
+                    && bytes
+                        .get(digits)
+                        .is_some_and(|b| matches!(*b, b'.' | b')'))
+                    && bytes.get(digits + 1).is_some_and(|b| *b == b' ')
+            };
+            let content_len = t.chars().count();
+            (is_bullet || is_numbered) && content_len >= 10
         })
         .count();
-    if has_parallel_signal || bullet_items >= 4 {
+
+    let multi_conjunctions = [
+        " and also ",
+        ", and also ",
+        " in addition",
+        " además ",
+        " ademas ",
+        " también ",
+        " tambien ",
+        " por otro lado ",
+    ];
+    let has_multi_conjunction = multi_conjunctions.iter().any(|c| low.contains(c))
+        && trimmed.chars().count() >= 55;
+
+    let distinct_scopes = [
+        "crates/ui",
+        "crates/runtime",
+        "crates/core",
+        "frontend/",
+        "backend/",
+        "client/",
+        "server/",
+        "tests/",
+    ]
+    .iter()
+    .filter(|scope| low.contains(**scope))
+    .count();
+
+    if list_items >= 2 {
+        return (true, list_items.clamp(2, 5));
+    }
+    if has_parallel_signal || distinct_scopes >= 2 || has_multi_conjunction {
+        return (true, distinct_scopes.max(2).min(5));
+    }
+    (false, 1)
+}
+
+/// Decide si una tarea debe mantenerse en agente único o paralelizarse con coordinador central.
+pub fn recommend_topology(prompt: &str) -> OrchestrationTopology {
+    let (is_multi, _) = detect_multi_task_signals(prompt);
+    if is_multi {
         OrchestrationTopology::CentralizedMultiAgent
     } else {
         OrchestrationTopology::SingleAgent

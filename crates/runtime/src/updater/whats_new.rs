@@ -282,6 +282,35 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.110",
+        date: "2026-12-14",
+        headline_es: "Rediseño total Cockpit Suite, 23 temas (+10 nuevos), emojis flat 2D, pets renovados y 5 workers paralelos",
+        headline_en: "Full Cockpit Suite redesign, 23 themes (+10 hues), custom 2D flat emojis, overhauled pets & 5 parallel workers",
+        items: &[
+            ReleaseHighlight {
+                badge_es: "Diseño", badge_en: "Design",
+                title_es: "Plus Jakarta Sans, 23 temas, controles frosted glass y emojis flat 2D propios",
+                title_en: "Plus Jakarta Sans, 23 themes, frosted-glass controls & custom 2D flat emojis",
+                detail_es: "Tipografía Plus Jakarta Sans embebida, 10 nuevos temas con colores vivos, sliders frosted glass, catálogo propio de emojis flat 2D, alineación macOS/Windows y sincronización 1:1 en toda la Cockpit Suite.",
+                detail_en: "Embedded Plus Jakarta Sans typography, 10 new rich color themes, frosted-glass sliders, custom 2D flat emoji catalog, crisp macOS/Windows alignment, and 1:1 sync across the entire Cockpit Suite.",
+            },
+            ReleaseHighlight {
+                badge_es: "Mascotas & UI", badge_en: "Pets & UI",
+                title_es: "Pets sin pixel art (3 presets), chat asistente con auras, pins bajo CURRENT y adjuntos inline",
+                title_en: "Non-pixel pets (3 presets), aura assistant chat, pins under CURRENT & inline attachments",
+                detail_es: "Mascotas vectoriales suaves con 3 presets alternables, memoria y tarjeta de última respuesta; chat del asistente con auras animadas; pins ordenados bajo CURRENT, To-Do list y popover de tokens.",
+                detail_en: "Smooth vector pets with 3 toggleable presets, memory and last-reply card; assistant chat with animated auras; pins organized under CURRENT, To-Do list, and token breakdown popover.",
+            },
+            ReleaseHighlight {
+                badge_es: "Motor & IA", badge_en: "Engine & AI",
+                title_es: "Hasta 5 workers paralelos, LoopGuard reforzado, cancelar Modo Guía, Browser y Colab",
+                title_en: "Up to 5 parallel workers, hardened LoopGuard, cancelable Guide Mode, Browser & Colab",
+                detail_es: "El coordinador ahora soporta hasta 5 workers en paralelo con menor consumo de RAM/tokens, LoopGuard más preciso, botón de cancelar en Modo Guía y mejoras en navegador integrado y Colab.",
+                detail_en: "Coordinator now supports up to 5 parallel workers with lower RAM/token overhead, sharper LoopGuard detection, cancelable Guide Mode, and improved built-in browser & Colab execution.",
+            },
+        ],
+    },
+    ReleaseNotesEntry {
         version: "0.2.109",
         date: "2026-12-14",
         headline_es: "Estabilidad OpenCode, Playwright/Chrome sin bloqueos, MCPs tolerantes y ajustes siempre visibles",

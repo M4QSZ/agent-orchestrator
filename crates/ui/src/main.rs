@@ -21,6 +21,7 @@ mod assets;
 mod bridge_icons;
 mod catalog;
 mod duotone_icons;
+pub(crate) mod flat_emoji;
 mod i18n;
 #[cfg(target_os = "linux")]
 mod linux_window_frame;
@@ -239,6 +240,7 @@ fn main() {
     app.run(move |cx| {
         let launch_ui = move |cx: &mut gpui::App| {
             gpui_kit::init(cx);
+            crate::theme::register_fonts(cx);
             readability::init(orchestrator_runtime::skills::app_data_dir().join("readability.json"));
             theme::motion::configure(cx);
             install_app_menus(cx);

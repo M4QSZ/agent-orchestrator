@@ -114,7 +114,23 @@ fn compact(raw: &str, args: &Value) -> Result<Value, String> {
     }
     let total = items.len();
     items.truncate(limit);
-    Ok(json!({"revision":revision, "matches":total, "visible":items}))
+    let joined_visible = items.join("\n");
+    let mut payload = json!({"revision":revision, "matches":total, "visible":items});
+    if let Some(handoff) = crate::cdp_browser::detect_human_verification_challenge(
+        "",
+        "",
+        &joined_visible,
+    ) {
+        crate::cdp_browser::bring_chrome_window_to_foreground();
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("human_verification_required".into(), Value::Bool(true));
+            obj.insert("handoff_message".into(), Value::String(handoff.user_message));
+            if handoff.recommend_canva_mcp {
+                obj.insert("recommend_canva_mcp".into(), Value::Bool(true));
+            }
+        }
+    }
+    Ok(payload)
 }
 
 pub fn snapshot(args: &Value) -> Result<Value, String> {
@@ -179,5 +195,12 @@ mod tests {
         next["since"] = result["revision"].clone();
         assert_eq!(compact(data, &next).unwrap()["unchanged"], true);
         assert!(compact("null", &next).is_err());
+
+        // Cloudflare / human verification in visible text surfaces handoff metadata.
+        let cf_data = r#"[["h1","Just a moment...",""],["p","Verify you are human on Canva (Cloudflare Ray ID: 123)",""]]"#;
+        let cf_res = compact(cf_data, &json!({})).unwrap();
+        assert_eq!(cf_res["human_verification_required"], true);
+        assert_eq!(cf_res["recommend_canva_mcp"], true);
+        assert!(cf_res["handoff_message"].as_str().unwrap().contains("visible Chrome window"));
     }
 }

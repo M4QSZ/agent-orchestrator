@@ -55,7 +55,14 @@ icon_assets!(
         Cpu,
         Pin,
         Pencil,
-        Download
+        Download,
+        GitCompare,
+        Terminal,
+        Maximize2,
+        Gamepad2,
+        Box,
+        ArrowUpRight,
+        Send
     ]
 );
 
@@ -219,5 +226,115 @@ impl AssetSource for CockpitAssets {
             items.extend(BRIDGE_SVG_PATHS.iter().map(|p| SharedString::from(*p)));
         }
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::assets::IconName as LucideIconName;
+
+    #[test]
+    fn all_cockpit_lucide_icons_load_from_assets() {
+        let icons = [
+            LucideIconName::ArrowDown,
+            LucideIconName::ArrowUp,
+            LucideIconName::ArrowUpRight,
+            LucideIconName::Bot,
+            LucideIconName::Box,
+            LucideIconName::Bug,
+            LucideIconName::Check,
+            LucideIconName::ChevronDown,
+            LucideIconName::ChevronLeft,
+            LucideIconName::ChevronRight,
+            LucideIconName::ChevronUp,
+            LucideIconName::Clock,
+            LucideIconName::Close,
+            LucideIconName::Copy,
+            LucideIconName::Delete,
+            LucideIconName::Download,
+            LucideIconName::ExternalLink,
+            LucideIconName::Eye,
+            LucideIconName::FileText,
+            LucideIconName::Flame,
+            LucideIconName::Folder,
+            LucideIconName::FolderOpen,
+            LucideIconName::FolderPlus,
+            LucideIconName::Gamepad2,
+            LucideIconName::GitCompare,
+            LucideIconName::Image,
+            LucideIconName::Link,
+            LucideIconName::List,
+            LucideIconName::LogIn,
+            LucideIconName::LogOut,
+            LucideIconName::Maximize,
+            LucideIconName::Maximize2,
+            LucideIconName::MessageSquare,
+            LucideIconName::MessageSquarePlus,
+            LucideIconName::Mic,
+            LucideIconName::MicOff,
+            LucideIconName::Minimize,
+            LucideIconName::Minimize2,
+            LucideIconName::Monitor,
+            LucideIconName::Moon,
+            LucideIconName::Palette,
+            LucideIconName::PanelRightOpen,
+            LucideIconName::Paperclip,
+            LucideIconName::Pause,
+            LucideIconName::Pencil,
+            LucideIconName::Pin,
+            LucideIconName::Plug,
+            LucideIconName::Plus,
+            LucideIconName::QrCode,
+            LucideIconName::RefreshCw,
+            LucideIconName::Search,
+            LucideIconName::Send,
+            LucideIconName::Settings,
+            LucideIconName::Shield,
+            LucideIconName::ShieldAlert,
+            LucideIconName::ShieldCheck,
+            LucideIconName::ShieldOff,
+            LucideIconName::SlidersHorizontal,
+            LucideIconName::Sparkles,
+            LucideIconName::Square,
+            LucideIconName::SquareTerminal,
+            LucideIconName::Sun,
+            LucideIconName::Terminal,
+            LucideIconName::Trash,
+            LucideIconName::TriangleAlert,
+            LucideIconName::User,
+            LucideIconName::WindowClose,
+            LucideIconName::WindowMaximize,
+            LucideIconName::WindowMinimize,
+            LucideIconName::WindowRestore,
+            LucideIconName::Wrench,
+            LucideIconName::Zap,
+        ];
+
+        for icon in icons {
+            let path = icon.path();
+            let loaded = CockpitAssets
+                .load(path.as_ref())
+                .unwrap_or_else(|e| panic!("asset load error for {icon:?} ({path}): {e}"));
+            let bytes = loaded
+                .unwrap_or_else(|| panic!("missing icon asset for {icon:?} ({path})"));
+            assert!(
+                !bytes.is_empty(),
+                "empty SVG bytes for {icon:?} ({path})"
+            );
+            let text = std::str::from_utf8(bytes.as_ref())
+                .unwrap_or_else(|e| panic!("non-UTF8 SVG for {icon:?} ({path}): {e}"));
+            assert!(
+                text.contains("<svg"),
+                "invalid SVG payload for {icon:?} ({path})"
+            );
+        }
+
+        // Also verify bundled Roblox bridge SVG loads cleanly for menu row rendering.
+        let roblox = CockpitAssets
+            .load("bridges/roblox.svg")
+            .expect("bridges/roblox.svg load ok")
+            .expect("bridges/roblox.svg present");
+        assert!(!roblox.is_empty());
     }
 }

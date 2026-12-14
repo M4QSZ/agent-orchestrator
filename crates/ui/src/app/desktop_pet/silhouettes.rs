@@ -124,7 +124,50 @@ pub(super) fn outline(shape: usize) -> Path {
             p.cubic_to(101., 73., 104., 117., 55., 117.);
             p.cubic_to(28., 117., 10., 98., 10., 75.);
         }
-        // Pointed ears for the small cat, fox and dog icons.
+        12 => {
+            // Nimbus: soft floating cloud-puff with three billowy top domes and cushioned base.
+            p.move_to(14., 79.);
+            p.cubic_to(4., 65., 12., 40., 31., 40.);
+            p.cubic_to(35., 18., 61., 14., 72., 27.);
+            p.cubic_to(86., 16., 107., 28., 104., 45.);
+            p.cubic_to(122., 49., 124., 74., 112., 87.);
+            p.cubic_to(115., 107., 93., 114., 78., 107.);
+            p.cubic_to(69., 116., 55., 116., 46., 107.);
+            p.cubic_to(28., 114., 10., 103., 14., 79.);
+        }
+        13 => {
+            // Luma: chubby rounded 5-point plush star-spark with soft cushion arms.
+            p.move_to(64., 13.);
+            p.cubic_to(75., 13., 80., 34., 87., 40.);
+            p.cubic_to(96., 42., 117., 43., 118., 54.);
+            p.cubic_to(119., 65., 102., 72., 99., 80.);
+            p.cubic_to(101., 90., 109., 108., 99., 113.);
+            p.cubic_to(89., 118., 74., 105., 64., 104.);
+            p.cubic_to(54., 105., 39., 118., 29., 113.);
+            p.cubic_to(19., 108., 27., 90., 29., 80.);
+            p.cubic_to(26., 72., 9., 65., 10., 54.);
+            p.cubic_to(11., 43., 32., 42., 41., 40.);
+            p.cubic_to(48., 34., 53., 13., 64., 13.);
+        }
+        14 => {
+            // Dew: bouncy plump water droplet with a soft curled crown tip.
+            p.move_to(64., 13.);
+            p.cubic_to(75., 19., 84., 37., 98., 51.);
+            p.cubic_to(117., 70., 118., 104., 89., 113.);
+            p.cubic_to(73., 118., 55., 118., 39., 113.);
+            p.cubic_to(10., 104., 11., 70., 30., 51.);
+            p.cubic_to(44., 37., 53., 19., 64., 13.);
+        }
+        15 => {
+            // Mochi: soft squishy round orb with an adorable curled crown tuft.
+            p.move_to(54., 37.);
+            p.cubic_to(46., 21., 58., 12., 66., 22.);
+            p.cubic_to(73., 12., 85., 20., 76., 37.);
+            p.cubic_to(116., 41., 122., 84., 106., 103.);
+            p.cubic_to(94., 117., 34., 117., 22., 103.);
+            p.cubic_to(6., 84., 12., 41., 54., 37.);
+        }
+        // Fallback pointed-ear silhouette for legacy icon-only badges.
         _ => {
             p.move_to(16., 53.);
             p.quad_to(10., -5., 47., 29.);

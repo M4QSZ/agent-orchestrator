@@ -113,7 +113,7 @@ impl AgentCockpitApp {
                     .child(
                         div()
                             .size(if compact { ui_px(28.) } else { ui_px(34.) })
-                            .rounded(crate::theme::radius::control())
+                            .rounded_full()
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)

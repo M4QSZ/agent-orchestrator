@@ -17,7 +17,25 @@ fn tasks_jsonl_path() -> Result<std::path::PathBuf, String> {
     Ok(root.join(".cockpit").join("tasks.jsonl"))
 }
 
-fn load_persisted_task_plan(path: &std::path::Path, thread: &str) -> std::io::Result<orchestrator_core::TaskPlan> {
+const STALL_TOUCH_THRESHOLD: u32 = 3;
+const MAX_IN_MEMORY_TASK_THREADS: usize = 64;
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct TaskLifecycleMeta {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    evidence_by_id: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_id: Option<String>,
+    #[serde(default)]
+    active_touches: u32,
+    #[serde(default)]
+    updated_at_utc: i64,
+}
+
+fn load_persisted_task_state(
+    path: &std::path::Path,
+    thread: &str,
+) -> std::io::Result<(orchestrator_core::TaskPlan, TaskLifecycleMeta)> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
@@ -33,13 +51,27 @@ fn load_persisted_task_plan(path: &std::path::Path, thread: &str) -> std::io::Re
             && let Some(plan_val) = v.get("plan")
             && let Ok(plan) = serde_json::from_value::<orchestrator_core::TaskPlan>(plan_val.clone())
         {
-            return Ok(plan);
+            let meta = v
+                .get("meta")
+                .and_then(|m| serde_json::from_value::<TaskLifecycleMeta>(m.clone()).ok())
+                .unwrap_or_default();
+            return Ok((plan, meta));
         }
     }
     Ok(Default::default())
 }
 
-fn append_persisted_task_plan(path: &std::path::Path, tid: &str, plan: &orchestrator_core::TaskPlan) -> std::io::Result<()> {
+#[cfg(test)]
+fn load_persisted_task_plan(path: &std::path::Path, thread: &str) -> std::io::Result<orchestrator_core::TaskPlan> {
+    load_persisted_task_state(path, thread).map(|(plan, _)| plan)
+}
+
+fn append_persisted_task_state(
+    path: &std::path::Path,
+    tid: &str,
+    plan: &orchestrator_core::TaskPlan,
+    meta: &TaskLifecycleMeta,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -47,6 +79,7 @@ fn append_persisted_task_plan(path: &std::path::Path, tid: &str, plan: &orchestr
         "ts": chrono::Utc::now().to_rfc3339(),
         "thread_id": tid,
         "plan": plan,
+        "meta": meta,
     });
     use std::io::Write as _;
     let mut line = serde_json::to_vec(&rec)?;
@@ -54,6 +87,11 @@ fn append_persisted_task_plan(path: &std::path::Path, tid: &str, plan: &orchestr
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(&line)?;
     file.sync_data()
+}
+
+#[cfg(test)]
+fn append_persisted_task_plan(path: &std::path::Path, tid: &str, plan: &orchestrator_core::TaskPlan) -> std::io::Result<()> {
+    append_persisted_task_state(path, tid, plan, &TaskLifecycleMeta::default())
 }
 
 fn bg_job_detail_json(job: &BackgroundDelegateJob) -> Value {
@@ -197,16 +235,32 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             Err(e) => return err_text(e),
         }
     };
-    static PLAN_IO: Mutex<Option<(String, TaskPlan)>> = Mutex::new(None);
-    let mut session = PLAN_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut plan = if let Some(path) = &persist_path {
-        match load_persisted_task_plan(path, &thread) {
-            Ok(plan) => plan,
+    type SessionPlanMap = std::collections::HashMap<String, (TaskPlan, TaskLifecycleMeta)>;
+    static PLAN_IO: std::sync::OnceLock<Mutex<SessionPlanMap>> = std::sync::OnceLock::new();
+    let mut sessions = PLAN_IO
+        .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut plan, mut meta) = if let Some(path) = &persist_path {
+        match load_persisted_task_state(path, &thread) {
+            Ok((disk_plan, disk_meta)) => {
+                // Merge higher in-memory touch counter if same active_id so `get` polls track stalls without disk spam.
+                let merged_meta = if let Some((_, mem_meta)) = sessions.get(&thread)
+                    && mem_meta.active_id == disk_meta.active_id
+                    && mem_meta.active_touches > disk_meta.active_touches
+                {
+                    let mut m = disk_meta;
+                    m.active_touches = mem_meta.active_touches;
+                    m
+                } else {
+                    disk_meta
+                };
+                (disk_plan, merged_meta)
+            }
             Err(e) => return err_text(format!("{}: {e}", path.display())),
         }
     } else {
-        session.as_ref().filter(|(tid, _)| tid == &thread)
-            .map(|(_, plan)| plan.clone()).unwrap_or_default()
+        sessions.get(&thread).cloned().unwrap_or_default()
     };
     // Reject stale patches before touching the in-memory plan or its journal.
     if matches!(action.as_str(), "complete" | "update")
@@ -215,7 +269,19 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     {
         return err_text("Unknown task ID. Read the plan with cockpit_tasks(get).".into());
     }
+    let evidence_opt = args
+        .get("evidence")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(400).collect::<String>());
+    let prev_active_id = plan.active_task_id();
+    let prev_done = plan.leaf_counts().0;
+    let now_utc = chrono::Utc::now().timestamp();
     let mut mutated = false;
+    let mut verification_warning: Option<String> = None;
+    let mut made_progress = false;
+
     match action.as_str() {
         "get" => {}
         "complete" => {
@@ -224,10 +290,21 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
                 .or_else(|| args.get("title"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            let resolved_id = plan.resolve_task_id(target);
             if !plan.complete_and_advance(target) {
                 return err_text("Task not found. Read the plan with cockpit_tasks(get).".into());
             }
+            if let Some(ev) = evidence_opt.clone() {
+                if let Some(rid) = resolved_id {
+                    meta.evidence_by_id.insert(rid, ev);
+                }
+            } else {
+                verification_warning = Some(
+                    "Task completed without `evidence`. Always verify via check/diff/test and pass `evidence` on cockpit_tasks(action:'complete', id, evidence:'...').".into(),
+                );
+            }
             mutated = true;
+            made_progress = true;
         }
         "add" => {
             let parent_id = args.get("parent_id").and_then(Value::as_str);
@@ -279,10 +356,44 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
                 },
             );
             mutated = true;
+            made_progress = true;
         }
         _ => {
-            if let Some((incoming, replace)) = TaskPlan::from_tool_input("cockpit_tasks", args) {
-                plan.merge_update(incoming, replace && action != "update");
+            let status_completed = action == "update"
+                && args.get("tasks").is_none()
+                && args
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| TaskStatus::from_str_loose(s) == TaskStatus::Completed);
+            if status_completed {
+                let target = args
+                    .get("id")
+                    .or_else(|| args.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let resolved_id = plan.resolve_task_id(target);
+                if !plan.complete_and_advance(target) {
+                    return err_text("Task not found. Read the plan with cockpit_tasks(get).".into());
+                }
+                if let Some(ev) = evidence_opt.clone() {
+                    if let Some(rid) = resolved_id {
+                        meta.evidence_by_id.insert(rid, ev);
+                    }
+                } else {
+                    verification_warning = Some(
+                        "Task marked completed without `evidence`. Pass `evidence` with verification output when completing steps.".into(),
+                    );
+                }
+                mutated = true;
+                made_progress = true;
+            } else if let Some((incoming, replace)) = TaskPlan::from_tool_input("cockpit_tasks", args) {
+                let is_replace = replace && action != "update";
+                plan.merge_update(incoming, is_replace);
+                if is_replace {
+                    meta.evidence_by_id.retain(|id, _| plan.contains_id(id));
+                    meta.active_touches = 0;
+                    made_progress = true;
+                }
                 mutated = true;
             } else {
                 return err_text("Provide `tasks` array or `id`/`title` + `status`.".into());
@@ -290,13 +401,60 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         }
     }
 
+    let next_active_id = plan.active_task_id();
+    let new_done = plan.leaf_counts().0;
+    if new_done > prev_done || next_active_id != prev_active_id {
+        made_progress = true;
+    }
+
+    if let Some(cur_id) = next_active_id.as_ref() {
+        if made_progress || meta.active_id.as_deref() != Some(cur_id.as_str()) {
+            meta.active_id = Some(cur_id.clone());
+            meta.active_touches = if matches!(action.as_str(), "get" | "update") && !made_progress {
+                1
+            } else {
+                0
+            };
+        } else if matches!(action.as_str(), "get" | "update") {
+            meta.active_touches = meta.active_touches.saturating_add(1);
+        }
+    } else {
+        meta.active_id = None;
+        meta.active_touches = 0;
+    }
+    if mutated || meta.updated_at_utc == 0 {
+        meta.updated_at_utc = now_utc;
+    }
+
+    let stalled = next_active_id.is_some() && meta.active_touches >= STALL_TOUCH_THRESHOLD;
+    let stall_hint = if stalled {
+        next_active_id.as_deref().map(|id| {
+            format!(
+                "Step `{id}` has been `in_progress` across {} checks without progress. Run a concrete check/diff/test and call cockpit_tasks(action:'complete', id:'{id}', evidence:'...'), split it into smaller subtasks, or mark it `blocked`.",
+                meta.active_touches
+            )
+        })
+    } else {
+        None
+    };
+
+    // Keep in-memory session map bounded to prevent RAM leaks over long sessions.
+    if sessions.len() >= MAX_IN_MEMORY_TASK_THREADS && !sessions.contains_key(&thread) {
+        if let Some(oldest_key) = sessions
+            .iter()
+            .min_by_key(|(_, (_, m))| m.updated_at_utc)
+            .map(|(k, _)| k.clone())
+        {
+            sessions.remove(&oldest_key);
+        }
+    }
+    sessions.insert(thread.clone(), (plan.clone(), meta.clone()));
+
     if mutated {
         if let Some(path) = &persist_path {
-            if let Err(e) = append_persisted_task_plan(path, &thread, &plan) {
+            if let Err(e) = append_persisted_task_state(path, &thread, &plan, &meta) {
                 return err_text(format!("No se guardó el plan en {}: {e}", path.display()));
             }
-        } else {
-            *session = Some((thread, plan.clone()));
         }
         let linked_cluster_id = args
             .get("cluster_task_id")
@@ -311,10 +469,11 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             super::cluster::sync_checklist_to_cluster_async(cluster_task_id, checklist);
         }
     }
-    drop(session);
+    drop(sessions);
 
     let (done, total) = plan.leaf_counts();
     let active = plan.active_task_label();
+    let remaining_pending = plan.remaining_pending_count();
     let unresolved_blockers = plan.unresolved_blockers();
     let bg_summary: Vec<Value> = if depth == 0 && action == "get" {
         list_recent_bg_delegate_jobs(8)
@@ -337,14 +496,26 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         "done": done,
         "total": total,
         "active": active,
+        "next_active_id": next_active_id,
+        "remaining_pending": remaining_pending,
+        "stalled": stalled,
         "persisted_to": persist_path.as_ref().map(|p| p.to_string_lossy()),
         "unresolved_blockers": unresolved_blockers,
         "plan": plan,
     });
-    if !bg_summary.is_empty()
-        && let Some(obj) = resp.as_object_mut()
-    {
-        obj.insert("background_delegates".into(), Value::Array(bg_summary));
+    if let Some(obj) = resp.as_object_mut() {
+        if let Some(hint) = stall_hint {
+            obj.insert("stall_hint".into(), Value::String(hint));
+        }
+        if let Some(warn) = verification_warning {
+            obj.insert("verification_warning".into(), Value::String(warn));
+        }
+        if !meta.evidence_by_id.is_empty() {
+            obj.insert("evidence".into(), json!(meta.evidence_by_id));
+        }
+        if !bg_summary.is_empty() {
+            obj.insert("background_delegates".into(), Value::Array(bg_summary));
+        }
     }
     ok_text(resp.to_string())
 }
@@ -404,5 +575,54 @@ mod plan_tests {
         append_persisted_task_plan(&file, "two", &Default::default()).unwrap();
         assert_eq!(load_persisted_task_plan(&file, "one").unwrap().leaf_counts(), (0, 1));
         assert!(append_persisted_task_plan(dir.path(), "one", &plan).is_err());
+    }
+
+    #[test]
+    fn tasks_lifecycle_records_evidence_advances_unblocked_and_detects_stalls() {
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            let send = |args: Value| -> Value {
+                let r = dispatch_tool_with_depth("cockpit_tasks", &args, false, 0);
+                serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+            };
+            let init = send(json!({
+                "action": "set",
+                "tasks": [
+                    {"id": "step-1", "title": "Implement parser", "status": "in_progress"},
+                    {"id": "step-2", "title": "Deploy", "status": "pending", "blocked_by": ["step-3"]},
+                    {"id": "step-3", "title": "Run tests", "status": "pending"}
+                ]
+            }));
+            assert_eq!(init["next_active_id"], "step-1");
+            assert_eq!(init["remaining_pending"], 3);
+            assert_eq!(init["stalled"], false);
+
+            // 3 consecutive `get` touches on the same in_progress step without progress triggers stall hint.
+            assert_eq!(send(json!({"action": "get"}))["stalled"], false);
+            assert_eq!(send(json!({"action": "get"}))["stalled"], false);
+            let stalled = send(json!({"action": "get"}));
+            assert_eq!(stalled["stalled"], true);
+            assert!(stalled["stall_hint"].as_str().unwrap().contains("step-1"));
+
+            // Complete with verification evidence: clears stall, records evidence, skips blocked step-2 -> advances to step-3.
+            let done1 = send(json!({
+                "action": "complete",
+                "id": "step-1",
+                "evidence": "cargo test -p orchestrator-core passed (42/42)"
+            }));
+            assert_eq!(done1["stalled"], false);
+            assert_eq!(done1["next_active_id"], "step-3");
+            assert_eq!(done1["remaining_pending"], 2);
+            assert!(done1.get("verification_warning").is_none());
+            assert_eq!(
+                done1["evidence"]["step-1"],
+                "cargo test -p orchestrator-core passed (42/42)"
+            );
+
+            // Completing without evidence still succeeds & advances, but surfaces a verification_warning.
+            let done3 = send(json!({"action": "complete", "id": "step-3"}));
+            assert_eq!(done3["next_active_id"], "step-2");
+            assert_eq!(done3["remaining_pending"], 1);
+            assert!(done3["verification_warning"].as_str().is_some());
+        });
     }
 }

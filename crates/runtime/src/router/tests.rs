@@ -592,3 +592,132 @@ fn authoritative_discovery_prunes_retired_models_from_subagent_and_failover() {
         picked.1
     );
 }
+
+#[test]
+fn detects_multi_task_prompts_and_routes_domains_and_efforts_smartly() {
+    // 1. Multi-task detection (bullet lists, numbered lists, conjunctions, multi-module scopes).
+    assert_eq!(detect_multi_task_signals("Fix the typo in README.md"), (false, 1));
+    assert_eq!(
+        recommend_topology("Fix the typo in README.md"),
+        OrchestrationTopology::SingleAgent
+    );
+
+    let bullet_prompt = "Do the following:\n- Fix the sidebar button styling in crates/ui\n- Add unit tests for LoopGuard in crates/runtime\n- Update tasks_store evidence tracking";
+    assert_eq!(detect_multi_task_signals(bullet_prompt), (true, 3));
+
+    let five_bullet_prompt = "Do all 5:\n- Update theme tokens in crates/ui\n- Fix LoopGuard in crates/runtime\n- Add Colab CLI diagnostics\n- Redesign To-Do modal layout\n- Sync Cluster settings cards";
+    assert_eq!(detect_multi_task_signals(five_bullet_prompt), (true, 5));
+
+    let seven_bullet_prompt = "Do all 7:\n- Task one with full detail\n- Task two with full detail\n- Task three with full detail\n- Task four with full detail\n- Task five with full detail\n- Task six with full detail\n- Task seven with full detail";
+    assert_eq!(detect_multi_task_signals(seven_bullet_prompt), (true, 5));
+    assert_eq!(
+        recommend_topology(bullet_prompt),
+        OrchestrationTopology::CentralizedMultiAgent
+    );
+
+    let conj_prompt = "Fix the login bug in crates/runtime/src/auth.rs and also update the modal component in crates/ui/src/modal.rs";
+    assert!(detect_multi_task_signals(conj_prompt).0);
+    assert_eq!(
+        recommend_topology(conj_prompt),
+        OrchestrationTopology::CentralizedMultiAgent
+    );
+
+    // 2. Domain classification & dynamic effort recommendation.
+    assert_eq!(
+        detect_delegate_domain("Create a new sidebar modal component with GPUI layout in crates/ui"),
+        "ui_frontend"
+    );
+    assert_eq!(
+        detect_delegate_domain("Fix concurrency deadlock in crates/runtime architecture"),
+        "backend_arch"
+    );
+    assert_eq!(
+        detect_delegate_domain("Write unit tests and regression test coverage with cargo test"),
+        "tests_qa"
+    );
+    assert_eq!(
+        detect_delegate_domain("Summarize the README documentation"),
+        "docs_quick"
+    );
+    assert_eq!(
+        recommend_delegate_effort(
+            "Summarize the README documentation",
+            true,
+            DelegateIntent::InfoSearch,
+            TaskClass::Simple
+        ),
+        "low"
+    );
+    assert_eq!(
+        recommend_delegate_effort(
+            "Fix concurrency deadlock in crates/runtime",
+            false,
+            DelegateIntent::CodeCreate,
+            TaskClass::DeepArchitecture
+        ),
+        "high"
+    );
+
+    // 3. Domain-aware subagent selection: UI -> Sonnet 5.5, backend arch -> Opus 5.5, quick docs -> fast/free.
+    let healthy = AccountTelemetry {
+        logged_in: true,
+        windows: vec![PlanQuotaWindow {
+            label: "7d".into(),
+            used_percent: 10.0,
+            reset_label: None,
+            reset_at_epoch: None,
+            window_minutes: None,
+        }],
+        ..Default::default()
+    };
+    let all_healthy = [
+        Some(healthy.clone()),
+        Some(healthy.clone()),
+        Some(healthy.clone()),
+        Some(AccountTelemetry {
+            logged_in: true,
+            ..Default::default()
+        }),
+    ];
+    let store = BenchmarkStore::default();
+
+    let (ui_kind, ui_model, _) = pick_auto_subagent_for(
+        "Crea un nuevo componente sidebar con GPUI layout en crates/ui/src/sidebar.rs",
+        false,
+        &all_healthy,
+        &store,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(ui_kind, AgentKind::ClaudeCode);
+    assert!(ui_model.contains("sonnet"), "ui_model={ui_model}");
+
+    let (arch_kind, arch_model, _) = pick_auto_subagent_for(
+        "Implementa un nuevo scheduler sin deadlock ni race condition en crates/runtime",
+        false,
+        &all_healthy,
+        &store,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(arch_kind, AgentKind::ClaudeCode);
+    assert!(arch_model.contains("opus"), "arch_model={arch_model}");
+
+    let (quick_kind, quick_model, _) = pick_auto_subagent_for(
+        "Resume brevemente qué hace este repo",
+        true,
+        &all_healthy,
+        &store,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(quick_kind, AgentKind::OpenCode);
+    assert!(!quick_model.contains("opus"), "quick_model={quick_model}");
+
+    // 4. Auto Mode routing: quick single-file typo stays CodingMedium (not DeepArchitecture),
+    // while multi-task 3-workstream edits escalate to DeepArchitecture.
+    let quick_fix = estimate_prompt("Fix typo in crates/runtime/src/router/mod.rs", false);
+    assert_eq!(quick_fix.class, TaskClass::CodingMedium);
+    let multi_edit = estimate_prompt(bullet_prompt, false);
+    assert_eq!(multi_edit.class, TaskClass::DeepArchitecture);
+}

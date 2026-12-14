@@ -7,14 +7,12 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_model_popover(
         &self,
         current: &ActiveModel,
-        dot: gpui::Rgba,
+        _dot: gpui::Rgba,
         compact: bool,
         tight: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.simple_mode {
-            return self.render_simple_model_popover(current, dot, compact, tight, cx).into_any_element();
-        }
+        // #22: Keep the exact same model popover (Model + %, Effort, Coordinator) in Simple Mode.
         let is_dark_trig = cx.theme().is_dark();
         let auto_mode = self.automatic_model();
         let cur_effort = self.current_effort();

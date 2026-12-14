@@ -911,3 +911,51 @@ pub struct ColabJobResult {
     #[serde(default)]
     pub polished_path: Option<String>,
 }
+
+/// Clasificación determinista de errores de Google Colab CLI / Auth / Kernel / Red.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColabErrorKind {
+    CliMissing,
+    AuthRequired,
+    CapacityUnavailable,
+    QuotaExhausted,
+    SessionNotFound,
+    Timeout,
+    NetworkOrProxy,
+    KernelError,
+    Unknown,
+}
+
+/// Diagnóstico estructurado de fallo en `cockpit_colab`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColabErrorDiagnostic {
+    pub kind: ColabErrorKind,
+    pub message: String,
+    pub remediation: String,
+}
+
+/// Resultado estructurado de ejecución Python en una sesión de Google Colab (`action: "run"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColabExecResult {
+    pub ok: bool,
+    pub session_id: String,
+    pub ephemeral: bool,
+    pub stdout: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stderr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_error: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+/// Resultado estructurado de transferencia de archivos (`action: "upload"` / `"download"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColabTransferResult {
+    pub ok: bool,
+    pub direction: String,
+    pub session_id: String,
+    pub local_path: String,
+    pub remote_path: String,
+    pub bytes: u64,
+}

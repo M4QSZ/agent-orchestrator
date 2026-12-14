@@ -4,7 +4,8 @@ use std::collections::{HashSet, VecDeque};
 
 use super::normalize::{
     extract_failed_hunk, extract_read_path, extract_test_command_signature, fnv1a64,
-    jaccard_similarity, normalize_error_signature, tokenize_code_words,
+    is_async_queue_or_poll_call, is_queue_poll_only_action, jaccard_similarity,
+    normalize_error_signature, tokenize_code_words,
 };
 
 /// Veredicto devuelto por `LoopGuard` tras registrar una llamada o turno.
@@ -21,6 +22,7 @@ struct CallFingerprint {
     args_hash: u64,
     err_hash: Option<u64>,
     read_path: Option<String>,
+    async_queue_or_poll: bool,
 }
 
 /// Detector de bucles sobre las últimas 12 llamadas a herramientas, turnos de alto consumo sin avance
@@ -79,7 +81,10 @@ impl LoopGuard {
         {
             return GuardVerdict::Degraded(subsumed_msg);
         }
-        if let Some(test_sig) = extract_test_command_signature(tool, normalized_args) {
+        let has_err = stderr.is_some_and(|s| !s.trim().is_empty());
+        if !has_err
+            && let Some(test_sig) = extract_test_command_signature(tool, normalized_args)
+        {
             if let Some((prev_sig, prev_epoch)) = self.last_test_sig
                 && prev_sig == test_sig
                 && prev_epoch == self.write_epoch
@@ -90,6 +95,8 @@ impl LoopGuard {
             }
             self.last_test_sig = Some((test_sig, self.write_epoch));
         }
+        let async_queue_or_poll = is_async_queue_or_poll_call(tool, normalized_args);
+        let poll_only = is_queue_poll_only_action(tool, normalized_args);
         let fp = CallFingerprint {
             tool: tool.to_string(),
             args_hash: fnv1a64(normalized_args.as_bytes()),
@@ -97,6 +104,7 @@ impl LoopGuard {
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| fnv1a64(normalize_error_signature(s).as_bytes())),
             read_path: read_path.clone(),
+            async_queue_or_poll,
         };
         if self.window.len() >= 12 {
             self.window.pop_front();
@@ -113,10 +121,26 @@ impl LoopGuard {
                 && a.args_hash == b.args_hash
                 && b.args_hash == c.args_hash
             {
-                return GuardVerdict::Degraded(format!(
-                    "Ya ejecutaste `{}` con los mismos argumentos 3 veces seguidas; cambia de enfoque o usa otra herramienta.",
-                    a.tool
-                ));
+                let healthy_poll = poll_only
+                    && a.err_hash.is_none()
+                    && b.err_hash.is_none()
+                    && c.err_hash.is_none();
+                let repeated_failed_queue = a.async_queue_or_poll
+                    && a.err_hash.is_some()
+                    && b.err_hash.is_some()
+                    && c.err_hash.is_some();
+                if repeated_failed_queue {
+                    return GuardVerdict::Tripped(format!(
+                        "`{}` falló 3 veces seguidas con los mismos argumentos; cambia de estrategia.",
+                        a.tool
+                    ));
+                }
+                if !healthy_poll && !(a.async_queue_or_poll && a.err_hash.is_none()) {
+                    return GuardVerdict::Degraded(format!(
+                        "Ya ejecutaste `{}` con los mismos argumentos 3 veces seguidas; cambia de enfoque o usa otra herramienta.",
+                        a.tool
+                    ));
+                }
             }
             if let (Some(ea), Some(eb), Some(ec)) = (a.err_hash, b.err_hash, c.err_hash)
                 && ea == eb
@@ -136,6 +160,13 @@ impl LoopGuard {
                     prev.tool == curr.tool && prev.args_hash == curr.args_hash
                 });
                 if repeated {
+                    let all_healthy_async = (0..period * 2).all(|i| {
+                        let item = &self.window[n - 2 * period + i];
+                        item.async_queue_or_poll && item.err_hash.is_none()
+                    });
+                    if all_healthy_async {
+                        continue;
+                    }
                     let first = &self.window[n - period];
                     let has_variation = (1..period).any(|i| {
                         let item = &self.window[n - period + i];

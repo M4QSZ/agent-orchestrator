@@ -9,22 +9,29 @@ mod art;
 pub(super) mod embedded;
 mod native;
 mod placement;
+pub(super) mod presets;
 mod stage;
-pub(super) use art::{has_art, icon, picker, simple, tracking};
-use art::{ART, META, clip, decode};
+pub(super) use art::{has_art, icon, picker, simple, tracking_with_pose};
+
+pub(super) const MEMORY_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18v-5"/></svg>"#;
+
+pub(super) fn controls_memory_svg() -> &'static [u8] {
+    MEMORY_ICON_SVG
+}
 
 mod thumbnail;
 pub(super) use thumbnail::mobile_icon;
 
-// Icon-only profiles use Pit on the desktop. Compare the effective sprite
-// so streamed tokens do not invalidate a collapsed pet with no saved ID.
+/// Resolves any assistant profile (including legacy saved pixel IDs or icon-only profiles)
+/// to a smooth vector `simple:<shape>:<eyes>:<rrggbb>` identifier.
+pub(super) fn effective_pet_id(bot: &PersonalBotConfig) -> String {
+    simple::Simple::resolve(bot.pet_id(), bot.accent_rgb_u32()).id()
+}
+
+// Icon-only or legacy profiles resolve to a smooth vector pet on the desktop.
+// Compare the effective sprite so streamed tokens do not invalidate a collapsed pet.
 fn same_desktop_pet(bot: &PersonalBotConfig, current: &str) -> bool {
-    match bot.pet_id() {
-        Some(id) => id == current,
-        None => simple::Simple::parse(current).is_some_and(|pet| {
-            pet.shape == 0 && pet.eyes == 0 && pet.color == bot.accent_rgb_u32()
-        }),
-    }
+    effective_pet_id(bot) == current
 }
 
 #[test]
@@ -38,12 +45,12 @@ fn icon_only_desktop_pet_only_changes_with_its_appearance() {
     assert!(same_desktop_pet(&bot, current));
     assert!(!same_desktop_pet(&bot, "simple:0:1:5984ff"));
     assert!(!same_desktop_pet(&bot, "simple:2:0:5984ff"));
-    assert!(!same_desktop_pet(&bot, "rana"));
     bot.accent_hex = "#ffaabb".into();
     assert!(!same_desktop_pet(&bot, current));
+    // Legacy pixel IDs upgrade cleanly to smooth vector pets.
     bot.pet_id = Some("rana".into());
     assert!(!same_desktop_pet(&bot, current));
-    assert!(same_desktop_pet(&bot, "rana"));
+    assert!(simple::Simple::parse(&effective_pet_id(&bot)).is_some());
 }
 
 pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str {
@@ -62,9 +69,12 @@ pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str
 #[cfg(test)]
 #[test]
 fn mobile_heads_keep_transparency() {
-    for id in ART["pets"].as_object().unwrap().keys() {
-        let png = mobile_icon(id, "head", 0xf56ba8).unwrap();
-        let image = decode(&serde_json::Value::String(png)).unwrap();
+    for shape in 0..simple::SHAPES.len() {
+        let id = format!("simple:{shape}:0:f56ba8");
+        let png = mobile_icon(&id, "head", 0xf56ba8).unwrap();
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(png).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
         assert_eq!(image.dimensions(), (128, 128));
         assert_eq!(image.get_pixel(0, 0)[3], 0);
     }
@@ -72,79 +82,35 @@ fn mobile_heads_keep_transparency() {
 
 #[cfg(test)]
 #[test]
-fn mobile_gaze_matches_desktop_and_keeps_legacy_images_available() {
-    for id in ["simple:4:1:f56ba8", "rana", "robot", "simple:0:2:e7eaf7"] {
+fn mobile_gaze_matches_desktop_for_all_vector_shapes() {
+    use base64::Engine;
+    for id in [
+        "simple:4:1:f56ba8",
+        "simple:0:2:e7eaf7",
+        "simple:12:0:5984ff",
+        "simple:13:2:ffcb43",
+        "simple:14:0:15b7f5",
+        "simple:15:1:15bfa7",
+    ] {
         let png = mobile_icon(id, "gaze", 0xf56ba8).unwrap();
-        let sheet = decode(&serde_json::Value::String(png.clone())).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&png).unwrap();
+        let sheet = image::load_from_memory(&bytes).unwrap().into_rgba8();
         let side = sheet.width() / 5;
         assert_eq!(sheet.dimensions(), (side * 5, side * 2));
-        let frame = |i: u32| image::imageops::crop_imm(
-            &sheet, i % 5 * side, i / 5 * side, side, side
-        ).to_image();
+        let frame = |i: u32| {
+            image::imageops::crop_imm(&sheet, i % 5 * side, i / 5 * side, side, side).to_image()
+        };
         assert_ne!(frame(3), frame(5), "{id}");
         assert_ne!(frame(4), frame(9), "{id}");
         let idle = mobile_icon(id, "idle", 0xf56ba8).unwrap();
-        assert_eq!(frame(4), decode(&serde_json::Value::String(idle)).unwrap());
-        assert!(png.len() < 32768, "{id}: {} bytes", png.len());
+        let idle_bytes = base64::engine::general_purpose::STANDARD.decode(idle).unwrap();
+        assert_eq!(
+            frame(4),
+            image::load_from_memory(&idle_bytes).unwrap().into_rgba8()
+        );
+        assert!(png.len() < 48000, "{id}: {} bytes", png.len());
     }
     assert!(mobile_icon("missing", "gaze", 0).is_none());
-}
-
-#[cfg(test)]
-#[test]
-fn all_pets_have_status_clips() {
-    for id in orchestrator_runtime::assistant_bot::BOT_PET_IDS {
-        let sheet = decode(&ART["pets"][*id]["atlas"]).unwrap();
-        for (action, count) in [
-            ("idle", 4),
-            ("pet", 4),
-            ("portrait", 4),
-            ("thinking", 8),
-            ("permission", 6),
-            ("error", 8),
-            ("done", 10),
-        ] {
-            if action != "portrait" {
-                // Check the union, not individual frames: the animation must still move.
-                let row = META["states"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .position(|s| s["id"] == action)
-                    .unwrap() as u32;
-                let mut margins = [48; 4];
-                for y in 0..48 {
-                    for x in 0..48 * count as u32 {
-                        if sheet.get_pixel(x, row * 48 + y)[3] != 0 {
-                            let x = x % 48;
-                            for (min, value) in margins.iter_mut().zip([x, 47 - x, y, 47 - y]) {
-                                *min = (*min).min(value);
-                            }
-                        }
-                    }
-                }
-                let [left, right, top, bottom] = margins;
-                assert!(
-                    left < 48 && left.abs_diff(right) <= 1 && top.abs_diff(bottom) <= 1,
-                    "{id}/{action}: {margins:?}"
-                );
-                let icon = mobile_icon(id, action, 0xf56ba8).unwrap();
-                assert_eq!(
-                    decode(&serde_json::Value::String(icon))
-                        .unwrap()
-                        .dimensions(),
-                    (48, 48)
-                );
-            }
-            for mono in [false, true] {
-                assert_eq!(
-                    clip(id, action, mono, false).unwrap().frame_count(),
-                    count,
-                    "{id}/{action}"
-                );
-            }
-        }
-    }
 }
 
 pub(super) fn avatar(
@@ -154,7 +120,7 @@ pub(super) fn avatar(
     mono: bool,
     side: f32,
 ) -> AnyElement {
-    if let Some(image) = id.and_then(|id| clip(id, action, mono, side > 48.)) {
+    if let Some(image) = id.and_then(|id| art::clip(id, action, mono, side > 48.)) {
         gpui::img(image)
             .id((action, side as usize))
             .size(crate::readability::ui_px(side))
@@ -213,7 +179,7 @@ impl AgentCockpitApp {
         let ids: Vec<_> = self.assistant_bots.iter()
             .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
             .map(|bot| {
-                let pet_id = bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()));
+                let pet_id = effective_pet_id(bot);
                 let status = self
                     .threads
                     .iter()
@@ -253,10 +219,50 @@ impl AgentCockpitApp {
         self.open_companion(profile, None, window, cx);
     }
 
+    /// Syncs the 3 independent toggleable pet presets into `active_preset_instructions`
+    /// so every assistant turn receives concise role guidance immediately.
+    pub(super) fn sync_pet_preset_instructions(&mut self, target_thread: Option<ThreadId>, cx: &mut Context<Self>) {
+        let state = presets::current_presets(cx);
+        let next_id = state.active_id_tag();
+        let next_instr = state.prompt_guidance();
+        let changed = self.active_preset_instructions != next_instr;
+        if next_id.is_some() {
+            self.active_preset_id = next_id;
+            self.active_preset_instructions = next_instr;
+        } else if self
+            .active_preset_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("pet:"))
+        {
+            self.active_preset_id = None;
+            self.active_preset_instructions = None;
+        }
+        if changed {
+            let tid = target_thread.or(self.active_thread);
+            if let Some(tid) = tid
+                && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid && t.is_assistant_bot)
+            {
+                th.cli_sessions = [None, None, None, None];
+                th.compact_pending = !th.turns.is_empty();
+            }
+        }
+    }
+
+    pub(super) fn toggle_pet_preset(
+        &mut self,
+        preset: presets::PetPreset,
+        target_thread: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        presets::toggle_global_preset(preset, cx);
+        self.sync_pet_preset_instructions(target_thread, cx);
+        cx.notify();
+    }
+
     fn open_companion(&mut self, profile: u64, restored: Option<ThreadId>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(config) = self.assistant_bots.iter().find(|bot| bot.profile_id == profile && bot.enabled)
             else { return };
-        let pet = config.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", config.accent_rgb_u32()));
+        let pet = effective_pet_id(config);
         let name = config.display_name().to_owned();
         #[cfg(target_os = "linux")]
         if matches!(
@@ -384,6 +390,8 @@ impl AgentCockpitApp {
         if !self.bot_for_thread(id).is_some_and(|bot| bot.enabled) {
             return Err(t("Assistant unavailable", "Asistente no disponible").into());
         }
+        // Apply any active independent pet presets before dispatching!
+        self.sync_pet_preset_instructions(Some(id), cx);
         let models = self.available_models();
         let thread = self
             .threads
@@ -430,6 +438,26 @@ impl DesktopPet {
         }
         cx.notify();
     }
+
+    fn open_memory(&self, cx: &mut Context<Self>) {
+        let _ = cx.update_window(self.main, |_, window, cx| {
+            let _ = self.owner.update(cx, |app, cx| {
+                if let Some(profile) = app.bot_for_thread(self.thread).map(|b| b.profile_id) {
+                    app.open_bot_memory_modal(profile, window, cx);
+                    window.activate();
+                }
+            });
+        });
+    }
+
+    fn toggle_preset(&mut self, preset: presets::PetPreset, cx: &mut Context<Self>) {
+        let thread = self.thread;
+        let _ = self.owner.update(cx, |app, cx| {
+            app.toggle_pet_preset(preset, Some(thread), cx);
+        });
+        cx.notify();
+    }
+
     fn decide(
         &mut self,
         request: &PendingApproval,
@@ -453,6 +481,7 @@ impl DesktopPet {
             .p_3()
             .gap_2()
             .text_xs()
+            .rounded(crate::theme::radius::panel())
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(format!(
@@ -477,6 +506,7 @@ impl DesktopPet {
                     .child(
                         Button::new("back")
                             .small()
+                            .rounded_full()
                             .label(crate::i18n::t("Back", "Volver"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.reviewing = None;
@@ -486,6 +516,7 @@ impl DesktopPet {
                     .child(
                         Button::new("deny")
                             .small()
+                            .rounded_full()
                             .label(crate::i18n::t("Reject", "Rechazar"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.decide(&deny, ApprovalDecision::Deny, cx);
@@ -494,6 +525,8 @@ impl DesktopPet {
                     .child(
                         Button::new("allow")
                             .small()
+                            .primary()
+                            .rounded_full()
                             .label(crate::i18n::t("Allow once", "Permitir una vez"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.decide(&allow, ApprovalDecision::AllowOnce, cx);
@@ -554,16 +587,20 @@ impl Render for DesktopPet {
             .threads
             .iter()
             .find(|item| item.id == self.thread && !item.is_trashed());
-        let Some(bot) = app.bot_for_thread(self.thread)
-            .filter(|bot| thread.is_some() && bot.enabled) else {
+        let Some(bot) = app
+            .bot_for_thread(self.thread)
+            .filter(|bot| thread.is_some() && bot.enabled)
+        else {
             window.remove_window();
             return div().into_any_element();
         };
+        let memory_count = bot.memory_notes.len();
+        let english = app.ui_language.code() == "en";
         if self.name != bot.display_name() {
             self.name = bot.display_name().to_owned();
         }
         if !same_desktop_pet(bot, &self.pet) {
-            self.pet = bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()));
+            self.pet = effective_pet_id(bot);
         }
         if let Some(request) = &self.reviewing {
             if app.pending_approvals.contains(request) {
@@ -582,9 +619,21 @@ impl Render for DesktopPet {
         };
         // A closed pet only needs the pose, even when the last response is very long.
         if !self.stage.open {
-            return self.render_stage(action, mono, accent, String::new(), global, cx);
+            return self.render_stage(
+                action,
+                mono,
+                accent,
+                String::new(),
+                global,
+                memory_count,
+                english,
+                window,
+                cx,
+            );
         }
-        let message = thread
+        // CRITICAL: The floating pet card shows ONLY the single latest assistant response —
+        // never the full chat history (full history belongs exclusively in the main chat).
+        let latest_reply = thread
             .and_then(|item| item.turns.iter().rev().find(|turn| !turn.is_user))
             .map(|turn| {
                 if turn.error_text.is_some() {
@@ -592,15 +641,21 @@ impl Render for DesktopPet {
                         "Open chat to review the error and retry.",
                         "Abre el chat para revisar el error y reintentar.",
                     )
+                } else if turn.markdown_text.trim().is_empty() && action == "thinking" {
+                    crate::i18n::t("Thinking…", "Pensando…")
                 } else {
                     turn.markdown_text.as_str()
                 }
             })
             .unwrap_or_else(|| {
-                crate::i18n::t(
-                    "Ask me to organize your day, draft a message or work on a file.",
-                    "Pídeme que organice tu día, redacte un mensaje o trabaje con un archivo.",
-                )
+                if action == "thinking" {
+                    crate::i18n::t("Thinking…", "Pensando…")
+                } else {
+                    crate::i18n::t(
+                        "Ask me to organize your day, draft a message or help with code.",
+                        "Pídeme que organice tu día, redacte un mensaje o te ayude con código.",
+                    )
+                }
             });
         let message = if global {
             t(
@@ -609,8 +664,18 @@ impl Render for DesktopPet {
             )
             .into()
         } else {
-            clip_chars(message, 1800)
+            clip_chars(latest_reply, 2400)
         };
-        self.render_stage(action, mono, accent, message, global, cx)
+        self.render_stage(
+            action,
+            mono,
+            accent,
+            message,
+            global,
+            memory_count,
+            english,
+            window,
+            cx,
+        )
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::readability::ui_px;
 use super::*;
-use crate::theme::controls::{ACTION_SIZE, BODY_INSET, CAPTION, inset, label_gap};
+use crate::theme::controls::{ACTION_SIZE, BODY_INSET, CAPTION, label_gap};
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_sidebar_footer(&self, _is_fullscreen: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -45,10 +45,14 @@ impl AgentCockpitApp {
                     .child(crate::pet_surfaces::edge("sidebar-account-options-btn"))
                     .flex_1()
                     .min_w_0()
-                    .h(ui_px(44.))
-                    .pl(ui_px(inset(28.))).pr(ui_px(inset(12.)))
+                    .h(ui_px(46.))
+                    .pl(ui_px(crate::theme::controls::PILL_ACTION_PAD))
+                    .pr_2p5()
                     .py_1()
                     .rounded_full()
+                    .bg(pal.pill_bg)
+                    .border_1()
+                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()

@@ -9,6 +9,7 @@ use crate::theme::controls::{ICON_GAP, ICON_PAD, NAV_ICON, ROW_H};
 enum Action {
     Chat,
     Edit,
+    Memory,
     Clear,
     Desktop,
     #[cfg(target_os = "linux")]
@@ -65,6 +66,7 @@ impl AgentCockpitApp {
                             target.update(cx, |this, cx| match action {
                                 Action::Chat => this.open_bot_chat(profile, window, cx),
                                 Action::Edit => this.open_bot_editor(Some(profile), window, cx),
+                                Action::Memory => this.open_bot_memory_modal(profile, window, cx),
                                 Action::Clear => this.clear_bot_chat(profile, window, cx),
                                 Action::Link => {
                                     this.open_bot_editor(Some(profile), window, cx);
@@ -106,6 +108,8 @@ impl AgentCockpitApp {
                             row.child(button("bot-link-targets", index, id, Action::Link, t("Link to projects, chats and tasks", "Vincular a proyectos, chats y tareas"))
                                 .child(Icon::new(LucideIconName::Link).size(ui_px(13.))))
                         })
+                        .child(button("bot-memory", index, id, Action::Memory, t("View & edit memory", "Ver y editar memoria"))
+                            .child(Icon::empty().data(desktop_pet::controls_memory_svg()).size(ui_px(13.))))
                         .child(button("bot-customize", index, id, Action::Edit, t("Customize assistant", "Personalizar asistente"))
                             .icon(LucideIconName::Pencil))
                         .child(button("bot-reset", index, id, Action::Clear, t("Clear chat and keep memory and stars", "Vaciar chat y conservar memoria y destacados"))

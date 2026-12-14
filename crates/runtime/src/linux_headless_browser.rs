@@ -10,7 +10,11 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::browser_profile::BrowserProfile;
-use crate::cdp_browser::{CdpPageInfo, normalize_navigation_url, parse_cdp_pages_json};
+use crate::cdp_browser::{
+    CdpPageInfo, is_blank_or_placeholder_url, is_cloudflare_or_interactive_domain,
+    navigate_cdp_page_blocking, normalize_navigation_url, normalize_navigation_url_or_default,
+    parse_cdp_pages_json,
+};
 
 pub const DEFAULT_LINUX_BROWSER_URL: &str = "https://www.google.com";
 
@@ -151,8 +155,15 @@ fn launch(profile: BrowserProfile, initial_url: &str) -> Result<OwnedBrowser, St
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
+    let use_interactive = is_cloudflare_or_interactive_domain(initial_url)
+        && (std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some());
+    let launch_args = if use_interactive {
+        crate::cdp_browser::build_interactive_chrome_args(0, &dir, Some(initial_url))
+    } else {
+        build_headless_chrome_args(0, &dir, initial_url)
+    };
     let mut child = cmd
-        .args(build_headless_chrome_args(0, &dir, initial_url))
+        .args(launch_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -218,16 +229,26 @@ pub fn ensure_linux_embedded_pages(
     profile: BrowserProfile,
     initial_url: &str,
 ) -> Result<Vec<CdpPageInfo>, String> {
-    with_browser(profile, Some(initial_url), |port| {
-        // Chromium may publish its endpoint before creating the initial page.
+    let target_url = normalize_navigation_url_or_default(Some(initial_url));
+    with_browser(profile, Some(&target_url), |port| {
+        // Chromium may publish its endpoint before creating/navigating the initial page.
         for _ in 0..10 {
-            let pages = read_pages(port)?;
+            let mut pages = read_pages(port)?;
             if !pages.is_empty() {
+                if pages.iter().all(|p| is_blank_or_placeholder_url(&p.url)) {
+                    if let Some(first) = pages.first_mut()
+                        && navigate_cdp_page_blocking(&first.ws_url, &target_url).is_ok()
+                    {
+                        first.url = target_url.clone();
+                    } else if let Ok(tab) = new_tab(port, &target_url) {
+                        return Ok(vec![tab]);
+                    }
+                }
                 return Ok(pages);
             }
             std::thread::sleep(Duration::from_millis(80));
         }
-        Ok(vec![new_tab(port, initial_url)?])
+        Ok(vec![new_tab(port, &target_url)?])
     })
 }
 

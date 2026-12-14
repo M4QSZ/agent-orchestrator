@@ -293,13 +293,17 @@ impl AgentCockpitApp {
                                 Button::new("bug-send-direct-btn")
                                     .xsmall()
                                     .primary()
-                                    .icon(LucideIconName::Send)
+                                    .icon(if self.bug_sent_ok {
+                                        LucideIconName::Check
+                                    } else {
+                                        LucideIconName::Send
+                                    })
                                     .loading(self.bug_sending)
                                     .disabled(self.bug_sending)
                                     .label(if self.bug_sending {
                                         crate::i18n::t("Sending…", "Enviando…")
                                     } else if self.bug_sent_ok {
-                                        crate::i18n::t("Sent ✓", "Enviado ✓")
+                                        crate::i18n::t("Sent", "Enviado")
                                     } else {
                                         crate::i18n::t("Send report", "Enviar reporte")
                                     })
@@ -514,9 +518,13 @@ impl AgentCockpitApp {
                                 Button::new("bug-copy-all")
                                     .xsmall()
                                     .primary()
-                                    .icon(LucideIconName::Copy)
+                                    .icon(if self.bug_copied {
+                                        LucideIconName::Check
+                                    } else {
+                                        LucideIconName::Copy
+                                    })
                                     .label(if self.bug_copied {
-                                        crate::i18n::t("Copied ✓", "Copiado ✓")
+                                        crate::i18n::t("Copied", "Copiado")
                                     } else {
                                         crate::i18n::t("Copy compact", "Copiar compacto")
                                     })

@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(group.pets[1].hello.pose(), Some("greet"));
         for pet in &group.pets[..2] {
             assert!(pet.redraw_delay(area) > Duration::ZERO);
-            assert!(pet.redraw_delay(area) <= Duration::from_millis(1100));
+            assert!(pet.redraw_delay(area) <= Duration::from_millis(1250));
         }
         let last = group.pets[2].rect;
         group.advance([82], area, false, &[]);

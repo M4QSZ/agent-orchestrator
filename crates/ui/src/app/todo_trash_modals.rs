@@ -105,18 +105,30 @@ impl AgentCockpitApp {
             })
             .collect();
 
+        let selected_proj_name: String = selected_proj
+            .as_ref()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| crate::i18n::tr(lang, "General", "General").to_string());
+        let pending_total = self.todos.iter().filter(|t| !t.completed).count();
+        let done_total = self.todos.iter().filter(|t| t.completed).count();
+        let is_dark = cx.theme().is_dark();
+        let view_proj = cx.entity().clone();
+        let projects_menu = projects.clone();
+        let selected_proj_menu = selected_proj.clone();
+
         v_flex()
             .w_full()
-            .gap_3()
-            // Top composer bar: add task + choose project or target chat + optional create linked chat.
+            .gap_3p5()
+            // Top sleek task composer card (#29: compact project dropdown replaces 3-row pill wall)
             .child(
                 v_flex()
                     .w_full()
-                    .gap_2()
-                    .p_3()
+                    .gap_2p5()
+                    .p_3p5()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(card_bg)
+                    .bg(pal.surface_tint)
                     .border_1()
                     .border_color(pal.hairline)
                     .when_some(selected_chat_label, |col, (_, chat_title)| {
@@ -126,23 +138,23 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(ui_px(10.5))
+                                        .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .child(crate::i18n::tr(
                                             lang,
-                                            "Adding subtask to:",
-                                            "Añadiendo subtarea a:",
+                                            "Subtask for:",
+                                            "Subtarea para:",
                                         )),
                                 )
                                 .child(
                                     h_flex()
                                         .id("todo-modal-clear-target-chat")
-                                        .px_2()
-                                        .py(ui_px(1.5))
+                                        .px_2p5()
+                                        .py(ui_px(2.))
                                         .rounded_full()
-                                        .bg(primary.opacity(0.14))
+                                        .bg(pal.accent_tint)
                                         .border_1()
-                                        .border_color(primary.opacity(0.35))
+                                        .border_color(pal.accent_border)
                                         .items_center()
                                         .gap_1()
                                         .cursor_pointer()
@@ -154,7 +166,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .max_w(ui_px(240.))
                                                 .truncate()
-                                                .text_size(ui_px(10.5))
+                                                .text_size(ui_px(11.))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(fg)
                                                 .child(chat_title),
@@ -182,6 +194,7 @@ impl AgentCockpitApp {
                                 Button::new("todo-add-only-btn")
                                     .small()
                                     .outline()
+                                    .rounded_full()
                                     .label(if self.todo_selected_chat.is_some() {
                                         crate::i18n::tr(lang, "+ Subtask", "+ Subtarea")
                                     } else {
@@ -196,6 +209,7 @@ impl AgentCockpitApp {
                                     Button::new("todo-add-with-chat-btn")
                                         .small()
                                         .primary()
+                                        .rounded_full()
                                         .label(crate::i18n::tr(lang, "+ Chat", "+ Chat"))
                                         .tooltip(crate::i18n::tr(
                                             lang,
@@ -208,78 +222,174 @@ impl AgentCockpitApp {
                                 )
                             }),
                     )
-                    // Project selector chips
+                    // Compact inline row: Project dropdown selector + clean task summary pills
                     .child(
                         h_flex()
                             .w_full()
                             .flex_wrap()
                             .items_center()
-                            .gap_1p5()
+                            .justify_between()
+                            .gap_2()
                             .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(lang, "Project:", "Proyecto:")),
+                                style_menu_popover(
+                                    Popover::new("todo-project-picker-popover")
+                                        .anchor(Anchor::TopLeft),
+                                    is_dark,
+                                )
+                                .trigger(
+                                    Button::new("todo-project-picker-trigger")
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .child(
+                                            h_flex()
+                                                .px_1()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    Icon::new(LucideIconName::FolderOpen)
+                                                        .size(ui_px(12.5))
+                                                        .text_color(primary),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .max_w(ui_px(210.))
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .child(selected_proj_name),
+                                                )
+                                                .child(
+                                                    Icon::new(LucideIconName::ChevronDown)
+                                                        .size(ui_px(11.5))
+                                                        .text_color(muted),
+                                                ),
+                                        ),
+                                )
+                                .content(move |_, _, pop_cx| {
+                                    let v_gen = view_proj.clone();
+                                    let view_proj_list = view_proj.clone();
+                                    let sel_is_gen = selected_proj_menu.is_none();
+                                    let p_list = projects_menu.clone();
+                                    let sel_ref = selected_proj_menu.clone();
+                                    v_flex()
+                                        .id("todo-project-dropdown-scroll")
+                                        .w(ui_px(240.))
+                                        .max_h(ui_px(280.))
+                                        .overflow_y_scroll()
+                                        .p_1p5()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .id("todo-proj-opt-general")
+                                                .w_full()
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .gap_2()
+                                                .items_center()
+                                                .justify_between()
+                                                .rounded_full()
+                                                .cursor_pointer()
+                                                .bg(if sel_is_gen { pal.accent_tint } else { rgba(0x00000000) })
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                    v_gen.update(cx, |this, cx| {
+                                                        this.todo_selected_project = None;
+                                                        this.todo_selected_chat = None;
+                                                        cx.notify();
+                                                    });
+                                                    pop.dismiss(window, cx);
+                                                }))
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(Icon::new(LucideIconName::Sparkles).size(ui_px(12.)).text_color(primary))
+                                                        .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(crate::i18n::tr(lang, "General", "General"))),
+                                                )
+                                                .when(sel_is_gen, |r| {
+                                                    r.child(Icon::new(LucideIconName::Check).size(ui_px(12.)).text_color(primary))
+                                                }),
+                                        )
+                                        .children(p_list.into_iter().enumerate().map(move |(ix, p)| {
+                                            let v_p = view_proj_list.clone();
+                                            let is_sel = sel_ref.as_ref() == Some(&p);
+                                            let name = p
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or_else(|| p.display().to_string());
+                                            h_flex()
+                                                .id(("todo-proj-opt", ix))
+                                                .w_full()
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .gap_2()
+                                                .items_center()
+                                                .justify_between()
+                                                .rounded_full()
+                                                .cursor_pointer()
+                                                .bg(if is_sel { pal.accent_tint } else { rgba(0x00000000) })
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                    let chosen = p.clone();
+                                                    v_p.update(cx, |this, cx| {
+                                                        this.todo_selected_project = Some(chosen);
+                                                        this.todo_selected_chat = None;
+                                                        cx.notify();
+                                                    });
+                                                    pop.dismiss(window, cx);
+                                                }))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(Icon::new(LucideIconName::FolderOpen).size(ui_px(12.)).text_color(if is_sel { primary } else { muted }))
+                                                        .child(div().truncate().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(name)),
+                                                )
+                                                .when(is_sel, |r| {
+                                                    r.child(Icon::new(LucideIconName::Check).size(ui_px(12.)).text_color(primary))
+                                                })
+                                        }))
+                                }),
                             )
-                            .child({
-                                let is_gen = selected_proj.is_none();
-                                div()
-                                    .id("todo-proj-chip-general")
-                                    .px_2()
-                                    .py(ui_px(2.))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(10.5))
-                                    .bg(if is_gen { pal.pill_active_bg } else { rgba(0x00000000) })
-                                    .border_1()
-                                    .border_color(if is_gen { primary } else { gpui::rgb_to_hsla(pal.hairline) })
-                                    .text_color(if is_gen { fg } else { muted })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.todo_selected_project = None;
-                                        this.todo_selected_chat = None;
-                                        cx.notify();
-                                    }))
-                                    .child(crate::i18n::tr(lang, "General", "General"))
-                            })
-                            .children(projects.iter().enumerate().map(|(ix, p)| {
-                                let p_clone = p.clone();
-                                let is_sel = selected_proj.as_ref() == Some(p);
-                                let name = p
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| p.display().to_string());
-                                div()
-                                    .id(("todo-proj-chip", ix))
-                                    .px_2()
-                                    .py(ui_px(2.))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(10.5))
-                                    .bg(if is_sel { pal.pill_active_bg } else { rgba(0x00000000) })
-                                    .border_1()
-                                    .border_color(if is_sel { primary } else { gpui::rgb_to_hsla(pal.hairline) })
-                                    .text_color(if is_sel { fg } else { muted })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.todo_selected_project = Some(p_clone.clone());
-                                        this.todo_selected_chat = None;
-                                        cx.notify();
-                                    }))
-                                    .child(name)
-                            })),
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(ui_px(2.5))
+                                            .rounded_full()
+                                            .bg(pal.pill_bg)
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child(format!(
+                                                "{pending_total} {}",
+                                                crate::i18n::tr(lang, "pending", "pendientes")
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(ui_px(2.5))
+                                            .rounded_full()
+                                            .bg(crate::theme::rgba_with_alpha(pal.ok_hex, 0.14))
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(ok_col)
+                                            .child(format!(
+                                                "{done_total} {}",
+                                                crate::i18n::tr(lang, "done", "completadas")
+                                            )),
+                                    ),
+                            ),
                     ),
-            )
-            // Info hint
-            .child(
-                div()
-                    .px_1()
-                    .text_size(ui_px(11.))
-                    .text_color(muted)
-                    .child(crate::i18n::tr(
-                        lang,
-                        "Tasks also appear inside each Project Hub and chat. Complete all subtasks in a chat to unlock «Complete chat» and archive it (archived chats expire after 60 days).",
-                        "Las tareas también se muestran en cada Project Hub y dentro de cada chat. Completa todas las subtareas de un chat para habilitar «Completar chat» y archivarlo (60 días de retención).",
-                    )),
             )
             // Grouped todo list (Project -> Chat subgroups + unlinked tasks) or empty state
             .child(if self.todos.is_empty() {
@@ -577,8 +687,10 @@ impl AgentCockpitApp {
                                                                 }))
                                                                 .into_any_element()
                                                         } else if all_done {
-                                                            div()
+                                                            h_flex()
                                                                 .id(("todo-chat-complete", g_ix * 100 + cg_ix))
+                                                                .items_center()
+                                                                .gap_1()
                                                                 .px_2()
                                                                 .py(ui_px(2.5))
                                                                 .rounded_full()
@@ -593,10 +705,15 @@ impl AgentCockpitApp {
                                                                 .on_click(cx.listener(move |this, _, window, cx| {
                                                                     this.complete_chat_from_todos(tid, window, cx);
                                                                 }))
+                                                                .child(
+                                                                    Icon::new(LucideIconName::Check)
+                                                                        .size(ui_px(10.5))
+                                                                        .text_color(ok_col),
+                                                                )
                                                                 .child(crate::i18n::tr(
                                                                     lang,
-                                                                    "✓ Complete chat",
-                                                                    "✓ Completar chat",
+                                                                    "Complete chat",
+                                                                    "Completar chat",
                                                                 ))
                                                                 .into_any_element()
                                                         } else {

@@ -185,6 +185,8 @@ const ICON_LOG_IN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 const ICON_LOG_OUT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M11 4.2H7.8A4.3 4.3 0 0 0 3.5 8.5v7a4.3 4.3 0 0 0 4.3 4.3H11" fill="currentColor" fill-opacity="0.13" stroke="currentColor" stroke-width="1.95" stroke-linecap="round"/><path d="M9.5 12h11M16.8 8.2 20.6 12l-3.8 3.8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const ICON_MAP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M3.5 6.2 9 4.2l6 2 5.5-2v13.6L15 19.8l-6-2-5.5 2V6.2Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="M9 4.5v13.1M15 6.4v13.1" stroke="currentColor" stroke-width="1.85"/></svg>"##;
 const ICON_MAXIMIZE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="4.5" y="4.5" width="15" height="15" rx="4.4" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2"/></svg>"##;
+const ICON_MAXIMIZE2: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 4.5h5v5M9.5 19.5h-5v-5M19.5 4.5 14 10M4.5 19.5 10 14" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const ICON_GAMEPAD2: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M6.8 6.5h10.4a4.2 4.2 0 0 1 4.1 3.3l.7 3.4a3.2 3.2 0 0 1-5.4 2.9l-1.5-1.5a2 2 0 0 0-1.4-.6h-3.4a2 2 0 0 0-1.4.6l-1.5 1.5a3.2 3.2 0 0 1-5.4-2.9l.7-3.4a4.2 4.2 0 0 1 4.1-3.3Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="M7.5 10.5v3M6 12h3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="15.3" cy="11.2" r="1" fill="currentColor"/><circle cx="17.5" cy="13" r="1" fill="currentColor"/></svg>"##;
 const ICON_MENU: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.5 7.2h15M4.5 12h15M4.5 16.8h15" stroke="currentColor" stroke-width="2.15" stroke-linecap="round"/></svg>"##;
 const ICON_MESSAGE_SQUARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.5 3.75h7A5.25 5.25 0 0 1 20.75 9v4.5a5.25 5.25 0 0 1-5.25 5.25h-5.3L5.4 21.1a.95.95 0 0 1-1.35-.86v-2.1A5.2 5.2 0 0 1 3.25 13.5V9A5.25 5.25 0 0 1 8.5 3.75Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/></svg>"##;
 const ICON_MESSAGE_SQUARE_PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.5 3.75h7A5.25 5.25 0 0 1 20.75 9v4.5a5.25 5.25 0 0 1-5.25 5.25h-5.3L5.4 21.1a.95.95 0 0 1-1.35-.86v-2.1A5.2 5.2 0 0 1 3.25 13.5V9A5.25 5.25 0 0 1 8.5 3.75Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="M12 8.7v5.2M9.4 11.3h5.2" stroke="currentColor" stroke-width="1.95" stroke-linecap="round"/></svg>"##;
@@ -280,6 +282,7 @@ pub(crate) fn load_duotone_icon(path: &str) -> Option<&'static [u8]> {
         "icons/folder.svg" | "icons/folder-closed.svg" => Some(FOLDER_DUOTONE_SVG),
         "icons/folder-open.svg" => Some(FOLDER_SOLID_SVG),
         "icons/folder-plus.svg" => Some(ICON_FOLDER_PLUS),
+        "icons/gamepad-2.svg" => Some(ICON_GAMEPAD2),
         "icons/git-compare.svg" => Some(ICON_GIT_COMPARE),
         "icons/globe.svg" => Some(ICON_GLOBE),
         "icons/hard-drive.svg" => Some(ICON_HARD_DRIVE),
@@ -297,6 +300,7 @@ pub(crate) fn load_duotone_icon(path: &str) -> Option<&'static [u8]> {
         "icons/log-out.svg" => Some(ICON_LOG_OUT),
         "icons/map.svg" => Some(ICON_MAP),
         "icons/maximize.svg" | "icons/window-maximize.svg" => Some(ICON_MAXIMIZE),
+        "icons/maximize-2.svg" => Some(ICON_MAXIMIZE2),
         "icons/menu.svg" => Some(ICON_MENU),
         "icons/message-square.svg" => Some(ICON_MESSAGE_SQUARE),
         "icons/message-square-plus.svg" => Some(ICON_MESSAGE_SQUARE_PLUS),
@@ -408,6 +412,7 @@ mod tests {
             "icons/folder-closed.svg",
             "icons/folder-open.svg",
             "icons/folder-plus.svg",
+            "icons/gamepad-2.svg",
             "icons/git-compare.svg",
             "icons/globe.svg",
             "icons/hard-drive.svg",
@@ -426,6 +431,7 @@ mod tests {
             "icons/log-out.svg",
             "icons/map.svg",
             "icons/maximize.svg",
+            "icons/maximize-2.svg",
             "icons/menu.svg",
             "icons/message-square.svg",
             "icons/message-square-plus.svg",

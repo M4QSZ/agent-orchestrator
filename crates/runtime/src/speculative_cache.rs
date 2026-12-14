@@ -12,8 +12,48 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_CACHE_ENTRIES: usize = 128;
+const MAX_GIT_DIFF_ENTRIES: usize = 32;
+const MAX_CACHED_VALUE_BYTES: usize = 128 * 1024;
 const MAX_IN_FLIGHT_PREFETCHES: usize = 3;
 const GIT_DIFF_TTL_SECS: u64 = 5;
+
+fn cap_cached_string(mut s: String) -> String {
+    if s.len() <= MAX_CACHED_VALUE_BYTES {
+        return s;
+    }
+    let mut end = MAX_CACHED_VALUE_BYTES;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s
+}
+
+fn insert_git_diff_bounded(
+    map: &mut HashMap<String, GitDiffEntry>,
+    key: String,
+    output: String,
+) {
+    let now = Instant::now();
+    map.retain(|_, v| now.duration_since(v.inserted_at).as_secs() <= GIT_DIFF_TTL_SECS);
+    while map.len() >= MAX_GIT_DIFF_ENTRIES && !map.contains_key(&key) {
+        let Some(oldest_key) = map
+            .iter()
+            .min_by_key(|(_, v)| v.inserted_at)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest_key);
+    }
+    map.insert(
+        key,
+        GitDiffEntry {
+            output: cap_cached_string(output),
+            inserted_at: now,
+        },
+    );
+}
 
 #[derive(Debug, Clone)]
 struct SkeletonEntry {
@@ -106,7 +146,7 @@ pub fn put_skeleton(
                 mtime_ns,
                 include_docstrings,
                 max_lines,
-                output,
+                output: cap_cached_string(output),
                 inserted_at: Instant::now(),
             },
         );
@@ -180,13 +220,7 @@ pub fn get_or_compute_git_diff(root: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if let Ok(mut guard) = store().lock() {
         guard.misses = guard.misses.saturating_add(1);
-        guard.git_diffs.insert(
-            key,
-            GitDiffEntry {
-                output: text.clone(),
-                inserted_at: Instant::now(),
-            },
-        );
+        insert_git_diff_bounded(&mut guard.git_diffs, key, text.clone());
     }
     Some(text)
 }
@@ -218,5 +252,18 @@ mod tests {
 
         invalidate_path(&file);
         assert!(get_skeleton(&file, false, None).is_none());
+    }
+
+    #[test]
+    fn git_diff_cache_and_value_sizes_remain_bounded() {
+        let mut diffs = HashMap::new();
+        for i in 0..(MAX_GIT_DIFF_ENTRIES + 20) {
+            insert_git_diff_bounded(&mut diffs, format!("repo-{i}"), format!("diff {i}"));
+        }
+        assert!(diffs.len() <= MAX_GIT_DIFF_ENTRIES);
+
+        let huge = "a".repeat(MAX_CACHED_VALUE_BYTES + 4096);
+        let capped = cap_cached_string(huge);
+        assert!(capped.len() <= MAX_CACHED_VALUE_BYTES);
     }
 }

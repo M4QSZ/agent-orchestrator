@@ -384,7 +384,13 @@ fn render_cell_div(
         }
     };
 
-    if cell.links.is_empty() {
+    if cell.links.is_empty() && crate::flat_emoji::contains_emoji(&cell.text) {
+        d.child(crate::flat_emoji::render_text_with_flat_emojis_auto(
+            &cell.text,
+            if is_header { 12. } else { 13. },
+            text_col,
+        ))
+    } else if cell.links.is_empty() {
         d.child(styled)
     } else {
         let (ranges, urls): (Vec<_>, Vec<_>) = cell.links.iter().cloned().unzip();

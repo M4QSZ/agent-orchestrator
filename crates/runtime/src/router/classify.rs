@@ -364,6 +364,12 @@ pub fn estimate_prompt(prompt: &str, has_images: bool) -> TaskEstimate {
     let multiple_files = has_word(&["multifile"])
         || has_phrase(&["multi", "archivo"])
         || has_phrase(&["varios", "archivos"]);
+    let (is_multi_task, workstreams) = super::prompt_tools::detect_multi_task_signals(prompt);
+    let quick_single_fix = has_word(&["typo", "rename", "renombra", "comment", "comentario"])
+        && !design
+        && !risk
+        && !is_multi_task
+        && !multiple_files;
     let reading = has_word(&[
         "resume",
         "resumen",
@@ -381,14 +387,18 @@ pub fn estimate_prompt(prompt: &str, has_images: bool) -> TaskEstimate {
         0
     };
 
-    let (score, reason) = if design || risk || (edits && multiple_files) {
+    let (score, reason) = if design || risk || (edits && (multiple_files || (is_multi_task && workstreams >= 3))) {
         (
             66 + text_score + if verification || (design && risk) { 8 } else { 0 },
-            "Diseño, riesgo técnico o cambios en varios archivos",
+            "Diseño, riesgo técnico o cambios paralelos en varios módulos",
         )
-    } else if edits || (code && !reading) {
+    } else if quick_single_fix {
+        (36, "Ajuste puntual en un solo archivo (modelo rápido de código)")
+    } else if edits || (code && !reading) || (is_multi_task && code) {
         (
-            34 + text_score + if edits && verification { 12 } else { 0 },
+            34 + text_score
+                + if edits && verification { 12 } else { 0 }
+                + if is_multi_task { 8 } else { 0 },
             "Cambios técnicos o verificación",
         )
     } else {
@@ -403,5 +413,112 @@ pub fn estimate_prompt(prompt: &str, has_images: bool) -> TaskEstimate {
         class,
         score,
         reason,
+    }
+}
+
+/// Detecta el dominio principal de una subtarea para asignar el subagente y esfuerzo óptimos.
+pub fn detect_delegate_domain(task: &str) -> &'static str {
+    let lower = task.to_ascii_lowercase();
+    let has_any = |keys: &[&str]| keys.iter().any(|k| lower.contains(k));
+
+    if has_any(&[
+        "blender", "roblox", "3d", "three.js", "webgl", "mesh", "malla", "shader", "cad",
+        "rigging", "uv map",
+    ]) {
+        return "spatial_3d";
+    }
+    if has_any(&[
+        "deadlock",
+        "race condition",
+        "arquitectura",
+        "architecture",
+        "concurrency",
+        "concurrencia",
+        "borrow checker",
+        "memory leak",
+        "fuga de memoria",
+        "unsafe ",
+        "migración",
+        "migration",
+        "seguridad",
+        "security audit",
+    ]) {
+        return "backend_arch";
+    }
+    if has_any(&[
+        "frontend",
+        "tailwind",
+        "css",
+        "gpui",
+        "componente",
+        "component",
+        "sidebar",
+        "popover",
+        "modal",
+        "theme",
+        "tema visual",
+        "diseño ui",
+        "ui design",
+        "layout",
+        "wireframe",
+        "button",
+        "botón",
+        "boton",
+        "crates/ui",
+        ".tsx",
+        ".css",
+    ]) {
+        return "ui_frontend";
+    }
+    if has_any(&[
+        "unit test",
+        "integration test",
+        "e2e",
+        "pytest",
+        "vitest",
+        "jest",
+        "cargo test",
+        "pruebas unitarias",
+        "test coverage",
+        "qa ",
+        "regression test",
+    ]) {
+        return "tests_qa";
+    }
+    if has_any(&[
+        "readme",
+        "changelog",
+        "docstring",
+        "documentación",
+        "documentacion",
+        "documentation",
+        "resume ",
+        "resumen",
+        "summarize",
+        "explica ",
+        "explain ",
+    ]) && !has_any(&["implementa", "arregla", "fix", "refactor", "crea un", "build "])
+    {
+        return "docs_quick";
+    }
+    "general_code"
+}
+
+/// Recomienda el esfuerzo óptimo (`low` / `medium` / `high`) para un subagente según su dominio y clase.
+pub fn recommend_delegate_effort(
+    task: &str,
+    read_only: bool,
+    intent: DelegateIntent,
+    task_class: TaskClass,
+) -> &'static str {
+    let domain = detect_delegate_domain(task);
+    match (intent, domain, task_class) {
+        (DelegateIntent::InfoSearch, _, _) | (_, "docs_quick", TaskClass::Simple) => "low",
+        (DelegateIntent::Spatial3D, _, _)
+        | (_, "backend_arch", _)
+        | (_, _, TaskClass::DeepArchitecture) => "high",
+        (_, "tests_qa", _) => "medium",
+        (DelegateIntent::CodeReviewPolish, _, TaskClass::Simple) if read_only => "low",
+        _ => "medium",
     }
 }

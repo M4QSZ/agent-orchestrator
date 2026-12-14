@@ -321,7 +321,7 @@ impl Render for AgentCockpitApp {
         // reversal may settle the spring early, before the old panel is removed.
         let moving = |since: Option<std::time::Instant>| {
             !cx.reduce_motion() && window.is_window_active()
-                && since.is_some_and(|t| t.elapsed() < Duration::from_millis(235))
+                && since.is_some_and(|t| t.elapsed() < Duration::from_millis(440))
         };
         let sidebar_sliding = moving(self.sidebar_anim_at);
         let right_panel_sliding = moving(self.right_panel_anim_at);
@@ -1242,6 +1242,7 @@ impl Render for AgentCockpitApp {
 
         let root_el = div()
             .id("cockpit-root-drop")
+            .font_family(crate::theme::UI_FONT)
             .when(window.has_active_dialog(cx), |root| root.aria_hidden())
             .relative()
             .size_full()

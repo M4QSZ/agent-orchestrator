@@ -34,7 +34,7 @@ pub use budget::{
 pub use cascade::{build_rlm_cascade_plan, should_escalate_cascade};
 pub use classify::{
     classify_delegate_intent, classify_model_role, classify_prompt, classify_prompt_calibrated,
-    estimate_prompt, is_ambiguous_estimate,
+    detect_delegate_domain, estimate_prompt, is_ambiguous_estimate, recommend_delegate_effort,
 };
 pub use failover::{
     is_engine_circuit_open, is_failover_trigger, pick_cross_provider_verifier,
@@ -49,7 +49,8 @@ pub use prompt_structurer::{
 };
 pub use prompt_tools::{
     build_blind_diff_review_prompt, build_prompt_optimizer_instruction, clean_ai_optimized_prompt,
-    coordinator_context, optimize_prompt_with_ai, recommend_topology, simple_coordinator_context,
+    coordinator_context, detect_multi_task_signals, optimize_prompt_with_ai, recommend_topology,
+    simple_coordinator_context,
 };
 pub use subagents::{pick_auto_subagent, pick_auto_subagent_for, recommend_subagent_matrix};
 pub use types::{

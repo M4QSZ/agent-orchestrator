@@ -726,14 +726,7 @@ impl AgentCockpitApp {
 
         let show_inline_auth = self.cloud_session.is_none();
 
-        v_flex()
-            .w_full()
-            .gap_2p5()
-            .p_3p5()
-            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(pal.border)
+        crate::theme::controls::settings_surface(v_flex().w_full().gap_2p5())
             .child(
                 h_flex()
                     .items_center()
@@ -1198,14 +1191,7 @@ impl AgentCockpitApp {
                 ))
         };
 
-        v_flex()
-            .w_full()
-            .gap_2p5()
-            .p_3p5()
-            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(pal.border)
+        crate::theme::controls::settings_surface(v_flex().w_full().gap_2p5())
             .child(
                 v_flex()
                     .gap_0p5()

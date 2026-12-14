@@ -24,6 +24,105 @@ pub(crate) fn set_windows_app_user_model_id() {
     }
 }
 
+/// Embedded multi-size Cockpit `.ico` used as a guaranteed in-memory fallback when a dev or
+/// cross-compiled build did not link `cockpit.res`.
+const EMBEDDED_COCKPIT_ICO: &[u8] = include_bytes!("../assets/cockpit.ico");
+
+/// Parses the embedded `.ico` bytes into a Win32 `GRPICONDIR` directory and resolves an `HICON`
+/// via `LookupIconIdFromDirectoryEx` + `CreateIconFromResourceEx`.
+unsafe fn load_embedded_ico_icon(desired_cx: i32, desired_cy: i32) -> isize {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn LookupIconIdFromDirectoryEx(
+            presbits: *mut u8,
+            ficon: i32,
+            cxdesired: i32,
+            cydesired: i32,
+            flags: u32,
+        ) -> i32;
+        fn CreateIconFromResourceEx(
+            presbits: *mut u8,
+            dwressize: u32,
+            ficon: i32,
+            dwver: u32,
+            cxdesired: i32,
+            cydesired: i32,
+            flags: u32,
+        ) -> isize;
+    }
+
+    const LR_DEFAULTCOLOR: u32 = 0x0000;
+    const ICON_RESOURCE_VERSION: u32 = 0x0003_0000;
+
+    let ico = EMBEDDED_COCKPIT_ICO;
+    if ico.len() < 6 {
+        return 0;
+    }
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let ico_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    if reserved != 0 || ico_type != 1 || count == 0 || ico.len() < 6 + count * 16 {
+        return 0;
+    }
+
+    // Build an in-memory `GRPICONDIR` (6-byte header + 14-byte `GRPICONDIRENTRY` records)
+    // where each entry's 2-byte `nId` is its 1-based index into `ico`.
+    let mut grp = Vec::with_capacity(6 + count * 14);
+    grp.extend_from_slice(&ico[0..6]);
+    for idx in 0..count {
+        let entry = &ico[6 + idx * 16..6 + (idx + 1) * 16];
+        grp.extend_from_slice(&entry[0..12]);
+        grp.extend_from_slice(&((idx + 1) as u16).to_le_bytes());
+    }
+
+    let id = unsafe {
+        LookupIconIdFromDirectoryEx(grp.as_mut_ptr(), 1, desired_cx, desired_cy, LR_DEFAULTCOLOR)
+    };
+    let chosen_idx = if id >= 1 && (id as usize) <= count {
+        (id as usize) - 1
+    } else {
+        0
+    };
+
+    let entry = &ico[6 + chosen_idx * 16..6 + (chosen_idx + 1) * 16];
+    let bytes_in_res = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+    let image_offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+    let Some(end) = image_offset.checked_add(bytes_in_res) else {
+        return 0;
+    };
+    if bytes_in_res == 0 || end > ico.len() {
+        return 0;
+    }
+
+    let mut img_bytes = ico[image_offset..end].to_vec();
+    unsafe {
+        CreateIconFromResourceEx(
+            img_bytes.as_mut_ptr(),
+            bytes_in_res as u32,
+            1,
+            ICON_RESOURCE_VERSION,
+            desired_cx,
+            desired_cy,
+            LR_DEFAULTCOLOR,
+        )
+    }
+}
+
+fn cached_embedded_ico_handles() -> (isize, isize) {
+    static EMBEDDED_HANDLES: std::sync::OnceLock<(isize, isize)> = std::sync::OnceLock::new();
+    *EMBEDDED_HANDLES.get_or_init(|| unsafe {
+        let big48 = load_embedded_ico_icon(48, 48);
+        let h_big = if big48 != 0 {
+            big48
+        } else {
+            load_embedded_ico_icon(32, 32)
+        };
+        let small16 = load_embedded_ico_icon(16, 16);
+        let h_small = if small16 != 0 { small16 } else { h_big };
+        (h_big, h_small)
+    })
+}
+
 /// Asigna el ícono embebido del ejecutable a la ventana principal de GPUI y devuelve su `HWND`.
 pub(crate) fn apply_windows_taskbar_icon() -> isize {
     unsafe extern "system" {
@@ -78,14 +177,23 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
                     let big32 = LoadImageW(hinst, 1, IMAGE_ICON, 32, 32, LR_SHARED);
                     let fallback = LoadImageW(hinst, 1, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
                     let small = LoadImageW(hinst, 1, IMAGE_ICON, 16, 16, LR_SHARED);
-                    let h_big = if big != 0 {
+                    let mut h_big = if big != 0 {
                         big
                     } else if big32 != 0 {
                         big32
                     } else {
                         fallback
                     };
-                    let h_small = if small != 0 { small } else { h_big };
+                    let mut h_small = if small != 0 { small } else { h_big };
+                    if h_big == 0 || h_small == 0 {
+                        let (emb_big, emb_small) = cached_embedded_ico_handles();
+                        if h_big == 0 {
+                            h_big = emb_big;
+                        }
+                        if h_small == 0 {
+                            h_small = if emb_small != 0 { emb_small } else { h_big };
+                        }
+                    }
                     if h_big != 0 {
                         SetClassLongPtrW(hwnd, GCLP_HICON, h_big);
                         SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);

@@ -97,7 +97,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             .w_full()
                                             .px_2p5()
                                             .py(ui_px(6.5))
-                                            .rounded(crate::theme::radius::control())
+                                            .rounded_full()
                                             .cursor_pointer()
                                             .when(is_on, |d| d.bg(pal.row_active))
                                             .hover(move |s| s.bg(row_hover))
@@ -119,6 +119,8 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             .gap_2()
                                                             .child(if id == "rp-menu-clear-chat" {
                                                                 Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(ui_px(13.)).text_color(pm)
+                                                            } else if id == "rp-menu-roblox-explorer" {
+                                                                Icon::empty().path("bridges/roblox.svg").size(ui_px(13.)).text_color(if is_on { pfg } else { pm })
                                                             } else {
                                                                 Icon::new(icon).size(ui_px(13.)).text_color(if is_on { pfg } else { pm })
                                                             })
@@ -206,7 +208,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .when_some(clear_thread.filter(|_| !simple_mode), |col, id| {
                                             col.child(panel_row(
                                                 "rp-menu-clear-chat",
-                                                LucideIconName::List,
+                                                LucideIconName::Trash,
                                                 crate::i18n::t("Clear conversation", "Vaciar conversación").into(),
                                                 None,
                                                 false,
@@ -234,7 +236,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             ))
                                             .child(panel_row(
                                                 "rp-menu-roblox-explorer",
-                                                LucideIconName::Square,
+                                                LucideIconName::Gamepad2,
                                                 "Roblox Studio".into(),
                                                 roblox_studio_live.then(|| "LIVE".into()),
                                                 roblox_active,
@@ -366,9 +368,9 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-fullscreen",
                                             if is_fullscreen {
-                                                LucideIconName::Minimize
+                                                LucideIconName::Minimize2
                                             } else {
-                                                LucideIconName::Maximize
+                                                LucideIconName::Maximize2
                                             },
                                             if is_fullscreen {
                                                 crate::i18n::t("Exit full screen", "Salir de pantalla completa").into()

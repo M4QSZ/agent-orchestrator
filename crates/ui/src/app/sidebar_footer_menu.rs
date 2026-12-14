@@ -691,9 +691,9 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 Icon::new(if is_fullscreen {
-                                    LucideIconName::Minimize
+                                    LucideIconName::Minimize2
                                 } else {
-                                    LucideIconName::Maximize
+                                    LucideIconName::Maximize2
                                 })
                                 .size(ui_px(13.5))
                                 .text_color(pfg),

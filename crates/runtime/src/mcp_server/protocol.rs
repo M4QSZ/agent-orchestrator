@@ -428,6 +428,7 @@ pub(super) fn handle_request_with_depth(
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let started = Instant::now();
             let mut result = call_tool_with_depth(name, &args, allow_pc_control, depth);
+            cap_oversized_tool_output(&mut result);
             attach_structured_content(&mut result);
             inject_pending_user_steer(name, &mut result);
             if depth == 0 && !is_remote_run_session() {
@@ -482,6 +483,44 @@ pub(super) fn handle_request_with_depth(
     response
 }
 
+const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 40_000;
+
+/// Caps oversized plain-text MCP tool responses so giant logs/outputs never bloat
+/// model context windows or process RAM (preserves valid JSON payloads untouched).
+pub(super) fn cap_oversized_tool_output(result: &mut Value) {
+    let Some(arr) = result.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(first) = arr.first_mut() else {
+        return;
+    };
+    let Some(txt) = first.get("text").and_then(Value::as_str) else {
+        return;
+    };
+    if txt.len() <= MAX_PLAIN_TOOL_OUTPUT_CHARS {
+        return;
+    }
+    let trimmed = txt.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return;
+    }
+    let total_chars = txt.chars().count();
+    if total_chars <= MAX_PLAIN_TOOL_OUTPUT_CHARS {
+        return;
+    }
+    let head_chars = MAX_PLAIN_TOOL_OUTPUT_CHARS / 2;
+    let tail_chars = MAX_PLAIN_TOOL_OUTPUT_CHARS / 2 - 200;
+    let head: String = txt.chars().take(head_chars).collect();
+    let tail: String = txt
+        .chars()
+        .skip(total_chars.saturating_sub(tail_chars))
+        .collect();
+    let omitted = total_chars.saturating_sub(head_chars + tail_chars);
+    first["text"] = Value::String(format!(
+        "{head}\n\n[... output truncated ({omitted} chars omitted for RAM/token savings; use targeted range/query) ...]\n\n{tail}"
+    ));
+}
+
 pub(super) fn ok_text(text: String) -> Value {
     json!({ "content": [{ "type": "text", "text": text }] })
 }
@@ -533,7 +572,7 @@ pub(super) fn should_skip_loop_guard(name: &str, args: &Value) -> bool {
             | "cockpit_tool_search"
             | "cockpit_batch"
             | "cockpit_list_peers"
-    ) || (name == "pc_run_command_queued" && matches!(action.as_deref(), Some("status" | "cancel")))
+    ) || (name == "pc_run_command_queued" && matches!(action.as_deref(), Some("status" | "list" | "wait" | "cancel")))
         || (name == "cockpit_tasks"
             && (is_bg_id
                 || matches!(
@@ -598,14 +637,9 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
 
 pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> Value {
     let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-    let is_ok_queued_submit = !is_err
-        && name == "pc_run_command_queued"
-        && args
-            .get("action")
-            .and_then(Value::as_str)
-            .is_some_and(|a| a.eq_ignore_ascii_case("submit"));
-    if should_skip_loop_guard(name, args)
-        || is_ok_queued_submit
+    let skip_queued_when_ok = name == "pc_run_command_queued" && !is_err;
+    if (name != "pc_run_command_queued" && should_skip_loop_guard(name, args))
+        || skip_queued_when_ok
         || (!is_err && is_external_bridge_probe(name, args))
     {
         return result;

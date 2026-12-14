@@ -336,16 +336,17 @@ impl AgentCockpitApp {
             .when(!self.sidebar_menu_open, |sb| {
                 sb.when(left_traffic_inset, |sb| {
                     sb.child(
-                        // Brand row below traffic lights (unified 22px icon rail centered at x=34px with Assistant, New chat & To-Do).
+                        // #5: Align Cockpit brand icon dead-center on ACTION_CENTER and title on LABEL_X.
                         h_flex()
                             .id("sidebar-brand-row")
                             .w_full()
                             .flex_shrink_0()
-                            .px(ui_px(23.))
+                            .pl(ui_px(ACTION_CENTER - 22. / 2.))
+                            .pr(ui_px(BODY_INSET))
                             .pt_1()
                             .pb_3()
                             .items_center()
-                            .gap_2()
+                            .gap(ui_px(crate::theme::controls::label_gap(22.)))
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .child(
                                 div()
@@ -357,7 +358,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Icon::empty()
                                             .data(COCKPIT_LOGO_SVG)
-                                            .size(ui_px(24.))
+                                            .size(ui_px(22.))
                                             .flex_shrink_0()
                                             .text_color(cx.theme().foreground),
                                     ),
@@ -674,8 +675,6 @@ impl AgentCockpitApp {
                                             v_flex()
                                                 .gap(ui_px(ROW_GAP))
                                                 .pb(ui_px(4.))
-                                                .border_b_1()
-                                                .border_color(pal.hairline)
                                                 .child(
                                                     h_flex()
                                                         .px_3()

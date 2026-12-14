@@ -2,7 +2,7 @@
 //! of which chat is selected or which desktop windows are visible.
 
 use orchestrator_runtime::assistant_bot::{
-    BOT_PET_PRESETS, BotProfiles, PersonalBotConfig, load_bot_profiles, update_bot_profiles,
+    BotProfiles, PersonalBotConfig, load_bot_profiles, update_bot_profiles,
 };
 
 use super::*;
@@ -11,8 +11,36 @@ mod switcher;
 mod mobile;
 mod links;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum BotModalTab {
+    #[default]
+    Customize,
+    Memory,
+}
+
+/// UI state for the Assistant Bot modal tabs and inline memory viewer/editor.
+/// Stored as a GPUI Global to keep `AgentCockpitApp` initialization minimal.
+#[derive(Default)]
+pub(super) struct BotModalUiState {
+    pub(super) tab: BotModalTab,
+    pub(super) editing_index: Option<usize>,
+    pub(super) add_input: Option<Entity<InputState>>,
+    pub(super) edit_input: Option<Entity<InputState>>,
+}
+
+impl gpui::Global for BotModalUiState {}
+
 fn thread_of(bot: &PersonalBotConfig) -> Option<ThreadId> {
     bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str)
+}
+
+fn normalize_memory_note(raw: &str) -> Option<String> {
+    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = compact.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(280).collect())
 }
 
 impl AgentCockpitApp {
@@ -57,7 +85,64 @@ impl AgentCockpitApp {
         self.detach_removed_assistants();
     }
 
-    fn set_bot_draft(&mut self, cfg: PersonalBotConfig, window: &mut Window, cx: &mut Context<Self>) {
+    fn ensure_bot_memory_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needs_add = !cx.has_global::<BotModalUiState>()
+            || cx.global::<BotModalUiState>().add_input.is_none();
+        let needs_edit = !cx.has_global::<BotModalUiState>()
+            || cx.global::<BotModalUiState>().edit_input.is_none();
+        if !needs_add && !needs_edit {
+            return;
+        }
+        let add_input = if needs_add {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "Add a preference, goal, or fact to remember…",
+                    "Añade una preferencia, meta o dato para recordar…",
+                ))
+            });
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_new_bot_memory(window, cx);
+                }
+            })
+            .detach();
+            Some(input)
+        } else {
+            None
+        };
+        let edit_input = if needs_edit {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "Edit memory note…",
+                    "Editar recuerdo…",
+                ))
+            });
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.commit_edit_bot_memory(window, cx);
+                }
+            })
+            .detach();
+            Some(input)
+        } else {
+            None
+        };
+        let ui = cx.default_global::<BotModalUiState>();
+        if let Some(input) = add_input {
+            ui.add_input = Some(input);
+        }
+        if let Some(input) = edit_input {
+            ui.edit_input = Some(input);
+        }
+    }
+
+    fn set_bot_draft(&mut self, mut cfg: PersonalBotConfig, window: &mut Window, cx: &mut Context<Self>) {
+        // Automatically migrate legacy pixel-art pet IDs to smooth vector pets when editing.
+        if let Some(raw) = cfg.pet_id.as_deref()
+            && !desktop_pet::has_art(raw)
+        {
+            cfg.pet_id = Some(desktop_pet::effective_pet_id(&cfg));
+        }
         self.bot_name_input.update(cx, |i, cx| i.set_value(&cfg.name, window, cx));
         self.bot_tagline_input.update(cx, |i, cx| i.set_value(&cfg.role_tagline, window, cx));
         self.bot_persona_input.update(cx, |i, cx| i.set_value(&cfg.persona_prompt, window, cx));
@@ -68,6 +153,12 @@ impl AgentCockpitApp {
         self.bot_original_links.clone_from(&cfg.cockpit_links);
         self.bot_draft = cfg;
         self.bot_notice = None;
+        self.ensure_bot_memory_inputs(window, cx);
+        let ui = cx.default_global::<BotModalUiState>();
+        ui.editing_index = None;
+        if let Some(add_input) = ui.add_input.clone() {
+            add_input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
     }
 
     pub(super) fn sync_assistant_bot_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,9 +185,16 @@ impl AgentCockpitApp {
         };
         let Some(draft) = draft else { return };
         self.set_bot_draft(draft, window, cx);
+        cx.default_global::<BotModalUiState>().tab = BotModalTab::Customize;
         self.creating_bot = profile.is_none();
         self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::AssistantBot);
+        cx.notify();
+    }
+
+    pub(super) fn open_bot_memory_modal(&mut self, profile: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_bot_editor(Some(profile), window, cx);
+        cx.default_global::<BotModalUiState>().tab = BotModalTab::Memory;
         cx.notify();
     }
 
@@ -115,8 +213,13 @@ impl AgentCockpitApp {
         draft.role_tagline = self.bot_tagline_input.read(cx).value().trim().chars().take(90).collect();
         draft.persona_prompt = self.bot_persona_input.read(cx).value().trim().to_owned();
         let profile = draft.profile_id;
+        let creating = self.creating_bot;
+        let pending_notes = draft.memory_notes.clone();
         let result = update_bot_profiles(&self.assistant_bots, |bots| {
-            bots.save_draft(draft, self.creating_bot)?;
+            bots.save_draft(draft, creating)?;
+            if creating && !pending_notes.is_empty() {
+                bots.get_mut(profile)?.memory_notes = pending_notes;
+            }
             if profile != 0 && self.bot_original_links != draft.cockpit_links {
                 bots.assign(profile, &self.bot_original_links, &draft.cockpit_links, &self.assistant_bots)?;
             }
@@ -140,6 +243,200 @@ impl AgentCockpitApp {
         self.save_workspace_snapshot();
         cx.notify();
         saved
+    }
+
+    pub(super) fn add_bot_memory(
+        &mut self,
+        profile: u64,
+        raw: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(note) = normalize_memory_note(raw) else {
+            return Ok(());
+        };
+        if self.creating_bot && self.bot_draft.profile_id == profile {
+            if !self.bot_draft.memory_notes.iter().any(|n| n == &note) {
+                self.bot_draft.memory_notes.push(note);
+            }
+            cx.notify();
+            return Ok(());
+        }
+        let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+            let bot = bots.get_mut(profile)?;
+            if !bot.memory_notes.iter().any(|n| n == &note) {
+                bot.memory_notes.push(note.clone());
+            }
+            Ok(())
+        })?;
+        self.install_bot_profiles(profiles);
+        if self.bot_draft.profile_id == profile
+            && let Some(saved) = self.assistant_bots.iter().find(|b| b.profile_id == profile)
+        {
+            self.bot_draft.memory_notes.clone_from(&saved.memory_notes);
+        }
+        self.bot_notice = None;
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn update_bot_memory(
+        &mut self,
+        profile: u64,
+        index: usize,
+        raw: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(note) = normalize_memory_note(raw) else {
+            return self.delete_bot_memory(profile, index, cx);
+        };
+        if self.creating_bot && self.bot_draft.profile_id == profile {
+            if let Some(slot) = self.bot_draft.memory_notes.get_mut(index) {
+                *slot = note;
+            }
+            cx.notify();
+            return Ok(());
+        }
+        let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+            let bot = bots.get_mut(profile)?;
+            let slot = bot
+                .memory_notes
+                .get_mut(index)
+                .ok_or_else(|| crate::i18n::t("Memory item not found", "Recuerdo no encontrado").to_owned())?;
+            *slot = note.clone();
+            Ok(())
+        })?;
+        self.install_bot_profiles(profiles);
+        if self.bot_draft.profile_id == profile
+            && let Some(saved) = self.assistant_bots.iter().find(|b| b.profile_id == profile)
+        {
+            self.bot_draft.memory_notes.clone_from(&saved.memory_notes);
+        }
+        self.bot_notice = None;
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn delete_bot_memory(
+        &mut self,
+        profile: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.creating_bot && self.bot_draft.profile_id == profile {
+            if index < self.bot_draft.memory_notes.len() {
+                self.bot_draft.memory_notes.remove(index);
+            }
+            cx.notify();
+            return Ok(());
+        }
+        let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+            let bot = bots.get_mut(profile)?;
+            if index < bot.memory_notes.len() {
+                bot.memory_notes.remove(index);
+            }
+            Ok(())
+        })?;
+        self.install_bot_profiles(profiles);
+        if self.bot_draft.profile_id == profile
+            && let Some(saved) = self.assistant_bots.iter().find(|b| b.profile_id == profile)
+        {
+            self.bot_draft.memory_notes.clone_from(&saved.memory_notes);
+        }
+        self.bot_notice = None;
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn clear_bot_memory(
+        &mut self,
+        profile: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.creating_bot && self.bot_draft.profile_id == profile {
+            self.bot_draft.memory_notes.clear();
+            cx.default_global::<BotModalUiState>().editing_index = None;
+            cx.notify();
+            return Ok(());
+        }
+        let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+            bots.get_mut(profile)?.memory_notes.clear();
+            Ok(())
+        })?;
+        self.install_bot_profiles(profiles);
+        if self.bot_draft.profile_id == profile {
+            self.bot_draft.memory_notes.clear();
+        }
+        cx.default_global::<BotModalUiState>().editing_index = None;
+        self.bot_notice = None;
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn submit_new_bot_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = cx
+            .has_global::<BotModalUiState>()
+            .then(|| cx.global::<BotModalUiState>().add_input.clone())
+            .flatten()
+        else {
+            return;
+        };
+        let text = input.read(cx).value().to_string();
+        let profile = self.bot_draft.profile_id;
+        match self.add_bot_memory(profile, &text, cx) {
+            Ok(()) => {
+                input.update(cx, |i, cx| i.set_value("", window, cx));
+            }
+            Err(error) => {
+                self.bot_notice = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn begin_edit_bot_memory(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_bot_memory_inputs(window, cx);
+        let current = self.bot_draft.memory_notes.get(index).cloned().unwrap_or_default();
+        let edit_input = {
+            let ui = cx.default_global::<BotModalUiState>();
+            ui.editing_index = Some(index);
+            ui.edit_input.clone()
+        };
+        if let Some(input) = edit_input {
+            input.update(cx, |i, cx| {
+                i.set_value(current, window, cx);
+                i.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn commit_edit_bot_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (editing, edit_input) = if cx.has_global::<BotModalUiState>() {
+            let ui = cx.global::<BotModalUiState>();
+            (ui.editing_index, ui.edit_input.clone())
+        } else {
+            (None, None)
+        };
+        let (Some(index), Some(input)) = (editing, edit_input) else {
+            return;
+        };
+        let text = input.read(cx).value().to_string();
+        let profile = self.bot_draft.profile_id;
+        match self.update_bot_memory(profile, index, &text, cx) {
+            Ok(()) => {
+                cx.default_global::<BotModalUiState>().editing_index = None;
+                input.update(cx, |i, cx| i.set_value("", window, cx));
+            }
+            Err(error) => {
+                self.bot_notice = Some(error);
+            }
+        }
+        cx.notify();
     }
 
     // Recover an unlinked legacy conversation only for the original assistant.
@@ -219,6 +516,7 @@ impl AgentCockpitApp {
         };
         self.active_modal = None;
         self.switch_to_thread(id, window, cx);
+        self.sync_pet_preset_instructions(Some(id), cx);
         self.save_workspace_snapshot();
         cx.notify();
     }
@@ -260,6 +558,22 @@ impl AgentCockpitApp {
         })?;
         self.install_bot_profiles(profiles);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::normalize_memory_note;
+
+    #[test]
+    fn memory_notes_normalize_whitespace_and_reject_blank_entries() {
+        assert_eq!(normalize_memory_note("   \n\t  "), None);
+        assert_eq!(
+            normalize_memory_note("  Prefers   concise\nSpanish   replies  "),
+            Some("Prefers concise Spanish replies".into())
+        );
+        let long = "a".repeat(320);
+        assert_eq!(normalize_memory_note(&long).unwrap().chars().count(), 280);
     }
 }
 

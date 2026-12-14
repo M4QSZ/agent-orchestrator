@@ -169,6 +169,8 @@ mod tests {
         let oauth = "https://demo.supabase.co/auth/v1/authorize?provider=google&redirect_to=http%3A%2F%2F127.0.0.1%3A54321%2Fauth%2Fcallback&code_challenge=abc_123-XYZ&code_challenge_method=S256";
         assert_eq!(validate_http_url(oauth).unwrap(), oauth);
         assert!(validate_http_url("file:///etc/passwd").is_err());
+        assert!(validate_http_url("about:blank").is_err());
+        assert!(validate_http_url("about:html").is_err());
         assert!(validate_http_url("C:\\Users\\test\\doc.txt").is_err());
         assert!(validate_http_url("https://example.com/\nfoo").is_err());
         assert!(desktop_handler_looks_like_browser("google-chrome.desktop"));

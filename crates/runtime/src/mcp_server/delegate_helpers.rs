@@ -11,6 +11,28 @@ pub(super) fn collect_live_telemetry_array(proxy: Option<&str>) -> [Option<accou
     ]
 }
 
+/// Short-TTL (15s) telemetry cache for parallel coordinator waves so launching 2-3 background
+/// subagents in the same turn avoids redundant synchronous CLI quota probes.
+pub(super) fn collect_live_telemetry_array_cached(
+    proxy: Option<&str>,
+) -> [Option<accounts::AccountTelemetry>; 4] {
+    type Cache = Option<(std::time::Instant, Option<String>, [Option<accounts::AccountTelemetry>; 4])>;
+    static CACHE: std::sync::Mutex<Cache> = std::sync::Mutex::new(None);
+    let proxy_key = proxy.map(str::to_string);
+    if let Ok(guard) = CACHE.lock()
+        && let Some((at, cached_proxy, tel)) = guard.as_ref()
+        && at.elapsed() < std::time::Duration::from_secs(15)
+        && *cached_proxy == proxy_key
+    {
+        return tel.clone();
+    }
+    let fresh = collect_live_telemetry_array(proxy);
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((std::time::Instant::now(), proxy_key, fresh.clone()));
+    }
+    fresh
+}
+
 pub(super) fn parse_delegate_target(
     engine: &str,
     model_opt: Option<&str>,

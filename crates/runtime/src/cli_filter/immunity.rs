@@ -143,8 +143,18 @@ pub fn record_compiler_outcome(project_root: &Path, raw_output: &str, succeeded:
         if errs.is_empty() {
             return 0;
         }
+        const MAX_PENDING_ROOTS: usize = 24;
+        const MAX_PENDING_FILES_PER_ROOT: usize = 64;
+        if guard.len() >= MAX_PENDING_ROOTS && !guard.contains_key(&root_key) {
+            if let Some(evict_key) = guard.keys().next().cloned() {
+                guard.remove(&evict_key);
+            }
+        }
         let entry = guard.entry(root_key).or_default();
         for (file, rule) in errs {
+            if entry.len() >= MAX_PENDING_FILES_PER_ROOT && !entry.contains_key(&file) {
+                continue;
+            }
             let list = entry.entry(file).or_default();
             if !list.contains(&rule) && list.len() < 4 {
                 list.push(rule);

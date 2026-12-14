@@ -55,7 +55,8 @@ pub use tools::{
     find_scarlet_app_exe, find_scarlet_mcp_exe, has_configurable_input, install_blender_addon,
     install_blender_mcp_autostart, is_blender_mcp_live, is_chrome_work_cdp_live,
     is_chrome_work_cdp_live_cached, is_roblox_studio_running, is_scarlet_running,
-    launch_chrome_work_profile, launch_scarlet_app, live_bridge_status, missing_requirement,
+    launch_chrome_work_profile, launch_chrome_work_profile_with_url, launch_per_chat_chrome,
+    launch_scarlet_app, live_bridge_status, missing_requirement, browser_chat_profile_dir,
     needs_input, personal_chrome_remote_debugging_port, playwright_work_profile_dir,
     stable_cockpit_mcp_exe_path, test_bridge_command,
 };

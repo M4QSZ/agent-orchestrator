@@ -3,9 +3,10 @@ use crate::readability::ui_px;
 use super::{AgentCockpitApp, ThreadId, cockpit_button::keyboard_button};
 use gpui::{
     App, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
-    div,
+    div, prelude::FluentBuilder as _,
 };
-use gpui_kit::component::{ActiveTheme, WindowExt, dialog::DialogFooter, h_flex};
+use gpui_kit::assets::IconName as LucideIconName;
+use gpui_kit::component::{ActiveTheme, Icon, WindowExt, dialog::DialogFooter, h_flex};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,12 +87,27 @@ pub(super) fn ask(
 
     window.open_alert_dialog(cx, move |dialog, window, cx| {
         let _subscription = &keys;
-        let width = super::clamped_popover_w(296., window);
+        let pal = crate::theme::current_palette();
+        let width = super::clamped_popover_w(360., window);
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        // #1 & #21: Never display raw multi-segment disk paths; show clean heading + body.
+        let mut lines = description.lines().map(str::trim).filter(|l| !l.is_empty());
+        let first_line = lines.next().unwrap_or_default();
+        let clean_subject = if (first_line.starts_with('/') || first_line.contains(":\\"))
+            && first_line.len() > 28
+        {
+            super::short_file_label(first_line)
+        } else {
+            first_line.to_string()
+        };
+        let rest_body: String = lines.collect::<Vec<_>>().join(" ");
+
         let decision = |id: &'static str, label: &'static str, accept: bool| {
             let pending = pending.clone();
             let remember = remember.clone();
             let theme = cx.theme();
-            let (bg, fg, hover) = if accept {
+            let (bg, btn_fg, hover) = if accept {
                 (
                     theme.button_danger,
                     theme.button_danger_foreground,
@@ -115,16 +131,18 @@ pub(super) fn ask(
                 })
                 .aria_description(description.clone())
                 .justify_center()
-                .min_w(ui_px(64.))
-                .h(ui_px(30.))
-                .px_3()
+                .min_w(ui_px(88.))
+                .h(ui_px(34.))
+                .px_4()
                 .rounded_full()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .bg(bg)
-                .text_color(fg)
+                .text_color(btn_fg)
                 .hover(move |s| s.bg(hover))
                 // Preserve the destructive button's foreground and background together.
-                .active(move |s| s.bg(hover).text_color(fg))
+                .active(move |s| s.bg(hover).text_color(btn_fg))
                 .child(label)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -139,7 +157,7 @@ pub(super) fn ask(
         };
         // The component's focus trap does not forward its dialog role to AccessKit.
         // Put the accessible name, warning and all interactive controls on one group.
-        let title = text("¿Eliminar?", "Delete?");
+        let title = text("¿Eliminar elemento?", "Delete item?");
         let mut controls = div()
             .id("removal-alert")
             .role(gpui::Role::AlertDialog)
@@ -149,28 +167,87 @@ pub(super) fn ask(
             .w_full()
             .flex()
             .flex_col()
-            .items_center()
-            .gap_2();
+            .items_stretch()
+            .gap_3();
         let dialog = dialog
             .keyboard(false)
             .on_ok(|_, _, _| false)
             .width(width)
-            .title(div().w_full().text_center().child(title))
-            .description(div().w_full().text_center().child(description.clone()));
+            .title(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2p5()
+                    .font_family(crate::theme::UI_FONT)
+                    .child(
+                        div()
+                            .size(ui_px(32.))
+                            .rounded_full()
+                            .bg(crate::theme::rgba_with_alpha(pal.err_hex, 0.14))
+                            .border_1()
+                            .border_color(crate::theme::rgba_with_alpha(pal.err_hex, 0.30))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(
+                                Icon::new(LucideIconName::Trash)
+                                    .size(ui_px(14.))
+                                    .text_color(pal.err),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::type_scale::subtitle())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(title),
+                    ),
+            )
+            .description(
+                gpui_kit::component::v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .font_family(crate::theme::UI_FONT)
+                    .when(!clean_subject.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .px_3()
+                                .py_1p5()
+                                .rounded(crate::theme::radius::control())
+                                .bg(pal.pill_bg)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .truncate()
+                                .child(clean_subject.clone()),
+                        )
+                    })
+                    .when(!rest_body.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .whitespace_normal()
+                                .child(rest_body.clone()),
+                        )
+                    }),
+            );
         if let Some(focus) = &option {
             let flag = remember.clone();
             let label = text("No volver a preguntar", "Don't ask again");
             let checked = flag.get();
-            let border = cx.theme().foreground;
             controls = controls.child(
                 keyboard_button(h_flex().id("remember-removal"), label)
                     .track_focus(focus)
                     .role(gpui::Role::CheckBox)
                     .aria_toggled(checked.into())
                     .gap_2()
-                    .p_1()
-                    .rounded(crate::theme::radius::control())
+                    .px_2()
+                    .py_1()
+                    .rounded_full()
                     .cursor_pointer()
+                    .hover(move |s| s.bg(pal.row_hover))
                     .child(
                         div()
                             .flex()
@@ -179,10 +256,22 @@ pub(super) fn ask(
                             .size(ui_px(16.))
                             .rounded_full()
                             .border_1()
-                            .border_color(border)
-                            .child(if checked { "✓" } else { "" }),
+                            .border_color(if checked { pal.primary } else { pal.border })
+                            .bg(if checked { pal.primary } else { gpui::rgba(0x00000000) })
+                            .when(checked, |d| {
+                                d.child(
+                                    Icon::new(LucideIconName::Check)
+                                        .size(ui_px(10.))
+                                        .text_color(pal.primary_fg),
+                                )
+                            }),
                     )
-                    .child(label)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(label),
+                    )
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         flag.set(!flag.get());
@@ -194,10 +283,10 @@ pub(super) fn ask(
             controls.child(
                 DialogFooter::new()
                     .w_full()
-                    .justify_center()
+                    .justify_end()
                     .gap_2()
-                    .child(decision("keep-item", text("No", "No"), false))
-                    .child(decision("delete-item", text("Sí", "Yes"), true)),
+                    .child(decision("keep-item", text("Cancelar", "Cancel"), false))
+                    .child(decision("delete-item", text("Eliminar", "Delete"), true)),
             ),
         )
     });

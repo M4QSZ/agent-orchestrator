@@ -1,9 +1,10 @@
 use super::*;
+
 #[test]
 fn saved_indices_and_custom_rgb_round_trip() {
     let shapes = [
         "Bloom", "Orb", "Peak", "Pebble", "Bunny", "Heart", "Diamond", "Bear", "Skipper",
-        "Seedling", "Tide", "Comet",
+        "Seedling", "Tide", "Comet", "Nimbus", "Luma", "Dew", "Mochi",
     ];
     let styles = ["Flight", "Wings", "North star", "Orbit"];
     for (shape, name) in shapes.iter().enumerate() {
@@ -83,7 +84,8 @@ fn all_designs_round_trip_and_track_without_clipping() {
             assert_ne!(a, pet.render(0, true, 3, false));
             assert!(
                 a.enumerate_pixels()
-                    .all(|(x, y, p)| p[3] == 0 || (x > 0 && x < 127 && y > 0 && y < 127))
+                    .all(|(x, y, p)| p[3] == 0 || (x > 0 && x < 127 && y > 0 && y < 127)),
+                "shape={shape} eyes={eyes} clipped against 128x128 frame"
             );
             let icon = glyph(Some(&pet.id()), pet.color);
             assert_eq!(icon.get_pixel(64, 64)[3], 0);
@@ -92,7 +94,7 @@ fn all_designs_round_trip_and_track_without_clipping() {
     }
     for bad in [
         "gato",
-        "simple:12:0:abcdef",
+        "simple:16:0:abcdef",
         "simple:1:5:123456",
         "simple:1:1:+ffabc",
         "simple:0:0:ff0000:x",
@@ -102,24 +104,39 @@ fn all_designs_round_trip_and_track_without_clipping() {
 }
 
 #[test]
-fn custom_gestures_follow_the_catalog_and_are_not_idle_loops() {
-    let pet = Simple::parse("simple:4:1:f56ba8").unwrap();
+fn expressive_gestures_and_presets_are_distinct_and_animated() {
+    let pet = Simple::parse("simple:12:0:5984ff").unwrap();
     let mut signatures = std::collections::HashSet::new();
-    for state in super::super::META["states"].as_array().unwrap() {
-        let name = state["id"].as_str().unwrap();
+    for name in [
+        "idle",
+        "walk",
+        "climb",
+        "drag",
+        "eat",
+        "pet",
+        "thinking",
+        "permission",
+        "error",
+        "done",
+        "sleep",
+        "dizzy",
+        "greet",
+        "hop-sync",
+        "curious",
+        "coding",
+        "creative",
+        "basic",
+    ] {
         let clip = animation(pet, name, false, true);
-        assert_eq!(
-            clip.frame_count(),
-            state["frames"].as_u64().unwrap() as usize,
-            "{name}"
-        );
+        let (expected_frames, _) = state_spec(name);
+        assert_eq!(clip.frame_count(), expected_frames, "{name}");
         assert!(
             (1..clip.frame_count()).any(|i| clip.as_bytes(i) != clip.as_bytes(0)),
             "{name}"
         );
         assert!(
             signatures.insert(clip.as_bytes(0).unwrap().to_vec()),
-            "{name}"
+            "{name} duplicated frame 0"
         );
         for i in 0..clip.frame_count() {
             let bytes = clip.as_bytes(i).unwrap();
@@ -131,6 +148,7 @@ fn custom_gestures_follow_the_catalog_and_are_not_idle_loops() {
         }
     }
 }
+
 #[test]
 fn custom_walkers_mirror_and_touch_floor_walls_and_ceiling() {
     for shape in 0..SHAPES.len() {

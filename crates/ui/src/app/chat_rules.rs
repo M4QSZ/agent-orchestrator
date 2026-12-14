@@ -31,8 +31,8 @@ impl AgentCockpitApp {
                     .justify_center()
                     .gap_1()
                     .child(
-                        Icon::new(LucideIconName::Pin)
-                            .size(ui_px(14.))
+                        Icon::new(LucideIconName::SlidersHorizontal)
+                            .size(ui_px(13.5))
                             .text_color(color),
                     )
                     .when(!tight && count > 0, |r| {

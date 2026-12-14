@@ -145,6 +145,22 @@ pub fn browser_work_profile_dir() -> PathBuf {
     crate::skills::app_data_dir().join("browser-work-profile")
 }
 
+/// Carpeta persistente aislada por chat para que cada chat mantenga cookies y sesión real sin colisiones.
+pub fn browser_chat_profile_dir(chat_id: &str) -> PathBuf {
+    let safe: String = chat_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    if safe.is_empty() {
+        return browser_work_profile_dir();
+    }
+    crate::skills::app_data_dir()
+        .join("browser-chat-profiles")
+        .join(safe)
+}
+
 /// Carpeta persistente dedicada para `@playwright/mcp` cuando Chrome Trabajo `:9223` no está abierto.
 pub fn playwright_work_profile_dir() -> PathBuf {
     crate::skills::app_data_dir().join("playwright-work-profile")
@@ -432,33 +448,85 @@ pub fn find_chrome_executable() -> Option<PathBuf> {
 /// Abre el navegador Chrome Trabajo con perfil persistente y CDP local `127.0.0.1:9223`
 /// para iniciar sesión una sola vez en Gmail/Drive/Canva/portales sin popups de permiso.
 pub fn launch_chrome_work_profile() -> Result<String, String> {
-    let profile_dir = browser_work_profile_dir();
-    std::fs::create_dir_all(&profile_dir).map_err(|e| format!("No se pudo crear el perfil de trabajo: {e}"))?;
+    launch_chrome_work_profile_with_url(None)
+}
 
-    if is_chrome_work_cdp_live() {
-        let _ = super::storage::regenerate_mcp_file(
-            &super::storage::load_state(),
-            &super::storage::load_custom_bridges(),
-            true,
-        );
+/// Abre Chrome Trabajo en una URL inicial válida (nunca `about:blank`/`about:html`),
+/// esperando target readiness y navegando explícitamente vía CDP si la pestaña quedó en blanco.
+pub fn launch_chrome_work_profile_with_url(initial_url: Option<&str>) -> Result<String, String> {
+    let profile_dir = browser_work_profile_dir();
+    launch_interactive_chrome_profile(&profile_dir, CHROME_WORK_CDP_PORT, initial_url, true)
+}
+
+/// Abre una instancia persistente e interactiva de Chrome dedicada a un chat específico
+/// (sin `--headless`, sin `--disable-blink-features`), navegando explícitamente a `initial_url`.
+pub fn launch_per_chat_chrome(
+    chat_id: &str,
+    port: u16,
+    initial_url: Option<&str>,
+) -> Result<String, String> {
+    let profile_dir = browser_chat_profile_dir(chat_id);
+    launch_interactive_chrome_profile(&profile_dir, port, initial_url, false)
+}
+
+fn ensure_chrome_target_navigated(port: u16, target_url: &str) {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_millis(350))
+        .timeout_read(std::time::Duration::from_millis(900))
+        .build();
+    let list_url = format!("http://127.0.0.1:{port}/json/list");
+    for _ in 0..8 {
+        if let Ok(resp) = agent.get(&list_url).call()
+            && let Ok(body) = resp.into_string()
+            && let Ok(pages) = crate::cdp_browser::parse_cdp_pages_json(&body, port)
+            && !pages.is_empty()
+        {
+            if pages
+                .iter()
+                .all(|p| crate::cdp_browser::is_blank_or_placeholder_url(&p.url))
+            {
+                let _ = crate::cdp_browser::navigate_cdp_page_blocking(&pages[0].ws_url, target_url);
+            }
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+}
+
+fn launch_interactive_chrome_profile(
+    profile_dir: &Path,
+    port: u16,
+    initial_url: Option<&str>,
+    resync_mcp: bool,
+) -> Result<String, String> {
+    std::fs::create_dir_all(profile_dir)
+        .map_err(|e| format!("No se pudo crear el perfil de navegador: {e}"))?;
+    let target_url = crate::cdp_browser::normalize_navigation_url_or_default(initial_url);
+
+    if is_cdp_http_live_on_port(port) {
+        if initial_url.is_some() {
+            ensure_chrome_target_navigated(port, &target_url);
+        }
+        if resync_mcp {
+            let _ = super::storage::regenerate_mcp_file(
+                &super::storage::load_state(),
+                &super::storage::load_custom_bridges(),
+                true,
+            );
+        }
         return Ok(format!(
-            "Chrome Trabajo ya está activo en 127.0.0.1:{CHROME_WORK_CDP_PORT} (CDP verificado, sin popups)."
+            "Chrome Trabajo ya está activo en 127.0.0.1:{port} (CDP verificado, sin popups)."
         ));
     }
 
     let chrome = find_chrome_executable()
         .ok_or_else(|| "No se encontró Google Chrome o Chromium instalado en este equipo.".to_string())?;
+    let args = crate::cdp_browser::build_interactive_chrome_args(port, profile_dir, Some(&target_url));
     let mut cmd = std::process::Command::new(&chrome);
-    cmd.args([
-        format!("--remote-debugging-port={CHROME_WORK_CDP_PORT}"),
-        "--remote-debugging-address=127.0.0.1".to_string(),
-        format!("--user-data-dir={}", profile_dir.display()),
-        "--no-first-run".to_string(),
-        "--no-default-browser-check".to_string(),
-    ])
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -467,31 +535,38 @@ pub fn launch_chrome_work_profile() -> Result<String, String> {
     cmd.spawn()
         .map_err(|e| format!("No se pudo abrir Chrome Trabajo ({}): {e}", chrome.display()))?;
 
-    // Espera hasta ~3s para que CDP abra `/json/version` antes de resincronizar los MCPs.
+    // Espera hasta ~3s para que CDP abra `/json/version` antes de verificar target readiness.
     let mut live = false;
     for _ in 0..25 {
-        if is_chrome_work_cdp_live() {
+        if is_cdp_http_live_on_port(port) {
             live = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(120));
     }
-    invalidate_chrome_work_cdp_cache();
-    if !live {
-        live = is_chrome_work_cdp_live();
+    if port == CHROME_WORK_CDP_PORT {
+        invalidate_chrome_work_cdp_cache();
     }
-    let _ = super::storage::regenerate_mcp_file(
-        &super::storage::load_state(),
-        &super::storage::load_custom_bridges(),
-        true,
-    );
+    if !live {
+        live = is_cdp_http_live_on_port(port);
+    }
+    if live {
+        ensure_chrome_target_navigated(port, &target_url);
+    }
+    if resync_mcp {
+        let _ = super::storage::regenerate_mcp_file(
+            &super::storage::load_state(),
+            &super::storage::load_custom_bridges(),
+            true,
+        );
+    }
     if !live {
         return Err(format!(
-            "Chrome abrió pero no expuso CDP HTTP en 127.0.0.1:{CHROME_WORK_CDP_PORT}/json/version. Si ya había otra ventana usando `browser-work-profile`, ciérrala y vuelve a pulsar Abrir Chrome."
+            "Chrome abrió pero no expuso CDP HTTP en 127.0.0.1:{port}/json/version. Si ya había otra ventana usando este perfil, ciérrala y vuelve a pulsar Abrir Chrome."
         ));
     }
     Ok(format!(
-        "✓ Chrome Trabajo abierto en 127.0.0.1:{CHROME_WORK_CDP_PORT} (CDP verificado). Inicia sesión 1 vez en tus páginas de trabajo (Gmail, Drive, Canva…); la IA lo reutilizará sin pedir permisos."
+        "✓ Chrome Trabajo abierto en 127.0.0.1:{port} (CDP verificado). Inicia sesión 1 vez en tus páginas de trabajo (Gmail, Drive, Canva…); la IA lo reutilizará sin pedir permisos."
     ))
 }
 

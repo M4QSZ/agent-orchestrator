@@ -9,7 +9,7 @@ use crate::models::DiscoveredModel;
 use super::assess::assess_model;
 use super::benchmarks::model_key;
 use super::budget::{compute_engine_budgets, recommend_for_class, recommend_model};
-use super::classify::{classify_delegate_intent, classify_prompt_calibrated};
+use super::classify::{classify_delegate_intent, classify_prompt_calibrated, detect_delegate_domain};
 use super::types::{
     BenchmarkStore, CandidateModelInfo, DelegateIntent, SubagentRecommendation, TaskClass,
 };
@@ -258,10 +258,11 @@ pub fn pick_auto_subagent_for(
     let decider_suffix = decider_tag
         .map(|tag| format!(" · decider:{tag}"))
         .unwrap_or_default();
+    let domain = detect_delegate_domain(task);
     let now = Utc::now();
 
-    let chain: &[(AgentKind, &str, &str, TaskClass)] = match intent {
-        DelegateIntent::Spatial3D => &[
+    let chain: &[(AgentKind, &str, &str, TaskClass)] = match (intent, domain) {
+        (DelegateIntent::Spatial3D, _) => &[
             (
                 AgentKind::ClaudeCode,
                 "opus-5-5",
@@ -293,7 +294,7 @@ pub fn pick_auto_subagent_for(
                 TaskClass::DeepArchitecture,
             ),
         ],
-        DelegateIntent::VisionUi => &[
+        (DelegateIntent::VisionUi, _) => &[
             (
                 AgentKind::CodexCli,
                 "gpt-6.1-terra",
@@ -319,7 +320,59 @@ pub fn pick_auto_subagent_for(
                 TaskClass::VisionOrMegaContext,
             ),
         ],
-        DelegateIntent::CodeReviewPolish => &[
+        (DelegateIntent::CodeCreate, "backend_arch") => &[
+            (
+                AgentKind::ClaudeCode,
+                "opus-5-5",
+                "Opus 5.5 (S+ arquitectura/concurrencia)",
+                TaskClass::DeepArchitecture,
+            ),
+            (
+                AgentKind::CodexCli,
+                "gpt-6.2-astra",
+                "GPT-6.2 Astra (S+ backend/debug difícil)",
+                TaskClass::DeepArchitecture,
+            ),
+            (
+                AgentKind::Antigravity,
+                "gemini-4-neon",
+                "Gemini 4 Neon (S arquitectura respaldo)",
+                TaskClass::DeepArchitecture,
+            ),
+            (
+                AgentKind::CodexCli,
+                "gpt-6.2-sol",
+                "GPT-6.2 Sol (S- backend equilibrado)",
+                TaskClass::CodingMedium,
+            ),
+        ],
+        (DelegateIntent::CodeCreate, "ui_frontend") => &[
+            (
+                AgentKind::ClaudeCode,
+                "sonnet-5-5",
+                "Sonnet 5.5 (S+ UI/Frontend/Diseño)",
+                TaskClass::CodingMedium,
+            ),
+            (
+                AgentKind::Antigravity,
+                "gemini-4-neon",
+                "Gemini 4 Neon (S UI/GPUI)",
+                TaskClass::CodingMedium,
+            ),
+            (
+                AgentKind::CodexCli,
+                "gpt-6.1-terra",
+                "GPT-6.1 Terra (S Frontend/Visual)",
+                TaskClass::CodingMedium,
+            ),
+            (
+                AgentKind::CodexCli,
+                "gpt-6.2-sol",
+                "GPT-6.2 Sol (S- código UI respaldo)",
+                TaskClass::CodingMedium,
+            ),
+        ],
+        (DelegateIntent::CodeReviewPolish, _) => &[
             (
                 AgentKind::Antigravity,
                 "gemini-4-neon",
@@ -345,7 +398,7 @@ pub fn pick_auto_subagent_for(
                 TaskClass::CodingMedium,
             ),
         ],
-        DelegateIntent::CodeCreate => &[
+        (DelegateIntent::CodeCreate, _) => &[
             (
                 AgentKind::CodexCli,
                 "gpt-6.2-sol",
@@ -371,7 +424,7 @@ pub fn pick_auto_subagent_for(
                 TaskClass::CodingMedium,
             ),
         ],
-        DelegateIntent::InfoSearch => &[],
+        (DelegateIntent::InfoSearch, _) => &[],
     };
 
     if !chain.is_empty() {

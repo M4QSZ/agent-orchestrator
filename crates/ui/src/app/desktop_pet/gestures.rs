@@ -1,4 +1,4 @@
-//! Motion for custom silhouettes. Use the pixel catalog's beats, never its artwork.
+//! Expressive procedural motion & micro-animations for plush-vector companions.
 use super::*;
 use std::f32::consts::TAU;
 use tiny_skia::{FilterQuality, PixmapPaint};
@@ -15,7 +15,7 @@ impl Beat {
         Self {
             action,
             frame,
-            phase: frame as f32 / count as f32,
+            phase: frame as f32 / count.max(1) as f32,
         }
     }
 
@@ -30,8 +30,13 @@ impl Beat {
             "error" => (7, k == 2 || k == 6),
             "pet" => (4, k != 3),
             "eat" => (7, k == 2),
-            "done" => (4, (2..=5).contains(&k)),
-            "greet" => (5, k == 2),
+            "done" => (4, (2..=6).contains(&k)),
+            "greet" => (5, k == 1 || k == 2 || k == 4),
+            "hop-sync" => (5, k == 1 || k == 3),
+            "curious" => ([5, 5, 2, 5, 8, 5][k % 6], false),
+            "coding" => ([3, 4, 5, 4, 3, 4][k % 6], k == 5),
+            "creative" => ([1, 2, 4, 0, 1, 4][k % 6], false),
+            "basic" => ([4, 4, 5, 4, 3, 4][k % 6], k == 3),
             "sleep" => (4, true),
             _ => (
                 self.action
@@ -39,7 +44,7 @@ impl Beat {
                     .and_then(|n| n.parse().ok())
                     .filter(|n: &usize| *n < 9)
                     .unwrap_or(4),
-                k == 3,
+                k == 1 || k == 3,
             ),
         }
     }
@@ -49,9 +54,13 @@ impl Beat {
             "drag" | "permission" | "eat" if self.action != "eat" || self.frame % 2 == 0 => {
                 fill(canvas, &oval(x, y + 2., 3.5, 4.), ink)
             }
+            "curious" => fill(canvas, &oval(x, y + 2., 2.6, 3.0), ink),
             "error" => arc(canvas, x, y + 4., 5., -6., 3., ink),
-            "thinking" => arc(canvas, x + 2., y + 2., 3., 0., 3., ink),
-            "pet" | "greet" | "done" => arc(canvas, x, y, 6., 8., 3., ink),
+            "thinking" | "coding" => arc(canvas, x + 1.5, y + 2., 3.2, 0.5, 2.8, ink),
+            "sleep" => fill(canvas, &oval(x, y + 2., 2.2, 1.8), ink),
+            "pet" | "greet" | "done" | "hop-sync" | "creative" | "basic" => {
+                arc(canvas, x, y, 6., 8., 3., ink)
+            }
             _ => arc(canvas, x, y, 4.5, 5., 2.8, ink),
         }
     }
@@ -68,8 +77,8 @@ impl Beat {
             "drag" => (0.14 * wave, 0., 2. + stride * 2., 1.04),
             "eat" => (0.04 * wave, 0., 0., 0.97 + 0.03 * stride),
             "pet" => (-0.09 + wave * 0.055, 0., 2. + 2. * wave, 0.96),
-            "thinking" => (0.045 * wave, 0., 2. - 2. * stride, 1.),
-            "permission" => (0., 0., (1. - stride) * 3., 1.),
+            "thinking" => (0.05 * wave, 0., 2.5 - 2. * stride, 1.0 - 0.02 * wave),
+            "permission" => (0.06 * wave, 0., (1. - stride) * 3., 1.),
             "error" => (
                 0.,
                 if k < 6 {
@@ -86,15 +95,32 @@ impl Beat {
                 11. * (1. - stride).max(0.) * 0.5,
                 1. - 0.05 * stride,
             ),
-            "greet" => (-0.055 + 0.045 * wave, -3., step * 4., 1.),
+            "greet" => (-0.06 + 0.05 * wave, -2.5, step * 5., 1. - 0.03 * step),
+            "hop-sync" => (0.04 * wave, 0., 10. * step, 1. + 0.05 * wave),
+            "curious" => (0.11 + 0.03 * wave, 1.5, 1.5 * step, 1.0),
+            "coding" => (-0.03 * wave, 0., 1.2 * (1. - stride), 0.99 + 0.015 * stride),
+            "creative" => (0.05 * wave, 0., 3.0 * step, 1. + 0.025 * wave),
+            "basic" => (0.035 * wave, 0., 2.5 * step, 1. - 0.02 * step),
             "dizzy" => (0.13 * wave, stride * 3., 2. - 2. * stride, 1.),
-            "sleep" => (0., 0., 0., 1. - 0.03 * k as f32),
+            "sleep" => (0.03 * wave, 0., 0., 0.97 - 0.025 * stride),
             _ => return body,
         };
         let locomotion = matches!(self.action, "walk" | "climb");
         let extra = matches!(
             self.action,
-            "done" | "thinking" | "permission" | "greet" | "eat" | "pet" | "error"
+            "done"
+                | "thinking"
+                | "permission"
+                | "greet"
+                | "hop-sync"
+                | "curious"
+                | "coding"
+                | "creative"
+                | "basic"
+                | "sleep"
+                | "eat"
+                | "pet"
+                | "error"
         );
         let scale = if extra { 0.82 } else { 0.90 };
         let (sn, cs) = lean.sin_cos();
@@ -159,7 +185,7 @@ impl Beat {
                 paw(&mut out, 95. + stride * 11., 108. - 5. * wave, 7., 6.);
             }
         }
-        let spark = |pix: &mut Pixmap, x: f32, y: f32, r: f32| {
+        let spark = |pix: &mut Pixmap, x: f32, y: f32, r: f32, col: Color| {
             let mut p = PathBuilder::new();
             p.move_to(x, y - r);
             for (u, v) in [
@@ -174,11 +200,37 @@ impl Beat {
                 p.line_to(x + u * r, y + v * r);
             }
             p.close();
-            fill(pix, &p.finish().unwrap(), accent);
-            dot(pix, x, y, r * 0.17, highlight);
+            fill(pix, &p.finish().unwrap(), col);
+            dot(pix, x, y, r * 0.18, highlight);
+        };
+        let mini_heart = |pix: &mut Pixmap, x: f32, y: f32, s: f32| {
+            let mut heart = PathBuilder::new();
+            heart.move_to(x, y + 10. * s);
+            heart.cubic_to(
+                x - 24. * s,
+                y - 5. * s,
+                x - 5. * s,
+                y - 14. * s,
+                x,
+                y - 5. * s,
+            );
+            heart.cubic_to(
+                x + 5. * s,
+                y - 14. * s,
+                x + 24. * s,
+                y - 5. * s,
+                x,
+                y + 10. * s,
+            );
+            fill(
+                pix,
+                &heart.finish().unwrap(),
+                Color::from_rgba8(255, 105, 148, 255),
+            );
         };
         match self.action {
             "greet" => {
+                // Waving paw + rising happy heart & spark pop!
                 paw(&mut out, 106. + 6. * wave, 63. + 8. * stride, 8., 10.);
                 arc(
                     &mut out,
@@ -189,12 +241,122 @@ impl Beat {
                     3.,
                     accent,
                 );
+                mini_heart(&mut out, 97. + 3. * wave, 26. - self.phase * 12., 0.72);
+                spark(
+                    &mut out,
+                    22.,
+                    36. - 4. * step,
+                    6. + 2.5 * wave,
+                    Color::from_rgba8(255, 203, 67, 255),
+                );
+            }
+            "hop-sync" => {
+                // Synchronized celebratory pet-to-pet hop with joyful sparks!
+                paw(&mut out, 24., 86. - lift, 6., 7.);
+                paw(&mut out, 104., 86. - lift, 6., 7.);
+                spark(&mut out, 22., 34. - lift * 0.5, 6.5 + 2.5 * wave, accent);
+                spark(
+                    &mut out,
+                    106.,
+                    30. - lift * 0.5,
+                    7.5 - 2. * wave,
+                    Color::from_rgba8(255, 203, 67, 255),
+                );
+            }
+            "curious" => {
+                // Curious neighbor glance with floating sparkle & soft question dot.
+                spark(&mut out, 106., 26. - 3. * step, 6.5 + 2. * wave, accent);
+                dot(&mut out, 95., 38. - 2. * stride, 2.8, highlight);
+            }
+            "coding" => {
+                // Subtle floating `</>` code brackets near upper right.
+                let (bx, by) = (102., 22. - 2.5 * wave);
+                let mut pen = Paint::default();
+                pen.set_color(accent);
+                let stroke = Stroke {
+                    width: 2.8,
+                    line_cap: tiny_skia::LineCap::Round,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..Default::default()
+                };
+                let mut left = PathBuilder::new();
+                left.move_to(bx - 7., by - 5.);
+                left.line_to(bx - 12., by);
+                left.line_to(bx - 7., by + 5.);
+                out.stroke_path(&left.finish().unwrap(), &pen, &stroke, Transform::identity(), None);
+                let mut right = PathBuilder::new();
+                right.move_to(bx + 7., by - 5.);
+                right.line_to(bx + 12., by);
+                right.line_to(bx + 7., by + 5.);
+                out.stroke_path(&right.finish().unwrap(), &pen, &stroke, Transform::identity(), None);
+                let mut slash = PathBuilder::new();
+                slash.move_to(bx + 2., by - 6.);
+                slash.line_to(bx - 2., by + 6.);
+                out.stroke_path(&slash.finish().unwrap(), &pen, &stroke, Transform::identity(), None);
+            }
+            "creative" => {
+                // Floating pastel sparkles drifting around the creative pet!
+                spark(
+                    &mut out,
+                    20.,
+                    34. - 4. * wave,
+                    6.5 + 2.5 * stride,
+                    Color::from_rgba8(245, 107, 168, 255),
+                );
+                spark(
+                    &mut out,
+                    108.,
+                    24. + 3. * stride,
+                    8. - 2. * wave,
+                    Color::from_rgba8(255, 203, 67, 255),
+                );
+                spark(
+                    &mut out,
+                    104.,
+                    56. - 3. * wave,
+                    5. + 2. * wave,
+                    Color::from_rgba8(21, 183, 245, 255),
+                );
+            }
+            "basic" => {
+                // Cheerful helper aura spark on top-right.
+                spark(&mut out, 104., 28. - 3. * step, 6.5 + 2. * wave, accent);
+            }
+            "sleep" => {
+                // Floating `z` / `Z` gently rising from the sleeping pet.
+                let mut pen = Paint::default();
+                pen.set_color(accent);
+                let stroke = Stroke {
+                    width: 2.6,
+                    line_cap: tiny_skia::LineCap::Round,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..Default::default()
+                };
+                for (idx, (zx, zy, sz)) in [
+                    (92., 34. - self.phase * 10., 5.5),
+                    (106., 20. - self.phase * 8., 7.5),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if idx == 1 && self.frame % 2 == 1 {
+                        pen.set_color(highlight);
+                    }
+                    let mut z = PathBuilder::new();
+                    z.move_to(zx - sz, zy - sz);
+                    z.line_to(zx + sz, zy - sz);
+                    z.line_to(zx - sz, zy + sz);
+                    z.line_to(zx + sz, zy + sz);
+                    out.stroke_path(&z.finish().unwrap(), &pen, &stroke, Transform::identity(), None);
+                }
             }
             "thinking" => {
                 for n in 0..3 {
                     let r = 3.5 + (self.phase * TAU - n as f32 * 1.3).cos();
                     dot(&mut out, 82. + n as f32 * 15., 17., r, accent);
                 }
+                // Subtle contemplative paw tap.
+                paw(&mut out, 98., 96. - 2.5 * step, 6., 5.);
             }
             "permission" | "error" => {
                 let (x, y) = (106. + dx, 23. - lift);
@@ -225,16 +387,7 @@ impl Beat {
                 dot(&mut out, x, y + 6., 1.8, Color::from_rgba8(30, 24, 41, 255));
             }
             "pet" => {
-                let (x, y) = (98. + 3. * wave, 34. - self.phase * 27.);
-                let mut heart = PathBuilder::new();
-                heart.move_to(x, y + 10.);
-                heart.cubic_to(x - 24., y - 5., x - 5., y - 14., x, y - 5.);
-                heart.cubic_to(x + 5., y - 14., x + 24., y - 5., x, y + 10.);
-                fill(
-                    &mut out,
-                    &heart.finish().unwrap(),
-                    Color::from_rgba8(255, 105, 148, 255),
-                );
+                mini_heart(&mut out, 98. + 3. * wave, 34. - self.phase * 27., 1.0);
             }
             "eat" => {
                 let mut point = Point::from_xy(face(pet.shape).0, face(pet.shape).1 + 20.);
@@ -252,9 +405,15 @@ impl Beat {
                 paw(&mut out, x + r + 2., y + 4., 5., 5.);
             }
             "done" => {
-                spark(&mut out, 17., 43. - lift, 7. + 4. * wave);
-                spark(&mut out, 105., 27. + lift, 9. - 4. * wave);
-                spark(&mut out, 111., 65. - lift, 5. + 3. * stride);
+                spark(&mut out, 17., 43. - lift, 7. + 4. * wave, accent);
+                spark(
+                    &mut out,
+                    105.,
+                    27. + lift,
+                    9. - 4. * wave,
+                    Color::from_rgba8(255, 203, 67, 255),
+                );
+                spark(&mut out, 111., 65. - lift, 5. + 3. * stride, accent);
             }
             _ => {}
         }

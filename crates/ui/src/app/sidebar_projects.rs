@@ -1125,7 +1125,8 @@ impl AgentCockpitApp {
                                                 "¿Mover este proyecto y sus conversaciones a la papelera? Se conservarán los archivos del disco.",
                                             );
                                             let owner = cx.weak_entity();
-                                            super::confirm_removal::ask(format!("{}\n{info}", path.display()), true, false, window, cx, move |_, _, cx| {
+                                            let proj_name = short_file_label(&path.to_string_lossy());
+                                            super::confirm_removal::ask(format!("{proj_name}\n{info}"), true, false, window, cx, move |_, _, cx| {
                                                 let _ = owner.update(cx, |this, cx| {
                                                     if this.open_projects.contains(&path) {
                                                         this.close_project(&path, cx);

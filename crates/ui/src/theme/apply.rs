@@ -101,6 +101,7 @@ pub(crate) fn hex_hsla(v: u32, a: f32) -> Hsla {
 }
 
 /// Convierte un color hexadecimal `0xRRGGBB` a [`Rgba`] opaco.
+#[allow(dead_code)]
 pub(crate) fn hex_rgba(v: u32) -> Rgba {
     rgb(v)
 }
@@ -143,6 +144,14 @@ pub(crate) struct ActivePalette {
     pub(crate) fg: Rgba,
     pub(crate) primary: Rgba,
     pub(crate) primary_fg: Rgba,
+    #[allow(dead_code)]
+    pub(crate) primary_hex: u32,
+    #[allow(dead_code)]
+    pub(crate) accent_tint: Rgba,
+    #[allow(dead_code)]
+    pub(crate) accent_border: Rgba,
+    #[allow(dead_code)]
+    pub(crate) surface_tint: Rgba,
     pub(crate) ok: Rgba,
     pub(crate) warn: Rgba,
     pub(crate) err: Rgba,
@@ -481,6 +490,10 @@ impl ActivePalette {
                 fg: rgb(base.fg),
                 primary: rgb(base.primary),
                 primary_fg: rgb(readable_ink(base.primary_fg, base.primary, 4.5)),
+                primary_hex: base.primary,
+                accent_tint: rgba_with_alpha(base.primary, 0.16),
+                accent_border: rgba_with_alpha(base.primary, 0.34),
+                surface_tint: rgb(blend_hex(0x141418, base.primary, 0.06)),
                 ok: rgb(base.ok),
                 warn: rgb(base.warn),
                 err: rgb(base.err),
@@ -519,10 +532,45 @@ impl ActivePalette {
         } else {
             rgba_with_alpha(ink, b_a)
         };
-        let row_active_border = if high_contrast {
-            rgb(s.primary)
+        let accent_tint = rgba_with_alpha(s.primary, if s.is_dark { 0.16 } else { 0.12 });
+        let accent_border = rgba_with_alpha(
+            s.primary,
+            if high_contrast {
+                0.85
+            } else if s.is_dark {
+                0.34
+            } else {
+                0.28
+            },
+        );
+        let surface_tint = rgb(blend_hex(s.card, s.primary, if s.is_dark { 0.06 } else { 0.05 }));
+        let row_active = if monochrome_accent {
+            rgba_with_alpha(ink, ra_a)
         } else {
-            rgba_with_alpha(ink, rab_a)
+            rgba_with_alpha(blend_hex(ink, s.primary, 0.55), ra_a)
+        };
+        let row_active_border = if monochrome_accent {
+            if high_contrast {
+                rgb(s.primary)
+            } else {
+                rgba_with_alpha(ink, rab_a)
+            }
+        } else {
+            rgba_with_alpha(
+                s.primary,
+                if high_contrast {
+                    1.0
+                } else if s.is_dark {
+                    0.36
+                } else {
+                    0.30
+                },
+            )
+        };
+        let pill_active_bg = if monochrome_accent {
+            rgba_with_alpha(ink, pa_a)
+        } else {
+            rgba_with_alpha(blend_hex(ink, s.primary, 0.50), pa_a)
         };
         Self {
             preset,
@@ -536,13 +584,17 @@ impl ActivePalette {
             border,
             hairline: rgba_with_alpha(s.hairline_rgb, h_a),
             row_hover: rgba_with_alpha(ink, rh_a),
-            row_active: rgba_with_alpha(ink, ra_a),
+            row_active,
             row_active_border,
             pill_bg: rgba_with_alpha(ink, p_a),
-            pill_active_bg: rgba_with_alpha(ink, pa_a),
+            pill_active_bg,
             fg: rgb(s.fg),
             primary: rgb(s.primary),
             primary_fg: rgb(readable_ink(s.primary_fg, s.primary, 4.5)),
+            primary_hex: s.primary,
+            accent_tint,
+            accent_border,
+            surface_tint,
             ok: rgb(s.ok),
             warn: rgb(s.warn),
             err: rgb(s.err),
@@ -636,6 +688,7 @@ fn store_current_palette(pal: ActivePalette) {
 
 /// Aplica cualquier [`ThemePreset`] (con acento monocromo y modo alto contraste) sobre `gpui-kit::Theme`.
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn apply_theme_preset(
     preset: ThemePreset,
     monochrome_accent: bool,
@@ -763,15 +816,25 @@ pub(crate) fn apply_theme_preset_full(
 
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
+        theme.font_family = crate::theme::UI_FONT.into();
+        theme.mono_font_family = crate::theme::UI_FONT.into();
         theme.radius = crate::theme::radius::control();
         theme.radius_lg = crate::theme::radius::surface();
         theme.colors.background = hex_hsla(s.bg, bg_alpha);
         theme.colors.foreground = hex(s.fg);
         theme.colors.title_bar = hex_hsla(s.bg, bg_alpha);
-        theme.colors.title_bar_border = hex_hsla(if high_contrast { s.border } else { s.bg }, bg_alpha);
+        theme.colors.title_bar_border = if high_contrast {
+            hex_hsla(s.border, bg_alpha)
+        } else {
+            hex_hsla(s.bg, 0.0)
+        };
         theme.colors.sidebar = hex_hsla(s.sidebar, sidebar_alpha);
         theme.colors.sidebar_foreground = hex(sidebar_fg);
-        theme.colors.sidebar_border = hex(s.sidebar_border);
+        theme.colors.sidebar_border = if high_contrast {
+            hex(s.sidebar_border)
+        } else {
+            hex_hsla(s.sidebar, 0.0)
+        };
         theme.colors.sidebar_accent = hex(s.sidebar_accent);
         theme.colors.sidebar_accent_foreground = hex(s.fg);
         theme.colors.muted = hex(s.card);
@@ -829,7 +892,11 @@ pub(crate) fn apply_theme_preset_full(
         theme.colors.table_head_foreground = hex(s.fg);
         theme.colors.table_even = hex(table_even);
         theme.colors.table_hover = hex(table_hover);
-        theme.colors.table_row_border = hex(s.border);
+        theme.colors.table_row_border = if high_contrast {
+            hex(s.border)
+        } else {
+            hex_hsla(s.border, 0.0)
+        };
         theme.colors.selection = hex_hsla(s.sel, sel_alpha);
         sync_control_colors(theme);
     });
@@ -875,15 +942,18 @@ fn sync_control_colors(theme: &mut Theme) {
 fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha: f32) {
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
+        let base = ThemePreset::CockpitGraphite.spec();
+        theme.font_family = crate::theme::UI_FONT.into();
+        theme.mono_font_family = crate::theme::UI_FONT.into();
         theme.radius = crate::theme::radius::control();
         theme.radius_lg = crate::theme::radius::surface();
         theme.colors.background = hex_hsla(0x18181c, bg_alpha);
         theme.colors.foreground = hex(0xececf1);
         theme.colors.title_bar = hex_hsla(0x18181c, bg_alpha);
-        theme.colors.title_bar_border = hex_hsla(0x18181c, bg_alpha);
+        theme.colors.title_bar_border = hex_hsla(0x18181c, 0.0);
         theme.colors.sidebar = hex_hsla(0x121215, sidebar_alpha);
         theme.colors.sidebar_foreground = hex(0xdcdce4);
-        theme.colors.sidebar_border = hex(0x25252d);
+        theme.colors.sidebar_border = hex_hsla(0x121215, 0.0);
         theme.colors.sidebar_accent = hex(0x222229);
         theme.colors.sidebar_accent_foreground = hex(0xf4f4f6);
         theme.colors.muted = hex(0x1e1e23);
@@ -919,9 +989,8 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha
         theme.colors.table_head_foreground = hex(0xf3f4f8);
         theme.colors.table_even = hex(0x1b1c24);
         theme.colors.table_hover = hex(0x242632);
-        theme.colors.table_row_border = hex(0x2a2c37);
-        theme.colors.selection = hex_hsla(0x528bff, 0.24);
-        let base = ThemePreset::CockpitGraphite.spec();
+        theme.colors.table_row_border = hex_hsla(0x2a2c37, 0.0);
+        theme.colors.selection = hex_hsla(base.sel, 0.24);
         let states = |fill| {
             let ink = contrasting_fg_for(fill, base.bg);
             let (hover, active) = action_states(fill, ink, base.bg);

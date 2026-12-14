@@ -52,14 +52,8 @@ fn catalog(current: Option<&PersonalBotConfig>) -> Value {
         .enumerate()
         .map(|(eyes, &(_, label))| tile(Simple { eyes, ..design }.id(), label))
         .collect();
-    let pets: Vec<_> = BOT_PET_PRESETS
-        .iter()
-        .filter_map(|p| {
-            let mut obj = tile(p.pet?.into(), p.name);
-            obj["color"] = json!(p.accent_hex.trim_start_matches('#').to_lowercase());
-            Some(obj)
-        })
-        .collect();
+    // Pixel pets have been retired; paired devices use our full vector shape catalog.
+    let pets: Vec<Value> = Vec::new();
     json!({
         "name": current.map_or("",PersonalBotConfig::display_name),
         "pet": current.map_or("simple:0:0:5984ff", |b| b.pet_id().unwrap_or("")),
@@ -96,16 +90,11 @@ impl Save {
         {
             return Err("Nombre o color inválido".into());
         }
-        let preset = BOT_PET_PRESETS
-            .iter()
-            .find(|p| p.pet == Some(self.pet.as_str()));
         let pet = if self.pet.is_empty() {
             None
         } else if let Some(mut s) = Simple::parse(&self.pet) {
             s.color = u32::from_str_radix(&color, 16).map_err(|_| "Color inválido")?;
             Some(s.id())
-        } else if preset.is_some() {
-            Some(self.pet.clone())
         } else {
             return Err("Figura desconocida".into());
         };
@@ -127,11 +116,7 @@ impl Save {
             }
             current
         } else if self.create && !bots.retired_threads().any(|id| AgentId::from_uuid_str(id)==Some(self.thread)) {
-            let mut fresh = PersonalBotConfig::new_profile(name.into())?;
-            if let Some(p) = preset {
-                fresh.apply_preset(p);
-            }
-            fresh
+            PersonalBotConfig::new_profile(name.into())?
         } else {
             return Err("Perfil no disponible".into());
         };
@@ -235,7 +220,7 @@ mod tests {
             create: true,
             rev: String::new(),
             name: "Nico".into(),
-            pet: "rana".into(),
+            pet: "simple:12:0:55bb77".into(),
             color: "55bb77".into(),
         };
         let id = form.apply(&mut bots).unwrap();
@@ -247,20 +232,20 @@ mod tests {
         assert_eq!(choices["removable"], true);
         assert_eq!(catalog(Some(&primary))["removable"], false);
         assert!(!choices.to_string().contains("private-fixture"));
-        assert_eq!(choices["pets"].as_array().unwrap().len(), 16);
-        assert_eq!(choices["shapes"].as_array().unwrap().len(), 12);
+        assert_eq!(choices["pets"].as_array().unwrap().len(), 0);
+        assert_eq!(choices["shapes"].as_array().unwrap().len(), 16);
         form.create = false;
         form.rev = revision(bot);
-        form.pet = "simple:10:2:ffffff".into();
+        form.pet = "simple:15:2:ffffff".into();
         form.apply(&mut bots).unwrap();
         assert_eq!(
             bots.get_mut(id).unwrap().pet_id(),
-            Some("simple:10:2:55bb77")
+            Some("simple:15:2:55bb77")
         );
         form.name = "Cambio obsoleto".into();
         assert!(form.apply(&mut bots).is_err());
         form.rev = revision(bots.get_mut(id).unwrap());
-        form.pet = "dot".into();
+        form.pet = "rana".into();
         assert!(form.apply(&mut bots).is_err());
         form.pet.clear();
         form.apply(&mut bots).unwrap();

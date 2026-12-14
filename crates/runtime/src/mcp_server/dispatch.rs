@@ -563,7 +563,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                         Ok(job) => ok_text(json!(job).to_string()), Err(e) => err_text(e),
                     }
                 }
-                Some("status") => {
+                Some("status" | "list") => {
                     let selected = if id.is_empty() {
                         resource_guard::bridge_jobs().into_iter().rev().take(12).collect::<Vec<_>>()
                     } else {

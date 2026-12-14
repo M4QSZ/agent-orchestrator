@@ -129,8 +129,10 @@ impl DesktopPet {
                     let s = &mut this.stage;
                     let reduced = cx.reduce_motion();
                     // Keep the pet's physical position and size. Only the open
-                    // controls resize, without stealing focus from the main app.
-                    if s.open && !s.dragging && s.panel_zoom != crate::readability::zoom_factor() {
+                    // controls resize smoothly (zoom changes or latest-reply expansion).
+                    let zoom_changed = s.open && !s.dragging && s.panel_zoom != crate::readability::zoom_factor();
+                    let expanding = s.open && !s.dragging && s.step_bubble_height(dt, reduced);
+                    if zoom_changed || expanding {
                         let bounds = s.layout(w.bounds(), work_area(w, cx), true, s.large);
                         native::place(w, bounds, cx);
                         cx.notify();
@@ -435,7 +437,11 @@ impl DesktopPet {
                         };
                         let gaze = axis(x - s.offset.as_f32() - s.side().as_f32() / 2.)
                             + 3 * axis(
-                                y - if s.open && !s.below { HEIGHT * s.panel_zoom } else { 0. }
+                                y - if s.open && !s.below {
+                                    s.current_bubble_height() * s.panel_zoom
+                                } else {
+                                    0.
+                                }
                                     - s.side().as_f32() * 0.42,
                             );
                         changed |= gaze != s.gaze;
@@ -445,8 +451,9 @@ impl DesktopPet {
                         cx.notify()
                     }
                     // Stationary reactions still tick Playback. Only physical
-                    // movement or a pointer gesture needs the fast timer.
-                    cadence(s.tick_delay(moving, greeting, reduced), || w.refresh_interval(cx))
+                    // movement, smooth card expansion, or a pointer gesture needs the fast timer.
+                    let animating_card = expanding || s.is_expanding();
+                    cadence(s.tick_delay(moving || animating_card, greeting, reduced), || w.refresh_interval(cx))
                 }) else {
                     break;
                 };

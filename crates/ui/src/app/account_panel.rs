@@ -117,92 +117,244 @@ impl AgentCockpitApp {
                         v_flex()
                             .gap_2p5()
                             // --- CARD 2: TOKENS & API EQUIVALENT COST ---
+                            // --- CARD 1: TOKENS & API VALUE (redesigned clean KPI layout — #31) ---
                             .child(
                                 v_flex()
-                                    .p_2p5()
-                                    .gap_1p5()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                                    .p_3p5()
+                                    .gap_3()
+                                    .rounded(crate::theme::radius::surface())
+                                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
+                                    // Header + API Value pill
                                     .child(
                                         h_flex()
                                             .justify_between()
                                             .items_center()
+                                            .gap_2()
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .child(crate::i18n::t("Tokens & API Value (this chat)", "Tokens y Valor API (este chat)")),
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::t("Tokens & API Value", "Tokens y Valor API")),
                                             )
                                             .when(chat_api_usd > 0.0005, |r| {
                                                 r.child(
                                                     div()
-                                                        .text_xs()
+                                                        .px_2p5()
+                                                        .py(ui_px(2.5))
+                                                        .rounded_full()
+                                                        .bg(crate::theme::rgba_with_alpha(pal.ok_hex, if is_dark { 0.16 } else { 0.13 }))
+                                                        .border_1()
+                                                        .border_color(crate::theme::rgba_with_alpha(pal.ok_hex, 0.34))
+                                                        .text_size(ui_px(11.))
                                                         .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(if is_dark {
-                                                            rgb(0x34d399)
-                                                        } else {
-                                                            rgb(0x047857)
-                                                        })
-                                                        .child(format!("~${chat_api_usd:.2} API")),
+                                                        .text_color(pal.ok)
+                                                        .child(format!("~${chat_api_usd:.2}")),
                                                 )
                                             }),
                                     )
+                                    // Hero KPI
                                     .child(
-                                        div()
-                                            .text_lg()
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .child(format!("{} tok", fmt_tokens(chat_total))),
+                                        h_flex()
+                                            .items_baseline()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_size(crate::theme::type_scale::hero())
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .child(fmt_tokens(chat_total)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::t("tokens · this chat", "tokens · este chat")),
+                                            ),
                                     )
-                                    .child(metric_row(crate::i18n::t("Input", "Entrada"), fmt_tokens(u.input), muted))
-                                    .child(metric_row(crate::i18n::t("Output", "Salida"), fmt_tokens(u.output), muted))
-                                    .child(metric_row(crate::i18n::t("Reported cache", "Caché informada"), fmt_tokens(u.cache), muted))
-                                    .when(u.thinking > 0, |c| {
-                                        c.child(metric_row(crate::i18n::t("Reasoning", "Razonamiento"), fmt_tokens(u.thinking), muted))
+                                    // Compact 2x2 KPI tile grid
+                                    .child({
+                                        let tile = |label: &'static str, val: String, dot_col: gpui::Rgba| {
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .px_2p5()
+                                                .py_2()
+                                                .gap_0p5()
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .border_1()
+                                                .border_color(pal.hairline)
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(div().size(ui_px(6.)).rounded_full().bg(dot_col))
+                                                        .child(div().text_size(ui_px(10.5)).text_color(muted).truncate().child(label)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .child(val),
+                                                )
+                                        };
+                                        v_flex()
+                                            .w_full()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_1p5()
+                                                    .child(tile(crate::i18n::t("Input", "Entrada"), fmt_tokens(u.input), pal.primary))
+                                                    .child(tile(crate::i18n::t("Output", "Salida"), fmt_tokens(u.output), pal.ok)),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_1p5()
+                                                    .child(tile(crate::i18n::t("Cache", "Caché"), fmt_tokens(u.cache), pal.sel))
+                                                    .when(u.thinking > 0, |r| {
+                                                        r.child(tile(crate::i18n::t("Reasoning", "Razonamiento"), fmt_tokens(u.thinking), pal.warn))
+                                                    }),
+                                            )
                                     })
+                                    // Last turn pill bar (100% rounded_full)
+                                    .when(latest.is_some(), |card| {
+                                        card.child(
+                                            v_flex()
+                                                .w_full()
+                                                .p_2p5()
+                                                .gap_1p5()
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .justify_between()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .text_size(ui_px(11.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .child(crate::i18n::t("Last turn", "Último turno")),
+                                                        )
+                                                        .when(input > 0 || output > 0, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .text_size(ui_px(11.))
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_color(muted)
+                                                                    .child(format!("{} / {}", fmt_tokens(input), fmt_tokens(output))),
+                                                            )
+                                                        }),
+                                                )
+                                                .when(input > 0 || output > 0, |box_el| {
+                                                    let in_frac = (input as f32 / reported as f32).clamp(0.06, 0.94);
+                                                    let out_frac = (1.0 - in_frac).max(0.06);
+                                                    box_el.child(
+                                                        h_flex()
+                                                            .w_full()
+                                                            .h(ui_px(8.))
+                                                            .gap(ui_px(2.))
+                                                            .rounded_full()
+                                                            .overflow_hidden()
+                                                            .bg(pal.row_hover)
+                                                            .child(div().h_full().w(gpui::relative(in_frac)).rounded_full().bg(pal.primary))
+                                                            .child(div().h_full().w(gpui::relative(out_frac)).rounded_full().bg(pal.ok)),
+                                                    )
+                                                })
+                                                .when(input == 0 && output == 0, |box_el| {
+                                                    box_el.child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(crate::i18n::t("The engine hasn't reported tokens yet.", "El motor aún no informó tokens.")),
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    // Model breakdown list
                                     .when(!chat_by_model.is_empty(), |card| {
                                         card.child(
-                                            div()
-                                                .pt_1()
-                                                .text_size(ui_px(10.5))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child(crate::i18n::t("API spend by model in this session", "Gasto API por modelo en esta sesión")),
+                                            v_flex()
+                                                .w_full()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(11.))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(muted)
+                                                        .child(crate::i18n::t("By model (session)", "Por modelo (sesión)")),
+                                                )
+                                                .children(chat_by_model.into_iter().take(5).enumerate().map(|(mi, (m, tok, usd, is_free))| {
+                                                    let dot_col = match mi % 4 {
+                                                        0 => pal.primary,
+                                                        1 => pal.sel,
+                                                        2 => pal.ok,
+                                                        _ => pal.warn,
+                                                    };
+                                                    h_flex()
+                                                        .w_full()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_2()
+                                                        .px_2p5()
+                                                        .py_1p5()
+                                                        .rounded_full()
+                                                        .bg(pal.pill_bg)
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(div().size(ui_px(7.)).rounded_full().flex_shrink_0().bg(dot_col))
+                                                                .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).truncate().child(m)),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_shrink_0()
+                                                                .text_size(ui_px(11.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(muted)
+                                                                .child(if is_free {
+                                                                    format!("{} · $0", fmt_tokens(tok))
+                                                                } else {
+                                                                    format!("{} · ~${usd:.2}", fmt_tokens(tok))
+                                                                }),
+                                                        )
+                                                })),
                                         )
-                                        .children(chat_by_model.into_iter().take(5).map(|(m, tok, usd, is_free)| {
-                                            metric_row(
-                                                &m,
-                                                if is_free {
-                                                    format!("{} · $0 (val ${usd:.2})", fmt_tokens(tok))
-                                                } else {
-                                                    format!("{} · ~${usd:.2}", fmt_tokens(tok))
-                                                },
-                                                muted,
-                                            )
-                                        }))
                                     })
-                                    .when(latest.is_some(), |card| {
-                                        card.child(div().pt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::t("Last turn", "Último turno")))
-                                            .when(input > 0 || output > 0, |card| {
-                                                card.child(h_flex().w_full().h(ui_px(7.)).rounded_full().overflow_hidden()
-                                                    .child(div().h_full().w(gpui::relative(input as f32 / reported as f32)).bg(cx.theme().primary))
-                                                    .child(div().h_full().w(gpui::relative(output as f32 / reported as f32)).bg(rgb(0x0d9488))))
-                                                    .child(metric_row(crate::i18n::t("Input / output", "Entrada / salida"), format!("{} / {}", fmt_tokens(input), fmt_tokens(output)), muted))
-                                            })
-                                            .when(input == 0 && output == 0, |card| card.child(div().text_xs().text_color(muted).child(crate::i18n::t("The engine hasn't reported tokens yet.", "El motor aún no informó tokens."))))
-                                    })
+                                    // Session total pill footer
                                     .child(
-                                        div()
-                                            .px_2()
-                                            .py_1()
-                                            .mt_1()
-                                            .rounded(crate::theme::radius::control())
-                                            .bg(pal.pill_bg)
-                                            .child(metric_row(
-                                                crate::i18n::t("Session total (all)", "Total sesión (todos)"),
-                                                format!("{} · ~${all_api_usd:.2} API", fmt_tokens(all_tokens)),
-                                                muted,
-                                            )),
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_full()
+                                            .bg(pal.accent_tint)
+                                            .border_1()
+                                            .border_color(pal.accent_border)
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(11.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child(crate::i18n::t("Session total", "Total sesión")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(11.5))
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(pal.primary)
+                                                    .child(format!("{} · ~${all_api_usd:.2}", fmt_tokens(all_tokens))),
+                                            ),
                                     ),
                             )
                             .when(estimate.score > 0, |column| {

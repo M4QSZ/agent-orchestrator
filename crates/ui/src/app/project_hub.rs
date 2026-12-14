@@ -1112,8 +1112,6 @@ impl AgentCockpitApp {
                                     .px_2p5()
                                     .py_2p5()
                                     .rounded(crate::theme::radius::control())
-                                    .border_b_1()
-                                    .border_color(card_border)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(row_hover))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2402,6 +2400,7 @@ impl AgentCockpitApp {
                         Button::new("hub-open-all-todos-btn")
                             .xsmall()
                             .ghost()
+                            .rounded_full()
                             .label(crate::i18n::tr(lang, "All tasks", "Todas"))
                             .on_click(cx.listener({
                                 let proj_dir = dir.to_path_buf();
@@ -2466,10 +2465,16 @@ impl AgentCockpitApp {
                         ),
                 )
             })
-            // Inline quick-add bar
+            // Inline quick-add bar (sleek pill container — #29)
             .child(
                 h_flex()
                     .w_full()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded_full()
+                    .bg(pill_bg)
+                    .border_1()
+                    .border_color(card_border)
                     .items_center()
                     .gap_1p5()
                     .child(
@@ -2479,6 +2484,7 @@ impl AgentCockpitApp {
                             .child(
                                 Input::new(&self.project_hub_todo_input)
                                     .small()
+                                    .appearance(false)
                                     .bg(gpui::transparent_black()),
                             ),
                     )

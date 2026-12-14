@@ -45,10 +45,12 @@ pub fn normalize_omnibox_input(raw: &str) -> Result<String, String> {
         return Err("La dirección contiene caracteres de control inválidos.".into());
     }
     let low = trimmed.to_ascii_lowercase();
+    if low == "about:blank" || low == "about:html" || low == "about:srcdoc" {
+        return Ok(DEFAULT_HOME_URL.to_string());
+    }
     if low.starts_with("http://")
         || low.starts_with("https://")
         || low.starts_with("file://")
-        || low.starts_with("about:")
     {
         return Ok(trimmed.to_string());
     }
@@ -826,10 +828,18 @@ mod imp {
             let title_meta = Arc::clone(&meta);
             let newwin_meta = Arc::clone(&meta);
 
+            let effective_url = {
+                let low = self.url.trim().to_ascii_lowercase();
+                if low.is_empty() || low.starts_with("about:") {
+                    DEFAULT_HOME_URL.to_string()
+                } else {
+                    self.url.clone()
+                }
+            };
             // Use the actual WebView2 / WebKit version. Keep the named, persistent
             // website store for each profile when the system engine updates.
             let builder = WebViewBuilder::new_with_web_context(web_context)
-                .with_url(&self.url)
+                .with_url(&effective_url)
                 .with_bounds(rect)
                 .with_visible(false)
                 .with_devtools(true)
@@ -838,7 +848,14 @@ mod imp {
             let builder = storage::configure(builder, profile);
             let webview = builder
                 .with_navigation_handler(move |next_url| {
-                    if let Ok(mut g) = nav_meta.lock()
+                    // #27: Never let internal `about:blank`/`about:html`/`about:srcdoc` frames
+                    // clobber the real URL in the omnibox or tab state.
+                    let low = next_url.trim().to_ascii_lowercase();
+                    if !low.is_empty()
+                        && !low.starts_with("about:")
+                        && !low.starts_with("javascript:")
+                        && !low.starts_with("blob:")
+                        && let Ok(mut g) = nav_meta.lock()
                         && g.url != next_url
                     {
                         g.url = next_url;

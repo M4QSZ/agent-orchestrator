@@ -6,6 +6,19 @@ use crate::colab_runner::{
     ColabGpu, ColabLlmSize, Glm53Tier,
 };
 
+fn colab_err(raw: String) -> Value {
+    let diag = crate::colab_runner::diagnose_colab_error(&raw);
+    err_text(
+        json!({
+            "ok": false,
+            "error_kind": diag.kind,
+            "error": raw,
+            "remediation": diag.remediation,
+        })
+        .to_string(),
+    )
+}
+
 pub(super) fn handle_colab(args: &Value) -> Value {
     let action = args
         .get("action")
@@ -25,6 +38,93 @@ pub(super) fn handle_colab(args: &Value) -> Value {
                 crate::colab_runner::cached_status_snapshot()
             };
             ok_text(serde_json::to_string_pretty(&snap).unwrap_or_default())
+        }
+        "connect" => {
+            let session_id = args.get("session_id").and_then(Value::as_str);
+            let gpu = args
+                .get("gpu")
+                .and_then(Value::as_str)
+                .and_then(ColabGpu::parse);
+            match crate::colab_runner::connect_session(session_id, gpu) {
+                Ok(snap) => ok_text(serde_json::to_string_pretty(&snap).unwrap_or_default()),
+                Err(e) => colab_err(e),
+            }
+        }
+        "run" | "exec" => {
+            let inline_code = args
+                .get("code")
+                .or_else(|| args.get("python"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let script_code = if inline_code.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                args.get("script_path")
+                    .and_then(Value::as_str)
+                    .map(|p| resolve_fs_path(Some(p)))
+                    .map(|p| {
+                        std::fs::read_to_string(&p)
+                            .map_err(|e| format!("No se pudo leer script {}: {e}", p.display()))
+                    })
+                    .transpose()
+            } else {
+                Ok(None)
+            };
+            let code = match script_code {
+                Ok(Some(src)) => src,
+                Ok(None) => inline_code.unwrap_or_default(),
+                Err(e) => return colab_err(e),
+            };
+            let session_id = args.get("session_id").and_then(Value::as_str);
+            let gpu = args
+                .get("gpu")
+                .and_then(Value::as_str)
+                .and_then(ColabGpu::parse);
+            let timeout_secs = args
+                .get("timeout_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(180) as u32;
+            let ephemeral = args
+                .get("ephemeral")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match crate::colab_runner::run_python_code(
+                &code,
+                session_id,
+                gpu,
+                timeout_secs,
+                ephemeral,
+            ) {
+                Ok(res) => ok_text(serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => colab_err(e),
+            }
+        }
+        "upload" => {
+            let local = args
+                .get("local_path")
+                .or_else(|| args.get("input_path"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let remote = args.get("remote_path").and_then(Value::as_str);
+            let session_id = args.get("session_id").and_then(Value::as_str);
+            match crate::colab_runner::upload_file(local, remote, session_id, working_dir.as_deref()) {
+                Ok(res) => ok_text(serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => colab_err(e),
+            }
+        }
+        "download" => {
+            let remote = args
+                .get("remote_path")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let local = args
+                .get("local_path")
+                .or_else(|| args.get("output_path"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let session_id = args.get("session_id").and_then(Value::as_str);
+            match crate::colab_runner::download_file(remote, local, session_id, working_dir.as_deref()) {
+                Ok(res) => ok_text(serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => colab_err(e),
+            }
         }
         "start_llm" => {
             let size = args
@@ -175,7 +275,7 @@ pub(super) fn handle_colab(args: &Value) -> Value {
             }
         }
         other => err_text(format!(
-            "Acción desconocida `{other}` en `cockpit_colab`. Usa: status, start_llm, run_3d, run_audio, run_media, stop, set_idle."
+            "Acción desconocida `{other}` en `cockpit_colab`. Usa: status, connect, run, upload, download, start_llm, run_3d, run_audio, run_media, stop, set_idle."
         )),
     }
 }

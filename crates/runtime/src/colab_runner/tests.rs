@@ -520,3 +520,70 @@ fn restores_legacy_cockpit_session_names() {
     assert_eq!(state.session_id.as_deref(), Some("cockpit-media-123"));
     assert_eq!(state.idle_timeout_mins, 29);
 }
+
+#[test]
+fn strips_xssi_and_ansi_and_parses_kernel_json_and_errors_cleanly() {
+    // 1. Google XSSI prefix `)]}'` + ANSI escape codes must not break usage or session JSON parsing.
+    let xssi_usage = ")]}'\n{\"currentBalance\":42.5,\"consumptionRateHourly\":1.96,\"assignmentsCount\":1,\"eligibleGpus\":[\"T4\",\"L4\"]}";
+    let parsed_u = parse_colab_usage(xssi_usage);
+    assert_eq!(parsed_u.remaining_cu, Some(42.5));
+    assert!((parsed_u.cu_per_hour - 1.96).abs() < 0.001);
+    assert_eq!(parsed_u.eligible_gpus, vec![ColabGpu::T4, ColabGpu::L4]);
+
+    let ansi_sessions = "\x1b[32m[cockpit-run-1] m-s-abc | Hardware: T4 | running 2m\x1b[0m";
+    let parsed_s = parse_colab_sessions(ansi_sessions);
+    assert_eq!(parsed_s.len(), 1);
+    assert_eq!(parsed_s[0].id, "cockpit-run-1");
+    assert_eq!(parsed_s[0].gpu, "T4");
+
+    // 2. Jupyter kernel JSON output envelope (success & error).
+    let ok_envelope = r#")]}'
+{"status":"ok","outputs":[{"output_type":"stream","name":"stdout","text":"GPU: Tesla T4\n"},{"output_type":"execute_result","data":{"text/plain":"42"}}]}"#;
+    let res_ok = parse_colab_exec_output("cockpit-runtime", false, ok_envelope, "", 120);
+    assert!(res_ok.ok);
+    assert!(res_ok.stdout.contains("Tesla T4"));
+    assert!(res_ok.stdout.contains("42"));
+    assert!(res_ok.kernel_error.is_none());
+
+    let err_envelope = r#"{"status":"error","ename":"ZeroDivisionError","evalue":"division by zero","traceback":["Traceback...","ZeroDivisionError: division by zero"]}"#;
+    let res_err = parse_colab_exec_output("cockpit-runtime", true, err_envelope, "", 55);
+    assert!(!res_err.ok);
+    assert!(res_err.kernel_error.as_deref().unwrap().contains("ZeroDivisionError"));
+
+    // Plain output strips `[colab]` transport lines.
+    let plain = "[colab] Executing script...\nhello from GPU\n[colab] Done.";
+    let res_plain = parse_colab_exec_output("s1", false, plain, "", 40);
+    assert!(res_plain.ok);
+    assert_eq!(res_plain.stdout, "hello from GPU");
+
+    // 3. Structured error classification.
+    assert_eq!(
+        diagnose_colab_error("google.auth.exceptions.RefreshError: invalid_grant (401)").kind,
+        ColabErrorKind::AuthRequired
+    );
+    assert_eq!(
+        diagnose_colab_error("HTTP 503: Cannot connect to GPU backend").kind,
+        ColabErrorKind::CapacityUnavailable
+    );
+    assert_eq!(
+        diagnose_colab_error("HTTP 429 quota exceeded for compute units").kind,
+        ColabErrorKind::QuotaExhausted
+    );
+    assert_eq!(
+        diagnose_colab_error("Session not found: cockpit-old").kind,
+        ColabErrorKind::SessionNotFound
+    );
+    assert_eq!(
+        diagnose_colab_error("Timeout tras 90s ejecutando colab").kind,
+        ColabErrorKind::Timeout
+    );
+
+    // 4. Remote path validation and pre-allocation input validation.
+    assert_eq!(validate_remote_colab_path("data.csv").unwrap(), "/content/data.csv");
+    assert_eq!(validate_remote_colab_path("/content/out/model.pt").unwrap(), "/content/out/model.pt");
+    assert!(validate_remote_colab_path("../etc/passwd").is_err());
+    assert!(validate_remote_colab_path("").is_err());
+    assert!(run_python_code("   ", None, None, 30, true).is_err());
+    assert!(upload_file("", None, None, None).is_err());
+    assert!(download_file("../secret", "out.bin", None, None).is_err());
+}

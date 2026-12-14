@@ -878,3 +878,41 @@ fn resumed_bridge_guidance_uses_active_connectors_and_permissions() {
     let text = prompt(&spec);
     assert!(!text.contains("[Canva]") && !text.contains("[Chrome DevTools]"));
 }
+
+#[test]
+fn compact_resumed_prompts_deduplicate_static_blocks_and_emit_parallel_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fresh = AgentLaunchSpec::new(AgentKind::ClaudeCode, "fix typo in app.rs", dir.path().to_path_buf());
+    fresh.pc_control = true;
+    fresh.lean_mcp = true;
+    fresh.permission_profile = PermissionProfile::AcceptEdits;
+    fresh.env.push(("COCKPIT_THREAD_ID".into(), "t-compact".into()));
+
+    let fresh_prompt = build_headless_invocation(&fresh).unwrap().1[1].clone();
+    assert!(fresh_prompt.contains("[Suite]"));
+    assert!(fresh_prompt.contains("[Progress]") && fresh_prompt.contains("evidence"));
+
+    // Resumed turn for unrelated coding task omits [Suite] and uses compact [Permissions: EDIT].
+    let mut resumed = fresh.clone();
+    resumed.resume_id = Some("ses-compact-1".into());
+    let resumed_prompt_1 = build_headless_invocation(&resumed).unwrap().1[1].clone();
+    let resumed_prompt_2 = build_headless_invocation(&resumed).unwrap().1[1].clone();
+    assert!(!resumed_prompt_1.contains("[Suite]"));
+    assert!(resumed_prompt_1.contains("[Permissions: EDIT]"));
+    assert!(resumed_prompt_1.len() < fresh_prompt.len());
+    // Second consecutive resumed turn with unchanged host state omits duplicate [Host] line.
+    assert!(!resumed_prompt_2.contains("[Host]"));
+
+    // Coordinator turn with multi-task prompt injects [Parallel Plan] automatically.
+    let mut coord = AgentLaunchSpec::new(
+        AgentKind::ClaudeCode,
+        "Please do:\n1. Fix loop_guard in crates/runtime\n2. Add unit tests in crates/core\n3. Update docs",
+        dir.path().to_path_buf(),
+    );
+    coord.lean_mcp = true;
+    coord.env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
+    coord.env.push(("COCKPIT_THREAD_ID".into(), "t-coord".into()));
+    let coord_prompt = build_headless_invocation(&coord).unwrap().1[1].clone();
+    assert!(coord_prompt.contains("[Coordinator]"));
+    assert!(coord_prompt.contains("[Parallel Plan]"));
+}

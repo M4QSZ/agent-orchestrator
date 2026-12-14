@@ -203,115 +203,324 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Main Chat Feed + Hero + Floating Composer + Full-Height Timeline
     // =========================================================================
-    fn assistant_identity(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_assistant_open_header(
+        &self,
+        thread: &ChatThread,
+        compact: bool,
+        animate_in: bool,
+        anim_seq: u64,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         use crate::theme::controls::HEADER_CTRL_SIZE;
         let bot = self.active_bot();
+        let profile_id = bot.profile_id;
+        let pet_id = desktop_pet::effective_pet_id(bot);
         let name = bot.display_name().to_owned();
-        let side = if compact { 54. } else { 68. };
-        let customize = crate::i18n::t("Customize assistant", "Personalizar asistente");
-        let browser_tip = if self.ui_language.code() == "en" {
+        let memory_count = bot.memory_notes.len();
+        let english = self.ui_language.code() == "en";
+        let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let (primary, secondary, _) = Self::assistant_aura_colors(
+            bot.accent_rgb_u32(),
+            is_dark,
+            pal.monochrome,
+            muted,
+        );
+        let preset_state = desktop_pet::presets::current_presets(cx);
+        let pending = !self.pending_approvals.is_empty();
+        let live_state = desktop_pet::state(Some(thread), pending);
+        let pet_pose = if live_state == "idle" {
+            preset_state.visual_pose()
+        } else {
+            Some(live_state)
+        };
+
+        let status_dot = match live_state {
+            "thinking" => primary,
+            "permission" => gpui::rgb_to_hsla(rgb(0xf59e0b)),
+            "error" => gpui::rgb_to_hsla(rgb(0xef4444)),
+            _ if !bot.enabled => muted,
+            _ => gpui::rgb_to_hsla(rgb(0x22c55e)),
+        };
+        let status_text = match live_state {
+            "thinking" => Some(crate::i18n::t("Thinking…", "Pensando…")),
+            "permission" => Some(crate::i18n::t("Review needed", "Revisión")),
+            "error" => Some(crate::i18n::t("Error", "Error")),
+            _ if !bot.enabled => Some(crate::i18n::t("Paused", "En pausa")),
+            _ => None,
+        };
+
+        let side = if compact { 40. } else { 48. };
+        let customize = crate::i18n::t("Customize companion", "Personalizar mascota");
+        let memory_tip = if english {
+            format!("Memory ({memory_count})")
+        } else {
+            format!("Memoria ({memory_count})")
+        };
+        let browser_tip = if english {
             format!("Open {name}’s browser")
         } else {
             format!("Abrir el navegador de {name}")
         };
         let globe = Icon::empty()
             .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.5" ry="9.5"/><path d="M3 12h18"/></svg>"#)
-            .size(ui_px(15.))
+            .size(ui_px(14.5))
             .text_color(if self.right_panel_open && self.right_panel_preview_open {
-                gpui::rgb_to_hsla(rgb(bot.accent_rgb_u32()))
+                primary
             } else {
-                cx.theme().muted_foreground
+                muted
             });
-        v_flex()
+
+        let banner_bg = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(primary.opacity(if is_dark { 0.14 } else { 0.11 }), 0.0),
+            gpui::linear_color_stop(secondary.opacity(if is_dark { 0.08 } else { 0.06 }), 1.0),
+        );
+
+        let banner = h_flex()
             .w_full()
-            .flex_shrink_0()
+            .max_w(ui_px(780.))
+            .min_w_0()
             .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .rounded(crate::theme::radius::panel())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+            .bg(pal.glass_card_bg())
+            .border_1()
+            .border_color(primary.opacity(if is_dark { 0.34 } else { 0.28 }))
+            .relative()
+            .overflow_hidden()
+            .child(div().absolute().inset_0().bg(banner_bg))
+            // Perched live animated Pet + Name + Status dot!
             .child(
-                div()
-                    .id("chat-pet-edit")
-                    .cursor_pointer()
-                    .aria_label(customize)
-                    .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
-                    .flex()
+                h_flex()
+                    .relative()
+                    .min_w_0()
                     .items_center()
-                    .justify_center()
-                    .size(ui_px(side))
-                    .text_size(ui_px(32.))
-                    .text_color(rgb(bot.accent_rgb_u32()))
-                    .child(if let Some(id) = bot.pet_id.as_deref() {
-                        desktop_pet::tracking(id, false, side)
-                    } else {
-                        desktop_pet::avatar(None, bot.display_emoji().into(), "idle", false, side)
-                    }),
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .id("chat-pet-edit")
+                            .cursor_pointer()
+                            .aria_label(customize)
+                            .tooltip(move |window, cx| make_wrapped_tooltip(customize.into(), window, cx))
+                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
+                            .size(ui_px(side + 8.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(primary.opacity(if is_dark { 0.16 } else { 0.14 }))
+                            .border_1()
+                            .border_color(primary.opacity(0.32))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(desktop_pet::tracking_with_pose(
+                                &pet_id,
+                                pet_pose,
+                                pal.monochrome,
+                                side,
+                            )),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .size(ui_px(7.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(status_dot),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("chat-pet-name")
+                                            .min_w_0()
+                                            .max_w(ui_px(if compact { 112. } else { 180. }))
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_size(ui_px(if compact { 13.5 } else { 14.5 }))
+                                            .text_color(fg)
+                                            .cursor_pointer()
+                                            .aria_label(format!("{customize} · {name}"))
+                                            .on_click(cx.listener(|this, _, w, cx| {
+                                                this.open_assistant_bot_modal(w, cx)
+                                            }))
+                                            .child(name),
+                                    )
+                                    .when_some(status_text, |row, tag| {
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(primary.opacity(0.16))
+                                                .text_size(ui_px(10.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .child(tag),
+                                        )
+                                    }),
+                            )
+                            // Compact 3 independent preset toggles right in the perched header!
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_wrap()
+                                    .children(
+                                        desktop_pet::presets::PetPreset::ALL
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(ix, preset)| {
+                                                let on = preset_state.is_active(preset);
+                                                let short = preset.short_label(english);
+                                                let tip = preset.label(english);
+                                                Button::new(("chat-header-preset", ix))
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .h(ui_px(21.))
+                                                    .px_2()
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .when(on, |b| {
+                                                        b.border_color(primary.opacity(0.62)).bg(
+                                                            primary.opacity(if is_dark {
+                                                                0.24
+                                                            } else {
+                                                                0.16
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(!on, |b| {
+                                                        b.border_color(pal.hairline).bg(pal.pill_bg)
+                                                    })
+                                                .accessibility_label(tip)
+                                                .tooltip(tip)
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            Icon::new(preset.icon())
+                                                                .size(ui_px(10.5))
+                                                                .text_color(if on {
+                                                                    primary
+                                                                } else {
+                                                                    muted
+                                                                }),
+                                                        )
+                                                        .when(!compact, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .text_size(ui_px(10.5))
+                                                                    .font_weight(if on {
+                                                                        gpui::FontWeight::SEMIBOLD
+                                                                    } else {
+                                                                        gpui::FontWeight::MEDIUM
+                                                                    })
+                                                                    .text_color(if on {
+                                                                        fg
+                                                                    } else {
+                                                                        muted
+                                                                    })
+                                                                    .child(short),
+                                                            )
+                                                        }),
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_pet_preset(
+                                                        preset,
+                                                        this.active_thread,
+                                                        cx,
+                                                    );
+                                                }))
+                                        },
+                                    )),
+                            ),
+                    ),
             )
+            // Right controls: Memory, Customize, Browser.
             .child(
-                h_flex().max_w_full().items_center().gap_1()
+                h_flex()
+                    .relative()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("chat-pet-memory")
+                            .xsmall()
+                            .ghost()
+                            .rounded_full()
+                            .size(ui_px(HEADER_CTRL_SIZE))
+                            .px_0()
+                            .bg(pal.pill_bg)
+                            .child(
+                                Icon::empty()
+                                    .data(desktop_pet::controls_memory_svg())
+                                    .size(ui_px(14.))
+                                    .text_color(muted),
+                            )
+                            .accessibility_label(memory_tip.clone())
+                            .tooltip(memory_tip)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.open_bot_memory_modal(profile_id, w, cx);
+                            })),
+                    )
                     .child(
                         Button::new("chat-pet-pencil")
-                            .xsmall().ghost().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                            .xsmall()
+                            .ghost()
+                            .rounded_full()
+                            .size(ui_px(HEADER_CTRL_SIZE))
+                            .px_0()
+                            .bg(pal.pill_bg)
                             .icon(LucideIconName::Pencil)
                             .accessibility_label(customize)
                             .tooltip(customize)
-                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx))),
-                    )
-                    .child(
-                        div()
-                            .id("chat-pet-name")
-                            .min_w_0()
-                            .max_w(ui_px(if compact { 138. } else { 240. }))
-                            .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(ui_px(if compact { 15. } else { 17. }))
-                            .cursor_pointer()
-                            .aria_label(format!("{customize} · {name}"))
-                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
-                            .child(name),
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.open_assistant_bot_modal(w, cx)
+                            })),
                     )
                     .child(
                         Button::new("chat-pet-browser")
-                            .xsmall().ghost().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                            .xsmall()
+                            .ghost()
+                            .rounded_full()
+                            .size(ui_px(HEADER_CTRL_SIZE))
+                            .px_0()
+                            .bg(pal.pill_bg)
                             .child(globe)
                             .accessibility_label(browser_tip.clone())
                             .tooltip(browser_tip)
                             .on_click(cx.listener(|this, _, _, cx| this.open_preview_panel(cx))),
                     ),
-            )
-            .into_any_element()
-    }
+            );
 
-    fn assistant_welcome(&self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let bot = self.active_bot();
-        let compact = width < 480.;
-        let muted = cx.theme().muted_foreground;
-        let chips = [
-            (crate::i18n::t("Plan my day", "Plan del día"),
-             crate::i18n::t("Help me prioritize these tasks for today.", "Ayúdame a ordenar mis tareas de hoy por prioridad.")),
-            (crate::i18n::t("Draft a message", "Redactar un mensaje"),
-             crate::i18n::t("Help me draft a message.", "Ayúdame a redactar un mensaje.")),
-            (crate::i18n::t("Brainstorm", "Explorar ideas"),
-             crate::i18n::t("Help me explore ideas for my project.", "Ayúdame a explorar ideas para mi proyecto.")),
-        ];
-        v_flex().w_full().max_w(ui_px(780.)).items_center().gap_2()
-            .child(self.assistant_identity(compact, cx))
-            .child(div().text_sm().text_center().text_color(muted).child(if bot.enabled {
-                bot.role_tagline.clone()
-            } else {
-                crate::i18n::t("Persona paused", "Personaje pausado").to_string()
-            }))
-            .child(h_flex().pt_2().gap_2().flex_wrap().justify_center()
-                .children(chips.into_iter().enumerate().map(|(i, (label, prompt))| {
-                    Button::new(("assistant-starter", i)).small().outline().rounded(px(999.)).label(label)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.prompt_input.update(cx, |input, cx| {
-                                let draft = input.value();
-                                let text = if draft.is_empty() { prompt.to_string() }
-                                    else { format!("{prompt}\n{draft}") };
-                                input.set_value(text, window, cx);
-                                input.focus(window, cx);
-                            });
-                        }))
-                })))
-            .into_any_element()
+        let wrapped = v_flex()
+            .w_full()
+            .items_center()
+            .px_4()
+            .pb_1p5()
+            .child(banner);
+
+        if animate_in {
+            crate::theme::motion::tab_switch(wrapped, ("assistant-header-perch", anim_seq))
+                .into_any_element()
+        } else {
+            wrapped.into_any_element()
+        }
     }
 
     pub(in crate::app) fn render_main_chat(
@@ -453,12 +662,29 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(personal && has_turns, |col| {
-                                col.child(div().w_full().flex_shrink_0()
-                                    // Keep the body below the title bar and its translucent fade.
-                                    .pt(ui_px(if split_peer.is_some() { 0. } else { 64. }))
-                                    .child(self.assistant_identity(chat_area_width < 480., cx)))
+                            .when(personal, |col| {
+                                col.child(self.render_assistant_aura_backdrop(!has_turns, cx))
                             })
+                            .when_some(
+                                active.filter(|th| personal && !th.turns.is_empty()),
+                                |col, thread| {
+                                    col.child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .flex_shrink_0()
+                                            // Keep the perched pet banner cleanly below the title bar fade.
+                                            .pt(ui_px(if split_peer.is_some() { 4. } else { 56. }))
+                                            .child(self.render_assistant_open_header(
+                                                thread,
+                                                chat_area_width < 520.,
+                                                animate_dock_settle,
+                                                anim_seq,
+                                                cx,
+                                            )),
+                                    )
+                                },
+                            )
                             .when_some(active_tasks_tid, |col, tid| {
                                 col.child(self.render_active_chat_tasks_bar(
                                     tid,
@@ -499,10 +725,38 @@ impl AgentCockpitApp {
                                     feed.into_any_element()
                                 }
                             } else {
-                                // New Chat: barra de chat arriba y todo el contenido centrado y desplazable
-                                // (sin recortes incluso si el texto escrito o adjuntos son muy largos).
+                                // Empty Chat (regular AND Assistant Chat): cleanly centered both
+                                // vertically & horizontally with scrollable overflow protection.
+                                let composer_slot = if personal {
+                                    let bot = self.active_bot();
+                                    let is_dark = cx.theme().is_dark();
+                                    let (primary, _, _) = Self::assistant_aura_colors(
+                                        bot.accent_rgb_u32(),
+                                        is_dark,
+                                        self.theme_monochrome_accent,
+                                        cx.theme().muted_foreground,
+                                    );
+                                    div()
+                                        .w_full()
+                                        .max_w(ui_px(786.))
+                                        .min_w_0()
+                                        .p(ui_px(3.))
+                                        .rounded(crate::theme::radius::panel())
+                                        .when(!cfg!(target_os = "windows"), |d| {
+                                            d.rounded_smoothing_ios()
+                                        })
+                                        .bg(primary.opacity(if is_dark { 0.10 } else { 0.08 }))
+                                        .border_1()
+                                        .border_color(primary.opacity(if is_dark { 0.28 } else { 0.24 }))
+                                        .child(self.render_composer_dock(true, false, chat_area_width, cx))
+                                        .into_any_element()
+                                } else {
+                                    self.render_composer_dock(true, false, chat_area_width, cx)
+                                        .into_any_element()
+                                };
                                 div()
                                     .id("chat-welcome-scroll")
+                                    .relative()
                                     .track_scroll(&self.welcome_scroll)
                                     .w_full()
                                     .flex_1()
@@ -517,23 +771,23 @@ impl AgentCockpitApp {
                                             .min_h_full()
                                             .items_center()
                                             .px(dock_px)
-                                            .pt(ui_px(if chat_area_width < 520. && !personal { 50. } else { 64. }))
+                                            .pt(ui_px(if chat_area_width < 520. { 48. } else { 56. }))
                                             .pb(ui_px(if chat_area_width < 520. { 24. } else { 40. }))
-                                            .when(!personal, |el| el.child(div().flex_1().min_h(ui_px(8.))))
+                                            .child(div().flex_1().min_h(ui_px(12.)))
                                             .child(
                                                 v_flex()
                                                     .w_full()
                                                     .min_w_0()
                                                     .items_center()
-                                                    .gap(if chat_area_width < 520. { ui_px(16.) } else { ui_px(24.) })
+                                                    .gap(if chat_area_width < 520. { ui_px(16.) } else { ui_px(22.) })
                                                     .child(if personal {
-                                                        self.assistant_welcome(chat_area_width, cx)
+                                                        self.render_assistant_welcome_hero(chat_area_width, cx)
                                                     } else {
                                                         self.render_welcome_hero_header(chat_area_width, cx).into_any_element()
                                                     })
-                                                    .child(self.render_composer_dock(true, false, chat_area_width, cx)),
+                                                    .child(composer_slot),
                                             )
-                                            .child(div().flex_1().min_h(ui_px(16.))),
+                                            .child(div().flex_1().min_h(ui_px(20.))),
                                     )
                                     .into_any_element()
                             })
@@ -1032,11 +1286,21 @@ impl AgentCockpitApp {
                                                 .on_click(cx.listener(move |this, _, window, cx| {
                                                     this.complete_chat_from_todos(tid, window, cx);
                                                 }))
-                                                .child(crate::i18n::tr(
-                                                    lang,
-                                                    "✓ Complete chat",
-                                                    "✓ Completar chat",
-                                                )),
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            Icon::new(LucideIconName::Check)
+                                                                .size(ui_px(10.5))
+                                                                .text_color(ok_col),
+                                                        )
+                                                        .child(crate::i18n::tr(
+                                                            lang,
+                                                            "Complete chat",
+                                                            "Completar chat",
+                                                        )),
+                                                ),
                                         )
                                     })
                                     .when(!is_archived && total > 0 && !all_done, |row| {

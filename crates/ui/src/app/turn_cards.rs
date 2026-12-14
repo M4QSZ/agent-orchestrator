@@ -273,16 +273,19 @@ impl AgentCockpitApp {
                             .child(crate::i18n::t("Verifying…", "Verificando…")),
                     ),
                     Some(TurnCheckState::Passed) => bar.child(
-                        div()
+                        h_flex()
+                            .items_center()
+                            .gap_1()
                             .px_2()
                             .py_0p5()
-                            .rounded(crate::theme::radius::compact())
+                            .rounded_full()
                             .bg(chip_bg)
                             .border_1()
                             .border_color(chip_border)
                             .text_size(ui_px(11.))
                             .text_color(fg)
-                            .child(crate::i18n::t("✓ Build OK", "✓ Compila OK")),
+                            .child(Icon::new(LucideIconName::Check).size(ui_px(10.5)).text_color(fg))
+                            .child(crate::i18n::t("Build OK", "Compila OK")),
                     ),
                     Some(TurnCheckState::Busy(reason)) => {
                         let tip = clip_chars(&reason, 240);

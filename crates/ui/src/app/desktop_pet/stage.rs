@@ -10,11 +10,30 @@ use gpui_kit::{
 use std::time::{Duration, Instant};
 
 const SMALL: f32 = 96.;
-const WIDTH: f32 = 332.;
-const HEIGHT: f32 = 196.;
+const WIDTH: f32 = 356.;
+const HEIGHT: f32 = 248.;
+const MAX_HEIGHT: f32 = 432.;
 const LOOK: [&str; 9] = [
     "look-0", "look-1", "look-2", "look-3", "idle", "look-5", "look-6", "look-7", "look-8",
 ];
+
+/// Estimates a comfortable floating-card height for the single latest response,
+/// smoothly expanding for longer replies while capping at `MAX_HEIGHT` (scrolled internally).
+pub(super) fn desired_bubble_height(message: &str, thinking: bool, has_notice: bool) -> f32 {
+    let mut visual_lines = 0.0_f32;
+    for line in message.lines() {
+        let chars = line.chars().count() as f32;
+        visual_lines += (chars / 40.0).ceil().max(1.0);
+    }
+    if visual_lines < 1.0 {
+        visual_lines = 1.0;
+    }
+    // Header + status/mood row + 3 preset toggles + grouped toolbar + pill composer + padding.
+    let chrome = 192.0;
+    let body = visual_lines * 18.5 + if thinking { 14.0 } else { 0.0 };
+    let min_h = if has_notice { HEIGHT + 14.0 } else { HEIGHT };
+    (chrome + body).clamp(min_h, MAX_HEIGHT)
+}
 
 fn sprite_bounds(layout: Bounds<Pixels>, side: Pixels) -> Bounds<Pixels> {
     Bounds::new(layout.origin, size(side, side))
@@ -191,6 +210,8 @@ impl Shake {
 pub(super) struct Stage {
     pub(super) open: bool,
     panel_zoom: f32,
+    bubble_height: f32,
+    target_bubble_height: f32,
     paused: bool,
     perched: bool,
     joy: u8,
@@ -228,16 +249,71 @@ impl Stage {
             joy: 70,
             energy: 85,
             gaze: 4,
+            bubble_height: HEIGHT,
+            target_bubble_height: HEIGHT,
             ..Default::default()
         }
     }
     fn side(&self) -> Pixels {
         px(if self.large { 144. } else { SMALL })
     }
+    pub(super) fn current_bubble_height(&self) -> f32 {
+        if self.bubble_height >= HEIGHT - 1.0 {
+            self.bubble_height.clamp(HEIGHT, MAX_HEIGHT)
+        } else {
+            HEIGHT
+        }
+    }
+    pub(super) fn set_target_bubble_height(&mut self, desired: f32, available_area_h: f32) {
+        let zoom = crate::readability::zoom_factor().max(0.5);
+        let max_by_screen = ((available_area_h - self.side().as_f32() - 28.0) / zoom)
+            .clamp(HEIGHT, MAX_HEIGHT);
+        let clamped = desired.clamp(HEIGHT, max_by_screen);
+        if self.bubble_height < HEIGHT - 1.0 {
+            self.bubble_height = HEIGHT;
+        }
+        self.target_bubble_height = clamped;
+    }
+    pub(super) fn is_expanding(&self) -> bool {
+        self.open
+            && self.target_bubble_height >= HEIGHT - 1.0
+            && (self.target_bubble_height - self.current_bubble_height()).abs() >= 0.75
+    }
+    pub(super) fn step_bubble_height(&mut self, dt: f32, reduced: bool) -> bool {
+        if !self.open {
+            self.bubble_height = HEIGHT;
+            self.target_bubble_height = HEIGHT;
+            return false;
+        }
+        let target = if self.target_bubble_height >= HEIGHT - 1.0 {
+            self.target_bubble_height.clamp(HEIGHT, MAX_HEIGHT)
+        } else {
+            HEIGHT
+        };
+        let cur = self.current_bubble_height();
+        let diff = target - cur;
+        if diff.abs() < 0.75 {
+            if (self.bubble_height - target).abs() > f32::EPSILON {
+                self.bubble_height = target;
+                return true;
+            }
+            return false;
+        }
+        if reduced {
+            self.bubble_height = target;
+            return true;
+        }
+        let step = 1.0 - (-13.5 * dt.clamp(0.004, 0.08)).exp();
+        self.bubble_height = (cur + diff * step).clamp(HEIGHT, MAX_HEIGHT);
+        true
+    }
     fn panel_size(&self) -> Size<Pixels> {
         let side = self.side();
         if self.open {
-            size(crate::readability::ui_px(WIDTH), side + crate::readability::ui_px(HEIGHT))
+            size(
+                crate::readability::ui_px(WIDTH),
+                side + crate::readability::ui_px(self.current_bubble_height()),
+            )
         } else {
             size(side, side)
         }
@@ -313,22 +389,42 @@ impl Stage {
             }
         }
     }
+    #[cfg(test)]
     fn pose(&self, action: &'static str) -> &'static str {
+        self.pose_with_preset(action, None)
+    }
+
+    fn pose_with_preset(
+        &self,
+        action: &'static str,
+        preset_pose: Option<&'static str>,
+    ) -> &'static str {
         if self.awaiting_permission || action == "permission" {
             return "permission";
         }
         if self.paused {
             return "paused";
         }
-        if self.dragging { return if self.dizzy { "dizzy" } else { "drag" }; }
+        if self.dragging {
+            return if self.dizzy { "dizzy" } else { "drag" };
+        }
         if let Some((pose, _)) = self.reaction {
             return pose;
         }
-        self.hello.pose().or_else(|| self.play.pose()).unwrap_or(if action == "idle" {
+        if let Some(p) = self.hello.pose().or_else(|| self.play.pose()) {
+            return p;
+        }
+        if action == "idle" {
+            // When idle & centered gaze, reflect the active independent preset visually!
+            if let Some(preset) = preset_pose
+                && self.gaze == 4
+            {
+                return preset;
+            }
             LOOK[self.gaze]
         } else {
             action
-        })
+        }
     }
     fn free(&self) -> bool {
         !self.open
@@ -377,7 +473,7 @@ impl Stage {
         true
     }
 
-    // Keep the pet under the pointer even when the bubble opens against a screen edge.
+    // Keep the pet under the pointer even when the bubble opens or expands against a screen edge.
     fn layout(
         &mut self,
         old: Bounds<Pixels>,
@@ -387,12 +483,25 @@ impl Stage {
     ) -> Bounds<Pixels> {
         let center = old.left() + self.offset + self.side() / 2.;
         let previous = if self.panel_zoom > 0. { self.panel_zoom } else { 1. };
-        let bottom = old.bottom() - px(if self.open && self.below { HEIGHT * previous } else { 0. });
+        let prev_h = if self.open {
+            // Derive actual prior bubble height from the previous window bounds so
+            // incremental smooth height animation steps never drift the pet anchor.
+            (old.size.height - self.side()).max(px(0.))
+        } else {
+            px(0.)
+        };
+        let bottom = old.bottom() - if self.open && self.below { prev_h } else { px(0.) };
+        let _ = previous;
         self.panel_zoom = crate::readability::zoom_factor();
         self.large = large;
         self.open = open;
+        if !open {
+            self.bubble_height = HEIGHT;
+            self.target_bubble_height = HEIGHT;
+        }
         let side = self.side();
-        self.below = open && bottom - side - area.top() < crate::readability::ui_px(HEIGHT);
+        let cur_h_px = crate::readability::ui_px(self.current_bubble_height());
+        self.below = open && bottom - side - area.top() < cur_h_px;
         let panel = self.panel_size();
         let (width, height) = (panel.width, panel.height);
         let y = if self.below {

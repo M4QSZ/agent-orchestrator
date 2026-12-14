@@ -1,5 +1,7 @@
-//! Pet gestures, popover and keyboard actions.
+//! Pet gestures, redesigned smoothly-expanding floating card, presets, and keyboard actions.
 use super::*;
+use super::super::MEMORY_ICON_SVG;
+use crate::readability::ui_px;
 
 // Activity belongs to the session, independently of walking, playing or pausing.
 fn activity(action: &str, pending: bool) -> Option<(I, &'static str)> {
@@ -43,6 +45,7 @@ impl DesktopPet {
         }
         cx.notify();
     }
+
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.stage;
         s.desktop.cancel();
@@ -122,6 +125,8 @@ impl DesktopPet {
         }
         cx.notify();
     }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn render_stage(
         &mut self,
         action: &'static str,
@@ -129,6 +134,9 @@ impl DesktopPet {
         accent: Hsla,
         message: String,
         pending: bool,
+        memory_count: usize,
+        english: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.stage.awaiting_permission = pending || action == "permission";
@@ -137,8 +145,9 @@ impl DesktopPet {
             self.stage.ledges.detach();
             self.stage.play.rest();
         }
+        let preset_state = super::super::presets::current_presets(cx);
         let s = &mut self.stage;
-        let pose = s.pose(action);
+        let pose = s.pose_with_preset(action, preset_state.visual_pose());
         let side = s.side();
         let sprite = div()
             .id("desk-sprite")
@@ -210,48 +219,188 @@ impl DesktopPet {
                 } else {
                     s.clock.show(&pic, reduced)
                 };
-                el.child(canvas(|_, _, _| (), move |bounds, _, w, _| {
-                    // The root can still have the chat bubble's dimensions during a
-                    // native resize. A sprite always paints into its own fixed square.
-                    let square = super::sprite_bounds(bounds, side);
-                    let _ = w.paint_image(bounds, square, Default::default(), 0., pic, frame, false);
-                }).size(side))
+                el.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            // The root can still have the chat bubble's dimensions during a
+                            // native resize. A sprite always paints into its own fixed square.
+                            let square = super::sprite_bounds(bounds, side);
+                            let _ = w.paint_image(
+                                bounds,
+                                square,
+                                Default::default(),
+                                0.,
+                                pic,
+                                frame,
+                                false,
+                            );
+                        },
+                    )
+                    .size(side),
+                )
             })
             .when_some(activity(action, pending), |el, (icon, label)| {
                 // A separate, non-interactive layer keeps the badge readable even
                 // with reduced motion, a monochrome theme, or a pale custom pet.
-                el.child(div().id("pet-activity")
-                    .role(accesskit::Role::Status)
-                    .aria_live(accesskit::Live::Polite)
-                    .aria_label(format!("{} · {label}", self.name))
-                    .absolute().top(crate::readability::ui_px(2.)).right(crate::readability::ui_px(2.))
-                    .flex().items_center().justify_center()
-                    .size(crate::readability::ui_px(24.)).rounded_full()
-                    .border_1().border_color(cx.theme().foreground)
-                    .bg(cx.theme().background)
-                    .child(gpui_kit::component::Icon::new(icon)
-                        .size(crate::readability::ui_px(14.)).text_color(cx.theme().foreground)))
+                el.child(
+                    div()
+                        .id("pet-activity")
+                        .role(accesskit::Role::Status)
+                        .aria_live(accesskit::Live::Polite)
+                        .aria_label(format!("{} · {label}", self.name))
+                        .absolute()
+                        .top(ui_px(2.))
+                        .right(ui_px(2.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(ui_px(24.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().foreground)
+                        .bg(cx.theme().background)
+                        .child(
+                            gpui_kit::component::Icon::new(icon)
+                                .size(ui_px(14.))
+                                .text_color(cx.theme().foreground),
+                        ),
+                )
             });
         if !s.open {
-            return div().size_full().overflow_hidden()
-                .child(sprite.absolute().left_0().top_0()).into_any_element();
+            return div()
+                .size_full()
+                .overflow_hidden()
+                .child(sprite.absolute().left_0().top_0())
+                .into_any_element();
         }
-        let controls = [
+
+        // Smoothly compute target height based on ONLY the single latest response!
+        let displayed_text = self.notice.clone().unwrap_or(message);
+        let desired = desired_bubble_height(
+            &displayed_text,
+            action == "thinking",
+            self.notice.is_some(),
+        );
+        let area_h = work_area(window, cx).size.height.as_f32();
+        s.set_target_bubble_height(desired, area_h);
+        let card_height = s.current_bubble_height();
+
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let bg = cx.theme().background;
+        let surface_bg = if is_dark {
+            hsla(0., 0., 1., 0.055)
+        } else {
+            hsla(0., 0., 0., 0.038)
+        };
+        let pill_border = if is_dark {
+            hsla(0., 0., 1., 0.10)
+        } else {
+            hsla(0., 0., 0., 0.09)
+        };
+        let top_glow = linear_gradient(
+            180.,
+            linear_color_stop(accent.opacity(if is_dark { 0.14 } else { 0.11 }), 0.0),
+            linear_color_stop(accent.opacity(0.0), 0.34),
+        );
+
+        let status_dot_color = if pending || action == "permission" {
+            rgb_to_hsla(rgb(0xf59e0b))
+        } else if action == "error" {
+            rgb_to_hsla(rgb(0xef4444))
+        } else if action == "thinking" {
+            accent
+        } else if s.paused {
+            muted
+        } else {
+            rgb_to_hsla(rgb(0x22c55e))
+        };
+
+        let status_tag = if pending || action == "permission" {
+            Some(t("Review", "Revisar"))
+        } else if action == "thinking" {
+            Some(t("Thinking…", "Pensando…"))
+        } else if s.paused {
+            Some(t("Paused", "En pausa"))
+        } else if pose == "eat" {
+            Some(t("Yum!", "¡Ñam!"))
+        } else if pose == "pet" {
+            Some("♥")
+        } else if s.perched {
+            Some(t("Pinned", "Anclado"))
+        } else {
+            None
+        };
+
+        let header_btn = |id: &'static str, icon: I, label: &'static str| {
+            Button::new(id)
+                .xsmall()
+                .ghost()
+                .size(ui_px(26.))
+                .px_0()
+                .rounded_full()
+                .bg(surface_bg)
+                .accessibility_label(label)
+                .icon(icon)
+                .tooltip(label)
+        };
+        let tool_btn = |id: &'static str, icon: I, label: &'static str| {
+            Button::new(id)
+                .xsmall()
+                .ghost()
+                .size(ui_px(26.))
+                .px_0()
+                .rounded_full()
+                .accessibility_label(label)
+                .icon(icon)
+                .tooltip(label)
+        };
+        let meter_pill = |icon: I, value: u8, color: Hsla| {
+            h_flex()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded_full()
+                .bg(surface_bg)
+                .items_center()
+                .child(
+                    gpui_kit::component::Icon::new(icon)
+                        .size(ui_px(10.5))
+                        .text_color(color),
+                )
+                .child(
+                    div()
+                        .w(ui_px(28.))
+                        .h(ui_px(3.5))
+                        .rounded_full()
+                        .bg(color.opacity(0.18))
+                        .child(
+                            div()
+                                .w(ui_px(0.28 * value as f32))
+                                .h_full()
+                                .rounded_full()
+                                .bg(color),
+                        ),
+                )
+        };
+
+        let care_controls = [
             ("pet", I::Heart, t("Pet", "Acariciar")),
             ("eat", I::Apple, t("Feed", "Alimentar")),
             ("jump", I::ArrowUp, t("Jump", "Saltar")),
             ("walk", I::Footprints, t("Walk", "Caminar")),
             ("climb", I::Mountain, t("Climb", "Trepar")),
+        ];
+        let window_controls = [
             (
                 "windows",
                 I::Monitor,
                 if s.app_only {
                     t("Allow other windows", "Permitir otras ventanas")
                 } else {
-                    t(
-                        "Use only this app’s window",
-                        "Usar solo la ventana de esta app",
-                    )
+                    t("This app only", "Solo esta app")
                 },
             ),
             (
@@ -278,88 +427,113 @@ impl DesktopPet {
                 },
             ),
         ];
-        let btn = |id: &'static str, icon: I, label: &'static str| {
-            Button::new(id)
-                .xsmall()
-                .ghost()
-                .size(crate::readability::ui_px(30.))
-                .px_0()
-                .rounded_full()
-                .accessibility_label(label)
-                .icon(icon)
-                .tooltip(label)
+
+        let memory_tip = if english {
+            format!("Memory ({memory_count})")
+        } else {
+            format!("Memoria ({memory_count})")
         };
-        let meter = |icon: I, value: u8, color: Hsla| {
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(
-                    gpui_kit::component::Icon::new(icon)
-                        .size(crate::readability::ui_px(12.))
-                        .text_color(color),
-                )
-                .child(
-                    div()
-                        .w(crate::readability::ui_px(44.))
-                        .h(crate::readability::ui_px(4.))
-                        .rounded_full()
-                        .bg(color.opacity(0.14))
-                        .child(
-                            div()
-                                .w(crate::readability::ui_px(0.44 * value as f32))
-                                .h_full()
-                                .rounded_full()
-                                .bg(color),
-                        ),
-                )
+
+        // Contrasting icon color for the pet-accent send button.
+        let send_fg = if accent.lightness > 0.64 {
+            rgb_to_hsla(rgb(0x18181b))
+        } else {
+            hsla(0., 0., 1., 1.)
         };
-        let phrase = match pose {
-            "paused" => t("Paused", "En pausa"),
-            "eat" => t("Yum!", "¡Ñam!"),
-            "pet" => "♥",
-            _ if s.perched => t("Pinned", "Anclado"),
-            _ if s.app_only => t("This app only", "Solo esta app"),
-            _ => "",
-        };
+
         let bubble = v_flex()
+            .relative()
             .w_full()
-            .h(crate::readability::ui_px(HEIGHT))
+            .h(ui_px(card_height))
             .flex_shrink_0()
-            .p_2()
-            .gap_1()
-            .rounded(crate::readability::ui_px(18.))
-            .bg(cx.theme().background)
+            .overflow_hidden()
+            .p_3()
+            .gap_2()
+            .rounded(crate::theme::radius::panel())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+            .bg(bg)
             .border_1()
-            .border_color(accent.opacity(0.55))
-            .text_color(cx.theme().foreground)
+            .border_color(accent.opacity(if is_dark { 0.42 } else { 0.34 }))
+            .text_color(fg)
             .text_xs()
             .child(
+                // Soft top ambient pet-accent glow wash.
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(top_glow),
+            )
+            // Airy Header: Pet name + live status dot + compact mood/energy pills + circular controls.
+            .child(
                 h_flex()
+                    .relative()
                     .items_center()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(crate::readability::ui_px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.name.clone()),
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .size(ui_px(8.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(status_dot_color),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ui_px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.name.clone()),
+                            )
+                            .when_some(status_tag, |row, tag| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(accent.opacity(0.14))
+                                        .text_size(ui_px(10.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(tag),
+                                )
+                            }),
                     )
-                    .when(action == "thinking", |el| {
-                        el.child(t("Thinking…", "Pensando…"))
-                    })
                     .child(
-                        btn("chat", I::ExternalLink, t("Open chat", "Abrir chat"))
+                        Button::new("pet-memory")
+                            .xsmall()
+                            .ghost()
+                            .size(ui_px(26.))
+                            .px_0()
+                            .rounded_full()
+                            .bg(surface_bg)
+                            .accessibility_label(memory_tip.clone())
+                            .tooltip(memory_tip)
+                            .child(
+                                gpui_kit::component::Icon::empty()
+                                    .data(MEMORY_ICON_SVG)
+                                    .size(ui_px(13.))
+                                    .text_color(muted),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_memory(cx))),
+                    )
+                    .child(
+                        header_btn("chat", I::ExternalLink, t("Open full chat", "Abrir chat completo"))
                             .when(pending, |b| b.w_auto().px_2().label(t("Review", "Revisar")))
                             .on_click(cx.listener(|this, _, _, cx| this.visit(cx))),
                     )
                     .child(
-                        btn("hide", I::ChevronDown, t("Hide chat", "Ocultar chat"))
+                        header_btn("hide", I::ChevronDown, t("Collapse card", "Ocultar tarjeta"))
                             .on_click(cx.listener(|this, _, w, cx| this.play("hide", w, cx))),
                     )
                     .child(
-                        btn("close", I::Close, t("Close companion", "Cerrar mascota"))
+                        header_btn("close", I::Close, t("Close companion", "Cerrar mascota"))
                             .on_click(cx.listener(|this, _, w, cx| {
                                 if let Err(error) = this.preference.forget() {
                                     this.notice = Some(error.to_string());
@@ -370,70 +544,197 @@ impl DesktopPet {
                             })),
                     ),
             )
+            // Compact mood/energy pills + 3 independent toggleable presets row!
             .child(
                 h_flex()
-                    .gap_3()
-                    .px_1()
-                    .h(crate::readability::ui_px(20.))
+                    .relative()
+                    .w_full()
                     .items_center()
-                    .child(meter(
-                        I::Heart,
-                        s.joy,
-                        if mono {
-                            accent
-                        } else {
-                            rgb_to_hsla(rgb(0xe77a98))
-                        },
-                    ))
-                    .child(meter(I::Zap, s.energy, accent))
+                    .justify_between()
+                    .gap_1p5()
                     .child(
-                        div()
-                            .truncate()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(phrase),
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .flex_shrink_0()
+                            .children(
+                                super::super::presets::PetPreset::ALL
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(ix, preset)| {
+                                        let on = preset_state.is_active(preset);
+                                        let lbl = preset.short_label(english);
+                                        let tip = preset.label(english);
+                                        Button::new(("pet-card-preset", ix))
+                                        .xsmall()
+                                        .ghost()
+                                        .h(ui_px(22.))
+                                        .px_2()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(if on {
+                                            accent.opacity(0.65)
+                                        } else {
+                                            pill_border
+                                        })
+                                        .bg(if on {
+                                            accent.opacity(if is_dark { 0.24 } else { 0.16 })
+                                        } else {
+                                            surface_bg
+                                        })
+                                        .accessibility_label(tip)
+                                        .tooltip(tip)
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    gpui_kit::component::Icon::new(preset.icon())
+                                                        .size(ui_px(10.5))
+                                                        .text_color(if on { fg } else { muted }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(10.5))
+                                                        .font_weight(if on {
+                                                            FontWeight::SEMIBOLD
+                                                        } else {
+                                                            FontWeight::MEDIUM
+                                                        })
+                                                        .text_color(if on { fg } else { muted })
+                                                        .child(lbl),
+                                                ),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_preset(preset, cx);
+                                        }))
+                                },
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .flex_shrink_0()
+                            .child(meter_pill(
+                                I::Heart,
+                                s.joy,
+                                if mono {
+                                    accent
+                                } else {
+                                    rgb_to_hsla(rgb(0xe77a98))
+                                },
+                            ))
+                            .child(meter_pill(I::Zap, s.energy, accent)),
                     ),
             )
+            // Latest Response ONLY (smoothly expanding container with internal scroll for long replies).
             .child(
                 div()
                     .id("pet-response")
+                    .relative()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(ui_px(44.))
                     .overflow_y_scroll()
-                    .px_1()
-                    .child(self.notice.clone().unwrap_or(message)),
+                    .px_2p5()
+                    .py_2()
+                    .rounded(crate::theme::radius::control())
+                    .bg(surface_bg)
+                    .border_1()
+                    .border_color(pill_border)
+                    .text_size(ui_px(12.5))
+                    .line_height(ui_px(17.5))
+                    .whitespace_normal()
+                    .child(displayed_text),
             )
+            // Cleanly grouped Action Toolbar (Play & Care on left, Window & Behavior on right).
             .child(
                 h_flex()
-                    .justify_center()
+                    .relative()
+                    .w_full()
                     .items_center()
-                    .gap(crate::readability::ui_px(4.))
-                    .children(controls.into_iter().map(|(id, icon, label)| {
-                        btn(id, icon, label)
-                            .when(
-                                (id == "pin" && s.perched)
-                                    || (id == "pause" && s.paused)
-                                    || (id == "windows" && s.app_only),
-                                |b| b.bg(accent.opacity(0.23)),
-                            )
-                            .on_click(cx.listener(move |this, _, w, cx| this.play(id, w, cx)))
-                    })),
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_0p5()
+                            .px_1()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(surface_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .children(care_controls.into_iter().map(|(id, icon, label)| {
+                                tool_btn(id, icon, label).on_click(
+                                    cx.listener(move |this, _, w, cx| this.play(id, w, cx)),
+                                )
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_0p5()
+                            .px_1()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(surface_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .children(window_controls.into_iter().map(|(id, icon, label)| {
+                                tool_btn(id, icon, label)
+                                    .when(
+                                        (id == "pin" && s.perched)
+                                            || (id == "pause" && s.paused)
+                                            || (id == "windows" && s.app_only),
+                                        |b| b.bg(accent.opacity(0.24)),
+                                    )
+                                    .on_click(
+                                        cx.listener(move |this, _, w, cx| this.play(id, w, cx)),
+                                    )
+                            })),
+                    ),
             )
+            // Sleek Rounded Pill Composer (`Message…` + pet-accent circular send button).
             .child(
                 h_flex()
-                    .gap_1()
+                    .relative()
+                    .w_full()
                     .items_center()
+                    .gap_1p5()
+                    .pl_2p5()
+                    .pr_1()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(surface_bg)
+                    .border_1()
+                    .border_color(accent.opacity(0.32))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.input).small()),
+                            .child(Input::new(&self.input).small().appearance(false)),
                     )
                     .child(
-                        btn("send", I::ArrowUp, t("Send", "Enviar"))
-                            .bg(accent.opacity(0.24))
+                        Button::new("send")
+                            .xsmall()
+                            .ghost()
+                            .size(ui_px(28.))
+                            .px_0()
+                            .rounded_full()
+                            .bg(accent)
+                            .hover(move |s| s.bg(accent.opacity(0.86)))
+                            .accessibility_label(t("Send", "Enviar"))
+                            .tooltip(t("Send", "Enviar"))
+                            .child(
+                                gpui_kit::component::Icon::new(I::ArrowUp)
+                                    .size(ui_px(14.))
+                                    .text_color(send_fg),
+                            )
                             .on_click(cx.listener(|this, _, w, cx| this.send(w, cx))),
                     ),
             );
+
         v_flex()
             .size_full()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {

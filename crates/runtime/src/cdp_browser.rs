@@ -18,6 +18,252 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::bridges::CHROME_WORK_CDP_PORT;
 
+/// URL por defecto cuando no se especifica destino o se intenta navegar a `about:blank`/`about:html`.
+pub const DEFAULT_BROWSER_URL: &str = "https://www.google.com";
+
+/// Resultado de detección de reto anti-bot / Cloudflare / verificación humana.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HumanVerificationHandoff {
+    pub detected: bool,
+    pub reason: String,
+    pub domain: String,
+    pub recommend_canva_mcp: bool,
+    pub user_message: String,
+}
+
+/// Devuelve `true` si la URL está vacía o corresponde a una pestaña en blanco / placeholder
+/// (`about:blank`, `about:html`, `about:srcdoc`, `chrome://newtab`, etc.).
+pub fn is_blank_or_placeholder_url(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    low.is_empty()
+        || low == "about:blank"
+        || low == "about:html"
+        || low == "about:srcdoc"
+        || low.starts_with("about:")
+        || low.starts_with("chrome://newtab")
+        || low.starts_with("chrome://new-tab-page")
+        || low.starts_with("edge://newtab")
+}
+
+/// Normaliza una URL introducida por el usuario y garantiza un destino HTTP(S) real
+/// (jamás `about:blank` ni `about:html`), recurriendo a `DEFAULT_BROWSER_URL` si viene vacía.
+pub fn normalize_navigation_url_or_default(raw: Option<&str>) -> String {
+    raw.and_then(|u| normalize_navigation_url(u).ok())
+        .unwrap_or_else(|| DEFAULT_BROWSER_URL.to_string())
+}
+
+/// Indica si el dominio es un sitio interactivo o protegido por Cloudflare/login
+/// donde siempre se debe usar Chrome real visible (jamás `--headless`).
+pub fn is_cloudflare_or_interactive_domain(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    [
+        "canva.com",
+        "canva.cn",
+        "cloudflare.com",
+        "challenges.cloudflare.com",
+        "accounts.google.com",
+        "drive.google.com",
+        "mail.google.com",
+        "docs.google.com",
+        "colab.research.google.com",
+        "chatgpt.com",
+        "openai.com",
+        "claude.ai",
+        "leonardo.ai",
+        "elevenlabs.io",
+        "github.com",
+    ]
+    .iter()
+    .any(|d| low.contains(d))
+}
+
+/// Construye argumentos para lanzar Chrome real e interactivo con perfil persistente y URL inicial válida.
+/// Jamás usa `--headless` ni flags de automatización que rompen sesiones normales (`--disable-blink-features`).
+pub fn build_interactive_chrome_args(
+    port: u16,
+    profile_dir: &std::path::Path,
+    initial_url: Option<&str>,
+) -> Vec<String> {
+    let target_url = normalize_navigation_url_or_default(initial_url);
+    vec![
+        format!("--remote-debugging-port={port}"),
+        "--remote-debugging-address=127.0.0.1".to_string(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--new-window".to_string(),
+        target_url,
+    ]
+}
+
+fn extract_host_domain(url: &str) -> String {
+    url.trim()
+        .parse::<hyper::Uri>()
+        .ok()
+        .and_then(|u| u.host().map(|h| h.to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+/// Detecta si una página muestra un reto de Cloudflare, Turnstile, CAPTCHA o verificación humana.
+/// Nunca intenta evadirlo: devuelve un handoff claro para que el usuario complete la verificación
+/// directamente en la ventana visible de Chrome (y recomienda Canva MCP cuando aplica).
+pub fn detect_human_verification_challenge(
+    url: &str,
+    title: &str,
+    body_excerpt: &str,
+) -> Option<HumanVerificationHandoff> {
+    let url_low = url.trim().to_ascii_lowercase();
+    let title_low = title.trim().to_ascii_lowercase();
+    let body_low = body_excerpt.trim().to_ascii_lowercase();
+    let combined = format!("{title_low}\n{body_low}");
+
+    let reason = if url_low.contains("challenges.cloudflare.com")
+        || url_low.contains("/cdn-cgi/challenge-platform")
+        || combined.contains("cf-turnstile")
+        || combined.contains("checking your browser")
+        || (combined.contains("cloudflare")
+            && (combined.contains("ray id")
+                || combined.contains("verify")
+                || combined.contains("human")
+                || combined.contains("attention required")
+                || combined.contains("just a moment")))
+        || title_low.contains("just a moment")
+        || title_low.contains("attention required")
+    {
+        "Cloudflare human verification challenge"
+    } else if combined.contains("verify you are human")
+        || combined.contains("verificando que eres humano")
+        || combined.contains("verifica que eres humano")
+        || combined.contains("confirm you are human")
+        || combined.contains("are you a robot")
+        || combined.contains("recaptcha")
+        || combined.contains("hcaptcha")
+        || combined.contains("captcha")
+        || combined.contains("ddos-guard")
+    {
+        "Anti-bot / CAPTCHA human verification challenge"
+    } else {
+        return None;
+    };
+
+    let domain = extract_host_domain(url);
+    let recommend_canva_mcp = domain.contains("canva.")
+        || url_low.contains("canva.com")
+        || title_low.contains("canva")
+        || body_low.contains("canva");
+    let mut user_message = format!(
+        "Human verification ({reason}) detected{}. Please complete the verification directly in the visible Chrome window, then tell the assistant to continue.",
+        if domain.is_empty() {
+            String::new()
+        } else {
+            format!(" on `{domain}`")
+        }
+    );
+    if recommend_canva_mcp {
+        user_message.push_str(
+            " Tip: For Canva tasks, use the official Canva MCP bridge (`canva` / `cockpit_canva_studio`) instead of browser automation.",
+        );
+    }
+    Some(HumanVerificationHandoff {
+        detected: true,
+        reason: reason.to_string(),
+        domain,
+        recommend_canva_mcp,
+        user_message,
+    })
+}
+
+/// Trae al frente la ventana visible de Google Chrome (best-effort multiplataforma)
+/// para que el usuario pueda completar login o verificación humana directamente.
+pub fn bring_chrome_window_to_foreground() {
+    if cfg!(test) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", r#"tell application "Google Chrome" to activate"#])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("wmctrl")
+            .args(["-a", "Chrome"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "$ws = New-Object -ComObject WScript.Shell; $null = $ws.AppActivate('Chrome')",
+            ])
+            .creation_flags(0x0800_0000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+/// Navega explícitamente una pestaña CDP local mediante `Page.navigate` y espera confirmación
+/// de que la navegación inició correctamente (evita quedar atascado en `about:blank`/`about:html`).
+pub fn navigate_cdp_page_blocking(ws_url: &str, url: &str) -> Result<String, String> {
+    if !is_local_cdp_ws_url(ws_url) {
+        return Err("Solo se permiten conexiones WebSocket CDP locales.".into());
+    }
+    let normalized = normalize_navigation_url(url)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("No se pudo crear runtime Tokio para navegación CDP: {e}"))?;
+    rt.block_on(async {
+        let (ws_stream, _) = tokio::time::timeout(
+            Duration::from_secs(4),
+            tokio_tungstenite::connect_async(ws_url),
+        )
+        .await
+        .map_err(|_| "Timeout conectando a WebSocket CDP para navegar.".to_string())?
+        .map_err(|e| format!("Error conectando a WebSocket CDP: {e}"))?;
+        let (mut ws_tx, mut ws_rx) = ws_stream.split();
+        let mut next_id = 0u64;
+        let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Page.enable", json!({})).await;
+        send_cdp_method(
+            &mut ws_tx,
+            &mut next_id,
+            "Page.navigate",
+            json!({ "url": normalized }),
+        )
+        .await?;
+        let nav_id = next_id;
+        let _ = tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(Ok(Message::Text(txt))) = ws_rx.next().await {
+                if let Ok(val) = serde_json::from_str::<Value>(txt.as_str()) {
+                    if val["id"].as_u64() == Some(nav_id) {
+                        if let Some(err_txt) = val["result"]["errorText"].as_str()
+                            && !err_txt.is_empty()
+                        {
+                            return Err(format!("Error navegando a `{normalized}`: {err_txt}"));
+                        }
+                        break;
+                    }
+                }
+            }
+            Ok::<(), String>(())
+        })
+        .await;
+        Ok(normalized)
+    })
+}
+
 /// Pestaña/página descubierta en un Chrome con puerto CDP local.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CdpPageInfo {
@@ -84,6 +330,7 @@ pub enum CdpCommand {
 }
 
 /// Normaliza una URL introducida por el usuario para `Page.navigate`.
+/// Rechaza explícitamente placeholders en blanco (`about:blank`, `about:html`) y esquemas inseguros.
 pub fn normalize_navigation_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -92,10 +339,13 @@ pub fn normalize_navigation_url(raw: &str) -> Result<String, String> {
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("La URL contiene caracteres de control inválidos.".into());
     }
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("about:")
-    {
+    if is_blank_or_placeholder_url(trimmed) {
+        return Err(
+            "No se permite abrir una pestaña en blanco (`about:blank` / `about:html`); indica una URL http(s) válida."
+                .into(),
+        );
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         return Ok(trimmed.to_string());
     }
     let low = trimmed.to_ascii_lowercase();
@@ -224,17 +474,38 @@ pub fn list_cdp_pages() -> Result<Vec<CdpPageInfo>, String> {
 
 /// Asegura que Chrome Trabajo (`:9223`) esté abierto y devuelve la lista de pestañas disponibles.
 pub fn ensure_work_chrome_pages() -> Result<Vec<CdpPageInfo>, String> {
-    if let Ok(pages) = list_cdp_pages()
+    ensure_work_chrome_pages_at(None)
+}
+
+/// Asegura que Chrome Trabajo (`:9223`) esté abierto en una URL inicial válida (nunca atascado en `about:blank`/`about:html`),
+/// esperando target readiness con reintentos y navegando vía CDP si la pestaña inicial quedó en blanco.
+pub fn ensure_work_chrome_pages_at(initial_url: Option<&str>) -> Result<Vec<CdpPageInfo>, String> {
+    let desired_url = initial_url.and_then(|u| normalize_navigation_url(u).ok());
+    if let Ok(mut pages) = list_cdp_pages()
         && !pages.is_empty()
     {
+        if let Some(ref target) = desired_url
+            && pages.iter().all(|p| is_blank_or_placeholder_url(&p.url))
+            && let Some(first) = pages.first_mut()
+            && navigate_cdp_page_blocking(&first.ws_url, target).is_ok()
+        {
+            first.url = target.clone();
+        }
         return Ok(pages);
     }
-    crate::bridges::launch_chrome_work_profile()?;
+    crate::bridges::launch_chrome_work_profile_with_url(desired_url.as_deref())?;
     for _ in 0..16 {
         std::thread::sleep(Duration::from_millis(250));
-        if let Ok(pages) = list_cdp_pages()
+        if let Ok(mut pages) = list_cdp_pages()
             && !pages.is_empty()
         {
+            if let Some(ref target) = desired_url
+                && pages.iter().all(|p| is_blank_or_placeholder_url(&p.url))
+                && let Some(first) = pages.first_mut()
+                && navigate_cdp_page_blocking(&first.ws_url, target).is_ok()
+            {
+                first.url = target.clone();
+            }
             return Ok(pages);
         }
     }
@@ -601,6 +872,12 @@ async fn run_cdp_loop(
                             && let Ok(mut g) = state.lock()
                         {
                             g.current_url = url.to_string();
+                            if let Some(handoff) =
+                                detect_human_verification_challenge(url, &g.page_title, "")
+                            {
+                                g.status = handoff.user_message;
+                                bring_chrome_window_to_foreground();
+                            }
                         }
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
@@ -673,5 +950,72 @@ mod tests {
         assert!(!is_local_cdp_ws_url("ws://localhost.attacker.example:9223/devtools/page/1"));
         assert!(!is_local_cdp_ws_url("wss://127.0.0.1:9223/devtools/page/1"));
         assert!(!is_local_cdp_ws_url("ws://192.168.1.5:9223/devtools/page/1"));
+    }
+
+    #[test]
+    fn url_normalization_rejects_blank_placeholders_and_interactive_args_stay_visible() {
+        assert!(is_blank_or_placeholder_url(""));
+        assert!(is_blank_or_placeholder_url("about:blank"));
+        assert!(is_blank_or_placeholder_url("about:html"));
+        assert!(is_blank_or_placeholder_url("chrome://newtab/"));
+        assert!(!is_blank_or_placeholder_url("https://www.canva.com"));
+
+        assert!(normalize_navigation_url("about:blank").is_err());
+        assert!(normalize_navigation_url("about:html").is_err());
+        assert_eq!(
+            normalize_navigation_url_or_default(Some("about:blank")),
+            DEFAULT_BROWSER_URL
+        );
+        assert_eq!(
+            normalize_navigation_url_or_default(Some("about:html")),
+            DEFAULT_BROWSER_URL
+        );
+        assert_eq!(
+            normalize_navigation_url_or_default(Some("canva.com/design")),
+            "https://canva.com/design"
+        );
+
+        let dir = std::path::Path::new("/tmp/cockpit-chat-profile");
+        let args = build_interactive_chrome_args(9225, dir, Some("canva.com"));
+        assert!(!args.iter().any(|a| a.contains("--headless")));
+        assert!(!args.iter().any(|a| a.contains("--disable-blink-features")));
+        assert!(!args.iter().any(|a| a.contains("--enable-automation")));
+        assert!(args.iter().any(|a| a == "--remote-debugging-port=9225"));
+        assert!(args.iter().any(|a| a.starts_with("--user-data-dir=")));
+        assert_eq!(args.last().map(String::as_str), Some("https://canva.com"));
+        assert!(is_cloudflare_or_interactive_domain("https://www.canva.com/projects"));
+    }
+
+    #[test]
+    fn cloudflare_detection_returns_visible_window_handoff_and_canva_mcp_tip() {
+        let handoff = detect_human_verification_challenge(
+            "https://www.canva.com/design/abc",
+            "Just a moment...",
+            "Checking your browser before accessing canva.com. Ray ID: 998877",
+        )
+        .expect("should detect Cloudflare challenge");
+        assert!(handoff.detected);
+        assert!(handoff.recommend_canva_mcp);
+        assert!(handoff.user_message.contains("visible Chrome window"));
+        assert!(handoff.user_message.contains("Canva MCP"));
+
+        let generic = detect_human_verification_challenge(
+            "https://example.org/login",
+            "Security Check",
+            "Please verify you are human to continue.",
+        )
+        .expect("should detect generic human verification");
+        assert!(generic.detected);
+        assert!(!generic.recommend_canva_mcp);
+        assert!(generic.user_message.contains("visible Chrome window"));
+
+        assert!(
+            detect_human_verification_challenge(
+                "https://github.com/rust-lang/rust",
+                "GitHub - rust-lang/rust",
+                "Empowering everyone to build reliable and efficient software."
+            )
+            .is_none()
+        );
     }
 }

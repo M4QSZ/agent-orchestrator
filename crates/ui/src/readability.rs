@@ -530,35 +530,67 @@ fn slider(
     } else {
         format!("Auto · {now}{unit}")
     };
-    let rail = if p.high_contrast { p.fg } else { p.border };
+    let frac = offset(now);
+    let accent = p.primary;
+    let pill_well_bg = if p.is_dark {
+        rgba(0x00000038)
+    } else {
+        rgba(0x0000000a)
+    };
+    let track_inactive = if p.high_contrast {
+        p.fg
+    } else if p.is_dark {
+        rgba(0xffffff24)
+    } else {
+        rgba(0x0000001e)
+    };
+    let tick_inactive = if p.is_dark {
+        rgba(0xffffff38)
+    } else {
+        rgba(0x0000002e)
+    };
+    let thumb_bg = if p.high_contrast { p.fg } else { rgb(0xffffff) };
+    let thumb_border = if p.is_dark {
+        rgba(0x00000033)
+    } else {
+        rgba(0x00000024)
+    };
+    let at_min = now == steps[0];
+    let at_max = now == *steps.last().unwrap();
+    let min_val = steps[0];
+    let max_val = *steps.last().unwrap();
     v_flex()
         .w_full()
         .min_w_0()
-        .gap_1()
+        .gap_2()
         .child(
             h_flex()
                 .w_full()
                 .flex_wrap()
+                .items_center()
                 .justify_between()
-                .gap_1()
+                .gap_2()
                 .child(
                     div()
                         .min_w_0()
                         .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .flex_shrink_0()
+                        .items_center()
+                        .gap_1p5()
                         .rounded_full()
-                        .px_2()
+                        .px_2p5()
                         .py_0p5()
-                        .bg(p.pill_bg)
+                        .bg(p.accent_tint)
                         .border_1()
-                        .border_color(p.hairline)
+                        .border_color(p.accent_border)
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .child(div().size(ui_px(6.)).rounded_full().bg(accent))
                         .child(value.clone()),
                 ),
         )
@@ -567,6 +599,14 @@ fn slider(
                 .id(id)
                 .w_full()
                 .min_w_0()
+                .h(ui_px(42.))
+                .px_3()
+                .gap_3()
+                .items_center()
+                .rounded_full()
+                .bg(pill_well_bg)
+                .border_1()
+                .border_color(p.hairline)
                 .role(Role::Slider)
                 .focusable()
                 .tab_stop(true)
@@ -587,69 +627,147 @@ fn slider(
                     }
                 })
                 .cursor_pointer()
-                .rounded(theme::radius::control())
-                .border_1()
-                .border_color(rgba(0))
-                .focus_visible(move |s| s.border_color(p.fg))
-                .min_h(ui_px(controls::PILL_H))
-                .px(ui_px(6.))
-                .gap(ui_px(14.))
+                .focus_visible(move |s| s.border_color(p.primary))
                 .text_xs()
                 .text_color(mute)
-                .child(div().flex_shrink_0().child(steps[0].to_string()))
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("{id}-min")))
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_full()
+                        .bg(if at_min { p.pill_active_bg } else { rgba(0x00000000) })
+                        .hover(move |s| s.bg(p.row_hover))
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            cx.stop_propagation();
+                            change(w, cx, |s| update(s, min_val));
+                        })
+                        .child(
+                            div()
+                                .text_size(ui_px(11.))
+                                .font_weight(if at_min { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                .text_color(if at_min { rgb_to_hsla(p.fg) } else { mute })
+                                .child(format!("{min_val}{unit}")),
+                        ),
+                )
                 .child(
                     div()
                         .relative()
                         .flex_1()
                         .min_w_0()
-                        .h(ui_px(20.))
+                        .h(ui_px(34.))
+                        .flex()
+                        .items_center()
                         .child(
                             canvas(
                                 move |b, _, _| {
-                                    track.set(Some((b.origin.x.as_f32(), b.size.width.as_f32())));
+                                    let pad = 12.0 * zoom_factor();
+                                    track.set(Some((
+                                        b.origin.x.as_f32() + pad,
+                                        (b.size.width.as_f32() - pad * 2.0).max(1.0),
+                                    )));
                                 },
                                 |_, _, _, _| {},
                             )
                             .absolute()
                             .inset_0(),
                         )
+                        // Track rail + active fill (padded by 12px = half pill thumb width)
                         .child(
                             div()
-                                .absolute()
-                                .left_0()
-                                .top(ui_px(8.))
+                                .relative()
                                 .w_full()
-                                .h(ui_px(4.))
-                                .bg(rail)
-                                .rounded_full(),
+                                .h(ui_px(6.))
+                                .mx(ui_px(12.))
+                                .mb(ui_px(4.))
+                                .rounded_full()
+                                .bg(track_inactive)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(frac))
+                                        .rounded_full()
+                                        .bg(accent),
+                                ),
                         )
+                        // Crisp tick marks below rail for every discrete step
+                        .child(
+                            h_flex()
+                                .absolute()
+                                .left(ui_px(12.))
+                                .right(ui_px(12.))
+                                .bottom(ui_px(2.))
+                                .justify_between()
+                                .items_center()
+                                .children(steps.iter().copied().map(|step_val| {
+                                    let is_default = step_val == default;
+                                    let is_active = step_val <= now;
+                                    div()
+                                        .size(if is_default { ui_px(4.) } else { ui_px(2.5) })
+                                        .rounded_full()
+                                        .bg(if is_active { accent } else { tick_inactive })
+                                })),
+                        )
+                        // Pill white thumb with centered accent dot (matches Frosted Glass model)
                         .child(
                             div()
                                 .absolute()
-                                .left_0()
-                                .top(ui_px(8.))
-                                .w(relative(offset(now)))
-                                .h(ui_px(4.))
-                                .bg(p.primary)
-                                .rounded_full(),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(relative(offset(now)))
-                                .ml(ui_px(-8.))
-                                .top(ui_px(2.))
-                                .size(ui_px(16.))
-                                .bg(p.primary_fg)
-                                .border_2()
-                                .border_color(p.primary)
-                                .rounded_full(),
+                                .left(ui_px(12.))
+                                .right(ui_px(12.))
+                                .top_0()
+                                .bottom(ui_px(4.))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(ui_px(7.))
+                                        .left(relative(frac))
+                                        .ml(ui_px(-12.))
+                                        .w(ui_px(24.))
+                                        .h(ui_px(16.))
+                                        .rounded_full()
+                                        .bg(thumb_bg)
+                                        .border_1()
+                                        .border_color(thumb_border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            div()
+                                                .size(ui_px(6.))
+                                                .rounded_full()
+                                                .bg(accent),
+                                        ),
+                                ),
                         ),
                 )
                 .child(
-                    div()
+                    h_flex()
+                        .id(SharedString::from(format!("{id}-max")))
                         .flex_shrink_0()
-                        .child(steps.last().unwrap().to_string()),
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_full()
+                        .bg(if at_max { p.pill_active_bg } else { rgba(0x00000000) })
+                        .hover(move |s| s.bg(p.row_hover))
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            cx.stop_propagation();
+                            change(w, cx, |s| update(s, max_val));
+                        })
+                        .child(
+                            div()
+                                .text_size(ui_px(11.))
+                                .font_weight(if at_max { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                .text_color(if at_max { rgb_to_hsla(p.fg) } else { mute })
+                                .child(format!("{max_val}{unit}")),
+                        ),
                 )
                 .on_key_down(move |e, w, cx| {
                     if !e.keystroke.modifiers.modified()

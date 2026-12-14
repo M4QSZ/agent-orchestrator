@@ -240,27 +240,59 @@ impl Play {
 }
 
 // Local two-way interaction. Each pet must be free, nearby, and past its
-// cooldown. A greeting stops walking briefly, then both turn away.
+// cooldown. Encounters cycle through wave hello + heart/spark pop, playful
+// synchronized hop, and a curious neighbor glance, then both turn away.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum SocialKind {
+    #[default]
+    Greet,
+    HopSync,
+    Curious,
+}
+
+impl SocialKind {
+    fn pose(self, right: bool) -> &'static str {
+        match (self, right) {
+            (Self::Greet, true) => "greet",
+            (Self::Greet, false) => "greet-left",
+            (Self::HopSync, true) => "hop-sync",
+            (Self::HopSync, false) => "hop-sync-left",
+            (Self::Curious, true) => "curious",
+            (Self::Curious, false) => "curious-left",
+        }
+    }
+
+    fn from_count(n: u8) -> Self {
+        match n % 3 {
+            0 => Self::Greet,
+            1 => Self::HopSync,
+            _ => Self::Curious,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Hello {
-    encounter: Option<(std::time::Instant, bool)>,
+    encounter: Option<(std::time::Instant, bool, SocialKind)>,
+    meetings: u8,
 }
 
 impl Hello {
     pub fn remaining(&self) -> Option<std::time::Duration> {
-        let (at, _) = self.encounter?;
-        std::time::Duration::from_millis(1100)
+        let (at, _, _) = self.encounter?;
+        std::time::Duration::from_millis(1250)
             .checked_sub(at.elapsed())
             .filter(|delay| !delay.is_zero())
     }
 
     pub fn pose(&self) -> Option<&'static str> {
-        let (_, right) = self.encounter?;
-        self.remaining().map(|_| if right { "greet" } else { "greet-left" })
+        let (_, right, kind) = self.encounter?;
+        self.remaining().map(|_| kind.pose(right))
     }
 
     pub fn ready(&self) -> bool {
-        self.encounter.is_none_or(|(at, _)| at.elapsed().as_secs() >= 9)
+        self.encounter
+            .is_none_or(|(at, _, _)| at.elapsed().as_secs() >= 9)
     }
 
     pub fn clear(&mut self) {
@@ -270,19 +302,26 @@ impl Hello {
     pub fn meet(&mut self, here: Bounds<Pixels>, other: &mut Self, there: Bounds<Pixels>) -> bool {
         let delta = there.center() - here.center();
         let span = (here.size.width + there.size.width) / 2.;
-        if !self.ready() || !other.ready() || delta.x.abs() > span * 1.22 || delta.y.abs() > span * 0.4 {
+        if !self.ready() || !other.ready() || delta.x.abs() > span * 1.32 || delta.y.abs() > span * 0.45 {
             return false;
         }
         let now = std::time::Instant::now();
-        self.encounter = Some((now, delta.x >= px(0.)));
-        other.encounter = Some((now, delta.x < px(0.)));
+        let kind = SocialKind::from_count(self.meetings);
+        self.meetings = self.meetings.wrapping_add(1);
+        other.meetings = other.meetings.wrapping_add(1);
+        self.encounter = Some((now, delta.x >= px(0.), kind));
+        other.encounter = Some((now, delta.x < px(0.), kind));
         true
     }
 
     pub fn hold(&mut self, play: &mut Play) -> bool {
-        let Some((at, right)) = self.encounter else { return false; };
+        let Some((at, right, kind)) = self.encounter else { return false; };
         if self.pose().is_some() {
-            play.motion = Motion::Walk(if right { -135. } else { 135. });
+            play.motion = if kind == SocialKind::HopSync {
+                Motion::Walk(if right { -115. } else { 115. })
+            } else {
+                Motion::Walk(if right { -135. } else { 135. })
+            };
             return true;
         }
         if at.elapsed().as_secs() >= 9 {
@@ -368,6 +407,19 @@ mod tests {
         assert!(!a.hold(&mut play));
         assert!(!a.ready());
         assert!(!a.meet(pet(), &mut b, there));
+
+        // After cooldown, subsequent meetings cycle through playful hop-sync and curious glance!
+        a.encounter.as_mut().unwrap().0 -= std::time::Duration::from_secs(10);
+        b.encounter.as_mut().unwrap().0 -= std::time::Duration::from_secs(10);
+        assert!(a.meet(pet(), &mut b, there));
+        assert_eq!(a.pose(), Some("hop-sync"));
+        assert_eq!(b.pose(), Some("hop-sync-left"));
+
+        a.encounter.as_mut().unwrap().0 -= std::time::Duration::from_secs(10);
+        b.encounter.as_mut().unwrap().0 -= std::time::Duration::from_secs(10);
+        assert!(a.meet(pet(), &mut b, there));
+        assert_eq!(a.pose(), Some("curious"));
+        assert_eq!(b.pose(), Some("curious-left"));
     }
 
     #[test]

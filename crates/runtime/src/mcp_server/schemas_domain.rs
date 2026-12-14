@@ -36,6 +36,7 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                     "model": { "type": "string", "description": "Optional exact model ID or short alias (always honored even with engine='auto': e.g. 'hydrogen', 'hydrogen-low', 'neon', 'opus', 'sonnet', 'sol', 'astra', 'flash', 'gemini-4-hydrogen-medium', 'claude-haiku-5-5', 'gpt-6-luna', 'opencode/deepseek-v4.1-flash-free')." },
                     "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max", "ultra"], "description": "Defaults to the parent effort for the same pinned model." },
                     "task": { "type": "string", "description": "Objective, relevant files and acceptance check. Include only context the subagent needs." },
+                    "tasks": { "type": "array", "maxItems": 5, "items": { "type": "object", "properties": { "task": { "type": "string" }, "working_dir": { "type": "string" }, "read_only": { "type": "boolean" }, "engine": { "type": "string" }, "model": { "type": "string" }, "effort": { "type": "string" }, "bridges": { "type": "array", "items": { "type": "string" } } }, "required": ["task"] }, "description": "Optional batch of up to 5 independent parallel background workers with disjoint file scopes, launched simultaneously and polled via `cockpit_tasks(action:'delegate_status', ids:[...])`." },
                     "working_dir": { "type": "string", "description": "Optional directory path (defaults to current working dir)" },
                     "concise": { "type": "boolean", "description": "Default true: instructs subagent to reply ultra-tersely to minimize tokens" },
                     "lean": { "type": "boolean", "description": "Limit Cockpit tools and optional bridges where supported. Defaults to true for read-only work unless `bridges` is provided. Offline Roblox Studio is automatically omitted for subagents." },
@@ -209,11 +210,17 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "cockpit_colab",
-            "description": "Use Google Colab on demand for code models, 3D, audio, image resizing or cutout, subtitles and video. Upload only the selected file. Jobs close their runtime after download. Stop targets the Cockpit session unless force is explicitly set.",
+            "description": "Use Google Colab on demand for Python/GPU execution, file upload/download, code models, 3D, audio, image resizing or cutout, subtitles and video. Supports status, connect, run, upload, download, start_llm, run_3d, run_audio, run_media, stop, and set_idle.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["status", "start_llm", "run_3d", "run_audio", "run_media", "stop", "set_idle"] },
+                    "action": { "type": "string", "enum": ["status", "connect", "run", "upload", "download", "start_llm", "run_3d", "run_audio", "run_media", "stop", "set_idle"] },
+                    "code": { "type": "string", "description": "Python code to execute on Colab runtime for action='run'." },
+                    "script_path": { "type": "string", "description": "Optional local Python script file to execute for action='run'." },
+                    "ephemeral": { "type": "boolean", "description": "For action='run': provision a fresh runtime and guarantee `colab stop` after execution." },
+                    "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds for action='run' (10..900, default 180)." },
+                    "local_path": { "type": "string", "description": "Local file path for action='upload' or action='download'." },
+                    "remote_path": { "type": "string", "description": "Remote Colab path under /content/... for action='upload' or action='download'." },
                     "size": { "type": "string", "enum": ["auto", "small", "medium", "large", "ultra"], "description": "Adaptive LLM size: auto (adapts to eligibleGpus), small (T4 16GB 7B), medium (L4 24GB 14B), large (A100/H100 32B), ultra (G4 96GB GLM-5.3)." },
                     "tier": { "type": "string", "enum": ["2.51", "3.05", "4.05"], "description": "GLM-5.3 quant tier when size='ultra' on G4 (default '2.51')." },
                     "ctx": { "type": "integer", "description": "Context window override for start_llm." },
@@ -226,7 +233,7 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                     "output_path": { "type": "string", "description": "Local output path (.glb/.wav/.ogg/.tar.gz/.png/.srt/.mp4)." },
                     "duration_secs": { "type": "integer", "description": "Audio duration in seconds (1..180)." },
                     "polish_roblox": { "type": "boolean", "description": "Run local Blender Roblox polish (<10k tris, Z=0) after 3D download (default true)." },
-                    "session_id": { "type": "string", "description": "Optional session ID for stop." },
+                    "session_id": { "type": "string", "description": "Optional session ID for connect/run/upload/download/stop." },
                     "force": { "type": "boolean", "description": "Force stop all sessions and verify 0.00 CU/hr." },
                     "idle_timeout_mins": { "type": "integer", "description": "Auto-stop inactivity timeout in minutes (5..120, default 15)." },
                     "working_dir": { "type": "string" }

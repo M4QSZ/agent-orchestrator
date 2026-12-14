@@ -142,6 +142,61 @@ impl TaskPlan {
         find_active(&self.tasks)
     }
 
+    /// Devuelve el ID de la tarea hoja actualmente en curso (`InProgress`), si existe.
+    pub fn active_task_id(&self) -> Option<String> {
+        fn find_active_id(nodes: &[TaskNode]) -> Option<String> {
+            for n in nodes {
+                if !n.children.is_empty()
+                    && let Some(inner) = find_active_id(&n.children)
+                {
+                    return Some(inner);
+                }
+                if n.children.is_empty() && n.status == TaskStatus::InProgress {
+                    return Some(n.id.clone());
+                }
+            }
+            None
+        }
+        find_active_id(&self.tasks)
+    }
+
+    /// Cuenta las tareas hoja que aún no están completadas (`Pending`, `InProgress`, `Reopened`, `Blocked`).
+    pub fn remaining_pending_count(&self) -> usize {
+        let (done, total) = self.leaf_counts();
+        total.saturating_sub(done)
+    }
+
+    /// Resuelve un ID o título al ID canónico del nodo dentro del plan.
+    pub fn resolve_task_id(&self, target_id_or_title: &str) -> Option<String> {
+        let needle = Self::normalize_key(target_id_or_title);
+        if needle.is_empty() {
+            return None;
+        }
+        fn find_by_id(nodes: &[TaskNode], needle: &str) -> Option<String> {
+            for n in nodes {
+                if n.id.trim().eq_ignore_ascii_case(needle) {
+                    return Some(n.id.clone());
+                }
+                if let Some(found) = find_by_id(&n.children, needle) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        fn find_by_title(nodes: &[TaskNode], needle: &str) -> Option<String> {
+            for n in nodes {
+                if n.title.trim().eq_ignore_ascii_case(needle) {
+                    return Some(n.id.clone());
+                }
+                if let Some(found) = find_by_title(&n.children, needle) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        find_by_id(&self.tasks, &needle).or_else(|| find_by_title(&self.tasks, &needle))
+    }
+
     /// Asigna IDs jerárquicos estables, propaga estados de hijos hacia padres y asegura
     /// una sola hermana `InProgress` por nivel sin perder elementos pendientes.
     pub fn normalize_and_enforce_order(&mut self) {
@@ -298,7 +353,8 @@ impl TaskPlan {
         self.normalize_and_enforce_order();
     }
 
-    /// Marca la tarea coincidente como `Completed` y avanza la siguiente `Pending` a `InProgress`.
+    /// Marca la tarea coincidente como `Completed` y avanza la siguiente `Pending` (o `Reopened`)
+    /// sin dependencias pendientes (`blocked_by`) a `InProgress`.
     pub fn complete_and_advance(&mut self, target_id_or_title: &str) -> bool {
         let needle = Self::normalize_key(target_id_or_title);
         if needle.is_empty() {
@@ -330,13 +386,32 @@ impl TaskPlan {
                 }
             })
         }
-        fn promote_first_pending(nodes: &mut [TaskNode]) -> bool {
+        fn collect_completed_ids(nodes: &[TaskNode], out: &mut std::collections::HashSet<String>) {
+            for n in nodes {
+                if n.status == TaskStatus::Completed {
+                    out.insert(TaskPlan::normalize_key(&n.id));
+                }
+                collect_completed_ids(&n.children, out);
+            }
+        }
+        fn is_unblocked(node: &TaskNode, completed: &std::collections::HashSet<String>) -> bool {
+            node.blocked_by
+                .iter()
+                .all(|dep| completed.contains(&TaskPlan::normalize_key(dep)))
+        }
+        fn promote_first_unblocked_pending(
+            nodes: &mut [TaskNode],
+            completed: &std::collections::HashSet<String>,
+        ) -> bool {
             for n in nodes.iter_mut() {
+                if !is_unblocked(n, completed) {
+                    continue;
+                }
                 if !n.children.is_empty() {
-                    if promote_first_pending(&mut n.children) {
+                    if promote_first_unblocked_pending(&mut n.children, completed) {
                         return true;
                     }
-                } else if n.status == TaskStatus::Pending {
+                } else if matches!(n.status, TaskStatus::Pending | TaskStatus::Reopened) {
                     n.status = TaskStatus::InProgress;
                     return true;
                 }
@@ -352,7 +427,9 @@ impl TaskPlan {
         mark_all_done(target);
         self.normalize_and_enforce_order();
         if !has_active_leaf(&self.tasks) {
-            promote_first_pending(&mut self.tasks);
+            let mut completed = std::collections::HashSet::new();
+            collect_completed_ids(&self.tasks, &mut completed);
+            promote_first_unblocked_pending(&mut self.tasks, &completed);
             self.normalize_and_enforce_order();
         }
         true

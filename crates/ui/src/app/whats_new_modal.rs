@@ -23,8 +23,8 @@ impl AgentCockpitApp {
         &self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
-        let pal = floating_palette(is_dark);
+        let _is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let lang = self.ui_language;
@@ -39,96 +39,90 @@ impl AgentCockpitApp {
             .cloned();
         let has_disk_update = self.disk_binary_updated;
 
+        let clean_prose = |raw: &str| raw.replace('`', "");
+
         v_flex()
             .w_full()
             .gap_3p5()
+            // 1. Version Header Card (unified across all 5 apps — #20)
             .child(
-                v_flex().w_full().gap_1()
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
-                        .child(tr(lang, "Companions and queued commands · Dec 13, 2026", "Mascotas y comandos en cola · 13 dic 2026")))
-                    .child(div().text_xs().whitespace_normal().text_color(muted)
-                        .child(tr(lang,
-                            "Companions remember open and pinned windows and show activity with chat closed. Interrupted commands keep their logs.",
-                            "Las mascotas recuerdan si estaban abiertas o ancladas y muestran su actividad con el chat cerrado. Los comandos interrumpidos conservan su registro.",
-                        )))
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
-                        .child(tr(lang, "Chat keyboard shortcuts · Dec 13, 2026", "Atajos de chat · 13 dic 2026")))
-                    .child(div().text_xs().whitespace_normal().text_color(muted)
-                        .child(tr(lang,
-                            "Tab to a chat title or an assistant preset. On a chat, press Delete or Backspace to review the Trash confirmation. Escape cancels.",
-                            "Usa Tab para llegar a un chat o a un perfil del asistente. En un chat, pulsa Supr o Retroceso para revisar la confirmación de la papelera. Escape cancela.",
-                        )))
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
-                        .child(tr(lang, "Project queues · Dec 13, 2026", "Colas de proyecto · 13 dic 2026")))
-                    .child(div().text_xs().whitespace_normal().text_color(muted)
-                        .child(tr(lang,
-                            "If a folder is offline, its chat and files stay with the original project. Live corrections keep the full text when you send them now or queue them.",
-                            "Si una carpeta se desconecta, el chat y los archivos siguen en su proyecto. Guiar conserva el texto completo al enviar la corrección o ponerla en cola.",
-                        )))
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
-                        .child(tr(lang, "Faster panels · Dec 13, 2026", "Paneles más rápidos · 13 dic 2026")))
-                    .child(div().text_xs().whitespace_normal().text_color(muted)
-                        .child(tr(lang,
-                            "Panels settle sooner. Galleries load nearby thumbnails first, and the web chat keeps your place while replies arrive.",
-                            "Los paneles se abren antes. La galería da prioridad a las miniaturas cercanas y el chat web mantiene el foco mientras llegan las respuestas.",
-                        ))),
-            )
-            .when_some(self.update_check_status.clone(), |col, text| {
-                col.child(div().text_xs().whitespace_normal().text_color(cx.theme().primary).child(text))
-            })
-            .child(
-                h_flex()
-                    .flex_wrap()
+                v_flex()
                     .w_full()
-                    .pb_1()
-                    .items_center()
-                    .justify_between()
+                    .p_3p5()
                     .gap_2()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .bg(pal.surface_tint)
+                    .border_1()
+                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_1()
+                            .justify_between()
+                            .gap_2()
                             .child(
-                                Button::new("whats-new-releases-link")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::ExternalLink)
-                                    .tooltip(tr(lang, "Full changelog", "Historial completo"))
-                                    .label(tr(lang, "History", "Historial"))
-                                    .on_click(move |_, _, _| {
-                                        let _ = orchestrator_runtime::browser_open::open_url(
-                                            &releases_url,
-                                        );
-                                    }),
+                                h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .px_2p5()
+                                            .py(ui_px(2.))
+                                            .rounded_full()
+                                            .bg(pal.accent_tint)
+                                            .border_1()
+                                            .border_color(pal.accent_border)
+                                            .text_size(ui_px(11.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(format!("v{CURRENT_VERSION}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(crate::theme::type_scale::subtitle())
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(tr(
+                                                lang,
+                                                "What's new in Cockpit",
+                                                "Novedades en Cockpit",
+                                            )),
+                                    ),
                             )
                             .child(
-                                Button::new("whats-new-check-updates")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(if self.checking_update.requested() {
-                                        tr(lang, "Checking…", "Buscando…")
-                                    } else {
-                                        tr(lang, "Check updates", "Buscar actualizaciones")
-                                    })
-                                    .disabled(self.checking_update.requested() || self.update_installing)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.check_for_updates(true, cx);
-                                    })),
+                                div()
+                                    .text_size(ui_px(11.))
+                                    .text_color(muted)
+                                    .child(latest.local_date()),
                             ),
                     )
                     .child(
-                        Button::new("whats-new-got-it")
-                            .small()
-                            .primary()
-                            .icon(LucideIconName::Check)
-                            .label(tr(lang, "Got it", "Entendido"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dismiss_whats_new_modal(cx);
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(clean_prose(if is_en {
+                                latest.headline_en
+                            } else {
+                                latest.headline_es
                             })),
                     ),
             )
+            .when_some(self.update_check_status.clone(), |col, text| {
+                col.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(crate::theme::radius::control())
+                        .bg(pal.accent_tint)
+                        .text_xs()
+                        .whitespace_normal()
+                        .text_color(cx.theme().primary)
+                        .child(clean_prose(&text)),
+                )
+            })
             .when(has_disk_update, |col| {
                 col.child(
                     h_flex()
@@ -138,10 +132,10 @@ impl AgentCockpitApp {
                         .gap_2p5()
                         .items_center()
                         .justify_between()
-                        .rounded(crate::theme::radius::control())
-                        .bg(pal.pill_active_bg)
+                        .rounded(crate::theme::radius::surface())
+                        .bg(pal.accent_tint)
                         .border_1()
-                        .border_color(cx.theme().primary)
+                        .border_color(pal.accent_border)
                         .child(
                             v_flex()
                                 .flex_1()
@@ -182,22 +176,22 @@ impl AgentCockpitApp {
                         ),
                 )
             })
-            .when_some(pending_update, |col, update| {
+            .when_some(pending_update.clone(), |col, update| {
                 let is_staged = self
                     .staged_update
                     .as_ref()
                     .is_some_and(|s| s.version == update.latest_version);
                 let can_ota = update.install_asset_url.is_some();
-                let notes_clean = update.notes_preview.trim().to_string();
+                let notes_clean = clean_prose(update.notes_preview.trim());
                 col.child(
                     v_flex()
                         .w_full()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::control())
-                        .bg(pal.pill_active_bg)
+                        .rounded(crate::theme::radius::surface())
+                        .bg(pal.accent_tint)
                         .border_1()
-                        .border_color(cx.theme().primary)
+                        .border_color(pal.accent_border)
                         .child(
                             h_flex()
                                 .flex_wrap()
@@ -251,68 +245,7 @@ impl AgentCockpitApp {
                         }),
                 )
             })
-            .child(
-                v_flex()
-                    .w_full()
-                    .p_3p5()
-                    .gap_1p5()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(pal.pill_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py(ui_px(2.))
-                                            .rounded_full()
-                                            .bg(pal.pill_active_bg)
-                                            .text_size(ui_px(11.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(cx.theme().primary)
-                                            .child(format!("v{CURRENT_VERSION}")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(tr(
-                                                lang,
-                                                "What's new in Cockpit",
-                                                "Qué hay de nuevo en Cockpit",
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .text_color(muted)
-                                    .child(latest.local_date()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .whitespace_normal()
-                            .child(if is_en {
-                                latest.headline_en
-                            } else {
-                                latest.headline_es
-                            }),
-                    ),
-            )
+            // 2. Uniform Feature Cards (no loose text mixed above cards)
             .child(
                 v_flex()
                     .w_full()
@@ -322,9 +255,10 @@ impl AgentCockpitApp {
                             .id(("whats-new-item", ix))
                             .w_full()
                             .p_3()
-                            .gap_1()
-                            .rounded(crate::theme::radius::control())
-                            .bg(cx.theme().secondary)
+                            .gap_1p5()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
                             .child(
@@ -335,13 +269,13 @@ impl AgentCockpitApp {
                                     .gap_2()
                                     .child(
                                         div()
-                                            .px_1p5()
-                                            .py(ui_px(1.5))
-                                            .rounded(crate::theme::radius::compact())
-                                            .bg(pal.pill_bg)
+                                            .px_2()
+                                            .py(ui_px(2.))
+                                            .rounded_full()
+                                            .bg(pal.accent_tint)
                                             .border_1()
-                                            .border_color(pal.hairline)
-                                            .text_size(ui_px(10.))
+                                            .border_color(pal.accent_border)
+                                            .text_size(ui_px(10.5))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(cx.theme().primary)
                                             .flex_shrink_0()
@@ -359,11 +293,11 @@ impl AgentCockpitApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
                                             .whitespace_normal()
-                                            .child(if is_en {
+                                            .child(clean_prose(if is_en {
                                                 item.title_en
                                             } else {
                                                 item.title_es
-                                            }),
+                                            })),
                                     ),
                             )
                             .child(
@@ -371,11 +305,11 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .text_color(muted)
                                     .whitespace_normal()
-                                    .child(if is_en {
+                                    .child(clean_prose(if is_en {
                                         item.detail_en
                                     } else {
                                         item.detail_es
-                                    }),
+                                    })),
                             )
                     })),
             )
@@ -383,11 +317,11 @@ impl AgentCockpitApp {
                 col.child(
                     v_flex()
                         .w_full()
-                        .pt_3()
-                        .gap_2p5()
+                        .pt_2()
+                        .gap_2()
                         .child(
                             div()
-                                .text_size(ui_px(11.))
+                                .text_size(ui_px(11.5))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(fg)
                                 .child(tr(
@@ -400,9 +334,9 @@ impl AgentCockpitApp {
                             v_flex()
                                 .id(("whats-new-hist", h_ix))
                                 .w_full()
-                                .p_2p5()
+                                .p_3()
                                 .gap_1()
-                                .rounded(crate::theme::radius::control())
+                                .rounded(crate::theme::radius::surface())
                                 .bg(pal.pill_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
@@ -420,11 +354,11 @@ impl AgentCockpitApp {
                                                 .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .px_1p5()
-                                                        .py(ui_px(1.))
+                                                        .px_2()
+                                                        .py(ui_px(1.5))
                                                         .rounded_full()
-                                                        .bg(pal.pill_active_bg)
-                                                        .text_size(ui_px(10.))
+                                                        .bg(pal.accent_tint)
+                                                        .text_size(ui_px(10.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(cx.theme().primary)
                                                         .child(format!("v{}", rel.version)),
@@ -433,21 +367,21 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .text_size(ui_px(11.))
+                                                        .text_size(ui_px(11.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(fg)
                                                         .whitespace_normal()
-                                                        .child(if is_en {
+                                                        .child(clean_prose(if is_en {
                                                             rel.headline_en
                                                         } else {
                                                             rel.headline_es
-                                                        }),
+                                                        })),
                                                 ),
                                         )
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_size(ui_px(10.))
+                                                .text_size(ui_px(10.5))
                                                 .text_color(muted)
                                                 .child(rel.date),
                                         ),
@@ -457,14 +391,84 @@ impl AgentCockpitApp {
                                         .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
-                                        .child(format!(
+                                        .child(clean_prose(&format!(
                                             "• {} — {}",
                                             if is_en { item.title_en } else { item.title_es },
                                             if is_en { item.detail_en } else { item.detail_es }
-                                        ))
+                                        )))
                                 }))
                         })),
                 )
             })
+            // 3. Fixed Bottom Footer Bar (1:1 across all 5 apps — #20)
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .w_full()
+                    .pt_2()
+                    .pb_1()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.5))
+                                    .text_color(muted)
+                                    .child(if has_disk_update || pending_update.is_some() {
+                                        format!(
+                                            "{} · v{CURRENT_VERSION}",
+                                            tr(lang, "Update available", "Actualización disponible")
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} · v{CURRENT_VERSION}",
+                                            tr(lang, "You're up to date", "Estás al día")
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Button::new("whats-new-check-updates")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(if self.checking_update.requested() {
+                                        tr(lang, "Checking…", "Buscando…")
+                                    } else {
+                                        tr(lang, "Check for updates", "Buscar actualizaciones")
+                                    })
+                                    .disabled(self.checking_update.requested() || self.update_installing)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.check_for_updates(true, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("whats-new-releases-link")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::ExternalLink)
+                                    .tooltip(tr(lang, "Full changelog", "Historial completo"))
+                                    .label(tr(lang, "History", "Historial"))
+                                    .on_click(move |_, _, _| {
+                                        let _ = orchestrator_runtime::browser_open::open_url(
+                                            &releases_url,
+                                        );
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new("whats-new-got-it")
+                            .small()
+                            .primary()
+                            .label(tr(lang, "Got it", "Entendido"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dismiss_whats_new_modal(cx);
+                            })),
+                    ),
+            )
     }
 }

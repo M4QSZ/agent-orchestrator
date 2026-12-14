@@ -43,7 +43,7 @@ impl AgentCockpitApp {
                                 .map(str::to_string);
                             let steer_seen = steer_status
                                 .as_deref()
-                                .is_some_and(|s| s.contains("✓✓"));
+                                .is_some_and(|s| s.contains("Visto por la IA") || s.contains('✓'));
                             let pal = crate::theme::current_palette();
                             let bubble_border = if steer_status.is_some() {
                                 pal.row_active_border
@@ -115,15 +115,7 @@ impl AgentCockpitApp {
                                                             let fav_path = att.path.clone();
                                                             let is_fav = att.is_image && self.is_image_favorited(&att.path);
                                                             let img_exists = !att.is_image || att.path.is_file();
-                                                            let caption = if att.name.starts_with("captura-") {
-                                                                format!(
-                                                                    "{} {}",
-                                                                    crate::i18n::t("Screenshot", "Captura"),
-                                                                    index + 1
-                                                                )
-                                                            } else {
-                                                                att.name.clone()
-                                                            };
+                                                            let caption = composer_banners::compact_attachment_label(&att.name, index);
                                                             v_flex()
                                                                 .id(("sent-attachment", turn.id * 100 + index))
                                                                 .gap_1()
@@ -306,6 +298,23 @@ impl AgentCockpitApp {
                                                 .when(!displayed_text.is_empty(), |bubble| {
                                                     if expanded && displayed_text.len() > 8_000 {
                                                         let capped = clip_chars(displayed_text, 8_000);
+                                                        let wrapped = soft_wrap_long_tokens(&capped);
+                                                        let user_fg = cx.theme().foreground;
+                                                        let body_el: gpui::AnyElement =
+                                                            if crate::flat_emoji::contains_emoji(&wrapped) {
+                                                                crate::flat_emoji::render_text_with_flat_emojis_auto(
+                                                                    &wrapped,
+                                                                    crate::readability::text(14.),
+                                                                    user_fg,
+                                                                )
+                                                            } else {
+                                                                div()
+                                                                    .w_full()
+                                                                    .min_w_0()
+                                                                    .whitespace_normal()
+                                                                    .child(wrapped)
+                                                                    .into_any_element()
+                                                            };
                                                         bubble.child(
                                                             v_flex()
                                                                 .w_full()
@@ -318,8 +327,7 @@ impl AgentCockpitApp {
                                                                         .min_w_0()
                                                                         .max_h(ui_px(360.))
                                                                         .overflow_y_scroll()
-                                                                        .whitespace_normal()
-                                                                        .child(soft_wrap_long_tokens(&capped)),
+                                                                        .child(body_el),
                                                                 )
                                                                 .child(
                                                                     div()
@@ -349,13 +357,24 @@ impl AgentCockpitApp {
                                                                 ),
                                                         )
                                                     } else {
-                                                        bubble.child(
-                                                            div()
-                                                                .w_full()
-                                                                .min_w_0()
-                                                                .whitespace_normal()
-                                                                .child(soft_wrap_long_tokens(displayed_text)),
-                                                        )
+                                                        let wrapped = soft_wrap_long_tokens(displayed_text);
+                                                        if crate::flat_emoji::contains_emoji(&wrapped) {
+                                                            bubble.child(
+                                                                crate::flat_emoji::render_text_with_flat_emojis_auto(
+                                                                    &wrapped,
+                                                                    crate::readability::text(14.),
+                                                                    cx.theme().foreground,
+                                                                ),
+                                                            )
+                                                        } else {
+                                                            bubble.child(
+                                                                div()
+                                                                    .w_full()
+                                                                    .min_w_0()
+                                                                    .whitespace_normal()
+                                                                    .child(wrapped),
+                                                            )
+                                                        }
                                                     }
                                                 })
                                                 .when(preview.is_some(), |bubble| bubble.child(
@@ -385,6 +404,10 @@ impl AgentCockpitApp {
                                         .when_some(steer_status, |col, status_txt| {
                                             let display_status = if steer_seen {
                                                 status_txt
+                                                    .replace("✓✓ ", "")
+                                                    .replace("✓ ", "")
+                                                    .replace("✓✓", "")
+                                                    .replace('✓', "")
                                             } else {
                                                 status_txt.replace("⏳ ", "")
                                             };
@@ -429,6 +452,48 @@ impl AgentCockpitApp {
                                                                     .child(display_status),
                                                             ),
                                                     )
+                                                    .when(!steer_seen, |row| {
+                                                        let err_bg = crate::theme::rgba_with_alpha(pal.err_hex, 0.14);
+                                                        let err_col = pal.err;
+                                                        row.child(
+                                                            h_flex()
+                                                                .id(("steer-cancel-bubble", uturn_id))
+                                                                .h(ui_px(20.))
+                                                                .px(ui_px(8.))
+                                                                .gap(ui_px(4.))
+                                                                .rounded_full()
+                                                                .border_1()
+                                                                .border_color(crate::theme::rgba_with_alpha(pal.err_hex, 0.32))
+                                                                .bg(err_bg)
+                                                                .items_center()
+                                                                .cursor_pointer()
+                                                                .text_color(err_col)
+                                                                .hover(move |s| {
+                                                                    s.bg(pal.err).text_color(pal.primary_fg)
+                                                                })
+                                                                .tooltip(|w, cx| {
+                                                                    make_wrapped_tooltip(
+                                                                        crate::i18n::t(
+                                                                            "Cancel this Guide message and return it to the composer (0 tokens spent)",
+                                                                            "Cancelar este mensaje de Guía y devolverlo al compositor (0 tokens gastados)",
+                                                                        )
+                                                                        .into(),
+                                                                        w,
+                                                                        cx,
+                                                                    )
+                                                                })
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                    this.cancel_pending_steer(uturn_id, true, window, cx);
+                                                                }))
+                                                                .child(Icon::new(LucideIconName::Close).size(ui_px(10.)))
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(ui_px(10.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .child(crate::i18n::t("Cancel", "Cancelar")),
+                                                                ),
+                                                        )
+                                                    })
                                                     .when(can_send_steer_now && is_user_hovered, |row| {
                                                         row.child(
                                                             h_flex()

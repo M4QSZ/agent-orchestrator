@@ -446,8 +446,10 @@ impl AgentCockpitApp {
                                 h_flex()
                                     .w_full()
                                     .flex_shrink_0()
+                                    .occlude()
+                                    .bg(modal_bg)
                                     .pt(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
-                                    .pb(ui_px(4.))
+                                    .pb(ui_px(6.))
                                     .pl(if narrow_vp { ui_px(12.) } else { ui_px(16.) })
                                     .pr(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
                                     .items_center()
@@ -637,7 +639,8 @@ impl AgentCockpitApp {
                                             .overflow_y_scroll()
                                             .overflow_x_hidden()
                                             .px(if narrow_vp { ui_px(12.) } else { ui_px(20.) })
-                                            .py(if narrow_vp { ui_px(10.) } else { ui_px(16.) })
+                                            .pt(if narrow_vp { ui_px(10.) } else { ui_px(14.) })
+                                            .pb(ui_px(28.))
                                             .child(match modal {
                                                 ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
                                                 ActiveModal::Skills => self.render_skills_modal(cx).into_any_element(),

@@ -225,7 +225,7 @@ mod tests {
             super::super::radius::control()
         );
         assert_eq!(
-            concentric_radius(super::super::radius::CONTROL, 4.0),
+            concentric_radius(super::super::radius::CONTROL, 2.0),
             super::super::radius::compact()
         );
         assert_eq!(

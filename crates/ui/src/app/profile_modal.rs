@@ -681,15 +681,9 @@ impl AgentCockpitApp {
                         })
                 };
                 let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
-                let enter_card = v_flex()
-                    .w_full()
-                    .p_3p5()
-                    .gap_2p5()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(modal_surface_bg(is_dark))
-                    .border_1()
-                    .border_color(pal.hairline)
+                let enter_card = crate::theme::controls::settings_surface(
+                    v_flex().w_full().gap_2p5(),
+                )
                     .child(
                         h_flex()
                             .items_center()
@@ -765,7 +759,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .gap_3p5()
                     .child(enter_card)
-                    .child(v_flex().gap_1().p_3().rounded(crate::theme::radius::surface()).bg(pal.pill_bg)
+                    .child(crate::theme::controls::settings_surface(v_flex().w_full().gap_1p5())
                         .child(gpui_kit::component::checkbox::Checkbox::new("confirm-section-delete")
                             .label(crate::i18n::t("Confirm before deleting tasks and sections", "Confirmar al eliminar tareas y secciones"))
                             .checked(!self.skip_list_delete_prompt)

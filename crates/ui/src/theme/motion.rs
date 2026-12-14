@@ -40,17 +40,17 @@ pub(crate) fn configure(cx: &mut gpui::App) {
 // All three pane implementations animate in logical pixels. Critical damping
 // and an analytic step keep them in sync at 30, 60 and 120 Hz.
 pub(crate) fn panel_spring() -> gpui::SpringConfig {
-    gpui::spring(40. * 40., 80., 1.)
+    gpui::spring(22. * 22., 44., 1.)
 }
 
 pub(crate) fn quick_spring() -> gpui::SpringConfig {
-    gpui::spring(48. * 48., 96., 1.)
+    gpui::spring(28. * 28., 56., 1.)
 }
 
-// A short vertical settle on an infrequent dialog. At rest no offset remains.
+// A smooth vertical settle on an infrequent dialog. At rest no offset remains.
 // Do not scale the text or change the measured height of a scrolling surface.
 pub(crate) fn card_offset(progress: f32) -> f32 {
-    7. * (1. - progress) * (1. - 2. * progress)
+    12. * (1. - progress) * (1. - 1.6 * progress)
 }
 
 pub(crate) fn pressed(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
@@ -61,11 +61,11 @@ pub(crate) fn pressed(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui:
 }
 
 fn ease_out(t: f32) -> f32 {
-    1. - (1. - t).powi(3)
+    1. - (1. - t).powi(4)
 }
 
 pub(crate) fn entrance() -> Animation {
-    Animation::new(Duration::from_millis(190)).with_easing(ease_out)
+    Animation::new(Duration::from_millis(340)).with_easing(ease_out)
 }
 
 // A relative offset leaves the final height and the scroll anchor intact.
@@ -75,7 +75,31 @@ pub(crate) fn reveal<E: IntoElement + Styled + 'static>(
 ) -> impl IntoElement {
     element.with_animation(
         id,
-        Animation::new(Duration::from_millis(150)).with_easing(ease_out),
+        Animation::new(Duration::from_millis(290)).with_easing(ease_out),
+        |el, t| el.opacity(t).relative().top(crate::readability::ui_px(-8. * (1. - t))),
+    )
+}
+
+#[allow(dead_code)]
+pub(crate) fn popover<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(Duration::from_millis(280)).with_easing(ease_out),
+        |el, t| el.opacity(t).relative().top(crate::readability::ui_px(-6. * (1. - t))),
+    )
+}
+
+#[allow(dead_code)]
+pub(crate) fn tab_switch<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(Duration::from_millis(300)).with_easing(ease_out),
         |el, t| el.opacity(t).relative().top(crate::readability::ui_px(-4. * (1. - t))),
     )
 }
@@ -93,7 +117,7 @@ pub(crate) fn selection<E: IntoElement + Styled + 'static>(
     element: E,
     id: impl Into<ElementId>,
 ) -> impl IntoElement {
-    element.with_animation(id, Animation::new(Duration::from_millis(210)), |el, t| {
+    element.with_animation(id, Animation::new(Duration::from_millis(320)), |el, t| {
         let (x, y) = selection_offset(t);
         el.relative().left(px(x)).top(px(y))
     })
@@ -110,8 +134,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn panes_and_feedback_rest_before_300_ms_without_overshooting() {
-        for (spring, limit) in [(panel_spring(), 265), (quick_spring(), 235)] {
+    fn panes_and_feedback_rest_smoothly_without_overshooting() {
+        for (spring, limit) in [(panel_spring(), 460), (quick_spring(), 380)] {
             for tick in [8, 16, 33, 40] {
                 let mut state = gpui::SpringState::default();
                 let mut elapsed = 0;
@@ -121,7 +145,11 @@ mod tests {
                     state = next;
                     elapsed += tick;
                 }
-                assert!(elapsed <= limit && spring.is_settled(state, 1., 0.001));
+                assert!(
+                    elapsed <= limit && spring.is_settled(state, 1., 0.001),
+                    "spring failed to settle within {limit}ms at tick={tick}ms (elapsed={elapsed}ms, pos={})",
+                    state.position
+                );
             }
         }
     }
@@ -132,7 +160,7 @@ mod tests {
         assert_eq!(selection_offset(0.), (0., 0.));
         assert_eq!(selection_offset(1.), (0., 0.));
         assert_eq!(selection_offset(0.5), (0., -3.));
-        assert_eq!((card_offset(0.), card_offset(1.)), (7., 0.));
+        assert_eq!((card_offset(0.), card_offset(1.)), (12., 0.));
         let mut last = 0.;
         for i in 0..=100 {
             let t = i as f32 / 100.;
@@ -140,7 +168,7 @@ mod tests {
             let (x, y) = selection_offset(t);
             assert!((-1.0..=1.).contains(&x));
             assert!((-3.01..=0.).contains(&y));
-            assert!((-0.88..=7.).contains(&card_offset(ease_out(t))));
+            assert!((-0.70..=12.).contains(&card_offset(ease_out(t))));
             last = ease_out(t);
         }
     }

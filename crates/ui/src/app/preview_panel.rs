@@ -24,18 +24,33 @@ impl AgentCockpitApp {
         cx: &Context<Self>,
     ) -> TextView {
         let open = Self::chat_link_opener(cx);
-        TextView::new(state).on_link_click(move |url, event, window, cx| {
-            let activate = match event {
-                gpui::ClickEvent::Mouse(click) => {
-                    matches!(click.up.button, gpui::MouseButton::Left | gpui::MouseButton::Middle)
+        let open_for_emoji: Arc<dyn Fn(&str, &mut Window, &mut gpui::App) + Send + Sync> =
+            Arc::new(open.clone());
+        TextView::new(state)
+            .markdown_block_parser(crate::flat_emoji::parse_emoji_markdown_block)
+            .markdown_block_renderer(
+                crate::flat_emoji::EMOJI_MARKDOWN_BLOCK_NAME,
+                move |node, window, cx| {
+                    crate::flat_emoji::render_emoji_markdown_block(
+                        node,
+                        window,
+                        cx,
+                        open_for_emoji.clone(),
+                    )
+                },
+            )
+            .on_link_click(move |url, event, window, cx| {
+                let activate = match event {
+                    gpui::ClickEvent::Mouse(click) => {
+                        matches!(click.up.button, gpui::MouseButton::Left | gpui::MouseButton::Middle)
+                    }
+                    gpui::ClickEvent::Keyboard(_) => true,
+                    gpui::ClickEvent::Touch(click) => !click.long_press,
+                };
+                if activate {
+                    open(url, window, cx);
                 }
-                gpui::ClickEvent::Keyboard(_) => true,
-                gpui::ClickEvent::Touch(click) => !click.long_press,
-            };
-            if activate {
-                open(url, window, cx);
-            }
-        })
+            })
     }
 
     pub(in crate::app) fn chat_link_opener(

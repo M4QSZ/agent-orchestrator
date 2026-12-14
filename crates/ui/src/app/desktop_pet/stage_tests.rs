@@ -217,3 +217,43 @@ fn meetings_are_consumed_once_and_do_not_pair_stale_or_hidden_pets() {
     assert_eq!(bob.incoming.take().unwrap().pose(), Some("greet-left"));
     assert!(bob.spot.is_none());
 }
+
+#[test]
+fn floating_card_expands_smoothly_for_long_latest_reply_and_keeps_pet_anchored() {
+    let area = Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(900.)));
+    let short_h = super::desired_bubble_height("Hi!", false, false);
+    let long_reply = "Line of helpful response text for testing smooth expansion.\n".repeat(12);
+    let long_h = super::desired_bubble_height(&long_reply, false, false);
+    assert_eq!(short_h, super::HEIGHT);
+    assert!(long_h > short_h);
+    assert!(long_h <= super::MAX_HEIGHT);
+
+    let mut stage = Stage::new();
+    let closed = Bounds::new(point(px(500.), px(700.)), size(px(SMALL), px(SMALL)));
+    let open = stage.layout(closed, area, true, false);
+    stage.set_target_bubble_height(long_h, 900.0);
+    assert!(stage.is_expanding());
+    let before_h = stage.current_bubble_height();
+    assert!(stage.step_bubble_height(0.016, false));
+    assert!(stage.current_bubble_height() > before_h);
+    assert!(stage.current_bubble_height() < long_h);
+    let expanded = stage.layout(open, area, true, false);
+    assert_eq!(expanded.bottom(), closed.bottom());
+
+    // Reduced motion snaps directly to the target height.
+    assert!(stage.step_bubble_height(0.016, true));
+    assert!((stage.current_bubble_height() - long_h).abs() < 0.01);
+    let settled = stage.layout(expanded, area, true, false);
+    assert_eq!(stage.layout(settled, area, false, false), closed);
+}
+
+#[test]
+fn idle_pet_reflects_active_preset_pose_without_overriding_reactions() {
+    let mut stage = Stage::new();
+    assert_eq!(stage.pose_with_preset("idle", Some("coding")), "coding");
+    assert_eq!(stage.pose_with_preset("idle", Some("creative")), "creative");
+    assert_eq!(stage.pose_with_preset("idle", Some("basic")), "basic");
+    assert_eq!(stage.pose_with_preset("thinking", Some("coding")), "thinking");
+    stage.react("pet");
+    assert_eq!(stage.pose_with_preset("idle", Some("coding")), "pet");
+}

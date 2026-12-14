@@ -89,14 +89,60 @@ pub(super) fn bg_delegate_path(task_id: &str) -> std::path::PathBuf {
     bg_delegates_dir().join(format!("{safe}.json"))
 }
 
+const MAX_IN_MEMORY_BG_JOBS: usize = 48;
+const MAX_BG_REPORT_BYTES: usize = 64 * 1024;
+
+pub(super) fn cap_bg_report(report: Option<String>) -> Option<String> {
+    let raw = report?;
+    if raw.len() <= MAX_BG_REPORT_BYTES {
+        return Some(raw);
+    }
+    let head_cap = MAX_BG_REPORT_BYTES / 2;
+    let tail_cap = MAX_BG_REPORT_BYTES / 2 - 96;
+    let mut head_end = head_cap.min(raw.len());
+    while head_end > 0 && !raw.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = raw.len().saturating_sub(tail_cap);
+    while tail_start < raw.len() && !raw.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    Some(format!(
+        "{}\n\n[... report truncated ({} bytes omitted for RAM/token efficiency) ...]\n\n{}",
+        &raw[..head_end],
+        raw.len().saturating_sub(head_end + (raw.len() - tail_start)),
+        &raw[tail_start..]
+    ))
+}
+
+pub(super) fn insert_bg_job_bounded(
+    map: &mut BTreeMap<String, BackgroundDelegateJob>,
+    mut job: BackgroundDelegateJob,
+) {
+    job.report = cap_bg_report(job.report);
+    map.insert(job.task_id.clone(), job);
+    while map.len() > MAX_IN_MEMORY_BG_JOBS {
+        let evict_id = map
+            .values()
+            .filter(|j| j.status != "running")
+            .min_by_key(|j| j.started_at_utc)
+            .or_else(|| map.values().min_by_key(|j| j.started_at_utc))
+            .map(|j| j.task_id.clone());
+        let Some(id) = evict_id else { break };
+        map.remove(&id);
+    }
+}
+
 pub(super) fn save_bg_delegate_job(job: &BackgroundDelegateJob) {
+    let mut bounded = job.clone();
+    bounded.report = cap_bg_report(bounded.report);
     if let Ok(mut guard) = bg_delegate_store().lock() {
-        guard.insert(job.task_id.clone(), job.clone());
+        insert_bg_job_bounded(&mut guard, bounded.clone());
     }
     let dir = bg_delegates_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(bytes) = serde_json::to_vec_pretty(job) {
-        let _ = crate::workspace_state::atomic_write_bytes(&bg_delegate_path(&job.task_id), &bytes);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&bounded) {
+        let _ = crate::workspace_state::atomic_write_bytes(&bg_delegate_path(&bounded.task_id), &bytes);
     }
 }
 
@@ -107,7 +153,7 @@ pub(super) fn load_bg_delegate_job(task_id: &str) -> Option<BackgroundDelegateJo
         if reconcile_orphaned_bg_job(&mut job) {
             save_bg_delegate_job(&job);
         } else if let Ok(mut guard) = bg_delegate_store().lock() {
-            guard.insert(job.task_id.clone(), job.clone());
+            insert_bg_job_bounded(&mut guard, job.clone());
         }
         return Some(job);
     }
@@ -175,5 +221,45 @@ pub(super) struct DelegateRunOutcome {
     pub(super) input_tokens: u64,
     pub(super) output_tokens: u64,
     pub(super) elapsed_ms: u64,
+}
+
+#[cfg(test)]
+mod cache_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn bg_delegate_store_bounds_entries_and_caps_oversized_reports() {
+        let mut map = BTreeMap::new();
+        for i in 0..(MAX_IN_MEMORY_BG_JOBS + 16) {
+            let job = BackgroundDelegateJob {
+                task_id: format!("bg-{i:04}"),
+                status: if i == MAX_IN_MEMORY_BG_JOBS + 15 { "running".into() } else { "completed".into() },
+                engine: "Codex CLI".into(),
+                model: "gpt-6.2-sol".into(),
+                mode: "edición".into(),
+                working_dir: ".".into(),
+                task_preview: "demo".into(),
+                started_at_utc: i as i64,
+                finished_at_utc: None,
+                elapsed_ms: Some(10),
+                timeout_secs: 60,
+                ok: Some(true),
+                report: Some("x".repeat(MAX_BG_REPORT_BYTES + 10_000)),
+                modified_files: Vec::new(),
+                analyzed_files: Vec::new(),
+                tool_steps: Vec::new(),
+                input_tokens: 0,
+                output_tokens: 0,
+                owner_pid: None,
+            };
+            insert_bg_job_bounded(&mut map, job);
+        }
+        assert_eq!(map.len(), MAX_IN_MEMORY_BG_JOBS);
+        assert!(!map.contains_key("bg-0000"));
+        let newest = map.get(&format!("bg-{:04}", MAX_IN_MEMORY_BG_JOBS + 15)).unwrap();
+        let rep = newest.report.as_deref().unwrap();
+        assert!(rep.len() <= MAX_BG_REPORT_BYTES + 256);
+        assert!(rep.contains("report truncated"));
+    }
 }
 

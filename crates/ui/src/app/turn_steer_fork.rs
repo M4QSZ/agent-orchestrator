@@ -270,7 +270,7 @@ impl AgentCockpitApp {
                             .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳'))
                     {
                         turn.status_reason = Some(format!(
-                            "Guiar · ✓✓ Visto por la IA a las {seen_hm} (en vivo · {})",
+                            "Guiar · Visto por la IA a las {seen_hm} (en vivo · {})",
                             receipt.via
                         ));
                         changed = true;
@@ -330,6 +330,88 @@ impl AgentCockpitApp {
                 self.prompt_opt_notice = Some(crate::i18n::format_text!("Could not send the live correction. {e}", "No se pudo enviar corrección en vivo: {e}"));
             }
         }
+        cx.notify();
+    }
+
+    /// #26 — Modo Guía: cancelar un mensaje enviado (pendiente de lectura o en cola) para ahorrar tokens
+    /// y devolver su texto/adjuntos al compositor si `restore_to_composer` es true.
+    pub(in crate::app) fn cancel_pending_steer(
+        &mut self,
+        turn_id: usize,
+        restore_to_composer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use orchestrator_runtime::coordination::{read_peer_messages, send_peer_message};
+        let Some(tid) = self.active_thread else {
+            return;
+        };
+        let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) else {
+            return;
+        };
+        let Some(pos) = th
+            .turns
+            .iter()
+            .position(|t| t.id == turn_id && pending_steer(t))
+        else {
+            return;
+        };
+        let removed = th.turns.remove(pos);
+        let expected_payload = steer_payload(&removed.user_text, &removed.attachments);
+        let tid_str = tid.to_string();
+        // Drain peer inbox and put back everything except the cancelled steer entry.
+        let mut dropped_one = false;
+        for msg in read_peer_messages(&tid_str, true) {
+            if !dropped_one
+                && msg.is_user_steer_for(&tid_str)
+                && (msg.body == expected_payload
+                    || msg.body.trim() == removed.user_text.trim()
+                    || expected_payload.starts_with(msg.body.trim()))
+            {
+                dropped_one = true;
+                continue;
+            }
+            let _ = send_peer_message(&msg.from_thread, &msg.to_thread, &msg.kind, &msg.body);
+        }
+        if let Some(pending_atts) = self.pending_steer_attachments.get_mut(&tid) {
+            for att in &removed.attachments {
+                if let Some(idx) = pending_atts.iter().position(|a| a.path == att.path) {
+                    pending_atts.remove(idx);
+                }
+            }
+            if pending_atts.is_empty() {
+                self.pending_steer_attachments.remove(&tid);
+            }
+        }
+        if restore_to_composer {
+            let current = self.prompt_input.read(cx).value().to_string();
+            let restored = if current.trim().is_empty() {
+                removed.user_text.clone()
+            } else if removed.user_text.trim().is_empty() {
+                current
+            } else {
+                format!("{}\n{}", removed.user_text.trim(), current)
+            };
+            self.prompt_input.update(cx, |input, cx| {
+                input.set_value(restored, window, cx);
+                input.focus(window, cx);
+            });
+            self.draft_was_empty = false;
+            for att in removed.attachments {
+                if !self.attachments.iter().any(|a| a.path == att.path) {
+                    self.attachments.push(att);
+                }
+            }
+            self.schedule_draft_write(true, cx);
+        }
+        self.prompt_opt_notice = Some(
+            crate::i18n::t(
+                "Guide message cancelled — zero tokens spent.",
+                "Mensaje de Guía cancelado — 0 tokens gastados.",
+            )
+            .to_string(),
+        );
+        self.save_workspace_snapshot();
         cx.notify();
     }
 

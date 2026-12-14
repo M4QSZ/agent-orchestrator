@@ -5,10 +5,18 @@
 //!   o encapsula vía `wsl.exe -- bash -lc ...` con conversión `C:\... <-> /mnt/c/...` y siempre `CREATE_NO_WINDOW` (`0x0800_0000`).
 
 use std::ffi::OsStr;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use super::types::{ColabGpu, ColabSessionInfo, ColabUsageSnapshot};
+use super::types::{
+    ColabErrorDiagnostic, ColabErrorKind, ColabExecResult, ColabGpu, ColabSessionInfo,
+    ColabUsageSnapshot,
+};
+
+const DEFAULT_COLAB_CLI_TIMEOUT_SECS: u64 = 90;
+const PROBE_COLAB_CLI_TIMEOUT_SECS: u64 = 6;
 
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -247,6 +255,13 @@ fn resolve_unix_colab_bin() -> Option<String> {
     }
     candidates.push(Path::new("/opt/homebrew/bin/colab").to_path_buf());
     candidates.push(Path::new("/usr/local/bin/colab").to_path_buf());
+    if let Some(path_env) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            if !dir.as_os_str().is_empty() {
+                candidates.push(dir.join("colab"));
+            }
+        }
+    }
     for c in candidates {
         if c.is_file() {
             return Some(c.to_string_lossy().into_owned());
@@ -335,44 +350,380 @@ pub fn cli_install_hint_for(platform: HostPlatform) -> String {
     }
 }
 
-/// Comprueba si `google-colab-cli` (`colab`) está disponible en el entorno actual sin bloquear ventanas.
-pub fn probe_cli_availability() -> (bool, String) {
-    let inv = resolve_current_colab_invocation(&["version".into()]);
-    let ok = hidden_command(&inv.program)
-        .args(&inv.args)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    (ok, if ok { inv.mode } else { "missing".into() })
+/// Elimina el prefijo anti-XSSI de Google (`)]}'`) y secuencias ANSI para parsear JSON/tablas con fiabilidad.
+pub fn strip_xssi_and_ansi(raw: &str) -> String {
+    let mut ansi = orchestrator_core::AnsiParser::new();
+    let clean: String = ansi.parse_chunk(raw).into_iter().map(|s| s.text).collect();
+    let trimmed = clean.trim();
+    for prefix in [")]}'\r\n", ")]}'\n", ")]}',\n", ")]}'"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim().to_string();
+        }
+    }
+    trimmed.to_string()
 }
 
-/// Ejecuta `colab <args...>` y devuelve `(stdout, stderr)` por separado.
-pub fn run_colab_cli_full(colab_args: &[String]) -> Result<(String, String), String> {
+/// Clasifica un error de Google Colab CLI / OAuth / REST / Kernel con un diagnóstico accionable.
+pub fn diagnose_colab_error(detail: &str) -> ColabErrorDiagnostic {
+    let clean = strip_xssi_and_ansi(detail);
+    let low = clean.to_ascii_lowercase();
+    let (kind, remediation) = if low.contains("no such file or directory")
+        || low.contains("program not found")
+        || low.contains("no se pudo ejecutar")
+        || low.contains("command not found")
+        || low.contains("not recognized as an internal or external command")
+    {
+        (
+            ColabErrorKind::CliMissing,
+            cli_install_hint_for(HostPlatform::current()),
+        )
+    } else if low.contains("401")
+        || low.contains("403")
+        || low.contains("unauthorized")
+        || low.contains("unauthenticated")
+        || low.contains("invalid_grant")
+        || low.contains("token expired")
+        || low.contains("token has been expired")
+        || low.contains("refresherror")
+        || low.contains("not logged in")
+        || low.contains("login required")
+        || low.contains("credentials")
+        || low.contains("oauth")
+    {
+        (
+            ColabErrorKind::AuthRequired,
+            "Google Colab OAuth token is missing or expired. Run `colab usage` (or `colab auth login`) in a terminal to complete Google OAuth2 login in your browser, then retry.".into(),
+        )
+    } else if low.contains("503")
+        || low.contains("unavailable")
+        || low.contains("no capacity")
+        || low.contains("cannot connect to gpu backend")
+        || low.contains("gpu backend")
+    {
+        (
+            ColabErrorKind::CapacityUnavailable,
+            "Requested Colab GPU capacity is temporarily unavailable (HTTP 503). Retry with `gpu: \"auto\"` or `gpu: \"t4\"`.".into(),
+        )
+    } else if low.contains("429")
+        || low.contains("quota")
+        || low.contains("usage limit")
+        || low.contains("compute units")
+        || low.contains("insufficient balance")
+    {
+        (
+            ColabErrorKind::QuotaExhausted,
+            "Google Colab compute quota/usage limit reached. Check `/colab status` or stop idle runtimes before retrying.".into(),
+        )
+    } else if low.contains("session not found")
+        || low.contains("no such session")
+        || low.contains("unknown session")
+        || low.contains("no active session")
+        || low.contains("runtime disconnected")
+    {
+        (
+            ColabErrorKind::SessionNotFound,
+            "Colab session is missing or disconnected. Call `cockpit_colab(action: \"connect\")` or pass `ephemeral: true` on `run`.".into(),
+        )
+    } else if low.contains("timed out") || low.contains("timeout") {
+        (
+            ColabErrorKind::Timeout,
+            "Colab CLI or kernel execution timed out. Increase `timeout_secs` or check if `colab` is waiting for browser OAuth login (`colab usage`).".into(),
+        )
+    } else if low.contains("connection refused")
+        || low.contains("connection reset")
+        || low.contains("websocket")
+        || low.contains("ssl")
+        || low.contains("proxy")
+        || low.contains("dns")
+        || low.contains("name or service not known")
+    {
+        (
+            ColabErrorKind::NetworkOrProxy,
+            "Network/WebSocket/proxy failure reaching Google Colab. Check internet/VPN/proxy settings and retry.".into(),
+        )
+    } else if low.contains("traceback (most recent call last)")
+        || low.contains("syntaxerror")
+        || low.contains("modulenotfounderror")
+        || low.contains("runtimeerror")
+        || low.contains("valueerror")
+        || low.contains("cuda out of memory")
+    {
+        (
+            ColabErrorKind::KernelError,
+            "Remote Python kernel raised an exception. Inspect `kernel_error`/`stderr` and fix the script or install missing packages in `/content`.".into(),
+        )
+    } else {
+        (
+            ColabErrorKind::Unknown,
+            "Run `cockpit_colab(action: \"status\")` to verify CLI installation, OAuth session, and active runtimes.".into(),
+        )
+    };
+    ColabErrorDiagnostic {
+        kind,
+        message: clean.chars().take(600).collect(),
+        remediation,
+    }
+}
+
+/// Valida y normaliza una ruta remota dentro de la VM de Google Colab (por defecto bajo `/content/`).
+pub fn validate_remote_colab_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("La ruta remota de Colab no puede estar vacía.".into());
+    }
+    if trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err("La ruta remota contiene caracteres de control inválidos.".into());
+    }
+    let slashed = trimmed.replace('\\', "/");
+    if slashed.split('/').any(|seg| seg == "..") {
+        return Err("La ruta remota de Colab no puede contener traversal (`..`).".into());
+    }
+    if slashed.starts_with('/') {
+        Ok(slashed)
+    } else {
+        Ok(format!("/content/{}", slashed.trim_start_matches("./")))
+    }
+}
+
+/// Parsea la salida de `colab exec` (soporta sobres JSON de kernel Jupyter o stdout/stderr plano).
+pub fn parse_colab_exec_output(
+    session_id: &str,
+    ephemeral: bool,
+    stdout_raw: &str,
+    stderr_raw: &str,
+    elapsed_ms: u64,
+) -> ColabExecResult {
+    let clean_out = strip_xssi_and_ansi(stdout_raw);
+    let clean_err = strip_xssi_and_ansi(stderr_raw);
+
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&clean_out)
+        && val.is_object()
+    {
+        let status_str = val.get("status").and_then(|v| v.as_str()).unwrap_or("ok");
+        let mut out_parts: Vec<String> = Vec::new();
+        let mut err_parts: Vec<String> = Vec::new();
+        if let Some(s) = val.get("stdout").and_then(|v| v.as_str())
+            && !s.trim().is_empty()
+        {
+            out_parts.push(s.to_string());
+        }
+        if let Some(s) = val.get("stderr").and_then(|v| v.as_str())
+            && !s.trim().is_empty()
+        {
+            err_parts.push(s.to_string());
+        }
+        if let Some(outputs) = val.get("outputs").and_then(|v| v.as_array()) {
+            for item in outputs {
+                let kind = item.get("output_type").and_then(|v| v.as_str()).unwrap_or("");
+                if kind == "stream" {
+                    let text = item
+                        .get("text")
+                        .map(|t| {
+                            t.as_str().map(str::to_string).unwrap_or_else(|| {
+                                t.as_array()
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|x| x.as_str())
+                                            .collect::<Vec<_>>()
+                                            .join("")
+                                    })
+                                    .unwrap_or_default()
+                            })
+                        })
+                        .unwrap_or_default();
+                    if !text.is_empty() {
+                        if item.get("name").and_then(|v| v.as_str()) == Some("stderr") {
+                            err_parts.push(text);
+                        } else {
+                            out_parts.push(text);
+                        }
+                    }
+                } else if kind == "execute_result" || kind == "display_data" {
+                    if let Some(plain) = item
+                        .get("data")
+                        .and_then(|d| d.get("text/plain"))
+                        .and_then(|v| v.as_str())
+                    {
+                        out_parts.push(plain.to_string());
+                    }
+                } else if kind == "error" {
+                    let ename = item.get("ename").and_then(|v| v.as_str()).unwrap_or("Error");
+                    let evalue = item.get("evalue").and_then(|v| v.as_str()).unwrap_or("");
+                    err_parts.push(format!("{ename}: {evalue}"));
+                }
+            }
+        }
+        let mut kernel_error = None;
+        if status_str.eq_ignore_ascii_case("error") || val.get("ename").is_some() {
+            let ename = val.get("ename").and_then(|v| v.as_str()).unwrap_or("KernelError");
+            let evalue = val.get("evalue").and_then(|v| v.as_str()).unwrap_or("");
+            let tb = val
+                .get("traceback")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .filter(|s| !s.trim().is_empty());
+            kernel_error = Some(match tb {
+                Some(t) => format!("{ename}: {evalue}\n{}", strip_xssi_and_ansi(&t)),
+                None => format!("{ename}: {evalue}"),
+            });
+        }
+        if !clean_err.is_empty() {
+            err_parts.push(clean_err);
+        }
+        let ok = kernel_error.is_none() && !status_str.eq_ignore_ascii_case("error");
+        return ColabExecResult {
+            ok,
+            session_id: session_id.to_string(),
+            ephemeral,
+            stdout: out_parts.join("\n").trim().to_string(),
+            stderr: err_parts.join("\n").trim().to_string(),
+            kernel_error,
+            elapsed_ms,
+        };
+    }
+
+    // Plain stdout/stderr: filter out `[colab]` transport log lines while preserving real output.
+    let filtered_out: String = clean_out
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("[colab]"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
+    let kernel_error = if clean_err.contains("Traceback (most recent call last)")
+        || filtered_out.contains("Traceback (most recent call last)")
+    {
+        Some(if !clean_err.is_empty() {
+            clean_err.clone()
+        } else {
+            filtered_out.clone()
+        })
+    } else {
+        None
+    };
+    ColabExecResult {
+        ok: kernel_error.is_none(),
+        session_id: session_id.to_string(),
+        ephemeral,
+        stdout: filtered_out,
+        stderr: clean_err,
+        kernel_error,
+        elapsed_ms,
+    }
+}
+
+fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout_secs: u64,
+) -> Result<(Option<i32>, String, String), String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Ok(st.code()),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(format!(
+                        "Timeout tras {timeout_secs}s ejecutando `colab` (verifica login OAuth con `colab usage`)."
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    match status {
+        Ok(code) => Ok((code, stdout, stderr)),
+        Err(timeout_err) => Err(if stderr.is_empty() {
+            timeout_err
+        } else {
+            format!("{timeout_err} | stderr: {}", stderr.chars().take(240).collect::<String>())
+        }),
+    }
+}
+
+/// Comprueba si `google-colab-cli` (`colab`) está disponible en el entorno actual sin bloquear ventanas.
+pub fn probe_cli_availability() -> (bool, String) {
+    for flag in ["--version", "version"] {
+        let inv = resolve_current_colab_invocation(&[flag.into()]);
+        let mut cmd = hidden_command(&inv.program);
+        cmd.args(&inv.args);
+        if let Ok((Some(0), _, _)) = run_command_with_timeout(cmd, PROBE_COLAB_CLI_TIMEOUT_SECS) {
+            return (true, inv.mode);
+        }
+    }
+    (false, "missing".into())
+}
+
+/// Ejecuta `colab <args...>` con timeout explícito y devuelve `(stdout, stderr)` por separado.
+pub fn run_colab_cli_full_with_timeout(
+    colab_args: &[String],
+    timeout_secs: u64,
+) -> Result<(String, String), String> {
     let inv = resolve_current_colab_invocation(colab_args);
-    let out = hidden_command(&inv.program)
-        .args(&inv.args)
-        .output()
-        .map_err(|e| {
-            format!(
-                "No se pudo ejecutar `{}` ({}): {e}. {}",
-                inv.program,
-                inv.mode,
-                cli_install_hint_for(HostPlatform::current())
-            )
-        })?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if !out.status.success() {
+    let mut cmd = hidden_command(&inv.program);
+    cmd.args(&inv.args);
+    let (code, stdout, stderr) = run_command_with_timeout(cmd, timeout_secs).map_err(|e| {
+        let diag = diagnose_colab_error(&e);
+        format!(
+            "No se pudo ejecutar `{}` ({}): {}. {}",
+            inv.program, inv.mode, diag.message, diag.remediation
+        )
+    })?;
+    if code != Some(0) {
         let detail = if !stderr.is_empty() {
             stderr
         } else if !stdout.is_empty() {
             stdout
         } else {
-            format!("código de salida {:?}", out.status.code())
+            format!("código de salida {code:?}")
         };
-        return Err(format!("`colab {}` falló: {detail}", colab_args.join(" ")));
+        let diag = diagnose_colab_error(&detail);
+        return Err(format!(
+            "`colab {}` falló [{:?}]: {} ({})",
+            colab_args.join(" "),
+            diag.kind,
+            diag.message,
+            diag.remediation
+        ));
     }
     Ok((stdout, stderr))
+}
+
+/// Ejecuta `colab <args...>` y devuelve `(stdout, stderr)` por separado.
+pub fn run_colab_cli_full(colab_args: &[String]) -> Result<(String, String), String> {
+    run_colab_cli_full_with_timeout(colab_args, DEFAULT_COLAB_CLI_TIMEOUT_SECS)
 }
 
 /// Ejecuta `colab <args...>` y devuelve `stdout` combinado (o error limpio con `stderr`).
@@ -382,19 +733,30 @@ pub fn run_colab_cli(colab_args: &[String]) -> Result<String, String> {
 }
 
 /// Consulta `colab usage` incluyendo las GPUs/TPUs habilitadas en la cuenta (`eligibleGpus`)
-/// mediante `--logtostderr`, con fallback silencioso a `colab usage` estándar.
+/// mediante `--logtostderr`, con fallback silencioso a `colab usage` estándar salvo fallo de auth/timeout.
 pub fn query_colab_usage_with_capabilities() -> Result<ColabUsageSnapshot, String> {
-    if let Ok((stdout, stderr)) =
-        run_colab_cli_full(&["--logtostderr".into(), "usage".into()])
-    {
-        let mut snap = parse_colab_usage(&stdout);
-        merge_ccu_capabilities_from_text(&mut snap, &stderr);
-        if snap.eligible_gpus.is_empty() {
-            merge_ccu_capabilities_from_text(&mut snap, &stdout);
+    match run_colab_cli_full_with_timeout(&["--logtostderr".into(), "usage".into()], 30) {
+        Ok((stdout, stderr)) => {
+            let mut snap = parse_colab_usage(&stdout);
+            merge_ccu_capabilities_from_text(&mut snap, &stderr);
+            if snap.eligible_gpus.is_empty() {
+                merge_ccu_capabilities_from_text(&mut snap, &stdout);
+            }
+            return Ok(snap);
         }
-        return Ok(snap);
+        Err(err) => {
+            let diag = diagnose_colab_error(&err);
+            if matches!(
+                diag.kind,
+                ColabErrorKind::AuthRequired | ColabErrorKind::Timeout | ColabErrorKind::CliMissing
+            ) {
+                return Err(err);
+            }
+        }
     }
-    let raw = run_colab_cli(&["usage".into()])?;
+    let raw = run_colab_cli_full_with_timeout(&["usage".into()], 30).map(|(o, e)| {
+        if !o.is_empty() { o } else { e }
+    })?;
     Ok(parse_colab_usage(&raw))
 }
 
@@ -408,21 +770,34 @@ pub(super) fn run_colab_exec_script_with_timeout(
     python_code: &str,
     timeout_secs: u32,
 ) -> Result<String, String> {
+    let (stdout, stderr) = run_colab_exec_script_full(session_id, python_code, timeout_secs)?;
+    Ok(if !stdout.is_empty() { stdout } else { stderr })
+}
+
+pub(super) fn run_colab_exec_script_full(
+    session_id: &str,
+    python_code: &str,
+    timeout_secs: u32,
+) -> Result<(String, String), String> {
     let ts = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let pid = std::process::id();
     let tmp_path = std::env::temp_dir().join(format!("cockpit_colab_exec_{pid}_{ts}.py"));
     std::fs::write(&tmp_path, python_code)
         .map_err(|e| format!("No se pudo escribir script temporal para `colab exec`: {e}"))?;
     let path_str = tmp_path.to_string_lossy().into_owned();
-    let res = run_colab_cli(&[
-        "exec".into(),
-        "-s".into(),
-        session_id.to_string(),
-        "--timeout".into(),
-        timeout_secs.to_string(),
-        "-f".into(),
-        path_str,
-    ]);
+    let cli_timeout = u64::from(timeout_secs).saturating_add(20);
+    let res = run_colab_cli_full_with_timeout(
+        &[
+            "exec".into(),
+            "-s".into(),
+            session_id.to_string(),
+            "--timeout".into(),
+            timeout_secs.to_string(),
+            "-f".into(),
+            path_str,
+        ],
+        cli_timeout,
+    );
     let _ = std::fs::remove_file(&tmp_path);
     res
 }
@@ -610,9 +985,10 @@ pub fn build_ssh_tunnel_command(
     }
 }
 
-/// Parsea la salida de `colab sessions` (soporta JSON o tabla/texto humano).
+/// Parsea la salida de `colab sessions` (soporta JSON, prefijo XSSI `)]}'`, ANSI o tabla/texto humano).
 pub fn parse_colab_sessions(output: &str) -> Vec<ColabSessionInfo> {
-    let trimmed = output.trim();
+    let cleaned = strip_xssi_and_ansi(output);
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
@@ -758,7 +1134,8 @@ pub fn parse_colab_sessions(output: &str) -> Vec<ColabSessionInfo> {
 /// Parsea la salida de `colab usage` extrayendo `CU/hr`, balance restante, sesiones activas
 /// y capacidades GPU/TPU de la cuenta (`eligibleGpus`, `ineligibleGpus`, `eligibleTpus`).
 pub fn parse_colab_usage(output: &str) -> ColabUsageSnapshot {
-    let trimmed = output.trim();
+    let cleaned = strip_xssi_and_ansi(output);
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return ColabUsageSnapshot::default();
     }
@@ -999,24 +1376,27 @@ fn first_number_after_keyword(line: &str) -> Option<f64> {
     None
 }
 
-/// Intenta extraer un `session_id` desde la salida de `colab start`.
+/// Intenta extraer un `session_id` desde la salida de `colab start` / `colab new`.
 pub fn extract_session_id(output: &str) -> Option<String> {
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(output.trim())
+    let cleaned = strip_xssi_and_ansi(output);
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(cleaned.trim())
         && let Some(id) = val
             .get("session_id")
+            .or_else(|| val.get("sessionId"))
             .or_else(|| val.get("id"))
+            .or_else(|| val.get("name"))
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
     {
         return Some(id.trim().to_string());
     }
-    for line in output.lines() {
+    for line in cleaned.lines() {
         let low = line.to_ascii_lowercase();
         if low.contains("session")
-            && let Some((_, rest)) = line.split_once(':')
+            && let Some((_, rest)) = line.split_once(':').or_else(|| line.split_once('='))
             && let Some(tok) = rest.split_whitespace().next()
         {
-            let clean = tok.trim_matches(|c: char| matches!(c, '\'' | '"' | ',' | '.' | '(' | ')'));
+            let clean = tok.trim_matches(|c: char| matches!(c, '\'' | '"' | ',' | '.' | '(' | ')' | '[' | ']'));
             if clean.len() >= 3 {
                 return Some(clean.to_string());
             }

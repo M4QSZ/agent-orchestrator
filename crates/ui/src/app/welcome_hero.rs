@@ -366,4 +366,460 @@ impl AgentCockpitApp {
             )
     }
 
+    /// Derives a harmonious 3-stop luminous aura palette from the active pet's accent hue,
+    /// cleanly tuned for both Light and Dark themes (and Monochrome mode).
+    pub(in crate::app) fn assistant_aura_colors(
+        accent_rgb: u32,
+        is_dark: bool,
+        mono: bool,
+        muted: gpui::Hsla,
+    ) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+        if mono {
+            let h = muted.hue.into_positive_degrees() / 360.0;
+            let base = if is_dark {
+                gpui::hsla(h, 0.04, 0.72, 1.0)
+            } else {
+                gpui::hsla(h, 0.04, 0.42, 1.0)
+            };
+            return (base, base, base);
+        }
+        let raw = gpui::rgb_to_hsla(rgb(accent_rgb));
+        let h = raw.hue.into_positive_degrees() / 360.0;
+        let sat = if raw.saturation < 0.14 {
+            // Soft Ice/Pearl accents get a gentle ethereal cool-lavender sheen.
+            0.38
+        } else {
+            raw.saturation.clamp(0.45, 0.88)
+        };
+        let l_main = if is_dark {
+            raw.lightness.clamp(0.52, 0.68)
+        } else {
+            raw.lightness.clamp(0.48, 0.64)
+        };
+        let primary = gpui::hsla(h, sat, l_main, 1.0);
+        let secondary = gpui::hsla((h + 0.075).rem_euclid(1.0), (sat * 0.92).min(0.86), l_main, 1.0);
+        let tertiary = gpui::hsla((h - 0.065).rem_euclid(1.0), (sat * 0.85).min(0.82), l_main, 1.0);
+        (primary, secondary, tertiary)
+    }
+
+    /// Dynamic per-pet radial/linear aura & mesh-style glow backdrop behind the Assistant Chat.
+    /// Adapts smoothly between Light & Dark mode and softens once a conversation is open.
+    pub(in crate::app) fn render_assistant_aura_backdrop(
+        &self,
+        is_empty: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let bot = self.active_bot();
+        let is_dark = cx.theme().is_dark();
+        let mono = self.theme_monochrome_accent;
+        let (primary, secondary, tertiary) = Self::assistant_aura_colors(
+            bot.accent_rgb_u32(),
+            is_dark,
+            mono,
+            cx.theme().muted_foreground,
+        );
+
+        let wash_top = if is_empty {
+            if is_dark { 0.16 } else { 0.15 }
+        } else if is_dark {
+            0.10
+        } else {
+            0.09
+        };
+        let orb_scale = if is_empty { 1.0 } else { 0.55 };
+        let orb_outer = (if is_dark { 0.11 } else { 0.12 }) * orb_scale;
+        let orb_mid = (if is_dark { 0.09 } else { 0.10 }) * orb_scale;
+        let orb_core = (if is_dark { 0.07 } else { 0.08 }) * orb_scale;
+
+        let vertical_wash = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(primary.opacity(wash_top), 0.0),
+            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.72 } else { 0.42 }),
+        );
+        let diagonal_mesh = gpui::linear_gradient(
+            135.,
+            gpui::linear_color_stop(tertiary.opacity(wash_top * 0.65), 0.0),
+            gpui::linear_color_stop(primary.opacity(0.0), 0.58),
+        );
+
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .child(div().absolute().inset_0().bg(vertical_wash))
+            .child(div().absolute().inset_0().bg(diagonal_mesh))
+            // Soft layered ambient aura orbs (mesh-style translucent glow).
+            .child(
+                div()
+                    .absolute()
+                    .top(ui_px(if is_empty { 40. } else { -80. }))
+                    .left_1_2()
+                    .ml(ui_px(-260.))
+                    .w(ui_px(520.))
+                    .h(ui_px(if is_empty { 360. } else { 220. }))
+                    .rounded_full()
+                    .bg(primary.opacity(orb_outer)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(ui_px(if is_empty { 90. } else { -60. }))
+                    .left_1_2()
+                    .ml(ui_px(-180.))
+                    .w(ui_px(360.))
+                    .h(ui_px(if is_empty { 240. } else { 150. }))
+                    .rounded_full()
+                    .bg(secondary.opacity(orb_mid)),
+            )
+            .when(is_empty, |layer| {
+                layer
+                    .child(
+                        div()
+                            .absolute()
+                            .top(ui_px(120.))
+                            .left_1_2()
+                            .ml(ui_px(-310.))
+                            .w(ui_px(260.))
+                            .h(ui_px(220.))
+                            .rounded_full()
+                            .bg(tertiary.opacity(orb_core)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(ui_px(140.))
+                            .left_1_2()
+                            .ml(ui_px(70.))
+                            .w(ui_px(250.))
+                            .h(ui_px(210.))
+                            .rounded_full()
+                            .bg(secondary.opacity(orb_core)),
+                    )
+            })
+    }
+
+    /// Differentiated Assistant Chat centered empty-state hero:
+    /// Live animated pet with concentric aura rings, Plus Jakarta Sans greeting with
+    /// accent highlight word, 3 independent preset toggles, and contextual starter pills.
+    pub(in crate::app) fn render_assistant_welcome_hero(
+        &self,
+        chat_area_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let bot = self.active_bot();
+        let profile_id = bot.profile_id;
+        let pet_id = desktop_pet::effective_pet_id(bot);
+        let name = bot.display_name().to_owned();
+        let tagline = if bot.enabled {
+            bot.role_tagline.clone()
+        } else {
+            crate::i18n::t("Companion paused", "Mascota en pausa").to_string()
+        };
+        let memory_count = bot.memory_notes.len();
+        let compact = chat_area_w < 500.;
+        let english = self.ui_language.code() == "en";
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let pal = crate::theme::current_palette();
+        let (primary, secondary, _) = Self::assistant_aura_colors(
+            bot.accent_rgb_u32(),
+            is_dark,
+            pal.monochrome,
+            muted,
+        );
+        let preset_state = desktop_pet::presets::current_presets(cx);
+
+        let pet_side = if compact { 78. } else { 96. };
+        let halo_outer = pet_side + 36.;
+        let halo_inner = pet_side + 16.;
+        let title_px = if compact { 22. } else { 27. };
+
+        let customize_tip = crate::i18n::t("Customize companion", "Personalizar mascota");
+        let memory_label = if english {
+            format!("Memory ({memory_count})")
+        } else {
+            format!("Memoria ({memory_count})")
+        };
+
+        // Contextual quick-action pills tailored to whichever independent preset(s) are active!
+        let starters: [(&'static str, &'static str); 3] = if preset_state.coding {
+            [
+                (
+                    crate::i18n::t("Debug an issue", "Depurar un error"),
+                    crate::i18n::t(
+                        "Help me debug an issue. Ask me for the error message and relevant code.",
+                        "Ayúdame a depurar un error. Pídeme el mensaje de error y el código relevante.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Review code", "Revisar código"),
+                    crate::i18n::t(
+                        "Review my code for bugs, edge cases, and clarity.",
+                        "Revisa mi código para detectar bugs, casos borde y mejoras de claridad.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Design architecture", "Diseñar arquitectura"),
+                    crate::i18n::t(
+                        "Help me plan a clean technical architecture for a new feature.",
+                        "Ayúdame a planear una arquitectura técnica limpia para una nueva función.",
+                    ),
+                ),
+            ]
+        } else if preset_state.creative_designer {
+            [
+                (
+                    crate::i18n::t("Design concept", "Concepto visual"),
+                    crate::i18n::t(
+                        "Help me brainstorm a bold visual direction and layout concept.",
+                        "Ayúdame a idear una dirección visual y un concepto de diseño.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Polish copy", "Pulir textos"),
+                    crate::i18n::t(
+                        "Help me write and refine crisp, engaging copy.",
+                        "Ayúdame a redactar y pulir textos claros y atractivos.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Color & typography", "Color y tipografía"),
+                    crate::i18n::t(
+                        "Suggest a cohesive color palette and typography pairing for my project.",
+                        "Sugiéreme una paleta de color y tipografía coherentes para mi proyecto.",
+                    ),
+                ),
+            ]
+        } else {
+            [
+                (
+                    crate::i18n::t("Plan my day", "Plan del día"),
+                    crate::i18n::t(
+                        "Help me prioritize these tasks for today.",
+                        "Ayúdame a ordenar mis tareas de hoy por prioridad.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Draft a message", "Redactar un mensaje"),
+                    crate::i18n::t(
+                        "Help me draft a clear, friendly message.",
+                        "Ayúdame a redactar un mensaje claro y cercano.",
+                    ),
+                ),
+                (
+                    crate::i18n::t("Brainstorm ideas", "Explorar ideas"),
+                    crate::i18n::t(
+                        "Help me explore fresh ideas for my project.",
+                        "Ayúdame a explorar ideas nuevas para mi proyecto.",
+                    ),
+                ),
+            ]
+        };
+
+        let greeting_prefix = if english { "Hi, I’m " } else { "Hola, soy " };
+        let hero_card = v_flex()
+            .w_full()
+            .max_w(ui_px(760.))
+            .min_w_0()
+            .items_center()
+            .gap_3p5()
+            // Centered animated Pet hero with layered concentric per-pet aura halo!
+            .child(
+                div()
+                    .id("assistant-hero-pet")
+                    .cursor_pointer()
+                    .aria_label(customize_tip)
+                    .tooltip(move |window, cx| make_wrapped_tooltip(customize_tip.into(), window, cx))
+                    .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
+                    .size(ui_px(halo_outer))
+                    .rounded_full()
+                    .bg(primary.opacity(if is_dark { 0.12 } else { 0.11 }))
+                    .border_1()
+                    .border_color(primary.opacity(if is_dark { 0.24 } else { 0.20 }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(ui_px(halo_inner))
+                            .rounded_full()
+                            .bg(secondary.opacity(if is_dark { 0.14 } else { 0.13 }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(desktop_pet::tracking_with_pose(
+                                &pet_id,
+                                preset_state.visual_pose(),
+                                pal.monochrome,
+                                pet_side,
+                            )),
+                    ),
+            )
+            // Plus Jakarta Sans greeting headline with accent-colored pet name + role tagline.
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .max_w_full()
+                            .justify_center()
+                            .items_baseline()
+                            .flex_wrap()
+                            .text_size(ui_px(title_px))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(div().text_color(fg).child(greeting_prefix))
+                            .child(div().text_color(primary).child(name)),
+                    )
+                    .child(
+                        div()
+                            .max_w(ui_px(540.))
+                            .text_xs()
+                            .text_center()
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(tagline),
+                    ),
+            )
+            // 3 Independent Toggleable Presets (Basic Tasks · Creative / Designer · Coding).
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .gap_2()
+                    .children(
+                        desktop_pet::presets::PetPreset::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, preset)| {
+                                let on = preset_state.is_active(preset);
+                                let lbl = preset.label(english);
+                                Button::new(("assistant-hero-preset", ix))
+                                    .small()
+                                    .ghost()
+                                    .h(ui_px(31.))
+                                    .px_3()
+                                    .rounded_full()
+                                    .border_1()
+                                    .when(on, |b| {
+                                        b.border_color(primary.opacity(0.68)).bg(primary.opacity(
+                                            if is_dark { 0.24 } else { 0.16 },
+                                        ))
+                                    })
+                                    .when(!on, |b| b.border_color(pal.hairline).bg(pal.pill_bg))
+                            .toggled(on)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Icon::new(preset.icon())
+                                            .size(ui_px(13.))
+                                            .text_color(if on { primary } else { muted }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if on {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
+                                            })
+                                            .text_color(if on { fg } else { muted })
+                                            .child(lbl),
+                                    ),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_pet_preset(preset, this.active_thread, cx);
+                            }))
+                    })),
+            )
+            // Quick action suggestion pills with subtle pet-tinted glow + Memory & Customize pills.
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .gap_2()
+                    .children(starters.into_iter().enumerate().map(|(i, (label, prompt))| {
+                        let pill_bg = primary.opacity(if is_dark { 0.08 } else { 0.07 });
+                        let pill_hover = primary.opacity(if is_dark { 0.16 } else { 0.13 });
+                        let pill_border = primary.opacity(if is_dark { 0.26 } else { 0.22 });
+                        Button::new(("assistant-starter", i))
+                            .small()
+                            .ghost()
+                            .h(ui_px(30.))
+                            .px_3()
+                            .rounded_full()
+                            .bg(pill_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .hover(move |s| s.bg(pill_hover))
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.prompt_input.update(cx, |input, cx| {
+                                    let draft = input.value();
+                                    let text = if draft.is_empty() {
+                                        prompt.to_string()
+                                    } else {
+                                        format!("{prompt}\n{draft}")
+                                    };
+                                    input.set_value(text, window, cx);
+                                    input.focus(window, cx);
+                                });
+                            }))
+                    }))
+                    .child(
+                        Button::new("assistant-hero-memory")
+                            .xsmall()
+                            .ghost()
+                            .h(ui_px(28.))
+                            .px_2p5()
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Icon::empty()
+                                            .data(desktop_pet::controls_memory_svg())
+                                            .size(ui_px(12.))
+                                            .text_color(muted),
+                                    )
+                                    .child(div().text_size(ui_px(11.)).text_color(muted).child(memory_label)),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_bot_memory_modal(profile_id, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("assistant-hero-customize")
+                            .xsmall()
+                            .ghost()
+                            .h(ui_px(28.))
+                            .px_2p5()
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .icon(LucideIconName::Pencil)
+                            .label(crate::i18n::t("Customize", "Personalizar"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_assistant_bot_modal(window, cx);
+                            })),
+                    ),
+            );
+
+        crate::theme::motion::reveal(hero_card, "assistant-welcome-hero-in").into_any_element()
+    }
+
 }
