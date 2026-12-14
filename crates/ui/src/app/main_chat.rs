@@ -761,31 +761,16 @@ impl AgentCockpitApp {
         }
         let active_th = self.active_thread_ref();
         let active_tid_str = self.active_thread.map(|id| id.to_string());
-        let active_dir = active_th
-            .map(|t| t.working_dir.clone())
-            .unwrap_or_else(|| self.working_dir.clone());
-        let active_is_general = is_general_chat_dir(&active_dir);
         let live_procs = self
             .active_processes
             .iter()
-            .filter(|p| {
-                if let Some(ref ptid) = p.thread_id {
-                    return active_tid_str.as_deref() == Some(ptid.as_str());
-                }
-                if active_is_general {
-                    return false;
-                }
-                p.cwd
-                    .as_deref()
-                    .is_some_and(|c| orchestrator_runtime::resource_guard::path_within_workspace(c, &active_dir))
-            })
+            .filter(|p| p.thread_id == active_tid_str)
             .count();
         let live_timers = self
             .agent_timers
             .iter()
             .filter(|t| {
-                t.thread_id == "active"
-                    || active_tid_str.as_deref().is_some_and(|tid| t.thread_id == tid)
+                active_tid_str.as_deref().is_some_and(|tid| t.thread_id == tid)
             })
             .count();
         h += ((live_procs + live_timers).min(4) as f32) * 34.0;

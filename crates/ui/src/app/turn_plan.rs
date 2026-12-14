@@ -806,7 +806,7 @@ impl AgentCockpitApp {
         let live_timers = self
             .agent_timers
             .iter()
-            .filter(|t| t.thread_id == "active" || t.thread_id == tid_str)
+            .filter(|t| t.thread_id == tid_str)
             .count();
         let live_rows = if live_procs == 1 && live_timers == 1 {
             1

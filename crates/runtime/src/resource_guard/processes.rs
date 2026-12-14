@@ -10,7 +10,7 @@ use super::process_helpers::{
     compact_command_label, is_excluded_process, is_shell_wrapper, is_workspace_script_runner,
     normalized_exe_stem, path_within_workspace,
 };
-use super::queue::{cancel, job_path, jobs, kill_pid_tree};
+use super::queue::{job_path, jobs, kill_pid_tree};
 
 /// Origen de un proceso mostrado en el monitor de terminales activas.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,10 +98,8 @@ pub fn active_threads_with_child_work() -> HashSet<String> {
         {
             continue;
         }
-        for (_, tid, wd) in &sessions {
-            if !wd.as_os_str().is_empty() && path_within_workspace(&job.cwd, wd) {
-                busy.insert(tid.clone());
-            }
+        if let Some(tid) = job.thread_id {
+            busy.insert(tid);
         }
     }
 
@@ -224,6 +222,9 @@ pub fn active_terminal_processes_scoped(
                 job_root_pids.insert(pid);
             }
         }
+        if !include_all_cockpit && job.thread_id.as_deref() != active_tid {
+            continue;
+        }
         if !include_all_cockpit
             && let Some(ws) = workspace
             && !path_within_workspace(&job.cwd, ws)
@@ -245,7 +246,7 @@ pub fn active_terminal_processes_scoped(
             label,
             command: job.command.clone(),
             cwd: Some(job.cwd.clone()),
-            thread_id: None,
+            thread_id: job.thread_id.clone(),
             started_at: job.started_at.unwrap_or(job.submitted_at),
             pid: job.pid,
             source: TerminalProcessSource::QueuedJob {
@@ -355,7 +356,7 @@ pub fn active_terminal_processes_scoped(
                 || if !sess_tid.is_empty() {
                     active_tid.is_some_and(|tid| tid == sess_tid)
                 } else {
-                    workspace.is_some_and(|ws| path_within_workspace(sess_dir, ws))
+                    active_tid.is_none() && workspace.is_some_and(|ws| path_within_workspace(sess_dir, ws))
                 };
             let is_run = is_runner || shell_has_command || (is_shell && !include_all_cockpit);
             (
@@ -365,7 +366,7 @@ pub fn active_terminal_processes_scoped(
         } else if include_all_cockpit && is_descendant_of(pid, &self_roots) {
             (is_runner || shell_has_command, None)
         } else {
-            (in_workspace && is_runner, None)
+            (active_tid.is_none() && in_workspace && is_runner, None)
         };
         if !include {
             continue;
@@ -427,9 +428,9 @@ pub fn active_terminal_processes_scoped(
 }
 
 /// Detiene un trabajo encolado o termina un proceso del sistema operativo.
-pub fn stop_terminal_process(source: &TerminalProcessSource) -> Result<(), String> {
+pub fn stop_terminal_process(source: &TerminalProcessSource, owner: Option<&str>) -> Result<(), String> {
     match source {
-        TerminalProcessSource::QueuedJob { job_id, .. } => cancel(job_id),
+        TerminalProcessSource::QueuedJob { job_id, .. } => super::cancel_for_thread(job_id, owner),
         TerminalProcessSource::OsProcess { pid } => kill_pid_tree(*pid),
     }
 }

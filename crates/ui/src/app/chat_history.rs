@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(ChatThread::timer_target(&chats, active, &target), None);
         assert_eq!(ChatThread::timer_target(&chats[1..], active, &target), None);
         assert_eq!(ChatThread::timer_target(&chats, active, "invalid"), None);
-        assert_eq!(ChatThread::timer_target(&chats, active, "active"), active);
+        assert_eq!(ChatThread::timer_target(&chats, active, "active"), None);
         assert_eq!(ChatThread::timer_target(&chats, Some(chats[0].id), "active"), None);
     }
 

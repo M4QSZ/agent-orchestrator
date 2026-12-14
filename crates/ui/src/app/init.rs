@@ -846,6 +846,7 @@ impl AgentCockpitApp {
             cli_picker: Default::default(),
             cli_active: None,
             terminal_sessions: Default::default(),
+            terminal_drafts: Default::default(),
             terminal_notice: None,
             terminal_agent_expanded: true,
             process_log: None,

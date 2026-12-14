@@ -650,7 +650,8 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn show_command_queue(&mut self, cx: &mut Context<Self>) {
         use orchestrator_runtime::resource_guard;
-        let rows = resource_guard::jobs().into_iter().rev().take(8).map(|job|
+        let owner = self.active_thread.map(|id| id.to_string());
+        let rows = resource_guard::jobs_for_thread(owner.as_deref()).into_iter().rev().take(8).map(|job|
             format!("{} · {}\n{}\n{}", job.state, job.command, job.id, clip_chars(&job.output, 2500)))
             .collect::<Vec<_>>().join("\n\n");
         self.command_result(format!("{}\n\n{}", resource_guard::snapshot().label(), rows), cx);

@@ -238,6 +238,17 @@ fn failures(kind: AgentKind, lines: &[&str]) -> Vec<(String, String, String, Str
 }
 
 #[test]
+fn codex_mcp_transport_and_empty_error_results_are_reported_once() {
+    let transport = r#"{"type":"item.completed","item":{"type":"mcp_tool_call","server":"cua_repl","tool":"js","arguments":{"test_marker":"QA"},"result":null,"error":{"message":"tool call failed\nCaused by: Transport closed"},"status":"failed"}}"#;
+    let got = failures(AgentKind::CodexCli, &[transport]);
+    assert_eq!(got.len(), 1);
+    assert_eq!((&*got[0].0, &*got[0].1), ("cua_repl", "js"));
+    assert!(got[0].3.ends_with("Transport closed"));
+    let empty = r#"{"type":"item.completed","item":{"type":"mcp_tool_call","server":"example","tool":"read","result":{"isError":true,"content":[]},"status":"completed"}}"#;
+    assert_eq!(failures(AgentKind::CodexCli, &[empty]).len(), 1);
+}
+
+#[test]
 fn codex_blocked_delegation_keeps_exact_error() {
     let line = format!(
         r#"{{"type":"item.completed","item":{{"id":"item_3","type":"mcp_tool_call","server":"cockpit","tool":"cockpit_delegate_agent","arguments":{{"model":"gemini-4-hydrogen-medium","task":"hola"}},"result":null,"error":{{"message":"{BLOCKED}"}},"status":"failed"}}}}"#

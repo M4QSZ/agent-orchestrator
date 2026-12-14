@@ -455,12 +455,15 @@ impl AgentCockpitApp {
             "gemini" => self.ask_gemini(args, cx),
             "run" => {
                 use orchestrator_runtime::resource_guard;
+                let owner = self.active_thread.map(|id| id.to_string());
                 if args.is_empty() {
                     self.show_command_queue(cx);
-                } else if let Some(id) = args.strip_prefix("cancelar ") {
-                    self.command_result(resource_guard::cancel(id).map(|_| "Cancelación solicitada".into()).unwrap_or_else(|e| e), cx);
+                } else if let Some(id) = args.strip_prefix("cancelar ").or_else(|| args.strip_prefix("cancel ")) {
+                    self.command_result(resource_guard::cancel_for_thread(id.trim(), owner.as_deref()).map(|_| crate::i18n::t("Cancellation requested", "Cancelación solicitada").into()).unwrap_or_else(|e| e), cx);
                 } else {
-                    self.command_result(resource_guard::submit(args, &self.working_dir, 600).map(|job| format!("En espera · {}\nUsa /run para consultar el resultado.", job.id)).unwrap_or_else(|e| e), cx);
+                    self.command_result(resource_guard::submit_for_thread(args, &self.current_project(), 600, owner.as_deref())
+                        .map(|job| format!("{} · {}\n{}", crate::i18n::t("Queued", "En espera"), job.id,
+                            crate::i18n::t("Use /run to see the result.", "Usa /run para consultar el resultado."))).unwrap_or_else(|e| e), cx);
                 }
             }
             "verify-play" => {

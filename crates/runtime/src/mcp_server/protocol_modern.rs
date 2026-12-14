@@ -84,7 +84,7 @@ pub(super) fn normalize_job_status(state: &str, exit_code: Option<i32>) -> &'sta
 pub(super) fn handle_tasks_list(id: Value) -> Value {
     let mut tasks = Vec::new();
     let now = chrono::Utc::now().timestamp();
-    for job in resource_guard::jobs().into_iter().rev().take(24) {
+    for job in resource_guard::bridge_jobs().into_iter().rev().take(24) {
         let status = normalize_job_status(&job.state, job.exit_code);
         tasks.push(json!({
             "taskId": format!("job:{}", job.id),
@@ -94,7 +94,7 @@ pub(super) fn handle_tasks_list(id: Value) -> Value {
             "kind": "command_job"
         }));
     }
-    for t in timers::list_timers(None).into_iter().take(16) {
+    for t in timers::list_timers(Some(resource_guard::bridge_thread().as_deref().unwrap_or("active"))).into_iter().take(16) {
         tasks.push(json!({
             "taskId": format!("timer:{}", t.id),
             "status": if t.fire_at <= now { "completed" } else { "working" },
@@ -118,7 +118,7 @@ pub(super) fn handle_tasks_get(id: Value, params: &Value) -> Value {
         .unwrap_or("")
         .trim();
     if let Some(job_id) = task_id.strip_prefix("job:")
-        && let Some(job) = resource_guard::jobs().into_iter().find(|j| j.id == job_id)
+        && let Some(job) = resource_guard::bridge_job(job_id)
     {
         let tail: String = job.output.chars().rev().take(1_200).collect::<String>().chars().rev().collect();
         return json!({
@@ -133,7 +133,7 @@ pub(super) fn handle_tasks_get(id: Value, params: &Value) -> Value {
         });
     }
     if let Some(tid) = task_id.strip_prefix("timer:")
-        && let Some(t) = timers::list_timers(None).into_iter().find(|x| x.id == tid)
+        && let Some(t) = timers::list_timers(Some(resource_guard::bridge_thread().as_deref().unwrap_or("active"))).into_iter().find(|x| x.id == tid)
     {
         let now = chrono::Utc::now().timestamp();
         return json!({
@@ -168,8 +168,9 @@ pub(super) fn handle_tasks_cancel(id: Value, params: &Value) -> Value {
         };
     }
     if let Some(tid) = task_id.strip_prefix("timer:") {
-        return match timers::cancel_timer(tid) {
-            Ok(_) => json!({ "jsonrpc": "2.0", "id": id, "result": { "taskId": task_id, "status": "cancelled" } }),
+        return match timers::cancel_owned_timer(tid, resource_guard::bridge_thread().as_deref().unwrap_or("active")) {
+            Ok(true) => json!({ "jsonrpc": "2.0", "id": id, "result": { "taskId": task_id, "status": "cancelled" } }),
+            Ok(false) => json!({ "jsonrpc":"2.0", "id":id, "error":{"code":-32002,"message":"Task not found"} }),
             Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": e } }),
         };
     }

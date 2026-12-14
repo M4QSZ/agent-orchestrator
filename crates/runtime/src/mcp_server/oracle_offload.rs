@@ -191,7 +191,9 @@ pub(super) fn handle_ask_oracle(args: &Value) -> Value {
 }
 
 pub(super) fn handle_cockpit_timer(args: &Value) -> Value {
-    let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_else(|_| "active".into());
+    let Some(tid) = crate::resource_guard::bridge_thread() else {
+        return err_text("Abre un chat para gestionar sus temporizadores.".into());
+    };
     match args.get("action").and_then(Value::as_str) {
         Some("set") => {
             let delay = args.get("delay_secs").and_then(Value::as_u64).unwrap_or(60);
@@ -208,7 +210,7 @@ pub(super) fn handle_cockpit_timer(args: &Value) -> Value {
         }
         Some("cancel") => {
             if let Some(id) = args.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                match crate::timers::cancel_timer(id) {
+                match crate::timers::cancel_owned_timer(id, &tid) {
                     Ok(removed) => ok_text(json!({ "ok": true, "removed": removed, "id": id }).to_string()),
                     Err(e) => err_text(e),
                 }

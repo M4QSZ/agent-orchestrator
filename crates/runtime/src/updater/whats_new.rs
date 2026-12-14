@@ -282,6 +282,18 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.106",
+        date: "2026-12-13",
+        headline_es: "Una terminal para cada chat",
+        headline_en: "A terminal for each chat",
+        items: &[ReleaseHighlight {
+            badge_es: "Procesos", badge_en: "Processes",
+            title_es: "Cambia de chat sin mezclar comandos", title_en: "Keep commands separate when switching chats",
+            detail_es: "Cada chat conserva su terminal, borrador y cola de /run aunque comparta carpeta. Solo puedes ver y cancelar los trabajos y temporizadores del chat actual.",
+            detail_en: "Each chat keeps its terminal, draft and /run queue even in a shared folder. View and cancel jobs and timers in the current chat only.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.105",
         date: "2026-12-13",
         headline_es: "Lectura y procesos en paralelo",

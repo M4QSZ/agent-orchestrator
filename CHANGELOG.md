@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.106 (2026-12-13)
+
+- Keep terminal sessions, drafts, command output and timer controls separate for chats in the same project.
+- Use the active chat for /run and scope command listings and cancellation to the owning chat.
+- Add keyboard access and accessible labels to CLI controls. Record MCP failures with empty error results.
+
 ## 0.2.105 (2026-12-13)
 
 - Desktop accessibility settings offer live previews, text size, link underlining, list density, compact chat, group spacing and zoom.

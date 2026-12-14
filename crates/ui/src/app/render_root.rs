@@ -175,6 +175,7 @@ impl Render for AgentCockpitApp {
             }
         }
         if self.rendered_thread != self.active_thread {
+            self.switch_terminal_owner(window, cx);
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
         } else {

@@ -256,7 +256,7 @@ fn handle_mcp_tool_call(
             .flatten()
     });
     if let Some(message) =
-        error.or_else(|| failed_status.then(|| "La llamada MCP falló sin mensaje".to_string()))
+        error.or_else(|| (failed_status || result_is_error).then(|| "La llamada MCP falló sin mensaje".to_string()))
     {
         events.push(AgentEvent::ToolFailed {
             agent_id,

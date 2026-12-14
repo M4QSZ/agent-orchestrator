@@ -28,13 +28,13 @@ pub use processes::{
     active_terminal_processes_scoped, active_threads_with_child_work, stop_terminal_process,
 };
 pub use queue::{
-    parallel_chats, set_parallel_chats,
+    parallel_chats, set_parallel_chats, jobs_for_thread, cancel_for_thread, submit_for_thread, terminal_status_for_thread,
     ActiveAgentPgidGuard, HeavyPermit, PermitDenied, QueuedCommand, cancel, jobs, kill_pid_tree,
     prune_old_jobs, reap_agent_pgid, reap_all_active_agent_groups,
     reap_orphaned_agent_groups_from_dead_cockpit, register_active_agent_pgid, submit,
     terminal_status, try_permit, try_permit_detailed, wait_permit,
 };
-pub(crate) use queue::{kill_process_tree, read_job};
+pub(crate) use queue::{kill_process_tree, bridge_job, bridge_jobs, bridge_thread};
 pub use subagent::{
     SubagentAdmitOutcome, SubagentPermit, exclusive_bridges_for_spec,
     exclusive_bridges_for_spec_with_mode, is_heavy_local_task, is_heavy_local_task_for_spec,

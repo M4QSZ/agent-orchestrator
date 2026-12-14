@@ -136,7 +136,7 @@ impl AgentCockpitApp {
                                         .child(if canva_connected { "Canva Studio · ✓" } else { "Canva Studio" }),
                                 )
                                 .child(
-                                    Button::new("canva-bar-new")
+                                    Button::new("canva-bar-new").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Create pack", "Crear pack"))
@@ -153,7 +153,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("canva-bar-improve")
+                                    Button::new("canva-bar-improve").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Improve design", "Mejorar diseño"))
@@ -170,7 +170,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("canva-bar-clone")
+                                    Button::new("canva-bar-clone").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Clone style", "Clonar estilo"))
@@ -187,7 +187,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("canva-bar-fx")
+                                    Button::new("canva-bar-fx").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Cutout / SVG", "Recortar / SVG"))
@@ -204,7 +204,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("canva-bar-resize")
+                                    Button::new("canva-bar-resize").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Size / Brand", "Tamaño / Marca"))
@@ -221,7 +221,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("canva-bar-open")
+                                    Button::new("canva-bar-open").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Open in Canva", "Abrir en Canva"))
@@ -239,7 +239,7 @@ impl AgentCockpitApp {
                                 )
                                 .when(!canva_connected, |row| {
                                     row.child(
-                                        Button::new("canva-bar-connect")
+                                        Button::new("canva-bar-connect").rounded_full().tab_stop(true)
                                             .xsmall()
                                             .ghost()
                                             .label(crate::i18n::t("Connect Canva", "Conectar Canva"))
@@ -331,7 +331,7 @@ impl AgentCockpitApp {
                                         .child(if wa_meta_connected { "WhatsApp · ✓" } else { "WhatsApp Studio" }),
                                 )
                                 .child(
-                                    Button::new("wa-bar-sync")
+                                    Button::new("wa-bar-sync").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Sync inbox", "Sincronizar bandeja"))
@@ -348,7 +348,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("wa-bar-search")
+                                    Button::new("wa-bar-search").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Search chats", "Buscar chats"))
@@ -365,7 +365,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("wa-bar-drafts")
+                                    Button::new("wa-bar-drafts").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Drafts", "Borradores"))
@@ -382,7 +382,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("wa-bar-setup")
+                                    Button::new("wa-bar-setup").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Setup", "Configurar"))
@@ -400,7 +400,7 @@ impl AgentCockpitApp {
                                 )
                                 .when(!wa_meta_connected, |row| {
                                     row.child(
-                                        Button::new("wa-bar-connect")
+                                        Button::new("wa-bar-connect").rounded_full().tab_stop(true)
                                             .xsmall()
                                             .ghost()
                                             .label(crate::i18n::t("Connect Meta MCP", "Conectar Meta MCP"))
@@ -762,7 +762,7 @@ impl AgentCockpitApp {
                                     .into()
                                 };
                                 if recording || self.voice_busy {
-                                    Button::new("comp-voice-btn")
+                                    Button::new("comp-voice-btn").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .rounded_full()
                                         .when(recording, |b| b.danger())
@@ -830,7 +830,7 @@ impl AgentCockpitApp {
                                 };
                                 // Single adaptive action button: Save queued edit | Stop (running & empty) | Run next queued | Steer(compass) + Enqueue | Send (chat) | Live Voice (when input empty)
                                 if self.editing_queue_item().is_some() {
-                                    Button::new("comp-action-save-edit")
+                                    Button::new("comp-action-save-edit").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .rounded_full()
                                         .primary()

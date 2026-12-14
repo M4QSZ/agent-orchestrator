@@ -174,8 +174,34 @@ fn queue_child_alive(pid: u32, started_at: Option<i64>) -> bool {
     })
 }
 
+/// The scheduler always scans all jobs. User-facing queries must select the
+/// owner before taking a page or reading logs, even in a shared directory.
+pub(crate) fn bridge_thread() -> Option<String> {
+    std::env::var("COCKPIT_THREAD_ID").ok()
+        .and_then(|s| orchestrator_core::AgentId::from_uuid_str(&s))
+        .map(|id| id.to_string())
+}
+
+pub fn jobs_for_thread(thread: Option<&str>) -> Vec<QueuedCommand> {
+    jobs().into_iter().filter(|j| j.thread_id.as_deref() == thread).collect()
+}
+
+pub(crate) fn bridge_jobs() -> Vec<QueuedCommand> {
+    jobs_for_thread(bridge_thread().as_deref())
+}
+
+pub(crate) fn bridge_job(id: &str) -> Option<QueuedCommand> {
+    read_job(id).filter(|j| j.thread_id == bridge_thread())
+}
+
 /// Devuelve el estado y las últimas líneas de salida de los trabajos del proyecto.
 pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_json::Value {
+    terminal_status_for_thread(project, id, lines, bridge_thread().as_deref())
+}
+
+pub fn terminal_status_for_thread(
+    project: &Path, id: Option<&str>, lines: usize, thread: Option<&str>,
+) -> serde_json::Value {
     let project = project
         .canonicalize()
         .unwrap_or_else(|_| project.to_path_buf());
@@ -186,7 +212,7 @@ pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_
     };
     let result = selected.into_iter()
         .rev()
-        .filter(|job| job.cwd.starts_with(&project))
+        .filter(|job| job.thread_id.as_deref() == thread && job.cwd.starts_with(&project))
         .filter(|job| id.is_none_or(|id| job.id == id))
         .take(if id.is_some() { 1 } else { 5 })
         .map(|job| {
@@ -231,6 +257,16 @@ pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_
 
 /// Encola un nuevo comando para ejecución serializada en `cwd`.
 pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, String> {
+    submit_for_thread(command, cwd, timeout, bridge_thread().as_deref())
+}
+
+pub fn submit_for_thread(
+    command: &str, cwd: &Path, timeout: u64, thread: Option<&str>,
+) -> Result<QueuedCommand, String> {
+    let thread_id = thread.map(|value| {
+        orchestrator_core::AgentId::from_uuid_str(value)
+            .map(|id| id.to_string()).ok_or("Identificador de chat inválido")
+    }).transpose()?;
     if command.trim().is_empty() || command.len() > 32_768 {
         return Err("Comando vacío o demasiado largo.".into());
     }
@@ -245,9 +281,7 @@ pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, 
         command: command.into(),
         cwd,
         submitted_at: now.timestamp(),
-        thread_id: std::env::var("COCKPIT_THREAD_ID").ok()
-            .filter(|s| orchestrator_core::AgentId::from_uuid_str(s).is_some())
-            .map(|s| s.to_ascii_lowercase()),
+        thread_id,
         started_at: None,
         pid: None,
         state: "En espera".into(),
@@ -269,7 +303,15 @@ pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, 
 
 /// Solicita la cancelación inmediata de un trabajo en espera o en ejecución.
 pub fn cancel(id: &str) -> Result<(), String> {
-    let mut job = read_job(id).ok_or("Comando no encontrado")?;
+    cancel_for_thread(id, bridge_thread().as_deref())
+}
+
+pub fn cancel_for_thread(id: &str, thread: Option<&str>) -> Result<(), String> {
+    let mut job = read_job(id).filter(|job| job.thread_id.as_deref() == thread)
+        .ok_or("Comando no encontrado")?;
+    if !matches!(job.state.as_str(), "En espera" | "Ejecutando") {
+        return Err("El comando ya terminó".into());
+    }
     atomic_write_bytes(&job_path(&job.id).with_extension("cancel"), b"1")?;
     if job.state == "En espera" {
         job.state = "Cancelado".into();
@@ -882,6 +924,35 @@ impl Drop for ActiveAgentPgidGuard {
 
 #[cfg(test)]
 mod output_tests {
+    #[test]
+    fn same_folder_is_not_the_same_chat() {
+        use super::*;
+        let root = app_data_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        for (id, owner) in [("a", Some("alpha")), ("b", Some("beta")), ("old", None)] {
+            write_job(&QueuedCommand {
+                id: id.into(), thread_id: owner.map(str::to_string), state: "En espera".into(),
+                cwd: root.canonicalize().unwrap(), submitted_at: 0, started_at: None, pid: None,
+                command: format!("echo {id}"), output: format!("out-{id}"), exit_code: None,
+                cancel: false, timeout_secs: 10,
+            }).unwrap();
+        }
+        for (id, owner) in [("a", Some("alpha")), ("b", Some("beta")), ("old", None)] {
+            assert_eq!(jobs_for_thread(owner).len(), 1);
+            let view = terminal_status_for_thread(&root, None, 10, owner);
+            assert_eq!(view["jobs"][0]["id"], id);
+            assert_eq!(view["jobs"].as_array().unwrap().len(), 1);
+        }
+        let empty = terminal_status_for_thread(&root, Some("b"), 10, Some("alpha"));
+        assert_eq!(empty["jobs"].as_array().unwrap().len(), 0);
+        assert!(cancel_for_thread("b", Some("alpha")).is_err());
+        assert!(cancel_for_thread("old", Some("alpha")).is_err());
+        assert!(!job_path("b").with_extension("cancel").exists());
+        cancel_for_thread("b", Some("beta")).unwrap();
+        assert_eq!(read_job("b").unwrap().state, "Cancelado");
+        assert_eq!(read_job("a").unwrap().state, "En espera");
+    }
+
     #[test]
     fn parallel_is_opt_in_ordered_and_bounded() {
         let f = |id: &str, chat: Option<&str>, state: &str| super::QueuedCommand {

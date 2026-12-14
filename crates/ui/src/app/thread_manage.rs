@@ -399,6 +399,8 @@ impl AgentCockpitApp {
             self.pending_md_break.remove(&run_id);
             self.delegation_logged.remove(&run_id);
         }
+        self.terminal_drafts.remove(&Some(thread_id));
+        self.terminal_sessions.retain(|(owner, _, _), _| *owner != Some(thread_id));
         self.composers.quotes.forget(thread_id);
         self.composers.edits.forget(thread_id);
         self.schedule_draft_write(true, cx);

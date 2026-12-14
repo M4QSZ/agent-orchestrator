@@ -58,7 +58,7 @@ fn write_all_unlocked(path: &PathBuf, timers: &[AgentTimer]) -> Result<(), Strin
 pub fn list_timers(thread_id: Option<&str>) -> Vec<AgentTimer> {
     let mut list = with_timers_lock(read_all_unlocked);
     if let Some(tid) = thread_id {
-        list.retain(|t| t.thread_id == tid || t.thread_id == "active");
+        list.retain(|t| t.thread_id == tid);
     }
     list.sort_by_key(|t| t.fire_at);
     list
@@ -113,10 +113,18 @@ pub fn set_timer(
 }
 
 pub fn cancel_timer(id: &str) -> Result<bool, String> {
+    cancel_matching(id, None)
+}
+
+pub fn cancel_owned_timer(id: &str, owner: &str) -> Result<bool, String> {
+    cancel_matching(id, Some(owner))
+}
+
+fn cancel_matching(id: &str, owner: Option<&str>) -> Result<bool, String> {
     with_timers_lock(|path| {
         let mut all = read_all_unlocked(path);
         let before = all.len();
-        all.retain(|t| t.id != id);
+        all.retain(|t| t.id != id || owner.is_some_and(|tid| t.thread_id != tid));
         let removed = all.len() != before;
         if removed {
             write_all_unlocked(path, &all)?;
@@ -129,7 +137,7 @@ pub fn cancel_thread_timers(thread_id: &str) -> Result<usize, String> {
     with_timers_lock(|path| {
         let mut all = read_all_unlocked(path);
         let before = all.len();
-        all.retain(|t| t.thread_id != thread_id && t.thread_id != "active");
+        all.retain(|t| t.thread_id != thread_id);
         let removed = before.saturating_sub(all.len());
         if removed > 0 {
             write_all_unlocked(path, &all)?;
@@ -173,6 +181,18 @@ pub fn poll_timers(now_ts: i64) -> (Vec<AgentTimer>, Vec<AgentTimer>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timer_operations_respect_the_chat_even_in_shared_projects() {
+        let a = set_timer("alpha", 60, "a", "first").unwrap();
+        let b = set_timer("beta", 60, "b", "second").unwrap();
+        let legacy = set_timer("active", 60, "unassigned", "third").unwrap();
+        assert_eq!(list_timers(Some("alpha")), vec![a]);
+        assert!(!cancel_owned_timer(&b.id, "alpha").unwrap());
+        assert_eq!(cancel_thread_timers("alpha").unwrap(), 1);
+        assert_eq!(list_timers(Some("active")), vec![legacy]);
+        assert!(cancel_owned_timer(&b.id, "beta").unwrap());
+    }
 
     #[test]
     fn set_list_cancel_and_pop_due_timers() {

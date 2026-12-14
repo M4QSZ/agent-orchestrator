@@ -141,12 +141,14 @@ impl AgentCockpitApp {
                                     )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    let owner = this.active_thread.map(|id| id.to_string());
+                                    if !this.active_processes.iter().any(|p| p.key == proc_key && p.thread_id == owner) { return; }
                                     let src = proc_source.clone();
                                     let key = proc_key.clone();
                                     this.active_processes.retain(|p| p.key != key);
                                     cx.background_executor()
                                         .spawn(async move {
-                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src);
+                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src, owner.as_deref());
                                         })
                                         .detach();
                                     cx.notify();
@@ -248,7 +250,8 @@ impl AgentCockpitApp {
                                     )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = orchestrator_runtime::timers::cancel_timer(&tid_cancel);
+                                    let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
+                                    if !matches!(orchestrator_runtime::timers::cancel_owned_timer(&tid_cancel, &owner), Ok(true)) { return; }
                                     this.agent_timers.retain(|t| t.id != tid_cancel);
                                     cx.notify();
                                 }))

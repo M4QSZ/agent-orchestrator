@@ -292,8 +292,9 @@ impl ChatThread {
         self.queue_paused = true;
     }
 
-    pub(super) fn timer_target(threads: &[Self], active: Option<ThreadId>, target: &str) -> Option<ThreadId> {
-        let id = if target == "active" { active? } else { AgentId::from_uuid_str(target)? };
+    pub(super) fn timer_target(threads: &[Self], _active: Option<ThreadId>, target: &str) -> Option<ThreadId> {
+        // Never transfer an unassigned timer to whichever chat happens to be open.
+        let id = AgentId::from_uuid_str(target)?;
         threads.iter().find(|t| t.id == id && !t.is_trashed()).map(|t| t.id)
     }
 

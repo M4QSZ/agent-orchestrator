@@ -28,11 +28,13 @@ impl AgentCockpitApp {
                     orchestrator_runtime::resource_guard::active_terminal_processes_scoped(
                         scoped_ws.as_deref(),
                         tid.as_deref(),
-                        true,
+                        false,
                     )
                 })
                 .await;
             let _ = weak_self.update(cx, |this, cx| {
+                let owner = this.active_thread.map(|id| id.to_string());
+                if procs.iter().any(|p| p.thread_id != owner) { return; }
                 if this.active_processes != procs {
                     this.active_processes = procs;
                     cx.notify();
@@ -92,7 +94,8 @@ impl AgentCockpitApp {
         process: orchestrator_runtime::resource_guard::ActiveTerminalProcess,
         cx: &mut Context<Self>,
     ) {
-        use orchestrator_runtime::resource_guard::{TerminalProcessSource, terminal_status};
+        use orchestrator_runtime::resource_guard::{TerminalProcessSource, terminal_status_for_thread};
+        if process.thread_id != self.active_thread.map(|id| id.to_string()) { return; }
         if !self.right_panel_open || !self.right_panel_terminal_open {
             // Selecting a job must not terminate another interactive shell.
             self.focus_terminal_panel(Some(self.terminal_dir()), cx);
@@ -108,7 +111,7 @@ impl AgentCockpitApp {
                     if let TerminalProcessSource::QueuedJob { job_id, .. } = sample.source
                         && let Some(dir) = sample.cwd
                     {
-                        let data = terminal_status(&dir, Some(&job_id), 60);
+                        let data = terminal_status_for_thread(&dir, Some(&job_id), 60, sample.thread_id.as_deref());
                         let item = &data["jobs"][0];
                         let state = item["state"].as_str().unwrap_or("Unavailable");
                         let tail = item["tail"].as_str().unwrap_or("");
@@ -149,6 +152,48 @@ impl AgentCockpitApp {
             }
         }));
         cx.notify();
+    }
+
+    // A directory can be shared by several chats. Park the shell without
+    // stopping its process, and never display its scrollback in the next chat.
+    pub(super) fn switch_terminal_owner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.rendered_thread;
+        self.terminal_poll_task = None;
+        self.process_log_task = None;
+        self.process_log = None;
+        self.active_processes.clear();
+        self.terminal_notice = None;
+        self.terminal_history_idx = None;
+        self.command_output.clear();
+        if self.active_modal == Some(ActiveModal::Commands) { self.active_modal = None; }
+        let value = self.terminal_input.read(cx).value().to_string();
+        let dir = self.terminal_dir();
+        let retain_previous = previous.is_none_or(|id| self.threads.iter().any(|t| t.id == id));
+        if retain_previous && (self.embedded_terminal.is_some() || !value.is_empty() || !self.terminal_history.is_empty()) {
+            self.terminal_drafts.insert(previous, (value, std::mem::take(&mut self.terminal_history), self.cli_active, dir));
+        }
+        if let Some(term) = self.embedded_terminal.take()
+            && retain_previous && term.snapshot(1).running
+        {
+            self.terminal_sessions.insert((previous, term.working_dir().to_owned(), self.cli_active), term);
+        }
+        self.terminal_history.clear();
+        self.cli_active = None;
+        let mut draft = String::new();
+        if let Some((text, history, cli, dir)) = self.terminal_drafts.remove(&self.active_thread) {
+            draft = text;
+            self.terminal_history = history;
+            self.embedded_terminal = self.terminal_sessions.remove(&(self.active_thread, dir, cli));
+            if self.embedded_terminal.is_some() { self.cli_active = cli; }
+        }
+        self.terminal_input.update(cx, |input,cx| input.set_value(&draft, window, cx));
+        if self.right_panel_open && self.right_panel_terminal_open {
+            if self.embedded_terminal.is_none() {
+                self.ensure_embedded_terminal_started(self.terminal_project_dir());
+            }
+            self.start_terminal_poll(cx);
+            self.refresh_terminal_processes_now(cx);
+        }
     }
 
     fn terminal_project_dir(&self) -> PathBuf {
@@ -205,7 +250,7 @@ impl AgentCockpitApp {
             return;
         }
         self.terminal_sessions.retain(|_, term| term.snapshot(1).running);
-        let next = self.terminal_sessions.remove(&(dir.clone(), active)).map(Ok)
+        let next = self.terminal_sessions.remove(&(self.active_thread, dir.clone(), active)).map(Ok)
             .unwrap_or_else(|| match active {
                 None => EmbeddedTerminal::spawn(&dir),
                 Some(id) => EmbeddedTerminal::spawn_cli(&dir, id),
@@ -215,7 +260,7 @@ impl AgentCockpitApp {
                 self.terminal_poll_task = None;
                 if let Some(old) = self.embedded_terminal.replace(next) {
                     if old.snapshot(1).running {
-                        self.terminal_sessions.insert((old.working_dir().to_owned(), self.cli_active), old);
+                        self.terminal_sessions.insert((self.active_thread, old.working_dir().to_owned(), self.cli_active), old);
                     }
                 }
                 self.cli_active = active;
@@ -240,25 +285,26 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         v_flex().w_full().min_w_0().gap_1().px_2().py_1()
             .child(h_flex().w_full().flex_wrap().gap_1().items_center()
-                .child(Button::new("cli-toggle").xsmall().ghost()
+                .child(Button::new("cli-toggle").rounded_full().tab_stop(true).xsmall().ghost()
                     .icon(if open {LucideIconName::ChevronDown} else {LucideIconName::ChevronRight})
-                    .label(format!("CLI · {}/4", self.cli_picker.pins.len()))
+                    .toggled(open).accessibility_label(t("Local AI CLIs", "CLI de IA locales")).label(format!("CLI · {}/4", self.cli_picker.pins.len()))
                     .tooltip(t("Local AI CLIs", "CLI de IA locales"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.cli_picker.refresh();
                         this.cli_picker.expanded = !this.cli_picker.expanded;
                         cx.notify();
                     })))
-                .when(active.is_some(), |r| r.child(Button::new("cli-shell").xsmall().ghost()
+                .when(active.is_some(), |r| r.child(Button::new("cli-shell").rounded_full().tab_stop(true).xsmall().ghost()
                     .label("Shell").on_click(cx.listener(|this,_,window,cx| this.show_cli("shell",window,cx)))))
                 .children(self.cli_picker.pins.iter().filter_map(|id| by_id(id)).enumerate().map(|(i,cli)| {
-                    Button::new(("cli-fav",i)).xsmall().ghost().label(cli.name)
+                    Button::new(("cli-fav",i)).rounded_full().tab_stop(true).xsmall().ghost().label(cli.name)
                         .on_click(cx.listener(move |this,_,window,cx| this.show_cli(cli.id,window,cx)))
                 })))
             .when_some(active, |col,id| col.child(h_flex().flex_wrap().gap_1().items_center()
                 .child(div().text_xs().text_color(cx.theme().primary).child(id))
                 .children([("↑","\x1b[A"),("↓","\x1b[B"),("Tab","\t"),("Esc","\x1b")].into_iter().enumerate().map(|(i,(label,key))| {
-                    Button::new(("cli-key",i)).xsmall().ghost().label(label)
+                    Button::new(("cli-key",i)).rounded_full().tab_stop(true).xsmall().ghost().label(label)
+                        .accessibility_label(match i { 0 => t("Up arrow","Flecha arriba"), 1 => t("Down arrow","Flecha abajo"), 2 => "Tab", _ => "Escape" })
                         .on_click(cx.listener(move |this,_,_,cx| {
                             if let Some(t) = &this.embedded_terminal {
                                 this.terminal_notice = t.write_input(key).err();
@@ -272,7 +318,8 @@ impl AgentCockpitApp {
                     let pinned = self.cli_picker.pins.iter().any(|id| id == cli.id);
                     let installed = self.cli_picker.installed.contains(&cli.id);
                     h_flex().items_center().w_full().gap_1()
-                        .child(Button::new(("cli-pin",i)).xsmall().ghost()
+                        .child(Button::new(("cli-pin",i)).rounded_full().tab_stop(true).xsmall().ghost()
+                            .accessibility_label(format!("{} {}", if pinned {t("Unpin","Soltar")} else {t("Pin","Fijar")}, cli.name)).toggled(pinned)
                             .label(if pinned { t("Unpin","Soltar") } else {t("Pin","Fijar")})
                             .on_click(cx.listener(move |this,_,_,cx| {
                                 this.terminal_notice = this.cli_picker.toggle(cli.id).err().map(|e| if e=="4/4" {
@@ -280,7 +327,7 @@ impl AgentCockpitApp {
                                 } else {e});
                                 cx.notify();
                             })))
-                        .child(Button::new(("cli-run",i)).xsmall().ghost()
+                        .child(Button::new(("cli-run",i)).rounded_full().tab_stop(true).xsmall().ghost()
                             .label(cli.name).tooltip(format!("/cli {}",cli.id))
                             .disabled(!installed)
                             .on_click(cx.listener(move |this,_,window,cx| this.show_cli(cli.id,window,cx))))
@@ -461,7 +508,7 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| "worktree".into());
 
         let panel_close = || {
-            Button::new("term-close")
+            Button::new("term-close").rounded_full().tab_stop(true)
                 .xsmall()
                 .ghost()
                 .icon(LucideIconName::Close)
@@ -526,7 +573,7 @@ impl AgentCockpitApp {
                             .gap_1()
                             .when(!snap.running, |r| {
                                 r.child(
-                                    Button::new("term-restart")
+                                    Button::new("term-restart").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Restart", "Reiniciar"))
@@ -543,7 +590,7 @@ impl AgentCockpitApp {
                                 )
                             })
                             .child(
-                                Button::new("term-open-native")
+                                Button::new("term-open-native").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
                                     .label(crate::i18n::t("External", "Externa"))
@@ -556,7 +603,7 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
-                                Button::new("term-ctrl-c")
+                                Button::new("term-ctrl-c").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
                                     .label("Ctrl+C")
@@ -572,7 +619,7 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
-                                Button::new("term-to-chat")
+                                Button::new("term-to-chat").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
                                     .label(crate::i18n::t("To chat", "Al chat"))
@@ -596,7 +643,7 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
-                                Button::new("term-clear")
+                                Button::new("term-clear").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
                                     .label(crate::i18n::t("Clear", "Limpiar"))
@@ -621,7 +668,7 @@ impl AgentCockpitApp {
                 col.child(v_flex().min_w_0().px_3().py_1().gap_1()
                     .border_b_1().border_color(pal.hairline)
                     .child(h_flex().gap_2().items_center()
-                        .child(Button::new("agent-output").xsmall().ghost()
+                        .child(Button::new("agent-output").rounded_full().tab_stop(true).xsmall().ghost()
                             .icon(if expanded { LucideIconName::ChevronDown } else { LucideIconName::ChevronRight })
                             .label(crate::i18n::t("Agent output", "Salida del agente"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -630,7 +677,7 @@ impl AgentCockpitApp {
                             })))
                         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted)
                             .child(turn.model_label.clone()))
-                        .child(Button::new("copy-agent-output").xsmall().ghost().icon(LucideIconName::Copy)
+                        .child(Button::new("copy-agent-output").rounded_full().tab_stop(true).xsmall().ghost().icon(LucideIconName::Copy)
                             .tooltip(crate::i18n::t("Copy buffer", "Copiar registro"))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy_agent_output(id, cx)))))
                     .when(expanded, |col| col.child(
@@ -684,7 +731,7 @@ impl AgentCockpitApp {
                                         )),
                                 )
                                 .child(
-                                    Button::new("term-refresh-procs")
+                                    Button::new("term-refresh-procs").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
                                         .label(crate::i18n::t("Refresh", "Actualizar"))
@@ -784,7 +831,7 @@ impl AgentCockpitApp {
                                                 }),
                                         )
                                         .child(
-                                            Button::new(("term-view-proc", ix))
+                                            Button::new(("term-view-proc", ix)).rounded_full().tab_stop(true)
                                                 .xsmall()
                                                 .ghost()
                                                 .label(crate::i18n::t("Output", "Salida"))
@@ -794,18 +841,20 @@ impl AgentCockpitApp {
                                                 })),
                                         )
                                         .child(
-                                            Button::new(("term-stop-proc", ix))
+                                            Button::new(("term-stop-proc", ix)).rounded_full().tab_stop(true)
                                                 .xsmall()
                                                 .ghost()
                                                 .label(crate::i18n::t("Stop", "Detener"))
                                                 .text_color(err_col)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let owner = this.active_thread.map(|id| id.to_string());
+                                                    if !this.active_processes.iter().any(|p| p.key == key && p.thread_id == owner) { return; }
                                                     let src_c = src.clone();
                                                     let key_c = key.clone();
                                                     this.active_processes.retain(|x| x.key != key_c);
                                                     cx.background_executor()
                                                         .spawn(async move {
-                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c);
+                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, owner.as_deref());
                                                         })
                                                         .detach();
                                                     cx.notify();
@@ -819,7 +868,7 @@ impl AgentCockpitApp {
                 col.child(v_flex().w_full().min_h_0().px_3().py_1().gap_1()
                     .border_b_1().border_color(pal.hairline)
                     .child(h_flex().gap_2().items_center()
-                        .child(Button::new("process-log-close").xsmall().ghost()
+                        .child(Button::new("process-log-close").rounded_full().tab_stop(true).xsmall().ghost()
                             .icon(LucideIconName::Close)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.process_log = None;
@@ -845,7 +894,7 @@ impl AgentCockpitApp {
                         .bg(pal.pill_bg)
                         .children(snap.detected_urls.iter().enumerate().map(|(ix, url)| {
                             let url_open = url.clone();
-                            Button::new(("term-url-pill", ix))
+                            Button::new(("term-url-pill", ix)).rounded_full().tab_stop(true)
                                 .xsmall()
                                 .outline()
                                 .label(format!("{} {url}", crate::i18n::t("Open", "Abrir")))
@@ -944,7 +993,7 @@ impl AgentCockpitApp {
                         }
                     }))
                     .child(
-                        Button::new("term-hist-up")
+                        Button::new("term-hist-up").rounded_full().tab_stop(true)
                             .xsmall()
                             .ghost()
                             .label("↑")
@@ -954,7 +1003,7 @@ impl AgentCockpitApp {
                             })),
                     )
                     .child(
-                        Button::new("term-hist-down")
+                        Button::new("term-hist-down").rounded_full().tab_stop(true)
                             .xsmall()
                             .ghost()
                             .label("↓")
@@ -965,7 +1014,7 @@ impl AgentCockpitApp {
                     )
                     .child(div().flex_1().min_w_0().child(Input::new(&self.terminal_input).small()))
                     .child(
-                        Button::new("term-send-btn")
+                        Button::new("term-send-btn").rounded_full().tab_stop(true)
                             .small()
                             .primary()
                             .label(crate::i18n::t("Send", "Enviar"))

@@ -206,7 +206,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             Some(orchestrator_runtime::resource_guard::active_terminal_processes_scoped(
                                 active_ws.as_deref(),
                                 active_tid.as_deref(),
-                                terminal_open,
+                                false,
                             ))
                         } else {
                             None
@@ -281,7 +281,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         }
                         let procs_changed = if let Some(procs) = active_procs {
                             let changed = this.active_processes != procs;
-                            this.active_processes = procs;
+                            this.active_processes = procs.into_iter().filter(|p| {
+                                p.thread_id == this.active_thread.map(|id| id.to_string())
+                            }).collect();
                             changed
                         } else {
                             false
