@@ -47,7 +47,7 @@ if [ -f "$KEYCHAIN" ]; then
 fi
 
 echo "Signing $APP_PATH with identity: $SIGN_ID ($CERT_NAME)"
-xattr -dr com.apple.quarantine "$APP_PATH" 2>/dev/null || true
+xattr -cr "$APP_PATH" 2>/dev/null || true
 codesign --force --deep --sign "$SIGN_ID" "$APP_PATH"
 codesign --verify --deep --strict "$APP_PATH"
 codesign -dv --requirements - "$APP_PATH" 2>&1 | grep -E 'Identifier=|designated =>' || true
