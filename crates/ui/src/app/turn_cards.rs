@@ -155,7 +155,7 @@ impl AgentCockpitApp {
                                 "Más acciones (Fork, 2da opinión, Verificar)",
                             )),
                     )
-                    .content(move |_, _, pop_cx| {
+                    .content(move |_, window, pop_cx| {
                         let dark_now = pop_cx.theme().is_dark();
                         let pal = floating_palette(dark_now);
                         let p_fg = pop_cx.theme().foreground;
@@ -168,7 +168,10 @@ impl AgentCockpitApp {
                         let ver_cwd = cwd_for_menu.clone();
 
                         v_flex()
-                                .w(ui_px(POPOVER_MENU_W))
+                                .id(("turn-more-menu", turn_id))
+                                .w(clamped_popover_w(POPOVER_MENU_W, window))
+                                .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H, window))
+                                .overflow_y_scroll()
                                 .gap(ui_px(2.))
                                 .child(menu_section_header(
                                     crate::i18n::t("ACTIONS", "ACCIONES"),
@@ -505,7 +508,8 @@ impl AgentCockpitApp {
             .px_3()
             .py_2()
             .gap_1p5()
-            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+            .rounded(crate::theme::radius::surface())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
             .border_color(card_border)
             .bg(card_bg)

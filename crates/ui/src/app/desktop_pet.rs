@@ -212,7 +212,22 @@ impl AgentCockpitApp {
         }
         let ids: Vec<_> = self.assistant_bots.iter()
             .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
-            .map(|bot| (bot.profile_id, bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32())))).collect();
+            .map(|bot| {
+                let pet_id = bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()));
+                let status = self
+                    .threads
+                    .iter()
+                    .find(|th| {
+                        th.is_assistant_bot
+                            && !th.is_trashed()
+                            && self
+                                .bot_for_thread(th.id)
+                                .is_some_and(|b| b.profile_id == bot.profile_id)
+                    })
+                    .and_then(ChatThread::status);
+                (bot.profile_id, pet_id, status)
+            })
+            .collect();
         if ids.is_empty() {
             player.borrow_mut().suspend();
             return None;
@@ -374,11 +389,17 @@ impl AgentCockpitApp {
             .threads
             .iter_mut()
             .find(|item| item.id == id && !item.is_trashed() && !item.archived)
-            .ok_or("Chat no disponible")?;
+            .ok_or_else(|| t("Chat unavailable", "Chat no disponible").to_owned())?;
         let model = thread
             .model_index(&models)
             .and_then(|index| models.get(index))
-            .ok_or("Selecciona un modelo en el chat")?;
+            .ok_or_else(|| {
+                t(
+                    "Select a model in the chat",
+                    "Selecciona un modelo en el chat",
+                )
+                .to_owned()
+            })?;
         let enqueue = thread.should_enqueue_message();
         thread.queued_prompts.push(QueuedPrompt {
             text,
@@ -435,7 +456,8 @@ impl DesktopPet {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(format!(
-                "Permiso global · {} · {}",
+                "{} · {} · {}",
+                t("Global permission", "Permiso global"),
                 request.engine,
                 request.risk.label()
             ))
@@ -499,7 +521,7 @@ impl DesktopPet {
                 None
             }
             Ok(Err(error)) => Some(error),
-            Err(_) => Some("Cockpit cerrado".into()),
+            Err(_) => Some(t("Cockpit closed", "Cockpit cerrado").into()),
         };
         cx.notify();
     }

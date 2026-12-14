@@ -617,7 +617,7 @@ fn interactive_fills_keep_the_label_readable_across_themes() {
 }
 
 static CURRENT_PALETTE: LazyLock<RwLock<ActivePalette>> = LazyLock::new(|| {
-    RwLock::new(ActivePalette::from_preset(ThemePreset::CockpitGraphite, false))
+    RwLock::new(ActivePalette::from_preset(ThemePreset::SuiteCockpit, false))
 });
 
 /// Devuelve una copia instantánea de la paleta activa actual.

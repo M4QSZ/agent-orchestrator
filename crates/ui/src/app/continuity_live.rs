@@ -80,9 +80,9 @@ impl AgentCockpitApp {
                                 .id(("active-proc-info", ix))
                                 .flex_1()
                                 .min_w_0()
-                                .px_1()
+                                .px_1p5()
                                 .py(ui_px(2.))
-                                .rounded(crate::theme::radius::compact())
+                                .rounded_full()
                                 .gap_1p5()
                                 .items_center()
                                 .cursor_pointer()
@@ -101,9 +101,9 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .px(ui_px(5.))
+                                        .px(ui_px(6.))
                                         .py(ui_px(1.))
-                                        .rounded(crate::theme::radius::compact())
+                                        .rounded_full()
                                         .bg(badge_bg)
                                         .border_1()
                                         .border_color(badge_border)
@@ -142,14 +142,14 @@ impl AgentCockpitApp {
                                     )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let owner = this.active_thread.map(|id| id.to_string());
-                                    if !this.active_processes.iter().any(|p| p.key == proc_key && p.thread_id == owner) { return; }
+                                    let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
+                                    if !this.active_processes.iter().any(|p| p.key == proc_key && p.thread_id.as_deref() == Some(owner.as_str())) { return; }
                                     let src = proc_source.clone();
                                     let key = proc_key.clone();
                                     this.active_processes.retain(|p| p.key != key);
                                     cx.background_executor()
                                         .spawn(async move {
-                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src, owner.as_deref());
+                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src, Some(owner.as_str()));
                                         })
                                         .detach();
                                     cx.notify();
@@ -210,9 +210,9 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .px(ui_px(5.))
+                                        .px(ui_px(6.))
                                         .py(ui_px(1.))
-                                        .rounded(crate::theme::radius::compact())
+                                        .rounded_full()
                                         .bg(badge_bg)
                                         .border_1()
                                         .border_color(badge_border)

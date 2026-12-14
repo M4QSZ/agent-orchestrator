@@ -953,6 +953,7 @@ impl AgentCockpitApp {
             onboarding_connecting: None,
             custom_models: models::load_custom_models(),
             discovered_models: models::load_discovered_models(),
+            pinned_ai_keys: orchestrator_runtime::pinned_ais::load(),
             models_syncing: false,
             benchmarks: router::load_benchmarks(),
             bench_running: false,
@@ -994,6 +995,14 @@ impl AgentCockpitApp {
             diff_multibuffer_hunks: Vec::new(),
             git_publish_entries: Vec::new(),
             git_publish_branch: String::new(),
+            git_publish_branches: Vec::new(),
+            git_new_branch_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "feature/my-branch…",
+                    "feature/mi-rama…",
+                ))
+            }),
+            local_history_entries: Vec::new(),
             git_publish_base: "main".into(),
             git_publish_title: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(crate::i18n::t(
@@ -1151,6 +1160,7 @@ impl AgentCockpitApp {
             modal_menu_scroll: ScrollHandle::new(),
             accessibility_scroll: ScrollHandle::new(),
             sidebar_menu_section: None,
+            sidebar_menu_collapsed_groups: HashSet::new(),
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,
             composer_dock_anim_at: None,

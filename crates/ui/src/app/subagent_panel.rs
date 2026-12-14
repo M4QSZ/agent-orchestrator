@@ -106,7 +106,7 @@ impl AgentCockpitApp {
             let copy_all = files.join("\n");
             let first_file = files.first().cloned();
             let card_border = theme_pal.border;
-            let row_divider = theme_pal.hairline;
+            let _row_divider = theme_pal.hairline;
             let row_hover = theme_pal.row_hover;
             let hdr_bg = theme_pal.pill_bg;
             let count_bg = theme_pal.pill_active_bg;
@@ -115,7 +115,7 @@ impl AgentCockpitApp {
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
-                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                 .border_1()
                 .border_color(card_border)
                 .bg(if is_dark { gpui::Hsla { alpha: 0.9, ..cx.theme().sidebar } } else { cx.theme().sidebar })
@@ -130,8 +130,6 @@ impl AgentCockpitApp {
                         .rounded_tl(crate::theme::radius::surface_inner())
                         .rounded_tr(crate::theme::radius::surface_inner())
                         .bg(hdr_bg)
-                        .border_b_1()
-                        .border_color(row_divider)
                         .justify_between()
                         .items_center()
                         .gap_2()
@@ -230,8 +228,7 @@ impl AgentCockpitApp {
                                 let rel_copy = rel_path.clone();
                                 v_flex()
                                     .w_full()
-                                    .border_t_1()
-                                    .border_color(row_divider)
+                                    .when(ix > 0, |r| r.mt(ui_px(1.)))
                                     .child(
                                         h_flex()
                                             .w_full()
@@ -341,8 +338,6 @@ impl AgentCockpitApp {
                     .py_2p5()
                     .items_center()
                     .justify_between()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
@@ -398,11 +393,9 @@ impl AgentCockpitApp {
                         .w_full()
                         .flex_shrink_0()
                         .px_2p5()
-                        .py_1p5()
+                        .pb_1p5()
                         .gap_1()
                         .flex_wrap()
-                        .border_b_1()
-                        .border_color(pal.hairline)
                         .children(peer_sessions.iter().enumerate().map(|(ix, ps)| {
                             let is_sel = ps.run_id == session.run_id;
                             let pk = Self::subagent_engine_kind(&ps.engine, &ps.model);
@@ -515,7 +508,7 @@ impl AgentCockpitApp {
                                     .gap_1()
                                     .px_2p5()
                                     .py_2()
-                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(pal.hairline)
                                     .bg(crate::theme::current_palette().glass_card_bg())
@@ -544,7 +537,7 @@ impl AgentCockpitApp {
                                         .flex_shrink_0()
                                         .p_1p5()
                                         .gap(ui_px(2.))
-                                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                         .border_1()
                                         .border_color(pal.hairline)
                                         .bg(crate::theme::current_palette().glass_card_bg())
@@ -572,7 +565,7 @@ impl AgentCockpitApp {
                                         .flex_shrink_0()
                                         .px_2p5()
                                         .py_2()
-                                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                         .border_1()
                                         .border_color(pal.hairline)
                                         .bg(crate::theme::current_palette().glass_card_bg())

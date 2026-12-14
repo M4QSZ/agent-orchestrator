@@ -133,7 +133,7 @@ impl AgentCockpitApp {
                         .when(!tight, |row| row.child(Icon::new(LucideIconName::ChevronDown).xsmall())),
                 ),
         )
-        .content(move |_, _, pop_cx| {
+        .content(move |_, window, pop_cx| {
             let (connected_models, selected_ix, telemetry_snap, auto_mode, pace_ix, cur_m, browse_models, auto_preview_lbl) = {
                 let app = view.read(pop_cx);
                 let all = app.available_models();
@@ -197,6 +197,8 @@ impl AgentCockpitApp {
             let view_browse = view.clone();
             let view_back = view.clone();
 
+            let pop_w = clamped_popover_w(POPOVER_MENU_W, window);
+            let pop_max_h = clamped_popover_max_h(POPOVER_MENU_MAX_H, window);
             // Stage 1: Clean current AI hero + simplified 3-stop Control Center slider
             let _ = (&tint, &friendly_provider);
             if !browse_models {
@@ -204,6 +206,7 @@ impl AgentCockpitApp {
                     view.clone(),
                     view_browse,
                     cur_m,
+                    selected_ix,
                     auto_mode,
                     auto_preview_lbl,
                     pace_ix,
@@ -218,6 +221,9 @@ impl AgentCockpitApp {
                     hover_bg,
                     cc_track_bg,
                     free_col,
+                    pop_w,
+                    pop_max_h,
+                    |pop, w, cx| pop.dismiss(w, cx),
                     pop_cx,
                 );
             }
@@ -239,6 +245,8 @@ impl AgentCockpitApp {
                 surface_elevated,
                 hover_bg,
                 free_col,
+                pop_w,
+                pop_max_h,
                 |pop, w, cx| pop.dismiss(w, cx),
                 pop_cx,
             )

@@ -298,6 +298,18 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         } else {
             *session = Some((thread, plan.clone()));
         }
+        let linked_cluster_id = args
+            .get("cluster_task_id")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                std::env::var("COCKPIT_CLUSTER_TASK_ID")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+            });
+        if let Some(cluster_task_id) = linked_cluster_id {
+            let checklist = super::cluster::format_plan_compact_checklist(&plan);
+            super::cluster::sync_checklist_to_cluster_async(cluster_task_id, checklist);
+        }
     }
     drop(session);
 

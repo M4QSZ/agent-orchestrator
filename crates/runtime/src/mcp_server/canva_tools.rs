@@ -203,7 +203,7 @@ pub(super) fn handle_canva_studio(args: &Value) -> Value {
                 Ok(()) => json!({
                     "ok": true,
                     "scope": "known_fields_only",
-                    "hint": "Check the live operation schema, transaction and IDs. No edit was sent."
+                    "hint": "Check the live operation schema, transaction and IDs. After editing, inspect page previews with `get-design-thumbnails` before committing. No edit was sent."
                 }),
                 Err(issue) => {
                     let summary = issue.summary();
@@ -233,6 +233,13 @@ pub(super) fn handle_canva_studio(args: &Value) -> Value {
                 serde_json::to_string_pretty(&json!({
                     "formats": formats,
                     "archetypes": SlideArchetype::catalog(),
+                    "canva_mcp_helpers": [
+                        "read-design",
+                        "edit-design",
+                        "get-design-thumbnails",
+                        "import-design-from-url",
+                        "export-design"
+                    ],
                     "canva_free_fonts": canva_studio::types::CANVA_FREE_FONTS,
                     "canva_pro_fonts": canva_studio::types::CANVA_PRO_FONTS,
                     "background_styles": ["paper_grain", "soft_gradient", "arch_minimal", "organic_blobs", "grid_editorial", "linen"],

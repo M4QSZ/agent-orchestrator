@@ -30,6 +30,7 @@ impl AgentCockpitApp {
         Some(
             Button::new(control_id)
                 .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                .rounded_full()
                 .ghost()
                 .tab_stop(true)
                 .accessibility_label(crate::i18n::t("Clear current chat", "Vaciar chat actual"))
@@ -124,11 +125,8 @@ impl AgentCockpitApp {
         let is_compact = chat_area_w < 540.0;
         let is_tight = chat_area_w < 420.0;
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
-            if pal.glass && !pal.high_contrast {
-                ui_px(74.)
-            } else {
-                ui_px(82.)
-            }
+            let base = if pal.glass && !pal.high_contrast { 78. } else { 82. };
+            px(base).max(ui_px(base))
         } else if docked_sidebar_open {
             if is_compact { ui_px(10.) } else { ui_px(16.) }
         } else if is_fullscreen {
@@ -151,7 +149,7 @@ impl AgentCockpitApp {
             .justify_between()
             .pl(left_inset)
             .pr(if reserve_right_win_controls {
-                ui_px(108.)
+                px(108.).max(ui_px(108.))
             } else if is_compact {
                 ui_px(8.)
             } else {
@@ -177,14 +175,25 @@ impl AgentCockpitApp {
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(
-                                    Icon::empty()
-                                        .data(COCKPIT_LOGO_SVG)
-                                        .size(ui_px(18.))
-                                        .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
+                                    div()
+                                        .flex_shrink_0()
+                                        .size(ui_px(HEADER_CTRL_SIZE))
+                                        .mx(ui_px(2.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::empty()
+                                                .data(COCKPIT_LOGO_SVG)
+                                                .size(ui_px(HEADER_ICON_SIZE))
+                                                .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
+                                        ),
                                 )
                                 .child(
                                     Button::new("toggle-sidebar-btn")
                                         .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                                        .rounded_full()
                                         .ghost()
                                         .tooltip(crate::i18n::t("Show chats panel", "Mostrar panel de chats"))
                                         .child(
@@ -205,6 +214,7 @@ impl AgentCockpitApp {
                                 .child(
                                     Button::new("header-new-chat")
                                         .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                                        .rounded_full()
                                         .ghost()
                                         .icon(LucideIconName::Plus)
                                         .tooltip(new_chat_tip)
@@ -245,9 +255,11 @@ impl AgentCockpitApp {
                                     div()
                                         .id("header-project-hub-btn")
                                         .flex_shrink_0()
+                                        .h(ui_px(HEADER_CTRL_SIZE))
                                         .max_w(ui_px(if is_compact { 120. } else { 150. }))
                                         .px_2()
-                                        .py(ui_px(2.))
+                                        .flex()
+                                        .items_center()
                                         .rounded_full()
                                         .truncate()
                                         .text_color(if hub_active {
@@ -508,6 +520,44 @@ impl AgentCockpitApp {
                         )
                         .when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
                         .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
+                        .when(!docked_sidebar_open, |row| {
+                            let lang_now = self.ui_language;
+                            let lang_code = if lang_now == crate::i18n::UiLanguage::En { "EN" } else { "ES" };
+                            let lang_tip = crate::i18n::tr(
+                                lang_now,
+                                "Switch language (EN / ES)",
+                                "Cambiar idioma (ES / EN)",
+                            );
+                            let row_hover = pal.row_hover;
+                            row.child(
+                                cockpit_button::keyboard_button(
+                                    h_flex().id("header-lang-btn"),
+                                    lang_tip,
+                                )
+                                .flex_shrink_0()
+                                .h(ui_px(HEADER_CTRL_SIZE))
+                                .px_2()
+                                .rounded_full()
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(row_hover))
+                                .tooltip(move |w, cx| make_wrapped_tooltip(lang_tip.to_string(), w, cx))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_ui_language(window, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().foreground)
+                                        .child(lang_code),
+                                ),
+                            )
+                        })
                         .child({
                             let view_for_open = view.clone();
                             attach_header_panel_menu(
@@ -532,6 +582,7 @@ impl AgentCockpitApp {
                                         Button::new("header-right-panels-btn")
                                             .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))
                                             .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
+                                            .rounded_full()
                                             .ghost()
                                             .tooltip(crate::i18n::t(
                                                 "Right panel (Built-in browser, Diff, Terminal, Explorer, Account)",

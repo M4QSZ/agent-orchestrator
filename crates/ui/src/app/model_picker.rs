@@ -141,7 +141,7 @@ impl AgentCockpitApp {
                             .when(!tight, |row| row.child(Icon::new(LucideIconName::ChevronDown).xsmall())),
                     ),
             )
-            .content(move |_, _, pop_cx| {
+            .content(move |_, window, pop_cx| {
                 let (models_list, selected_ix, model_tips, telemetry_snap, active_provider, active_filter, auto_mode, pop_effort, cur_m, browse_models): (
                     Vec<ActiveModel>,
                     Option<usize>,
@@ -197,6 +197,8 @@ impl AgentCockpitApp {
                 let view_browse = view.clone();
                 let view_back = view.clone();
 
+                let pop_w = clamped_popover_w(POPOVER_MENU_W, window);
+                let pop_max_h = clamped_popover_max_h(POPOVER_MENU_MAX_H, window);
                 // Stage 1: clean model hero + tactile effort bar
                 let _ = &tint;
                 let (anim_id, content) = if !browse_models {
@@ -206,6 +208,7 @@ impl AgentCockpitApp {
                             view.clone(),
                             view_browse,
                             cur_m,
+                            selected_ix,
                             auto_mode,
                             pop_effort,
                             &telemetry_snap,
@@ -218,6 +221,9 @@ impl AgentCockpitApp {
                             surface_elevated,
                             hover_bg,
                             cc_track_bg,
+                            pop_w,
+                            pop_max_h,
+                            |pop, w, cx| pop.dismiss(w, cx),
                             pop_cx,
                         ),
                     )
@@ -250,6 +256,8 @@ impl AgentCockpitApp {
                             surface_elevated,
                             hover_bg,
                             rail_bg,
+                            pop_w,
+                            pop_max_h,
                             |pop, w, cx| pop.dismiss(w, cx),
                             pop_cx,
                         ),

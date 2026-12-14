@@ -1,17 +1,47 @@
 //! Shared Cockpit and Cluster dimensions in logical pixels.
 //! The body begins inside the panel border. Only nested rows add indentation.
 
+/// Concentric corner radius for nested surfaces: `max(outer - inset, MICRO)` scaled by zoom.
+/// Keeps child cards, inset rails, and media frames optically parallel to their parent frame.
+#[inline]
+pub(crate) fn concentric_radius(outer_logical: f32, inset_logical: f32) -> gpui::Pixels {
+    let inner = (outer_logical - inset_logical.max(0.0)).max(super::radius::MICRO);
+    crate::readability::ui_px(inner)
+}
+
+/// Translucent alpha border for nested cards and surfaces across dark, light, and glass themes,
+/// falling back to a solid high-contrast border when High Contrast mode is active.
+#[inline]
+pub(crate) fn surface_border(p: &super::ActivePalette) -> gpui::Rgba {
+    if p.high_contrast {
+        p.border
+    } else if p.glass {
+        p.glass_border()
+    } else {
+        p.hairline
+    }
+}
+
+/// Applies squircle corner smoothing on macOS and Linux while preserving crisp
+/// standard Fluent rounding on Windows.
+#[inline]
+pub(crate) fn platform_smoothing(el: gpui::Div) -> gpui::Div {
+    use gpui::{Styled as _, prelude::FluentBuilder as _};
+    el.when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+}
+
 /// Shared inset surface for Appearance and Accessibility. Let the parent modal
 /// supply glass and use its opaque fallback when high contrast is enabled.
 pub(crate) fn settings_surface(card: gpui::Div) -> gpui::Div {
     use gpui::Styled;
     let p = super::current_palette();
-    card.p_3()
-        .rounded(super::radius::surface())
-        .rounded_smoothing_ios()
-        .bg(if p.is_dark && !p.high_contrast { p.row_hover } else { p.pill_bg })
-        .border_1()
-        .border_color(p.hairline)
+    platform_smoothing(
+        card.p_3()
+            .rounded(super::radius::surface())
+            .bg(if p.is_dark && !p.high_contrast { p.row_hover } else { p.pill_bg })
+            .border_1()
+            .border_color(surface_border(&p)),
+    )
 }
 
 pub(crate) const HEADER_INSET: f32 = 14.;
@@ -182,5 +212,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn concentric_radius_tracks_nested_insets_and_clamps_to_micro() {
+        assert_eq!(
+            concentric_radius(super::super::radius::PANEL, 8.0),
+            super::super::radius::control()
+        );
+        assert_eq!(
+            concentric_radius(super::super::radius::SURFACE, 4.0),
+            super::super::radius::control()
+        );
+        assert_eq!(
+            concentric_radius(super::super::radius::CONTROL, 4.0),
+            super::super::radius::compact()
+        );
+        assert_eq!(
+            concentric_radius(super::super::radius::COMPACT, 24.0),
+            super::super::radius::micro()
+        );
+    }
+
+    #[test]
+    fn surface_border_uses_alpha_across_dark_light_and_glass_and_solid_in_high_contrast() {
+        let mut p = super::super::current_palette();
+        p.high_contrast = false;
+        p.glass = false;
+        let opaque_bd = surface_border(&p);
+        assert!(opaque_bd.alpha > 0.0 && opaque_bd.alpha < 1.0);
+
+        p.glass = true;
+        for is_dark in [true, false] {
+            p.is_dark = is_dark;
+            let glass_bd = surface_border(&p);
+            assert!(glass_bd.alpha > 0.0 && glass_bd.alpha < 1.0);
+        }
+
+        p.high_contrast = true;
+        let hc_bd = surface_border(&p);
+        assert_eq!(
+            (hc_bd.red, hc_bd.green, hc_bd.blue, hc_bd.alpha),
+            (p.border.red, p.border.green, p.border.blue, p.border.alpha)
+        );
     }
 }

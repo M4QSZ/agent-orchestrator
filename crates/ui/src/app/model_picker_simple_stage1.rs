@@ -3,10 +3,12 @@
 use crate::readability::ui_px;
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
     view: Entity<AgentCockpitApp>,
     view_browse: Entity<AgentCockpitApp>,
     cur_m: ActiveModel,
+    selected_ix: Option<usize>,
     auto_mode: bool,
     auto_preview: Option<(AgentKind, String, String)>,
     pace_ix: usize,
@@ -21,9 +23,20 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
     hover_bg: gpui::Rgba,
     cc_track_bg: gpui::Rgba,
     free_col: gpui::Rgba,
+    pop_w: gpui::Pixels,
+    pop_max_h: gpui::Pixels,
+    dismiss: fn(&mut V, &mut Window, &mut Context<V>),
     pop_cx: &mut Context<V>,
 ) -> gpui::AnyElement {
     let _ = (hairline_strong, surface_subtle, surface_elevated);
+    let (pinned_ais, pinned_total, model_notice) = {
+        let app = view.read(pop_cx);
+        (
+            app.pinned_models_resolved(),
+            app.pinned_ai_keys.len(),
+            app.model_notice.clone(),
+        )
+    };
     let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
     let _ = &tint;
     let friendly_provider = |m: &ActiveModel| -> &'static str {
@@ -119,10 +132,35 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                 let dot_empty = gpui::rgb_to_hsla(pal.border);
                 let is_full = pace_ix >= 2;
 
+                let v_pinned = view.clone();
                 v_flex()
-                    .w(ui_px(POPOVER_MENU_W))
+                    .id("simple-stage1-scroll")
+                    .w(pop_w)
+                    .max_h(pop_max_h)
+                    .overflow_y_scroll()
                     .p(ui_px(2.))
                     .gap_2p5()
+                    .when_some(model_notice, |col, notice| {
+                        col.child(render_model_notice_pill(notice, is_dark, hairline, fg))
+                    })
+                    .when(!pinned_ais.is_empty(), |col| {
+                        col.child(render_pinned_ais_section(
+                            v_pinned,
+                            pinned_ais,
+                            pinned_total,
+                            selected_ix,
+                            auto_mode,
+                            "simple-stage1-pinned-ai",
+                            "simple-stage1-unpin-ai",
+                            is_dark,
+                            muted,
+                            fg,
+                            hairline,
+                            hover_bg,
+                            dismiss,
+                            pop_cx,
+                        ))
+                    })
                     .child(
                         h_flex()
                             .id("simple-model-stage-drilldown")

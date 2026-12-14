@@ -264,7 +264,7 @@ fn main() {
                 && !orchestrator_runtime::offload::is_game_mode();
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(680.), px(500.))),
+                window_min_size: Some(size(px(340.), px(420.))),
                 ..TitleBar::window_options()
             };
             if let Some(tb) = options.titlebar.as_mut() {

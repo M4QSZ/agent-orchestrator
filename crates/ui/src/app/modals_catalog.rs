@@ -32,6 +32,7 @@ impl AgentCockpitApp {
                     .child(
                         Button::new("refresh-diff-btn")
                             .xsmall()
+                            .rounded_full()
                             .outline()
                             .icon(LucideIconName::RefreshCw)
                             .label(crate::i18n::t("Refresh", "Actualizar"))
@@ -54,7 +55,7 @@ impl AgentCockpitApp {
                     v_flex()
                         .p_3()
                         .gap_0p5()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
@@ -104,7 +105,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .p_3()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
@@ -141,6 +142,7 @@ impl AgentCockpitApp {
                     .child(
                         Button::new("modal-sync-live-models-btn")
                             .xsmall()
+                            .rounded_full()
                             .primary()
                             .icon(LucideIconName::RefreshCw)
                             .label(if self.models_syncing {
@@ -168,7 +170,7 @@ impl AgentCockpitApp {
                 v_flex()
                     .p_3p5()
                     .gap_2p5()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.border)
                     .bg(surface)
@@ -178,7 +180,7 @@ impl AgentCockpitApp {
                             .p(ui_px(2.))
                             .gap(ui_px(2.))
                             .flex_wrap()
-                            .rounded(crate::theme::radius::control())
+                            .rounded_full()
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
@@ -197,7 +199,7 @@ impl AgentCockpitApp {
                                         .id(("nm-eng", ix))
                                         .px_2p5()
                                         .py(ui_px(3.5))
-                                        .rounded(crate::theme::radius::compact())
+                                        .rounded_full()
                                         .cursor_pointer()
                                         .text_size(ui_px(11.))
                                         .when(active, |d| {
@@ -226,6 +228,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("save-new-model-btn")
                                     .xsmall()
+                                    .rounded_full()
                                     .primary()
                                     .label(crate::i18n::t("Save & use model", "Guardar y usar modelo"))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -239,6 +242,7 @@ impl AgentCockpitApp {
                     .children(self.custom_models.iter().enumerate().map(|(ix, cm)| {
                         let kind = cm.kind;
                         let id = cm.id.clone();
+                        let label_del = format!("{} · {}", kind_short(cm.kind), cm.label);
                         h_flex()
                             .px_3()
                             .py_2()
@@ -256,17 +260,38 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
-                                            .child(format!("{} · {}", kind_short(cm.kind), cm.label)),
+                                            .child(label_del.clone()),
                                     )
                                     .child(div().text_size(ui_px(10.5)).text_color(muted).child(cm.id.clone())),
                             )
                             .child(
                                 Button::new(("rm-cm", ix))
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_custom_model_action(kind, id.clone(), cx);
+                                    .on_click(cx.listener(move |_, _, window, cx| {
+                                        let view = cx.entity().downgrade();
+                                        let id_del = id.clone();
+                                        let desc = format!(
+                                            "{label_del}\n{}",
+                                            crate::i18n::t(
+                                                "This custom model will be removed from your local catalog.",
+                                                "Este modelo personalizado se eliminará de tu catálogo local.",
+                                            )
+                                        );
+                                        super::confirm_removal::ask(
+                                            desc,
+                                            true,
+                                            false,
+                                            window,
+                                            cx,
+                                            move |_, _, cx| {
+                                                let _ = view.update(cx, |this, cx| {
+                                                    this.remove_custom_model_action(kind, id_del, cx);
+                                                });
+                                            },
+                                        );
                                     })),
                             )
                     }))
@@ -305,6 +330,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("m-skill-create-toggle")
                                     .xsmall()
+                                    .rounded_full()
                                     .primary()
                                     .icon(LucideIconName::Plus)
                                     .label(if self.show_new_skill_form {
@@ -320,6 +346,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("m-skill-paste-md")
                                     .xsmall()
+                                    .rounded_full()
                                     .outline()
                                     .icon(LucideIconName::Copy)
                                     .label(crate::i18n::t("Paste .md", "Pegar .md"))
@@ -351,6 +378,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("m-skill-import")
                                     .xsmall()
+                                    .rounded_full()
                                     .outline()
                                     .icon(LucideIconName::FolderOpen)
                                     .label(crate::i18n::t("Import folder", "Importar carpeta"))
@@ -361,6 +389,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("m-skill-folder")
                                     .xsmall()
+                                    .rounded_full()
                                     .outline()
                                     .label(crate::i18n::t("Open folder", "Abrir carpeta"))
                                     .on_click(cx.listener(|_, _, _, _| skills::open_skills_folder())),
@@ -372,7 +401,7 @@ impl AgentCockpitApp {
                     v_flex()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.border)
                         .bg(surface)
@@ -390,6 +419,7 @@ impl AgentCockpitApp {
                             h_flex().justify_end().child(
                                 Button::new("save-new-skill-btn")
                                     .xsmall()
+                                    .rounded_full()
                                     .primary()
                                     .label(crate::i18n::t("Save skill", "Guardar skill"))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -403,7 +433,7 @@ impl AgentCockpitApp {
                 col.child(
                     div()
                         .p_3()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
@@ -471,7 +501,7 @@ impl AgentCockpitApp {
                     .px_3()
                     .py_2()
                     .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)

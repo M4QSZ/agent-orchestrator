@@ -11,18 +11,32 @@ pub(super) fn memory_hint(lang: UiLanguage) -> &'static str {
     tr(lang, "Add a note…", "Añadir una nota…")
 }
 
-fn memory_counts(lang: UiLanguage, notes: usize, rules: usize) -> String {
-    let note = if notes == 1 { tr(lang, "memory", "nota") } else { tr(lang, "memories", "notas") };
-    let rule = if rules == 1 { tr(lang, "rule", "regla") } else { tr(lang, "rules", "reglas") };
-    format!("{notes} {note} · {rules} {rule}")
+fn memory_counts(lang: UiLanguage, notes: usize) -> String {
+    let note = if notes == 1 {
+        tr(lang, "memory note", "nota de memoria")
+    } else {
+        tr(lang, "memory notes", "notas de memoria")
+    };
+    format!("{notes} {note}")
+}
+
+fn rule_counts(lang: UiLanguage, rules: usize) -> String {
+    let rule = if rules == 1 {
+        tr(lang, "rule", "regla")
+    } else {
+        tr(lang, "rules", "reglas")
+    };
+    format!("{rules} {rule}")
 }
 
 #[test]
 fn project_memory_counts_agree_in_each_language() {
-    assert_eq!(memory_counts(UiLanguage::En, 1, 0), "1 memory · 0 rules");
-    assert_eq!(memory_counts(UiLanguage::Es, 1, 0), "1 nota · 0 reglas");
-    assert_eq!(memory_counts(UiLanguage::En, 2, 1), "2 memories · 1 rule");
-    assert_eq!(memory_counts(UiLanguage::Es, 2, 1), "2 notas · 1 regla");
+    assert_eq!(memory_counts(UiLanguage::En, 1), "1 memory note");
+    assert_eq!(memory_counts(UiLanguage::Es, 1), "1 nota de memoria");
+    assert_eq!(memory_counts(UiLanguage::En, 2), "2 memory notes");
+    assert_eq!(memory_counts(UiLanguage::Es, 2), "2 notas de memoria");
+    assert_eq!(rule_counts(UiLanguage::En, 1), "1 rule");
+    assert_eq!(rule_counts(UiLanguage::Es, 2), "2 reglas");
 }
 
 use orchestrator_runtime::project_config::{
@@ -464,16 +478,20 @@ impl AgentCockpitApp {
             .filter(|t| !t.is_assistant_bot && !t.archived && !t.is_trashed() && t.working_dir == dir)
             .count();
 
-        // Memory & learned rules for this project.
+        // Memory & learned rules for this project (strictly separated: never mix rules into Memory).
         let mem_scope = memory_db::normalize_project_scope(&dir);
         let project_memories: Vec<memory_db::MemoryEntry> = memory_db::list_memories(Some(&mem_scope), 30)
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| m.scope == mem_scope)
+            .filter(|m| {
+                m.scope == mem_scope
+                    && !m.category.eq_ignore_ascii_case("rule")
+                    && !m.category.eq_ignore_ascii_case("rules")
+                    && !m.category.eq_ignore_ascii_case("pinned_rule")
+            })
             .collect();
         let learned_rules =
             orchestrator_runtime::pinned_rules::load_project_learned_rules(&dir);
-        let total_memory_items = project_memories.len() + learned_rules.len();
 
         // Cached local files for this project.
         let cached_files: &[ProjectFileItem] = if self.project_hub_cached_files.0.as_ref() == Some(&dir) {
@@ -508,6 +526,13 @@ impl AgentCockpitApp {
             .clamp(if cached_files.is_empty() && cfg.cloud_links.is_empty() { 0.0 } else { 6.0 }, 100.0);
 
         let is_wide = chat_area_width >= 840.0;
+        let outer_w = chat_area_width.min(1160.0);
+        let side_pad = if chat_area_width < 640.0 { 40.0 } else { 48.0 };
+        let left_col_w = if is_wide {
+            (outer_w - side_pad - 340.0 - 24.0).max(260.0)
+        } else {
+            (outer_w - side_pad).max(260.0)
+        };
         let current_model = self.current_model();
         let dot = kind_accent(current_model.kind, is_dark);
         let floating_pal = floating_palette(is_dark);
@@ -521,7 +546,10 @@ impl AgentCockpitApp {
             .is_empty()
             || !self.attachments.is_empty()
             || !self.code_quotes.is_empty();
-        let hub_compact = chat_area_width < 560.0;
+        // Size composer responsiveness against the actual left column width so Spanish labels
+        // (`Editar` + `Habilidades` + Pin) stay aligned on a single row without an orphan icon.
+        let hub_compact = left_col_w < 580.0;
+        let hub_tight = left_col_w < if lang == crate::i18n::UiLanguage::Es { 540.0 } else { 490.0 };
         let hub_composer_bg = pal.glass_composer_bg();
         let hub_composer_border: gpui::Hsla = if recording {
             cx.theme().danger
@@ -596,6 +624,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-pin-project")
                                             .small()
+                                            .rounded_full()
                                             .when(is_pinned, |b| b.primary())
                                             .when(!is_pinned, |b| b.ghost())
                                             .icon(LucideIconName::Pin)
@@ -612,6 +641,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-edit-desc-icon")
                                             .small()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::Pencil)
                                             .tooltip(crate::i18n::tr(
@@ -631,6 +661,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-advanced-settings")
                                             .small()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::SlidersHorizontal)
                                             .tooltip(crate::i18n::tr(
@@ -668,8 +699,12 @@ impl AgentCockpitApp {
                             .border_color(primary.opacity(0.45))
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
                                     .h(ui_px(88.))
-                                    .child(Textarea::new(&self.project_hub_desc_input)),
+                                    .overflow_hidden()
+                                    .rounded(crate::theme::radius::control())
+                                    .child(Textarea::new(&self.project_hub_desc_input).w_full().h_full()),
                             )
                             .child(
                                 h_flex()
@@ -678,6 +713,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-desc-cancel")
                                             .small()
+                                            .rounded_full()
                                             .ghost()
                                             .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -688,6 +724,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-desc-save")
                                             .small()
+                                            .rounded_full()
                                             .primary()
                                             .label(crate::i18n::tr(lang, "Save", "Guardar"))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -758,7 +795,7 @@ impl AgentCockpitApp {
                     .pb(ui_px(if hub_compact { 8. } else { 10. }))
                     .gap(ui_px(if hub_compact { 7. } else { 10. }))
                     .rounded(crate::theme::radius::panel())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(hub_composer_bg)
                     .border_1()
                     .border_color(hub_composer_border)
@@ -814,21 +851,19 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .min_w_0()
-                            .flex_wrap()
+                            .when(!hub_compact, |r| r.flex_wrap())
                             .pt_1()
                             .items_center()
                             .justify_between()
-                            .gap_x_2()
+                            .gap_x(if hub_compact { ui_px(4.) } else { ui_px(8.) })
                             .gap_y_1p5()
-                            .child({
-                                let hub_compact = chat_area_width < 560.0;
-                                let hub_tight = chat_area_width < 520.0;
+                            .child(
                                 h_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .flex_wrap()
+                                    .when(!hub_tight, |r| r.flex_wrap())
                                     .items_center()
-                                    .gap(if hub_compact { ui_px(2.) } else { ui_px(6.) })
+                                    .gap(if hub_compact { ui_px(2.) } else { ui_px(5.) })
                                     .child(self.render_model_popover(
                                         &current_model,
                                         dot,
@@ -839,8 +874,8 @@ impl AgentCockpitApp {
                                     .child(self.render_permissions_popover(hub_tight, cx))
                                     .child(self.render_skills_popover(hub_tight, cx))
                                     .child(self.render_chat_rules_button(hub_tight, cx))
-                                    .into_any_element()
-                            })
+                                    .into_any_element(),
+                            )
                             .child(
                                 h_flex()
                                     .flex_shrink_0()
@@ -1031,7 +1066,8 @@ impl AgentCockpitApp {
                     .child(if project_threads.is_empty() {
                         div()
                             .p_5()
-                            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .border_1()
                             .border_color(card_border)
                             .text_size(ui_px(12.5))
@@ -1255,17 +1291,22 @@ impl AgentCockpitApp {
         let tab_pill = |id: &'static str, label: &'static str, active: bool, target: u8, cx: &mut Context<Self>| {
             div()
                 .id(id)
-                .px_2()
-                .py(ui_px(3.))
-                .rounded(crate::theme::radius::compact())
+                .h(ui_px(26.))
+                .px_2p5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
                 .cursor_pointer()
                 .text_size(ui_px(11.))
                 .font_weight(if active {
-                    gpui::FontWeight::MEDIUM
+                    gpui::FontWeight::SEMIBOLD
                 } else {
-                    gpui::FontWeight::NORMAL
+                    gpui::FontWeight::MEDIUM
                 })
                 .bg(if active { pill_bg } else { rgba(0x00000000) })
+                .border_1()
+                .border_color(if active { card_border } else { rgba(0x00000000) })
                 .text_color(if active { fg } else { muted })
                 .hover(move |s| s.bg(row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1275,33 +1316,66 @@ impl AgentCockpitApp {
                 .child(label)
         };
 
+        let rules_count = learned_rules.len();
+        let mem_count = project_memories.len();
         let right_column = v_flex()
+            .min_w_0()
             .when(is_wide, |c| c.w(ui_px(340.)).flex_shrink_0())
             .when(!is_wide, |c| c.w_full())
             .gap_3()
-            // Card 1: Instructions
+            // Card 1: Project instructions & rules (separate from Memory)
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .p_3p5()
                     .gap_2()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .child(
-                                div()
-                                    .text_size(ui_px(13.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(crate::i18n::tr(lang, "Project instructions", "Instrucciones del proyecto")),
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(ui_px(13.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(lang, "Project instructions", "Instrucciones del proyecto")),
+                                    )
+                                    .when(rules_count > 0, |row| {
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px_2()
+                                                .py(ui_px(1.))
+                                                .rounded_full()
+                                                .border_1()
+                                                .border_color(card_border)
+                                                .text_size(ui_px(10.))
+                                                .text_color(muted)
+                                                .child(rule_counts(lang, rules_count)),
+                                        )
+                                    }),
                             )
                             .child(
                                 Button::new("hub-edit-instr-btn")
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(if instr_text.is_empty() {
                                         LucideIconName::Plus
@@ -1325,19 +1399,32 @@ impl AgentCockpitApp {
                     )
                     .child(if self.project_hub_editing_instr {
                         v_flex()
+                            .w_full()
+                            .min_w_0()
                             .gap_2()
                             .child(
                                 div()
-                                    .h(ui_px(96.))
-                                    .child(Textarea::new(&self.project_hub_instr_input)),
+                                    .w_full()
+                                    .min_w_0()
+                                    .h(ui_px(104.))
+                                    .overflow_hidden()
+                                    .rounded(crate::theme::radius::control())
+                                    .child(
+                                        Textarea::new(&self.project_hub_instr_input)
+                                            .w_full()
+                                            .h_full(),
+                                    ),
                             )
                             .child(
                                 h_flex()
+                                    .w_full()
+                                    .items_center()
                                     .justify_end()
                                     .gap_1p5()
                                     .child(
                                         Button::new("hub-instr-cancel")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1348,6 +1435,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-instr-save")
                                             .xsmall()
+                                            .rounded_full()
                                             .primary()
                                             .label(crate::i18n::tr(lang, "Save", "Guardar"))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1358,6 +1446,9 @@ impl AgentCockpitApp {
                             .into_any_element()
                     } else if !instr_text.is_empty() {
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
                             .text_size(ui_px(12.))
                             .line_height(ui_px(17.5))
                             .text_color(gpui::Hsla { alpha: 0.82, ..fg })
@@ -1365,32 +1456,78 @@ impl AgentCockpitApp {
                             .into_any_element()
                     } else {
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_size(ui_px(12.))
                             .text_color(muted)
                             .child(crate::i18n::tr(
                                 lang,
-                                "Add instructions to tailor responses in this project",
-                                "Añade instrucciones para adaptar las respuestas en este proyecto",
+                                "Add instructions and rules to guide responses in this project.",
+                                "Añade instrucciones y reglas para guiar las respuestas en este proyecto.",
                             ))
                             .into_any_element()
+                    })
+                    .when(!learned_rules.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .pt_1()
+                                .gap_1p5()
+                                .children(learned_rules.into_iter().enumerate().map(|(ix, rule)| {
+                                    h_flex()
+                                        .id(("hub-rule-row", ix))
+                                        .w_full()
+                                        .min_w_0()
+                                        .p_2()
+                                        .rounded(crate::theme::radius::control())
+                                        .bg(row_hover)
+                                        .border_1()
+                                        .border_color(card_border)
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Icon::new(LucideIconName::ShieldCheck)
+                                                .size(ui_px(12.))
+                                                .flex_shrink_0()
+                                                .text_color(ok_col),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .text_size(ui_px(11.))
+                                                .text_color(fg)
+                                                .child(rule),
+                                        )
+                                })),
+                        )
                     }),
             )
-            // Card 2: Memory
+            // Card 2: Memory (purely chat & project context notes, never mixed with rules)
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .p_3p5()
                     .gap_2()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .items_center()
                             .justify_between()
                             .gap_2()
                             .child(
                                 h_flex()
+                                    .min_w_0()
                                     .items_center()
                                     .gap_1p5()
                                     .child(
@@ -1402,9 +1539,10 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .px_1p5()
+                                            .flex_shrink_0()
+                                            .px_2()
                                             .py(ui_px(1.))
-                                            .rounded(crate::theme::radius::compact())
+                                            .rounded_full()
                                             .border_1()
                                             .border_color(card_border)
                                             .text_size(ui_px(10.))
@@ -1415,11 +1553,15 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .id("hub-toggle-memory")
+                                    .flex_shrink_0()
+                                    .px_2()
+                                    .py(ui_px(2.))
+                                    .rounded_full()
                                     .cursor_pointer()
                                     .text_size(ui_px(11.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
-                                    .hover(|s| s.opacity(0.75))
+                                    .hover(move |s| s.bg(row_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.project_hub_memory_expanded = !this.project_hub_memory_expanded;
                                         cx.notify();
@@ -1433,30 +1575,38 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_size(ui_px(12.))
                             .text_color(muted)
-                            .child(if total_memory_items == 0 {
+                            .child(if mem_count == 0 {
                                 crate::i18n::tr(
                                     lang,
-                                    "Project memory will show here after a few chats or notes.",
-                                    "La memoria del proyecto aparecerá aquí tras algunos chats o notas.",
+                                    "Chat and project context notes will appear here.",
+                                    "Las notas de contexto del chat y del proyecto aparecerán aquí.",
                                 )
                                 .to_string()
                             } else {
-                                memory_counts(lang, project_memories.len(), learned_rules.len())
+                                memory_counts(lang, mem_count)
                             }),
                     )
                     .when(self.project_hub_memory_expanded, |col| {
                         col.child(
                             v_flex()
+                                .w_full()
+                                .min_w_0()
                                 .mt_1()
                                 .gap_2()
                                 .child(
                                     h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_center()
                                         .gap_1p5()
                                         .child(
                                             div()
                                                 .flex_1()
+                                                .min_w_0()
                                                 .child(
                                                     Input::new(&self.project_hub_memory_input)
                                                         .small()
@@ -1466,8 +1616,8 @@ impl AgentCockpitApp {
                                         .child(
                                             Button::new("hub-add-memory-btn")
                                                 .tab_stop(true)
-                                                .rounded_full()
                                                 .small()
+                                                .rounded_full()
                                                 .ghost()
                                                 .icon(LucideIconName::Plus)
                                                 .tooltip(crate::i18n::tr(
@@ -1484,10 +1634,12 @@ impl AgentCockpitApp {
                                     let mem_id = mem.id;
                                     h_flex()
                                         .id(("hub-mem-row", ix))
+                                        .w_full()
+                                        .min_w_0()
                                         .p_2()
                                         .rounded(crate::theme::radius::control())
                                         .bg(row_hover)
-                                        .items_start()
+                                        .items_center()
                                         .justify_between()
                                         .gap_2()
                                         .child(
@@ -1498,6 +1650,8 @@ impl AgentCockpitApp {
                                                 .when(!mem.title.trim().is_empty() && mem.title.trim() != mem.content.trim(), |col| {
                                                     col.child(
                                                         div()
+                                                            .w_full()
+                                                            .min_w_0()
                                                             .text_size(ui_px(11.5))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(fg)
@@ -1507,6 +1661,9 @@ impl AgentCockpitApp {
                                                 })
                                                 .child(
                                                     div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .whitespace_normal()
                                                         .text_size(ui_px(11.))
                                                         .text_color(muted)
                                                         .child(mem.content),
@@ -1515,6 +1672,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Button::new(("hub-mem-del", ix))
                                                 .xsmall()
+                                                .rounded_full()
                                                 .ghost()
                                                 .icon(LucideIconName::Close)
                                                 .tooltip(crate::i18n::tr(lang, "Forget", "Olvidar"))
@@ -1523,29 +1681,6 @@ impl AgentCockpitApp {
                                                     cx.notify();
                                                 })),
                                         )
-                                }))
-                                .children(learned_rules.into_iter().enumerate().map(|(ix, rule)| {
-                                    h_flex()
-                                        .id(("hub-rule-row", ix))
-                                        .p_2()
-                                        .rounded(crate::theme::radius::control())
-                                        .border_1()
-                                        .border_color(card_border)
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            Icon::new(LucideIconName::ShieldCheck)
-                                                .size(ui_px(12.))
-                                                .text_color(ok_col),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_size(ui_px(11.))
-                                                .text_color(fg)
-                                                .child(rule),
-                                        )
                                 })),
                         )
                     }),
@@ -1553,9 +1688,13 @@ impl AgentCockpitApp {
             // Card 3: Context (Local + Cloud storage)
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .p_3p5()
                     .gap_2p5()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
@@ -1578,6 +1717,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-ctx-search-toggle")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::Search)
                                             .tooltip(crate::i18n::tr(
@@ -1598,6 +1738,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-ctx-refresh")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::RefreshCw)
                                             .tooltip(crate::i18n::tr(
@@ -1613,6 +1754,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-ctx-open-local")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::FolderOpen)
                                             .tooltip(crate::i18n::tr(
@@ -1627,6 +1769,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-ctx-add-cloud")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::Plus)
                                             .tooltip(crate::i18n::tr(
@@ -1722,6 +1865,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Button::new("hub-cloud-cancel")
                                                 .xsmall()
+                                                .rounded_full()
                                                 .ghost()
                                                 .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1732,6 +1876,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Button::new("hub-cloud-save")
                                                 .xsmall()
+                                                .rounded_full()
                                                 .primary()
                                                 .label(crate::i18n::tr(lang, "Add", "Añadir"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1741,71 +1886,26 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    // Cloud status & links
-                    .when(show_cloud, |col| {
-                        let cloud_connected = self.cloud_session.as_ref().map(|s| s.email.clone());
+                    // User-linked cloud/Drive/local resources (Open Source BYOK, zero commercial upsells)
+                    .when(show_cloud && (!filtered_links.is_empty() || source_tab == 2), |col| {
                         let dir_for_rm = dir.clone();
                         col.child(
                             v_flex()
                                 .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded(crate::theme::radius::control())
-                                        .border_1()
-                                        .border_color(card_border)
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            v_flex()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(11.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(fg)
-                                                        .child("Cockpit Cloud"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(10.5))
-                                                        .text_color(if cloud_connected.is_some() {
-                                                            ok_col
-                                                        } else {
-                                                            muted
-                                                        })
-                                                        .truncate()
-                                                        .child(
-                                                            cloud_connected.unwrap_or_else(|| {
-                                                                crate::i18n::tr(
-                                                                    lang,
-                                                                    "Not connected · Local sync",
-                                                                    "Sin conectar · Solo local",
-                                                                )
-                                                                .to_string()
-                                                            }),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            Button::new("hub-open-cloud-profile")
-                                                .xsmall()
-                                                .ghost()
-                                                .icon(LucideIconName::ExternalLink)
-                                                .tooltip(crate::i18n::tr(
-                                                    lang,
-                                                    "Manage Cockpit Cloud",
-                                                    "Gestionar Cockpit Cloud",
-                                                ))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.profile_section = ProfileSection::SessionDevices;
-                                                    this.active_modal = Some(ActiveModal::Profile);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
+                                .when(filtered_links.is_empty() && source_tab == 2 && !self.project_hub_adding_cloud_link, |box_v| {
+                                    box_v.child(
+                                        div()
+                                            .py_2()
+                                            .whitespace_normal()
+                                            .text_size(ui_px(11.5))
+                                            .text_color(muted)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "No linked cloud resources yet. Click + to link Google Drive, iCloud, GitHub, or Notion.",
+                                                "Sin recursos vinculados aún. Haz clic en + para enlazar Google Drive, iCloud, GitHub o Notion.",
+                                            )),
+                                    )
+                                })
                                 .children(filtered_links.into_iter().map(|(link_ix, link)| {
                                     let url_open = link.url.clone();
                                     let url_rm = link.url.clone();
@@ -1837,7 +1937,8 @@ impl AgentCockpitApp {
                                                             cx,
                                                         );
                                                     } else {
-                                                        open_path_in_system(Path::new(&url_open));
+                                                        let resolved = orchestrator_runtime::project_config::resolve_linked_resource_path(&url_open);
+                                                        open_path_in_system(&resolved);
                                                     }
                                                 }))
                                                 .child(
@@ -1863,6 +1964,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Button::new(("hub-cloud-del", link_ix))
                                                 .xsmall()
+                                                .rounded_full()
                                                 .ghost()
                                                 .icon(LucideIconName::Close)
                                                 .tooltip(crate::i18n::tr(lang, "Remove", "Quitar"))
@@ -1899,10 +2001,14 @@ impl AgentCockpitApp {
                                 .collect();
                             col.child(
                                 v_flex()
+                                    .w_full()
+                                    .min_w_0()
                                     .gap_2()
                                     .children(pairs.into_iter().enumerate().map(|(row_ix, pair)| {
                                         let is_single = pair.len() == 1;
                                         h_flex()
+                                            .w_full()
+                                            .min_w_0()
                                             .gap_2()
                                             .items_stretch()
                                             .children(pair.into_iter().enumerate().map(|(col_ix, item)| {
@@ -1914,6 +2020,7 @@ impl AgentCockpitApp {
                                                         .id(("hub-file-card", item_id))
                                                         .relative()
                                                         .flex_1()
+                                                        .min_w_0()
                                                         .h(ui_px(88.))
                                                         .rounded(crate::theme::radius::control())
                                                         .overflow_hidden()
@@ -1948,11 +2055,17 @@ impl AgentCockpitApp {
                                                     let sub_lbl = format!(
                                                         "{} {}",
                                                         item.child_count,
-                                                        if item.child_count == 1 { "item" } else { "items" }
+                                                        if item.child_count == 1 {
+                                                            crate::i18n::tr(lang, "item", "elemento")
+                                                        } else {
+                                                            crate::i18n::tr(lang, "items", "elementos")
+                                                        }
                                                     );
                                                     v_flex()
                                                         .id(("hub-file-card", item_id))
                                                         .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
                                                         .h(ui_px(88.))
                                                         .p_2p5()
                                                         .rounded(crate::theme::radius::control())
@@ -1967,9 +2080,13 @@ impl AgentCockpitApp {
                                                         }))
                                                         .child(
                                                             v_flex()
+                                                                .w_full()
+                                                                .min_w_0()
                                                                 .gap(ui_px(2.))
                                                                 .child(
                                                                     div()
+                                                                        .w_full()
+                                                                        .min_w_0()
                                                                         .text_size(ui_px(12.))
                                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                                         .text_color(fg)
@@ -1978,6 +2095,9 @@ impl AgentCockpitApp {
                                                                 )
                                                                 .child(
                                                                     div()
+                                                                        .w_full()
+                                                                        .min_w_0()
+                                                                        .truncate()
                                                                         .text_size(ui_px(10.5))
                                                                         .text_color(muted)
                                                                         .child(sub_lbl),
@@ -1999,6 +2119,8 @@ impl AgentCockpitApp {
                                                     v_flex()
                                                         .id(("hub-file-card", item_id))
                                                         .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
                                                         .h(ui_px(88.))
                                                         .p_2p5()
                                                         .rounded(crate::theme::radius::control())
@@ -2013,6 +2135,8 @@ impl AgentCockpitApp {
                                                         }))
                                                         .child(
                                                             div()
+                                                                .w_full()
+                                                                .min_w_0()
                                                                 .text_size(ui_px(11.5))
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(fg)
@@ -2021,19 +2145,26 @@ impl AgentCockpitApp {
                                                         )
                                                         .child(
                                                             h_flex()
+                                                                .w_full()
+                                                                .min_w_0()
                                                                 .items_center()
                                                                 .justify_between()
+                                                                .gap_1()
                                                                 .child(
                                                                     h_flex()
+                                                                        .min_w_0()
                                                                         .items_center()
                                                                         .gap_1()
                                                                         .child(
                                                                             Icon::new(LucideIconName::FileText)
                                                                                 .size(ui_px(12.))
+                                                                                .flex_shrink_0()
                                                                                 .text_color(muted),
                                                                         )
                                                                         .child(
                                                                             div()
+                                                                                .min_w_0()
+                                                                                .truncate()
                                                                                 .text_size(ui_px(9.5))
                                                                                 .text_color(muted)
                                                                                 .child(ext_lbl),
@@ -2041,6 +2172,7 @@ impl AgentCockpitApp {
                                                                 )
                                                                 .child(
                                                                     div()
+                                                                        .flex_shrink_0()
                                                                         .text_size(ui_px(9.5))
                                                                         .text_color(muted)
                                                                         .child(size_lbl),
@@ -2050,7 +2182,7 @@ impl AgentCockpitApp {
                                                 }
                                             }))
                                             .when(is_single, |r| {
-                                                r.child(div().flex_1())
+                                                r.child(div().flex_1().min_w_0())
                                             })
                                     })),
                             )
@@ -2081,12 +2213,12 @@ impl AgentCockpitApp {
                     // Breadcrumb row: Projects / <Name> + Back to chat
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .pb_2()
-                            .border_b_1()
-                            .border_color(pal.hairline)
+                            .pb_1()
                             .child(
                                 h_flex()
                                     .items_center()
@@ -2119,6 +2251,7 @@ impl AgentCockpitApp {
                                 row.child(
                                     Button::new("hub-back-to-chat")
                                         .xsmall()
+                                        .rounded_full()
                                         .ghost()
                                         .icon(LucideIconName::ChevronLeft)
                                         .label(crate::i18n::tr(lang, "Back to chat", "Volver al chat"))
@@ -2214,7 +2347,7 @@ impl AgentCockpitApp {
             .p_3p5()
             .gap_2p5()
             .rounded(crate::theme::radius::surface())
-            .rounded_smoothing_ios()
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .bg(card_bg)
             .border_1()
             .border_color(card_border)
@@ -2352,6 +2485,7 @@ impl AgentCockpitApp {
                     .child(
                         Button::new("hub-todo-add-btn")
                             .xsmall()
+                            .rounded_full()
                             .outline()
                             .label(if self.project_hub_todo_target_chat.is_some() {
                                 crate::i18n::tr(lang, "+ Subtask", "+ Subtarea")
@@ -2366,6 +2500,7 @@ impl AgentCockpitApp {
                         row.child(
                             Button::new("hub-todo-add-chat-btn")
                                 .xsmall()
+                                .rounded_full()
                                 .primary()
                                 .label("+ Chat")
                                 .tooltip(crate::i18n::tr(
@@ -2563,7 +2698,7 @@ impl AgentCockpitApp {
                                         .pl_4()
                                         .pr_1()
                                         .py(ui_px(3.))
-                                        .rounded(crate::theme::radius::compact())
+                                        .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
@@ -2583,7 +2718,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .size(ui_px(15.))
-                                                        .rounded(crate::theme::radius::compact())
+                                                        .rounded_full()
                                                         .border_1()
                                                         .border_color(if completed { ok_col } else { muted })
                                                         .bg(if completed {
@@ -2663,7 +2798,7 @@ impl AgentCockpitApp {
                                         .w_full()
                                         .px_1p5()
                                         .py(ui_px(3.5))
-                                        .rounded(crate::theme::radius::compact())
+                                        .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
@@ -2683,7 +2818,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .size(ui_px(15.5))
-                                                        .rounded(crate::theme::radius::compact())
+                                                        .rounded_full()
                                                         .border_1()
                                                         .border_color(if completed { ok_col } else { muted })
                                                         .bg(if completed {

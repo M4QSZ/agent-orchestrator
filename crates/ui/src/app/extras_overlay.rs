@@ -26,9 +26,7 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
         ActiveModal::QuickSearch
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
-            | ActiveModal::BugReport
             | ActiveModal::ChatRules
-            | ActiveModal::Drafts
     )
 }
 
@@ -64,20 +62,60 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let row_hover = pal.row_hover;
 
+        let is_narrow_drawer = self.last_viewport_w < HUB_INLINE_WIDTH;
         v_flex()
-            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.flex_1().min_w_0())
-            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(ui_px(HUB_RAIL_WIDTH - 8.)))
+            .when(is_narrow_drawer, |col| {
+                col.w(ui_px(HUB_RAIL_WIDTH))
+                    .max_w_full()
+                    .min_w_0()
+                    .h_full()
+                    .shadow(floating_card_shadow(is_dark, true))
+            })
+            .when(!is_narrow_drawer, |col| col.w(ui_px(HUB_RAIL_WIDTH - 8.)))
             .flex_shrink_0()
             .my_2()
             .ml_2()
-            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.mr_2())
             .min_h_0()
-            .rounded(crate::theme::radius::panel_inner())
-            .rounded_smoothing_ios()
+            .rounded(crate::theme::controls::concentric_radius(
+                crate::theme::radius::PANEL,
+                8.0,
+            ))
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .overflow_hidden()
             .bg(theme.glass_sidebar_bg())
             .border_1()
             .border_color(theme.glass_panel_border())
+            .when(is_narrow_drawer, |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .px_3()
+                        .pt_2p5()
+                        .pb_0p5()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(crate::i18n::tr(lang, "Settings", "Ajustes")),
+                        )
+                        .child(
+                            Button::new("close-narrow-hub-drawer")
+                                .xsmall()
+                                .ghost()
+                                .rounded_full()
+                                .icon(LucideIconName::Close)
+                                .tooltip(crate::i18n::tr(lang, "Close menu", "Cerrar menú"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.compact_modal_menu_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(self.render_account_menu_contents(is_fullscreen, Some(active_modal), cx))
             .child(
                 h_flex()
@@ -97,8 +135,9 @@ impl AgentCockpitApp {
                         h_flex()
                             .id("modal-hub-quit-btn")
                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Quit Cockpit completely", "Salir completamente de Cockpit")))
-                            .px_2p5()
-                            .py(ui_px(3.))
+                            .min_h(ui_px(32.))
+                            .px(ui_px(10.))
+                            .py(ui_px(4.))
                             .rounded_full()
                             .bg(pal.pill_bg)
                             .border_1()
@@ -304,7 +343,7 @@ impl AgentCockpitApp {
         let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules {
             let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
             (540.0, 218.0 + rows * 52.0)
-        } else if modal == ActiveModal::Drafts {
+        } else if modal == ActiveModal::Drafts && !show_hub_sidebar {
             let rows = self.draft_count().clamp(1, 6) as f32;
             (620.0, 152.0 + 70.0 * rows)
         } else if show_hub_sidebar {
@@ -314,6 +353,15 @@ impl AgentCockpitApp {
         };
         let reserve_top_win_bar =
             !is_fullscreen && !cfg!(target_os = "macos") && !prefers_left_window_controls();
+        let narrow_vp = self.last_viewport_w > 0.0 && self.last_viewport_w < 460.0;
+        let pad_x = if narrow_vp { ui_px(8.) } else { ui_px(16.) };
+        let pad_y = if reserve_top_win_bar {
+            px(46.).max(ui_px(46.))
+        } else if narrow_vp {
+            ui_px(8.)
+        } else {
+            ui_px(16.)
+        };
         div()
             .id("floating-modal-backdrop")
             .occlude()
@@ -323,8 +371,8 @@ impl AgentCockpitApp {
             .flex()
             .items_center()
             .justify_center()
-            .px_4()
-            .py(if reserve_top_win_bar { ui_px(46.) } else { ui_px(16.) })
+            .px(pad_x)
+            .py(pad_y)
             .when(reserve_top_win_bar, |bg| {
                 // Keep the top window drag bar interactive above modals on Windows/Linux
                 // so `— □ ×` controls never collide with or clip behind modal cards.
@@ -334,8 +382,8 @@ impl AgentCockpitApp {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right(ui_px(104.))
-                        .h(ui_px(44.))
+                        .right(px(108.).max(ui_px(108.)))
+                        .h(px(44.).max(ui_px(44.)))
                         .window_control_area(gpui::WindowControlArea::Drag)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -359,6 +407,7 @@ impl AgentCockpitApp {
             }))
             .child(
                 h_flex()
+                    .relative()
                     .items_stretch()
                     .id("floating-modal-card")
                     .role(gpui::Role::Dialog)
@@ -376,7 +425,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(modal_bg)
                     .border_1()
                     .border_color(pal.border)
@@ -397,13 +446,13 @@ impl AgentCockpitApp {
                                 h_flex()
                                     .w_full()
                                     .flex_shrink_0()
-                                    .pt_3()
-                                    .pb_1()
-                                    .pl_4()
-                                    .pr_3()
+                                    .pt(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
+                                    .pb(ui_px(4.))
+                                    .pl(if narrow_vp { ui_px(12.) } else { ui_px(16.) })
+                                    .pr(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
                                     .items_center()
                                     .justify_between()
-                                    .gap_3()
+                                    .gap(if narrow_vp { ui_px(8.) } else { ui_px(12.) })
                                     .child(
                                         h_flex()
                                             .flex_1()
@@ -422,6 +471,7 @@ impl AgentCockpitApp {
                                                     div().id("compact-menu-control").flex_shrink_0().child(
                                                         Button::new("toggle-compact-menu")
                                                             .small()
+                                                            .rounded_full()
                                                             .ghost()
                                                             .icon(if menu_visible || rail > 0. {
                                                                 LucideIconName::ChevronLeft
@@ -516,18 +566,14 @@ impl AgentCockpitApp {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
-                                                    .child(if menu_visible {
-                                                        crate::i18n::tr(lang, "Settings", "Ajustes").to_owned()
-                                                    } else {
-                                                        title
-                                                    }),
+                                                    .child(title),
                                             ),
                                     )
                                     .child(
                                         div()
                                             .id("close-modal-btn")
                                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
-                                            .size(ui_px(30.))
+                                            .size(ui_px(32.))
                                             .flex_shrink_0()
                                             .bg(pal.pill_bg)
                                             .rounded_full()
@@ -561,9 +607,7 @@ impl AgentCockpitApp {
                                     .min_h_0()
                                     .items_stretch()
                                     .overflow_hidden()
-                                    .child(if menu_visible {
-                                        self.render_modal_hub_sidebar(modal, is_fullscreen, cx).into_any_element()
-                                    } else if modal == ActiveModal::AssistantBot {
+                                    .child(if modal == ActiveModal::AssistantBot {
                                         self.render_assistant_bot_modal(cx).into_any_element()
                                     } else if modal == ActiveModal::Drafts {
                                         self.render_drafts(cx).into_any_element()
@@ -592,8 +636,8 @@ impl AgentCockpitApp {
                                             .min_h_0()
                                             .overflow_y_scroll()
                                             .overflow_x_hidden()
-                                            .px_5()
-                                            .py_4()
+                                            .px(if narrow_vp { ui_px(12.) } else { ui_px(20.) })
+                                            .py(if narrow_vp { ui_px(10.) } else { ui_px(16.) })
                                             .child(match modal {
                                                 ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
                                                 ActiveModal::Skills => self.render_skills_modal(cx).into_any_element(),
@@ -627,7 +671,7 @@ impl AgentCockpitApp {
                                                     )
                                                 }
                                                 ActiveModal::Appearance => {
-                                                    let width = (self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.;
+                                                    let width = ((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.).max(200.0);
                                                     self.render_appearance_modal(width, cx).into_any_element()
                                                 }
                                                 ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),
@@ -671,6 +715,38 @@ impl AgentCockpitApp {
                                     }),
                             )
                     )
+                    // Full-height slide-over overlay drawer inside the modal on narrow windows (<720px)
+                    // so no top bar ever cuts over the hub sidebar.
+                    .when(menu_visible, |card| {
+                        let drawer_scrim = if is_dark { rgba(0x00000066) } else { rgba(0x00000028) };
+                        card.child(
+                            h_flex()
+                                .id("narrow-hub-drawer-overlay")
+                                .occlude()
+                                .absolute()
+                                .inset_0()
+                                .items_stretch()
+                                .bg(drawer_scrim)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.compact_modal_menu_open = false;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .id("narrow-hub-drawer-panel")
+                                        .h_full()
+                                        .max_w(gpui::relative(0.88))
+                                        .min_w_0()
+                                        .pb_4()
+                                        .flex()
+                                        .items_stretch()
+                                        .on_click(|_, _, cx| cx.stop_propagation())
+                                        .child(self.render_modal_hub_sidebar(modal, is_fullscreen, cx)),
+                                ),
+                        )
+                    })
                     // Translate without changing the card's measured height. The
                     // backdrop fades its entire subtree, including the card, once.
                     .with_animation(
@@ -831,8 +907,9 @@ impl AgentCockpitApp {
                                     v_flex()
                                         .id(("starred-fav-img", ix))
                                         .w(ui_px(148.))
-                                        .p_1p5()
-                                        .gap_1()
+                                        .max_w_full()
+                                        .p(ui_px(4.))
+                                        .gap(ui_px(4.))
                                         .rounded(crate::theme::radius::control())
                                         .border_1()
                                         .border_color(pal.hairline)
@@ -842,7 +919,10 @@ impl AgentCockpitApp {
                                                 .id(("starred-fav-img-open", ix))
                                                 .w_full()
                                                 .h(ui_px(84.))
-                                                .rounded(crate::theme::radius::compact())
+                                                .rounded(crate::theme::controls::concentric_radius(
+                                                    crate::theme::radius::CONTROL,
+                                                    4.0,
+                                                ))
                                                 .overflow_hidden()
                                                 .cursor_pointer()
                                                 .on_click(move |_, _, _| {
@@ -873,6 +953,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     Button::new(("starred-fav-img-unstar", ix))
                                                         .xsmall()
+                                                        .rounded_full()
                                                         .ghost()
                                                         .child(
                                                             div()
@@ -916,7 +997,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(card_bg)
                     .border_1()
                     .border_color(pal.hairline)
@@ -988,6 +1069,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new(("starred-open-btn", turn_id))
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(LucideIconName::ArrowUpRight)
                                     .label(crate::i18n::tr(lang, "Open", "Abrir"))
@@ -1001,6 +1083,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new(("starred-copy-btn", turn_id))
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(if copied {
                                         LucideIconName::Check
@@ -1024,6 +1107,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new(("starred-unstar-btn", turn_id))
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .label(crate::i18n::tr(lang, "Unstar", "Quitar"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1072,16 +1156,19 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::TriageInbox));
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
         assert!(!is_menu_hub_modal(ActiveModal::ChatRules));
-        assert!(!is_menu_hub_modal(ActiveModal::BugReport));
+        assert!(is_menu_hub_modal(ActiveModal::BugReport));
+        assert!(is_menu_hub_modal(ActiveModal::Drafts));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
-        assert!(!should_show_hub_sidebar(ActiveModal::Drafts, false));
+        assert!(should_show_hub_sidebar(ActiveModal::Drafts, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::Drafts, true));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
         assert!(!should_show_hub_sidebar(ActiveModal::TodoList, true));
         assert!(!should_show_hub_sidebar(ActiveModal::AssistantBot, true));
         assert!(!should_show_hub_sidebar(ActiveModal::StarredOutputs, true));
         assert!(!should_show_hub_sidebar(ActiveModal::Trash, true));
         assert!(!should_show_hub_sidebar(ActiveModal::Usage, true));
-        assert!(!should_show_hub_sidebar(ActiveModal::BugReport, false));
+        assert!(should_show_hub_sidebar(ActiveModal::BugReport, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::BugReport, true));
         assert!(should_show_hub_sidebar(ActiveModal::TodoList, false));
         assert!(should_show_hub_sidebar(ActiveModal::AssistantBot, false));
         assert!(should_show_hub_sidebar(ActiveModal::Usage, false));

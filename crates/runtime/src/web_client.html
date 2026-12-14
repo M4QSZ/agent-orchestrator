@@ -13,8 +13,8 @@
 <style>
   :root{
     color-scheme:dark;
-    --bg:#0d0d0f;--sidebar:#09090b;--card:#151518;--elev:#1c1c20;--code:#0b0b0d;
-    --bd:#27272d;--bd-strong:#3a3a44;--fg:#f4f4f6;--mut:#8e8e98;--dim:#6b6b74;
+    --bg:#0d0d0f;--sidebar:#09090b;--card:#18181c;--elev:#222228;--code:#0b0b0d;
+    --bd:rgba(255,255,255,.11);--bd-strong:rgba(255,255,255,.19);--fg:#f4f4f6;--mut:#8e8e98;--dim:#6b6b74;
     --pri:#fafafa;--pri-fg:#0b0b0d;--sel:#e4e4e7;
     --u-bg:#2b2b30;--u-bd:#44444d;--icode-bg:#2a2a31;--icode-fg:#e4e4e7;
     --grn:#4ade80;--amb:#fbbf24;--red:#f87171;--red-tint:#2c1a1d;
@@ -326,9 +326,10 @@
   }
   /* Stable hit targets. Only the artwork moves, and never during key navigation. */
   @media (prefers-reduced-motion:no-preference){
-    .icon-btn>svg,.dock-btn>svg,.ai-pill>svg,.pair-cta>span{transition:transform 110ms var(--ease-out)}
-    :is(.icon-btn,.dock-btn,.ai-pill):active:not(:focus-visible)>svg,
-    .pair-cta:active:not(:focus-visible)>span{transform:scale(.97);transition-duration:50ms}
+    .icon-btn>svg,.dock-btn:not(.primary)>svg{transition:transform 110ms var(--ease-out)}
+    :is(.icon-btn,.dock-btn:not(.primary)):active:not(:focus-visible)>svg{transform:scale(.97);transition-duration:50ms}
+    .pair-cta,.ai-pill,.mini-btn,.dock-btn.primary{transition:transform 150ms var(--ease-out),background-color 150ms var(--ease-out),border-color 150ms var(--ease-out)}
+    :is(.pair-cta,.ai-pill,.mini-btn,.dock-btn.primary):active{transform:scale(.97)}
     .a-steps:not(:focus-visible) svg{transition:transform 140ms cubic-bezier(.645,.045,.355,1)}
     .Drawer[open] .Drawer-sheet{transform-origin:left center;animation:sheet-in 180ms var(--ease-out)}
     .diff-dlg[open]{transform-origin:80% top;animation:surface-in 180ms var(--ease-out)}
@@ -538,14 +539,16 @@ function applyTheme(id, mono){
   const lift=t.dark?"#ffffff":"#000000";
   const pri=mono?t.fg:t.pri;
   const pfg=mono?(t.dark?t.bar:(t.bg==="#ffffff"?"#ffffff":t.card)):t.pfg;
+  const card=t.dark?blendHex(t.card,"#ffffff",.03):t.card;
+  const elev=t.dark?blendHex(t.elev,"#ffffff",.055):t.elev;
   r.colorScheme=t.dark?"dark":"light";
   r.setProperty("--bg",t.bg);
   r.setProperty("--sidebar",t.bar);
-  r.setProperty("--card",t.card);
-  r.setProperty("--elev",t.elev);
+  r.setProperty("--card",card);
+  r.setProperty("--elev",elev);
   r.setProperty("--code",blendHex(t.bar,t.bg,t.dark?.30:.55));
-  r.setProperty("--bd",t.bd);
-  r.setProperty("--bd-strong",blendHex(t.bd,lift,t.dark?.16:.14));
+  r.setProperty("--bd",t.dark?"rgba(255,255,255,.11)":"rgba(0,0,0,.10)");
+  r.setProperty("--bd-strong",t.dark?"rgba(255,255,255,.19)":"rgba(0,0,0,.18)");
   r.setProperty("--fg",t.fg);
   r.setProperty("--mut",t.mut);
   r.setProperty("--dim",blendHex(t.mut,t.bg,t.dark?.28:.22));

@@ -76,6 +76,84 @@ fn exchange(config: &str, args: &Value) -> Result<Value, String> {
     }
     serde_json::from_slice(&output).map_err(|_| "session closed".into())
 }
+
+/// Formats a compact checklist (`☐ En curso...` / `☑ Completado...`) suitable for
+/// syncing task progress to Cluster's local bridge without verbose payloads.
+pub fn format_compact_checklist<S: AsRef<str>>(
+    items: &[(S, orchestrator_core::TaskStatus)],
+) -> String {
+    use orchestrator_core::TaskStatus;
+    items
+        .iter()
+        .filter_map(|(title, status)| {
+            let clean = title.as_ref().trim();
+            if clean.is_empty() {
+                return None;
+            }
+            let prefix = match status {
+                TaskStatus::Completed => "☑ Completado:",
+                TaskStatus::InProgress => "☐ En curso:",
+                TaskStatus::Reopened => "☐ Reabierto:",
+                TaskStatus::Blocked => "☐ Bloqueado:",
+                TaskStatus::Pending => "☐ Pendiente:",
+            };
+            Some(format!("{prefix} {clean}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Flattens a `TaskPlan` (leaf tasks) into a compact checklist string for Cluster sync.
+pub fn format_plan_compact_checklist(plan: &orchestrator_core::TaskPlan) -> String {
+    let mut leaves: Vec<(String, orchestrator_core::TaskStatus)> = Vec::new();
+    fn collect(
+        nodes: &[orchestrator_core::TaskNode],
+        out: &mut Vec<(String, orchestrator_core::TaskStatus)>,
+    ) {
+        for n in nodes {
+            if n.children.is_empty() {
+                out.push((n.title.clone(), n.status));
+            } else {
+                collect(&n.children, out);
+            }
+        }
+    }
+    collect(&plan.tasks, &mut leaves);
+    format_compact_checklist(&leaves)
+}
+
+fn sync_checklist_with_config(
+    config: &str,
+    cluster_task_id: u64,
+    checklist: &str,
+) -> Result<Value, String> {
+    if checklist.trim().is_empty() {
+        return Ok(json!({"skipped": true}));
+    }
+    let payload = json!({
+        "action": "edit",
+        "id": cluster_task_id,
+        "notes": checklist,
+    });
+    exchange(config, &payload)
+}
+
+/// Non-blocking, best-effort sync of a task checklist to Cluster's local bridge when a
+/// `cluster_task_id` is linked. Silently does nothing when Cluster is not linked or offline.
+pub fn sync_checklist_to_cluster_async(cluster_task_id: u64, checklist: String) {
+    if checklist.trim().is_empty() || cluster_task_id == 0 {
+        return;
+    }
+    let path = crate::skills::app_data_dir().join("cluster-link-v1");
+    let Ok(config) = fs::read_to_string(path) else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("cluster-checklist-sync".into())
+        .spawn(move || {
+            let _ = sync_checklist_with_config(&config, cluster_task_id, &checklist);
+        });
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +217,41 @@ mod tests {
         });
         let rv = exchange(&endpoint, &json!({"action":"tasks"})).unwrap();
         assert_eq!(rv["rows"][0][0], 2);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn formats_compact_checklist_and_forwards_to_cluster_bridge() {
+        use orchestrator_core::TaskStatus;
+        let text = format_compact_checklist(&[
+            ("Diseñar arquitectura", TaskStatus::Completed),
+            ("Conectar puente local", TaskStatus::InProgress),
+            ("Correr pruebas", TaskStatus::Pending),
+        ]);
+        assert_eq!(
+            text,
+            "☑ Completado: Diseñar arquitectura\n☐ En curso: Conectar puente local\n☐ Pendiente: Correr pruebas"
+        );
+
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let key = "e".repeat(64);
+        let endpoint = format!("{} {key}", socket.local_addr().unwrap().port());
+        let expected_notes = text.clone();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = socket.accept().unwrap();
+            let mut buf = String::new();
+            std::io::BufReader::new(&stream)
+                .read_line(&mut buf)
+                .unwrap();
+            let (_, json_part) = buf.trim().split_once(' ').unwrap();
+            let parsed: Value = serde_json::from_str(json_part).unwrap();
+            assert_eq!(parsed["action"], "edit");
+            assert_eq!(parsed["id"], 42);
+            assert_eq!(parsed["notes"], expected_notes);
+            stream.write_all(br#"{"ok":true}"#).unwrap();
+        });
+        let resp = sync_checklist_with_config(&endpoint, 42, &text).unwrap();
+        assert_eq!(resp["ok"], true);
         worker.join().unwrap();
     }
 }

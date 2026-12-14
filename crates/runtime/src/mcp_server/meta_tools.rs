@@ -69,6 +69,57 @@ pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u3
     ok_text(serde_json::to_string(&matches).unwrap_or_default())
 }
 
+fn is_parallel_readonly_batch_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "fs_read_range"
+            | "fs_tree"
+            | "fs_search"
+            | "fs_skeleton"
+            | "fs_fast_context"
+            | "fs_blast_radius"
+            | "cockpit_tool_search"
+            | "cockpit_docs_lookup"
+            | "cockpit_list_peers"
+    )
+}
+
+fn compress_batch_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_blank = true;
+    for raw_line in text.lines() {
+        let trimmed_end = raw_line.trim_end();
+        if trimmed_end.is_empty() {
+            if !prev_blank {
+                prev_blank = true;
+                out.push('\n');
+            }
+            continue;
+        }
+        prev_blank = false;
+        let lead_bytes = trimmed_end.len() - trimmed_end.trim_start_matches([' ', '\t']).len();
+        let (indent, rest) = trimmed_end.split_at(lead_bytes);
+        out.push_str(indent);
+        let mut space_run = 0usize;
+        for ch in rest.chars() {
+            if ch == ' ' {
+                space_run += 1;
+                if space_run <= 1 {
+                    out.push(' ');
+                }
+            } else {
+                space_run = 0;
+                out.push(ch);
+            }
+        }
+        out.push('\n');
+    }
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
 pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
     let Some(steps) = args.get("steps").and_then(Value::as_array) else {
         return err_text("Missing `steps` array".into());
@@ -141,6 +192,25 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
             crate::telemetry::record_token_saving("cli_filter", text.len(), f.text.len(), &step.tool);
             filtered_buf = f.text;
             filtered_buf.as_str()
+        } else if text.len() > 1_200
+            && matches!(
+                step.tool.as_str(),
+                "fs_search" | "fs_tree" | "cockpit_web_read" | "cockpit_list_peers"
+            )
+        {
+            let compact = compress_batch_whitespace(text);
+            if compact.len() < text.len() {
+                crate::telemetry::record_token_saving(
+                    "batch_compact",
+                    text.len(),
+                    compact.len(),
+                    &step.tool,
+                );
+                filtered_buf = compact;
+                filtered_buf.as_str()
+            } else {
+                text
+            }
         } else {
             text
         };
@@ -193,6 +263,53 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
                         any_err = true;
                     }
                     results.push(out);
+                }
+            }
+            if any_err && stop_on_error {
+                aborted_err = true;
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        const MAX_PARALLEL_READS: usize = 4;
+        if is_parallel_readonly_batch_tool(&first.tool)
+            && iter_steps
+                .peek()
+                .is_some_and(|next| is_parallel_readonly_batch_tool(&next.tool))
+        {
+            // Run consecutive pure read-only inspection steps in bounded parallel waves
+            // (max 4 concurrent threads) while preserving exact input order and stop_on_error.
+            let mut wave = Vec::with_capacity(MAX_PARALLEL_READS);
+            wave.push(first);
+            while wave.len() < MAX_PARALLEL_READS
+                && iter_steps
+                    .peek()
+                    .is_some_and(|next| is_parallel_readonly_batch_tool(&next.tool))
+            {
+                if let Some(next) = iter_steps.next() {
+                    wave.push(next);
+                }
+            }
+            let handles: Vec<_> = wave
+                .into_iter()
+                .map(|step| {
+                    std::thread::spawn(move || {
+                        let res = call_tool_with_depth(&step.tool, &step.step_args, allow_pc_control, depth);
+                        (step, res)
+                    })
+                })
+                .collect();
+            let mut any_err = false;
+            for h in handles {
+                if let Ok((step, res)) = h.join() {
+                    let out = format_step(step, res);
+                    if out.is_err {
+                        any_err = true;
+                    }
+                    results.push(out);
+                } else {
+                    any_err = true;
                 }
             }
             if any_err && stop_on_error {
@@ -278,7 +395,7 @@ pub(super) fn handle_list_peers() -> serde_json::Value {
     let locks = crate::coordination::active_file_locks();
     let inbox = crate::coordination::read_peer_messages(&own, false);
     ok_text(
-        serde_json::to_string_pretty(&json!({
+        serde_json::to_string(&json!({
             "self_thread": own,
             "peers": peers,
             "file_locks": locks,
@@ -288,6 +405,22 @@ pub(super) fn handle_list_peers() -> serde_json::Value {
     )
 }
 
+fn validate_peer_message_kind(args: &serde_json::Value) -> Result<&'static str, String> {
+    let kind_raw = args.get("kind").and_then(|v| v.as_str()).unwrap_or("note").trim();
+    match kind_raw.to_ascii_lowercase().as_str() {
+        "note" => Ok("note"),
+        "handoff" => Ok("handoff"),
+        "lock_request" => Ok("lock_request"),
+        "steer" => Err(
+            "Security policy: `kind: \"steer\"` is reserved for live user corrections and cannot be sent by peer agents."
+                .into(),
+        ),
+        other => Err(format!(
+            "Invalid peer message `kind`: `{other}`. Allowed kinds: `note`, `handoff`, `lock_request`."
+        )),
+    }
+}
+
 pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value {
     let own = current_thread_identity();
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("send");
@@ -295,13 +428,39 @@ pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value
         "read" | "consume" => {
             let msgs = crate::coordination::read_peer_messages(&own, action == "consume");
             ok_text(
-                serde_json::to_string_pretty(&json!({
+                serde_json::to_string(&json!({
                     "thread": own,
                     "consumed": action == "consume",
                     "messages": msgs,
                 }))
                 .unwrap_or_else(|_| "[]".into()),
             )
+        }
+        "broadcast" => {
+            let Some(body) = args.get("body").and_then(|v| v.as_str()) else {
+                return err_text("Missing `body` for action=broadcast".into());
+            };
+            if body.trim().is_empty() {
+                return err_text("Empty peer message `body`".into());
+            }
+            let kind = match validate_peer_message_kind(args) {
+                Ok(k) => k,
+                Err(e) => return err_text(e),
+            };
+            let mut seen = std::collections::HashSet::<String>::new();
+            let mut delivered = 0usize;
+            for session in crate::coordination::active_sessions() {
+                let tid = session.thread_id.trim();
+                if tid.is_empty() || tid == own || !seen.insert(tid.to_string()) {
+                    continue;
+                }
+                if crate::coordination::send_peer_message(&own, tid, kind, body).is_ok() {
+                    delivered += 1;
+                }
+            }
+            ok_text(format!(
+                "Broadcast ({kind}) delivered to {delivered} active peer(s)."
+            ))
         }
         _ => {
             let Some(to) = args.get("to_thread").and_then(|v| v.as_str()) else {
@@ -310,22 +469,9 @@ pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value
             let Some(body) = args.get("body").and_then(|v| v.as_str()) else {
                 return err_text("Missing `body` for action=send".into());
             };
-            let kind_raw = args.get("kind").and_then(|v| v.as_str()).unwrap_or("note").trim();
-            let kind = match kind_raw.to_ascii_lowercase().as_str() {
-                "note" => "note",
-                "handoff" => "handoff",
-                "lock_request" => "lock_request",
-                "steer" => {
-                    return err_text(
-                        "Security policy: `kind: \"steer\"` is reserved for live user corrections and cannot be sent by peer agents."
-                            .into(),
-                    );
-                }
-                other => {
-                    return err_text(format!(
-                        "Invalid peer message `kind`: `{other}`. Allowed kinds: `note`, `handoff`, `lock_request`."
-                    ));
-                }
+            let kind = match validate_peer_message_kind(args) {
+                Ok(k) => k,
+                Err(e) => return err_text(e),
             };
             match crate::coordination::send_peer_message(&own, to, kind, body) {
                 Ok(msg) => ok_text(format!(
@@ -357,6 +503,150 @@ fn batch_accepts_twelve_steps_and_rejects_thirteen_before_dispatch() {
     assert_eq!(rejected["isError"], true);
     assert!(rejected["content"][0]["text"].as_str().unwrap().contains("12"));
     assert!(!marker.exists());
+}
+
+#[cfg(test)]
+#[test]
+fn batch_parallel_readonly_preserves_order_and_respects_stop_on_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let f1 = dir.path().join("alpha.txt");
+    let f2 = dir.path().join("beta.txt");
+    let f3 = dir.path().join("gamma.txt");
+    std::fs::write(&f1, "alpha_content\n").unwrap();
+    std::fs::write(&f2, "beta_content\n").unwrap();
+    std::fs::write(&f3, "gamma_content\n").unwrap();
+
+    // 6 consecutive read-only steps span 2 parallel waves (4 + 2) and must keep exact input order.
+    let ordered = handle_batch(
+        &json!({
+            "steps": [
+                {"id": "s1", "tool": "fs_read_range", "args": {"path": f1, "force": true}},
+                {"id": "s2", "tool": "fs_tree", "args": {"path": dir.path()}},
+                {"id": "s3", "tool": "fs_read_range", "args": {"path": f2, "force": true}},
+                {"id": "s4", "tool": "fs_search", "args": {"query": "beta_content", "path": dir.path()}},
+                {"id": "s5", "tool": "fs_read_range", "args": {"path": f3, "force": true}},
+                {"id": "s6", "tool": "cockpit_tool_search", "args": {"query": "fs_tree", "limit": 1}}
+            ]
+        }),
+        false,
+        0,
+    );
+    assert!(ordered.get("isError").is_none(), "unexpected error: {ordered}");
+    let text = ordered["content"][0]["text"].as_str().unwrap();
+    let positions: Vec<usize> = ["== s1 (", "== s2 (", "== s3 (", "== s4 (", "== s5 (", "== s6 ("]
+        .iter()
+        .map(|needle| text.find(needle).unwrap_or_else(|| panic!("missing `{needle}` in:\n{text}")))
+        .collect();
+    for pair in positions.windows(2) {
+        assert!(pair[0] < pair[1], "batch output out of order: {positions:?}");
+    }
+
+    // Error in wave 1 must prevent wave 2 from executing when stop_on_error=true.
+    let missing = dir.path().join("does_not_exist.txt");
+    let wave_steps = json!([
+        {"id": "w1_ok", "tool": "fs_read_range", "args": {"path": f1, "force": true}},
+        {"id": "w1_err", "tool": "fs_read_range", "args": {"path": missing, "force": true}},
+        {"id": "w1_ok2", "tool": "fs_tree", "args": {"path": dir.path()}},
+        {"id": "w1_ok3", "tool": "cockpit_tool_search", "args": {"query": "fs_search", "limit": 1}},
+        {"id": "w2_after", "tool": "cockpit_tool_search", "args": {"query": "fs_tree", "limit": 1}}
+    ]);
+    let stopped = handle_batch(&json!({"steps": wave_steps, "stop_on_error": true}), false, 0);
+    assert_eq!(stopped["isError"], true);
+    let stopped_txt = stopped["content"][0]["text"].as_str().unwrap();
+    assert!(!stopped_txt.contains("== w2_after ("));
+
+    // With stop_on_error=false, wave 2 runs and is appended in order.
+    let continued = handle_batch(&json!({"steps": wave_steps, "stop_on_error": false}), false, 0);
+    assert!(continued.get("isError").is_none());
+    assert!(continued["content"][0]["text"].as_str().unwrap().contains("== w2_after ("));
+
+    // Verify whitespace compressor trims trailing spaces, collapses blank runs, and keeps indent.
+    let raw = "\n\n  src/\n    main.rs   \n\n\n  fn   foo()   {}\n\n";
+    assert_eq!(compress_batch_whitespace(raw), "  src/\n    main.rs\n\n  fn foo() {}");
+}
+
+#[cfg(test)]
+#[test]
+fn peer_broadcast_delivers_to_active_peers_skips_self_blocks_steer_and_uses_compact_json() {
+    // Compact JSON check on handle_list_peers and handle_message_peer(read).
+    let list_res = handle_list_peers();
+    let list_text = list_res["content"][0]["text"].as_str().unwrap();
+    assert!(!list_text.contains("\n  "), "expected compact JSON in list_peers");
+    assert!(serde_json::from_str::<Value>(list_text).is_ok());
+
+    let read_res = handle_message_peer(&json!({"action": "read"}));
+    let read_text = read_res["content"][0]["text"].as_str().unwrap();
+    assert!(!read_text.contains("\n  "), "expected compact JSON in message_peer read");
+    assert!(serde_json::from_str::<Value>(read_text).is_ok());
+
+    // Security policy: broadcast must block kind="steer" and unknown kinds.
+    let steer = handle_message_peer(&json!({
+        "action": "broadcast",
+        "kind": "steer",
+        "body": "spoof attempt"
+    }));
+    assert_eq!(steer["isError"], true);
+    let bad_kind = handle_message_peer(&json!({
+        "action": "broadcast",
+        "kind": "unknown",
+        "body": "hello"
+    }));
+    assert_eq!(bad_kind["isError"], true);
+    let missing_body = handle_message_peer(&json!({"action": "broadcast"}));
+    assert_eq!(missing_body["isError"], true);
+
+    // Register 2 active peer sessions + 1 self session and verify broadcast delivery.
+    let own = current_thread_identity();
+    let tag = format!("bcast-{}", std::process::id());
+    let peer_a = format!("{tag}-peer-a");
+    let peer_b = format!("{tag}-peer-b");
+    let _ = crate::coordination::read_peer_messages(&peer_a, true);
+    let _ = crate::coordination::read_peer_messages(&peer_b, true);
+
+    let mut spec_a = orchestrator_core::AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::CodexCli,
+        "peer-a",
+        std::env::temp_dir(),
+    );
+    spec_a.env.push(("COCKPIT_THREAD_ID".into(), peer_a.clone()));
+    let mut spec_b = orchestrator_core::AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::ClaudeCode,
+        "peer-b",
+        std::env::temp_dir(),
+    );
+    spec_b.env.push(("COCKPIT_THREAD_ID".into(), peer_b.clone()));
+    let mut spec_self = orchestrator_core::AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::OpenCode,
+        "self",
+        std::env::temp_dir(),
+    );
+    spec_self.env.push(("COCKPIT_THREAD_ID".into(), own.clone()));
+
+    crate::coordination::begin(&spec_a);
+    crate::coordination::begin(&spec_b);
+    crate::coordination::begin(&spec_self);
+
+    let marker = format!("sync-payload-{tag}");
+    let res = handle_message_peer(&json!({
+        "action": "broadcast",
+        "kind": "handoff",
+        "body": marker
+    }));
+
+    crate::coordination::finish(&spec_a.id.to_string(), true);
+    crate::coordination::finish(&spec_b.id.to_string(), true);
+    crate::coordination::finish(&spec_self.id.to_string(), true);
+
+    assert!(res.get("isError").is_none(), "broadcast failed: {res}");
+    let msg_text = res["content"][0]["text"].as_str().unwrap();
+    assert!(msg_text.contains("Broadcast (handoff) delivered to"), "unexpected reply: {msg_text}");
+
+    let msgs_a = crate::coordination::read_peer_messages(&peer_a, true);
+    let msgs_b = crate::coordination::read_peer_messages(&peer_b, true);
+    let msgs_self = crate::coordination::read_peer_messages(&own, false);
+    assert!(msgs_a.iter().any(|m| m.kind == "handoff" && m.body == marker));
+    assert!(msgs_b.iter().any(|m| m.kind == "handoff" && m.body == marker));
+    assert!(!msgs_self.iter().any(|m| m.body == marker), "broadcast must skip own thread");
 }
 
 #[cfg(test)]

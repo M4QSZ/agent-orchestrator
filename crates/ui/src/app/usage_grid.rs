@@ -294,7 +294,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
             .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
             .p_3p5()
             .gap_2p5()
-            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .bg(surface)
             .border_1()
             .border_color(pal.hairline)

@@ -245,7 +245,11 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let (display, subtitle, initial, avatar_path) = self.resolved_user_identity();
         let has_avatar = avatar_path.is_some();
-        let section = self.profile_section;
+        let section = if self.profile_section == ProfileSection::PlanLicense {
+            ProfileSection::Identity
+        } else {
+            self.profile_section
+        };
         let cloud_active = self.cloud_session.is_some();
         let connected_ai_count = self
             .account_telemetry
@@ -253,11 +257,8 @@ impl AgentCockpitApp {
             .flatten()
             .filter(|t| t.logged_in)
             .count();
-        let tier = self.license_state.effective_tier();
-        let plan_name = (tier != orchestrator_runtime::license::LicenseTier::Free)
-            .then(|| tier.display_name());
 
-        let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 5] = [
+        let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 4] = [
             (ProfileSection::Identity, LucideIconName::User, crate::i18n::t("Profile", "Perfil"), None),
             (
                 ProfileSection::SessionDevices,
@@ -271,17 +272,11 @@ impl AgentCockpitApp {
                 crate::i18n::t("AI Accounts", "Cuentas IA"),
                 (connected_ai_count > 0).then(|| format!("{connected_ai_count}/4")),
             ),
-            (
-                ProfileSection::PlanLicense,
-                LucideIconName::Zap,
-                crate::i18n::t("Plan & License", "Plan y Licencia"),
-                plan_name.map(str::to_string),
-            ),
             (ProfileSection::PrivacyApp, LucideIconName::ShieldCheck, crate::i18n::t("Privacy & App", "Privacidad y App"), None),
         ];
 
         let (sec_title, sec_desc) = match section {
-            ProfileSection::Identity => (
+            ProfileSection::Identity | ProfileSection::PlanLicense => (
                 crate::i18n::t("Profile", "Perfil"),
                 crate::i18n::t(
                     "Your display name, email, and avatar shown in the sidebar and paired devices.",
@@ -302,13 +297,6 @@ impl AgentCockpitApp {
                     "Estado de las sesiones locales detectadas en este equipo.",
                 ),
             ),
-            ProfileSection::PlanLicense => (
-                crate::i18n::t("Plan & License", "Plan y Licencia"),
-                crate::i18n::t(
-                    "Activate or sync your Cockpit license and review your active benefits.",
-                    "Activa o sincroniza tu licencia de Cockpit y revisa tus beneficios activos.",
-                ),
-            ),
             ProfileSection::PrivacyApp => (
                 crate::i18n::t("Privacy & App", "Privacidad y Aplicación"),
                 crate::i18n::t(
@@ -319,7 +307,7 @@ impl AgentCockpitApp {
         };
 
         let section_body: gpui::AnyElement = match section {
-            ProfileSection::Identity => {
+            ProfileSection::Identity | ProfileSection::PlanLicense => {
                 let avatar_lg = avatar_path.clone();
                 let initial_lg = initial.clone();
                 v_flex()
@@ -397,8 +385,8 @@ impl AgentCockpitApp {
                                                             .child(display.clone()),
                                                     )
                                                     .child(
-                                                        sidebar_footer::render_cockpit_plan_badge(
-                                                            tier,
+                                                        sidebar_footer::render_byok_badge(
+                                                            false,
                                                             is_dark,
                                                             muted,
                                                         ),
@@ -661,11 +649,6 @@ impl AgentCockpitApp {
                     )
                     .into_any_element()
             }
-            ProfileSection::PlanLicense => v_flex()
-                .w_full()
-                .gap_3()
-                .child(self.render_license_card(cx))
-                .into_any_element(),
             ProfileSection::PrivacyApp => {
                 let newline_on_enter = self.enter_starts_new_line;
                 let primary = cx.theme().primary;
@@ -703,7 +686,7 @@ impl AgentCockpitApp {
                     .p_3p5()
                     .gap_2p5()
                     .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(modal_surface_bg(is_dark))
                     .border_1()
                     .border_color(pal.hairline)
@@ -820,7 +803,7 @@ impl AgentCockpitApp {
                             .gap(ui_px(2.))
                             .flex_wrap()
                             .rounded(crate::theme::radius::surface())
-                            .rounded_smoothing_ios()
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
@@ -834,7 +817,7 @@ impl AgentCockpitApp {
                                         .min_w(ui_px(110.))
                                         .px_2p5()
                                         .py(ui_px(6.))
-                                        .rounded(crate::theme::radius::control())
+                                        .rounded_full()
                                         .items_center()
                                         .justify_center()
                                         .gap_1p5()
@@ -882,9 +865,7 @@ impl AgentCockpitApp {
                                                     .text_size(ui_px(9.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(
-                                                        if tab == ProfileSection::SessionDevices
-                                                            || tab == ProfileSection::PlanLicense
-                                                        {
+                                                        if tab == ProfileSection::SessionDevices {
                                                             gpui::rgb_to_hsla(pal.ok)
                                                         } else {
                                                             muted

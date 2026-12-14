@@ -50,7 +50,11 @@ impl AgentCockpitApp {
             } else {
                 self.active_processes
                     .iter()
-                    .filter(|p| p.thread_id == active_tid_str)
+                    .filter(|p| {
+                        active_tid_str
+                            .as_deref()
+                            .is_some_and(|tid| p.thread_id.as_deref() == Some(tid))
+                    })
                     .collect()
             };
 
@@ -98,8 +102,7 @@ impl AgentCockpitApp {
             .occlude()
             .rounded_tl(crate::theme::radius::panel())
             .rounded_tr(crate::theme::radius::panel())
-            .rounded_smoothing_ios()
-            .rounded_smoothing_ios()
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_t_1()
             .border_l_1()
             .border_r_1()

@@ -34,8 +34,16 @@ impl AgentCockpitApp {
                 })
                 .await;
             let _ = weak_self.update(cx, |this, cx| {
-                let owner = this.active_thread.map(|id| id.to_string());
-                if procs.iter().any(|p| p.thread_id != owner) { return; }
+                let Some(owner) = this.active_thread.map(|id| id.to_string()) else {
+                    if !this.active_processes.is_empty() {
+                        this.active_processes.clear();
+                        cx.notify();
+                    }
+                    return;
+                };
+                if procs.iter().any(|p| p.thread_id.as_deref() != Some(owner.as_str())) {
+                    return;
+                }
                 if this.active_processes != procs {
                     this.active_processes = procs;
                     cx.notify();
@@ -96,7 +104,8 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         use orchestrator_runtime::resource_guard::{TerminalProcessSource, terminal_status_for_thread};
-        if process.thread_id != self.active_thread.map(|id| id.to_string()) { return; }
+        let Some(owner) = self.active_thread.map(|id| id.to_string()) else { return; };
+        if process.thread_id.as_deref() != Some(owner.as_str()) { return; }
         if !self.right_panel_open || !self.right_panel_terminal_open {
             // Selecting a job must not terminate another interactive shell.
             self.focus_terminal_panel(Some(self.terminal_dir()), cx);
@@ -283,6 +292,7 @@ impl AgentCockpitApp {
         use crate::i18n::t;
         let open = self.cli_picker.expanded;
         let active = self.cli_active;
+        let pal = crate::theme::current_palette();
         let muted = cx.theme().muted_foreground;
         v_flex().w_full().min_w_0().gap_1().px_2().py_1()
             .child(h_flex().w_full().flex_wrap().gap_1().items_center()
@@ -318,6 +328,17 @@ impl AgentCockpitApp {
                 .children(CATALOG.iter().enumerate().map(|(i,cli)| {
                     let pinned = self.cli_picker.pins.iter().any(|id| id == cli.id);
                     let installed = self.cli_picker.installed.contains(&cli.id);
+                    let install_tip = format!(
+                        "{}: {}",
+                        t("Install", "Instalar"),
+                        cli.install_hint
+                    );
+                    let run_tip = if installed {
+                        format!("/cli {}", cli.id)
+                    } else {
+                        format!("/cli {} · {}", cli.id, install_tip)
+                    };
+                    let missing_tip = install_tip.clone();
                     h_flex().items_center().w_full().gap_1()
                         .child(Button::new(("cli-pin",i)).rounded_full().tab_stop(true).xsmall().ghost()
                             .accessibility_label(format!("{} {}", if pinned {t("Unpin","Soltar")} else {t("Pin","Fijar")}, cli.name)).toggled(pinned)
@@ -329,10 +350,30 @@ impl AgentCockpitApp {
                                 cx.notify();
                             })))
                         .child(Button::new(("cli-run",i)).rounded_full().tab_stop(true).xsmall().ghost()
-                            .label(cli.name).tooltip(format!("/cli {}",cli.id))
+                            .label(cli.name).tooltip(run_tip)
                             .disabled(!installed)
                             .on_click(cx.listener(move |this,_,window,cx| this.show_cli(cli.id,window,cx))))
-                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted)
+                        .when(cli.free_or_oss, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(ui_px(6.))
+                                    .py(ui_px(1.))
+                                    .rounded_full()
+                                    .bg(pal.pill_bg)
+                                    .text_size(ui_px(10.))
+                                    .line_height(ui_px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .child(t("Free/OSS", "Libre/OSS")),
+                            )
+                        })
+                        .child(div().id(("cli-status", i)).flex_1().min_w_0().truncate().text_xs().text_color(muted)
+                            .when(!installed, |el| {
+                                el.tooltip(move |window, cx| {
+                                    make_wrapped_tooltip(missing_tip.clone().into(), window, cx)
+                                })
+                            })
                             .child(if installed {cli.id} else {t("Missing","Sin instalar")}))
                 }))))
     }
@@ -539,8 +580,6 @@ impl AgentCockpitApp {
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -666,8 +705,8 @@ impl AgentCockpitApp {
                 .filter(|turn| !turn.ansi_lines.is_empty()), |col, turn| {
                 let expanded = self.terminal_agent_expanded;
                 let id = turn.id;
-                col.child(v_flex().min_w_0().px_3().py_1().gap_1()
-                    .border_b_1().border_color(pal.hairline)
+                col.child(v_flex().min_w_0().mx_2p5().mb_1p5().px_2p5().py_1p5().gap_1()
+                    .rounded(crate::theme::radius::control()).bg(pal.pill_bg)
                     .child(h_flex().gap_2().items_center()
                         .child(Button::new("agent-output").rounded_full().tab_stop(true).xsmall().ghost()
                             .icon(if expanded { LucideIconName::ChevronDown } else { LucideIconName::ChevronRight })
@@ -709,12 +748,12 @@ impl AgentCockpitApp {
                 };
                 col.child(
                     v_flex()
-                        .w_full()
-                        .px_3()
+                        .mx_2p5()
+                        .mb_1p5()
+                        .px_2p5()
                         .py_1p5()
                         .gap_1()
-                        .border_b_1()
-                        .border_color(pal.hairline)
+                        .rounded(crate::theme::radius::control())
                         .bg(pal.pill_bg)
                         .child(
                             h_flex()
@@ -848,14 +887,14 @@ impl AgentCockpitApp {
                                                 .label(crate::i18n::t("Stop", "Detener"))
                                                 .text_color(err_col)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    let owner = this.active_thread.map(|id| id.to_string());
-                                                    if !this.active_processes.iter().any(|p| p.key == key && p.thread_id == owner) { return; }
+                                                    let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
+                                                    if !this.active_processes.iter().any(|p| p.key == key && p.thread_id.as_deref() == Some(owner.as_str())) { return; }
                                                     let src_c = src.clone();
                                                     let key_c = key.clone();
                                                     this.active_processes.retain(|x| x.key != key_c);
                                                     cx.background_executor()
                                                         .spawn(async move {
-                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, owner.as_deref());
+                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, Some(owner.as_str()));
                                                         })
                                                         .detach();
                                                     cx.notify();
@@ -866,8 +905,8 @@ impl AgentCockpitApp {
                 )
             })
             .when_some(self.process_log.as_ref(), |col, (key, output)| {
-                col.child(v_flex().w_full().min_h_0().px_3().py_1().gap_1()
-                    .border_b_1().border_color(pal.hairline)
+                col.child(v_flex().mx_2p5().mb_1p5().min_h_0().px_2p5().py_1p5().gap_1()
+                    .rounded(crate::theme::radius::control()).bg(pal.pill_bg)
                     .child(h_flex().gap_2().items_center()
                         .child(Button::new("process-log-close").rounded_full().tab_stop(true).xsmall().ghost()
                             .icon(LucideIconName::Close)
@@ -885,13 +924,13 @@ impl AgentCockpitApp {
             .when(!snap.detected_urls.is_empty(), |col| {
                 col.child(
                     h_flex()
-                        .w_full()
+                        .mx_2p5()
+                        .mb_1p5()
                         .flex_wrap()
-                        .px_3()
+                        .px_2p5()
                         .py_1p5()
                         .gap_1p5()
-                        .border_b_1()
-                        .border_color(pal.hairline)
+                        .rounded(crate::theme::radius::control())
                         .bg(pal.pill_bg)
                         .children(snap.detected_urls.iter().enumerate().map(|(ix, url)| {
                             let url_open = url.clone();
@@ -971,8 +1010,6 @@ impl AgentCockpitApp {
                     .w_full()
                     .p_2()
                     .gap_1p5()
-                    .border_t_1()
-                    .border_color(pal.hairline)
                     .items_center()
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                         let k = ev.keystroke.key.as_str();

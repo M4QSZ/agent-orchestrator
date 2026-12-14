@@ -1,6 +1,6 @@
 use crate::readability::ui_px;
 use gpui::{
-    Anchor, Context, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _,
+    Anchor, Context, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _,
     px, rgb,
 };
 use gpui_kit::assets::IconName as LucideIconName;
@@ -128,10 +128,10 @@ pub fn render_vpn_sidebar_button<V: 'static>(
 
     Popover::new("vpn-sidebar-popover")
         .anchor(Anchor::BottomLeft)
-        .offset(px(6.))
+        .offset(ui_px(6.))
         .p(ui_px(6.))
         .rounded(crate::theme::radius::surface())
-        .rounded_smoothing_ios()
+        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
         .bg(pop_surface)
         .border_1()
         .border_color(pop_border)
@@ -143,13 +143,13 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                 .blur_radius(px(6.))
                 .spread_radius(px(-1.)),
         ])
-        .trigger(Button::new("vpn-sidebar-trigger").small().ghost()
+        .trigger(Button::new("vpn-sidebar-trigger").small().rounded_full().ghost()
             .tooltip(format!("VPN · {status}"))
             .child(h_flex().items_center().gap_2()
                 .child(Icon::new(LucideIconName::Shield).small())
                 .child(div().text_sm().child("VPN"))
                 .child(div().size(ui_px(6.)).rounded_full().bg(accent_color))))
-        .content(move |_pop, _window, pop_cx| {
+        .content(move |_pop, window, pop_cx| {
             let v1 = view.clone();
             let v2 = view.clone();
             let v3 = view.clone();
@@ -168,8 +168,15 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             let on_conn = on_action.clone();
             let muted = pop_cx.theme().muted_foreground;
 
+            let vp = window.viewport_size();
+            let pop_w = px(ui_px(320.).as_f32().min((vp.width.as_f32() - ui_px(24.).as_f32().min(vp.width.as_f32() * 0.12)).max(120.)));
+            let pop_max_h = px(ui_px(420.).as_f32().min((vp.height.as_f32() - ui_px(84.).as_f32().min(vp.height.as_f32() * 0.24)).max(140.)));
+
             v_flex()
-                .w(ui_px(320.))
+                .id("vpn-popover-scroll")
+                .w(pop_w)
+                .max_h(pop_max_h)
+                .overflow_y_scroll()
                 .p(ui_px(4.))
                 .gap_2p5()
                 .child(

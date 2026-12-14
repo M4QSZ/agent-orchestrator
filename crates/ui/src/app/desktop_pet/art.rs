@@ -167,17 +167,42 @@ fn cached_clip(
         return Some(image);
     }
     let art = &ART["pets"][id];
-    // Reuse the decoded atlas across poses and across instances of one species.
-    static SHEETS: LazyLock<Mutex<HashMap<String, Arc<image::RgbaImage>>>> = LazyLock::new(Default::default);
-    let mut sheets = SHEETS.lock().ok()?;
-    let sheet = if let Some(sheet) = sheets.get(id) {
+    // Reuse the decoded atlas across poses and across instances of one species,
+    // while capping retained atlases so browsing all pets never bloats RAM.
+    const MAX_CACHED_SHEETS: usize = 8;
+    struct SheetCache {
+        clock: u64,
+        entries: HashMap<String, (u64, Arc<image::RgbaImage>)>,
+    }
+    static SHEETS: LazyLock<Mutex<SheetCache>> = LazyLock::new(|| {
+        Mutex::new(SheetCache {
+            clock: 0,
+            entries: HashMap::new(),
+        })
+    });
+    let mut guard = SHEETS.lock().ok()?;
+    let sheets = &mut *guard;
+    let sheet = if let Some((used, sheet)) = sheets.entries.get_mut(id) {
+        sheets.clock = sheets.clock.wrapping_add(1);
+        *used = sheets.clock;
         sheet.clone()
     } else {
         let sheet = Arc::new(decode(&art["atlas"])?);
-        sheets.insert(id.to_owned(), sheet.clone());
+        if sheets.entries.len() >= MAX_CACHED_SHEETS
+            && let Some(oldest_key) = sheets
+                .entries
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            sheets.entries.remove(&oldest_key);
+        }
+        sheets.clock = sheets.clock.wrapping_add(1);
+        let stamp = sheets.clock;
+        sheets.entries.insert(id.to_owned(), (stamp, sheet.clone()));
         sheet
     };
-    drop(sheets);
+    drop(guard);
     let surface = action;
     let action = canonical_action(action);
     let gaze = action

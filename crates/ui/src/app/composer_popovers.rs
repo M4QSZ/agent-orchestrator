@@ -73,7 +73,7 @@ impl AgentCockpitApp {
                             }),
                     ),
             )
-            .content(move |_, _, pop_cx| {
+            .content(move |_, window, pop_cx| {
                 let dark_now = pop_cx.theme().is_dark();
                 let pal = floating_palette(dark_now);
                 let theme_pal = crate::theme::current_palette();
@@ -117,7 +117,10 @@ impl AgentCockpitApp {
                 ];
 
                 v_flex()
-                    .w(ui_px(POPOVER_MENU_W))
+                    .id("permissions-popover-scroll")
+                    .w(clamped_popover_w(POPOVER_MENU_W, window))
+                    .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H, window))
+                    .overflow_y_scroll()
                     .gap(ui_px(2.))
                     .child(menu_section_header(
                         crate::i18n::tr(lang, "CHAT PERMISSIONS", "PERMISOS DE ESTE CHAT"),
@@ -321,7 +324,7 @@ impl AgentCockpitApp {
                         }),
                 ),
         )
-        .content(move |_, _, pop_cx| {
+        .content(move |_, window, pop_cx| {
             let dark_now = pop_cx.theme().is_dark();
             let pal = floating_palette(dark_now);
             let fg = pop_cx.theme().foreground;
@@ -333,7 +336,8 @@ impl AgentCockpitApp {
             let v_manage = view.clone();
 
             v_flex()
-                .w(ui_px(POPOVER_MENU_W))
+                .w(clamped_popover_w(POPOVER_MENU_W, window))
+                .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H, window))
                 .gap(ui_px(4.))
                 .child(menu_section_header(
                     crate::i18n::tr(lang, "YOUR SKILLS", "TUS SKILLS"),
@@ -358,7 +362,7 @@ impl AgentCockpitApp {
                     col.child(
                         v_flex()
                             .id("composer-skills-list")
-                            .max_h(ui_px(260.))
+                            .max_h(clamped_popover_max_h(260., window))
                             .overflow_y_scroll()
                             .gap(ui_px(2.))
                             .children(user_skills.iter().enumerate().map(|(ix, (name, desc, source))| {

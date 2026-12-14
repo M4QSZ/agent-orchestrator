@@ -42,13 +42,19 @@ pub(in crate::app) fn make_wrapped_tooltip(
 ) -> gpui::AnyView {
     let is_dark = cx.theme().is_dark();
     let pal = floating_palette(is_dark);
+    let hc = crate::theme::current_palette().high_contrast;
+    let max_tip_w = px(
+        (clamped_popover_w(340., window).as_f32() - ui_px(22.).as_f32()).max(140.0),
+    );
     let lines: Vec<String> = tip.lines().map(|l| l.to_string()).collect();
     gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let has_multiple = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
         v_flex()
-            .max_w(ui_px(360.))
+            .max_w(max_tip_w)
+            .min_w_0()
+            .overflow_hidden()
             .gap(ui_px(3.))
             .py(ui_px(1.))
             .children(lines.iter().enumerate().map(|(ix, ln)| {
@@ -58,13 +64,16 @@ pub(in crate::app) fn make_wrapped_tooltip(
                 } else {
                     div()
                         .text_size(if is_header { ui_px(11.5) } else { ui_px(11.) })
+                        .line_height(if is_header { ui_px(15.5) } else { ui_px(15.) })
                         .whitespace_normal()
                         .when(is_header, |d| {
                             d.font_weight(gpui::FontWeight::MEDIUM).text_color(fg)
                         })
                         .when(!is_header, |d| {
                             d.text_color(if has_multiple {
-                                gpui::Hsla { alpha: 0.85, ..muted }
+                                if hc { muted } else { gpui::Hsla { alpha: 0.85, ..muted } }
+                            } else if hc {
+                                fg
                             } else {
                                 gpui::Hsla { alpha: 0.92, ..fg }
                             })
@@ -75,9 +84,9 @@ pub(in crate::app) fn make_wrapped_tooltip(
             }))
     })
     .rounded(crate::theme::radius::control())
-    .rounded_smoothing_ios()
-    .px_3()
-    .py_2()
+    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+    .px(ui_px(10.))
+    .py(ui_px(7.))
     .bg(pal.menu_bg)
     .border_1()
     .border_color(pal.border)
@@ -94,9 +103,14 @@ pub(in crate::app) fn make_model_hover_card(
 ) -> gpui::AnyView {
     let is_dark_shell = cx.theme().is_dark();
     let pal_shell = floating_palette(is_dark_shell);
+    let card_inner_w = px(
+        (clamped_popover_w(332., window).as_f32() - ui_px(10.).as_f32()).max(160.0),
+    );
+    let card_max_h = clamped_popover_max_h(440., window);
     gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let hc = crate::theme::current_palette().high_contrast;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let border = pal.hairline;
@@ -179,23 +193,26 @@ pub(in crate::app) fn make_model_hover_card(
         });
 
         v_flex()
-            .w(ui_px(332.))
-            .max_w(gpui::relative(1.))
-            .p_2()
-            .gap_2()
+            .w(card_inner_w)
+            .max_w(card_inner_w)
+            .max_h(card_max_h)
+            .min_w_0()
+            .overflow_hidden()
+            .p(ui_px(8.))
+            .gap(ui_px(7.))
             // 1. Header: Brand mark + Model name + monochrome pill badges
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(ui_px(7.))
                     .child(
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_2()
+                            .gap(ui_px(7.))
                             .child(crate::usage_ring::provider_mark_for_model(
                                 model.kind,
                                 &brand_hint,
@@ -208,7 +225,8 @@ pub(in crate::app) fn make_model_hover_card(
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(ui_px(12.))
+                                            .line_height(ui_px(16.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
                                             .truncate()
@@ -217,6 +235,7 @@ pub(in crate::app) fn make_model_hover_card(
                                     .child(
                                         div()
                                             .text_size(ui_px(10.))
+                                            .line_height(ui_px(14.))
                                             .text_color(muted)
                                             .truncate()
                                             .child(spec.tier),
@@ -276,7 +295,8 @@ pub(in crate::app) fn make_model_hover_card(
             .child(
                 div()
                     .text_size(ui_px(11.))
-                    .text_color(gpui::Hsla { alpha: 0.82, ..muted })
+                    .line_height(ui_px(15.))
+                    .text_color(if hc { muted } else { gpui::Hsla { alpha: 0.84, ..muted } })
                     .whitespace_normal()
                     .child(spec.specialty),
             )
@@ -385,7 +405,7 @@ pub(in crate::app) fn make_model_hover_card(
             )
     })
     .rounded(crate::theme::radius::surface())
-    .rounded_smoothing_ios()
+    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
     .p(ui_px(4.))
     .bg(pal_shell.menu_bg)
     .border_1()

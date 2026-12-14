@@ -95,7 +95,7 @@ impl AgentCockpitApp {
                 .w_full()
                 .min_w_0()
                 .overflow_hidden()
-                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                 .border_1()
                 .border_color(if expanded { pal.border } else { pal.hairline })
                 .bg(surface)

@@ -58,18 +58,20 @@ pub(in crate::app) fn spawn_app_background_tasks(
             loop {
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
-                let unfocused_idle_now = weak_self
+                let (unfocused_idle_now, has_running_now) = weak_self
                     .read_with(cx, |this, _| {
-                        !this.window_active
-                            && !this.threads.iter().any(|t| t.active_run_id.is_some())
+                        let running = this.threads.iter().any(|t| t.active_run_id.is_some());
+                        (!this.window_active && !running, running)
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
                 let delay = if agy_active {
-                    std::time::Duration::from_millis(1000)
+                    std::time::Duration::from_millis(1200)
+                } else if hidden_now && !has_running_now {
+                    std::time::Duration::from_secs(20)
+                } else if unfocused_idle_now {
+                    std::time::Duration::from_secs(15)
                 } else if fast_tick {
                     std::time::Duration::from_millis(2500)
-                } else if hidden_now || unfocused_idle_now {
-                    std::time::Duration::from_secs(15)
                 } else {
                     std::time::Duration::from_secs(8)
                 };
@@ -255,6 +257,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     last_models_refresh = std::time::Instant::now();
                 }
                 let should_check_updates = !crate::showcase_mode()
+                    && !bg_throttled
                     && last_update_check.elapsed() >= std::time::Duration::from_secs(600);
                 if should_check_updates {
                     last_update_check = std::time::Instant::now();
@@ -288,15 +291,27 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             false
                         };
-                        this.tick_auto_resume(cx);
-                        this.tick_long_run_watchdog(&busy_child_threads, cx);
-                        this.apply_local_dispatches(local_dispatches, cx);
-                        this.apply_settings_patches(settings_patches, cx);
+                        if has_auto_resume {
+                            this.tick_auto_resume(cx);
+                        }
+                        if has_running_threads || !busy_child_threads.is_empty() {
+                            this.tick_long_run_watchdog(&busy_child_threads, cx);
+                        }
+                        if !local_dispatches.is_empty() {
+                            this.apply_local_dispatches(local_dispatches, cx);
+                        }
+                        if !settings_patches.is_empty() {
+                            this.apply_settings_patches(settings_patches, cx);
+                        }
                         this.apply_pending_approvals(pending_approvals, cx);
                         this.tick_remote_server(cx);
-                        this.tick_peers(cx);
+                        if !bg_throttled {
+                            this.tick_peers(cx);
+                        }
                         this.tick_cloud_and_telemetry(cx);
-                        this.poll_steer_receipts(cx);
+                        if has_running_threads || !bg_throttled {
+                            this.poll_steer_receipts(cx);
+                        }
                         let agy_changed = this.tick_agy_login(cx);
                         let suppress_notify = crate::tray::is_hidden_in_tray()
                             || (!this.window_active
@@ -342,6 +357,19 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                     }
                                 }
                                 this.delegated = recent_delegated;
+                                if this.subagent_cache.len() > 128 {
+                                    let live_ids: std::collections::HashSet<&str> = this
+                                        .delegated
+                                        .iter()
+                                        .map(|s| s.run_id.as_str())
+                                        .collect();
+                                    let viewed = this.subagent_view.as_deref();
+                                    this.subagent_cache.retain(|k, _| {
+                                        live_ids.contains(k.as_str())
+                                            || viewed == Some(k.as_str())
+                                    });
+                                    this.subagent_cache.shrink_to(64);
+                                }
                             }
                             changed
                         } else {
@@ -356,7 +384,8 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             false
                         };
-                        if this.right_panel_open
+                        if !bg_throttled
+                            && this.right_panel_open
                             && this.right_panel_roblox_open
                             && this.roblox_explorer.mode == roblox_explorer_view::ExplorerMode::Files
                             && !this.roblox_explorer.fs_loading

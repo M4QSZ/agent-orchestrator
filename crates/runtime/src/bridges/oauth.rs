@@ -423,11 +423,11 @@ fn encode_form(fields: &[(&str, &str)]) -> String {
 
 fn html_page(title: &str, body: &str) -> String {
     let doc = format!(
-        "<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>\
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>\
          <style>body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;\
          background:#111216;color:#f4f4f6;display:flex;align-items:center;justify-content:center;\
-         min-height:100vh;margin:0;}}main{{max-width:440px;padding:28px 32px;border-radius:16px;\
-         background:#1b1d24;border:1px solid #2b2e3a;text-align:center;}}h1{{font-size:18px;margin:0 0 10px;}}\
+         min-height:100dvh;margin:0;padding:16px;box-sizing:border-box;}}main{{width:100%;max-width:440px;padding:28px 32px;border-radius:16px;\
+         background:#1b1d24;border:1px solid rgba(255,255,255,0.12);text-align:center;}}h1{{font-size:18px;margin:0 0 10px;}}\
          p{{font-size:13.5px;color:#b2b6c4;line-height:1.5;margin:0;}}</style></head>\
          <body><main><h1>{title}</h1><p>{body}</p></main></body></html>"
     );

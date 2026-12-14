@@ -205,7 +205,7 @@ impl AgentCockpitApp {
                 .mt_2()
                 .p_2()
                 .gap_1p5()
-                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                 .border_1()
                 .border_color(accent_border)
                 .bg(crate::theme::current_palette().glass_card_bg())

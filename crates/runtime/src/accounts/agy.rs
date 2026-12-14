@@ -16,11 +16,62 @@ use super::types::{ModelTokenStat, PlanQuotaWindow};
 const AGY_MODELS_TTL: Duration = Duration::from_secs(900);
 const AGY_QUOTA_TTL: Duration = Duration::from_secs(45);
 const AGY_QUOTA_RETRY_TTL: Duration = Duration::from_secs(15);
+const AGY_CACHE_MAX_ACCOUNTS: usize = 32;
 
 static AGY_MODELS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<ModelTokenStat>)>>> =
     OnceLock::new();
 static AGY_QUOTA_CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool, Vec<PlanQuotaWindow>)>>> =
     OnceLock::new();
+
+fn insert_agy_models_cache(
+    map: &mut HashMap<String, (Instant, Vec<ModelTokenStat>)>,
+    key: String,
+    list: Vec<ModelTokenStat>,
+) {
+    map.retain(|_, (at, cached)| at.elapsed() < AGY_MODELS_TTL && !cached.is_empty());
+    map.insert(key.clone(), (Instant::now(), list));
+    while map.len() > AGY_CACHE_MAX_ACCOUNTS {
+        let oldest = map
+            .iter()
+            .filter(|(k, _)| **k != key)
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(k, _)| k.clone());
+        if let Some(old_key) = oldest {
+            map.remove(&old_key);
+        } else {
+            break;
+        }
+    }
+}
+
+fn insert_agy_quota_cache(
+    map: &mut HashMap<String, (Instant, bool, Vec<PlanQuotaWindow>)>,
+    key: String,
+    ok: bool,
+    windows: Vec<PlanQuotaWindow>,
+) {
+    map.retain(|_, (at, is_ok, _)| {
+        let ttl = if *is_ok {
+            AGY_QUOTA_TTL
+        } else {
+            AGY_QUOTA_RETRY_TTL
+        };
+        at.elapsed() < ttl
+    });
+    map.insert(key.clone(), (Instant::now(), ok, windows));
+    while map.len() > AGY_CACHE_MAX_ACCOUNTS {
+        let oldest = map
+            .iter()
+            .filter(|(k, _)| **k != key)
+            .min_by_key(|(_, (at, _, _))| *at)
+            .map(|(k, _)| k.clone());
+        if let Some(old_key) = oldest {
+            map.remove(&old_key);
+        } else {
+            break;
+        }
+    }
+}
 
 fn cache_key(profile: Option<&str>) -> String {
     profile.unwrap_or("default").to_string()
@@ -114,7 +165,7 @@ pub(super) fn read_agy_available_models(
     if list.is_empty() {
         guard.remove(&key);
     } else {
-        guard.insert(key, (Instant::now(), list.clone()));
+        insert_agy_models_cache(&mut guard, key, list.clone());
     }
     list
 }
@@ -258,18 +309,17 @@ pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<
     }
     if !parsed.is_empty() {
         super::types::normalize_expired_quota_windows(&mut parsed, chrono::Utc::now().timestamp());
-        guard.insert(key, (Instant::now(), true, parsed.clone()));
+        insert_agy_quota_cache(&mut guard, key, true, parsed.clone());
         return parsed;
     }
     // Si falló temporalmente pero teníamos una lectura previa, devolverla con backoff corto (15s).
-    if let Some((at, ok, prev)) = guard.get_mut(&key) {
-        *at = Instant::now();
-        *ok = false;
+    if let Some((_, _, prev)) = guard.get(&key) {
         let mut copy = prev.clone();
         super::types::normalize_expired_quota_windows(&mut copy, chrono::Utc::now().timestamp());
+        insert_agy_quota_cache(&mut guard, key, false, copy.clone());
         return copy;
     }
-    guard.insert(key, (Instant::now(), false, Vec::new()));
+    insert_agy_quota_cache(&mut guard, key, false, Vec::new());
     Vec::new()
 }
 
@@ -507,5 +557,37 @@ mod tests {
 
         assert!(!quota.lock().unwrap().contains_key(key));
         assert!(!models.lock().unwrap().contains_key(key));
+    }
+
+    #[test]
+    fn agy_caches_prune_expired_entries_and_enforce_account_cap() {
+        let mut models = HashMap::new();
+        if let Some(stale) = Instant::now().checked_sub(AGY_MODELS_TTL + Duration::from_secs(5)) {
+            models.insert("stale-acct".into(), (stale, vec![ModelTokenStat::default()]));
+        }
+        for i in 0..(AGY_CACHE_MAX_ACCOUNTS + 10) {
+            insert_agy_models_cache(
+                &mut models,
+                format!("acct-{i}"),
+                vec![ModelTokenStat {
+                    model: format!("m-{i}"),
+                    ..Default::default()
+                }],
+            );
+        }
+        assert!(!models.contains_key("stale-acct"));
+        assert!(models.len() <= AGY_CACHE_MAX_ACCOUNTS);
+        assert!(models.contains_key(&format!("acct-{}", AGY_CACHE_MAX_ACCOUNTS + 9)));
+
+        let mut quota = HashMap::new();
+        if let Some(stale) = Instant::now().checked_sub(AGY_QUOTA_TTL + Duration::from_secs(5)) {
+            quota.insert("stale-quota".into(), (stale, true, Vec::new()));
+        }
+        for i in 0..(AGY_CACHE_MAX_ACCOUNTS + 10) {
+            insert_agy_quota_cache(&mut quota, format!("acct-{i}"), true, Vec::new());
+        }
+        assert!(!quota.contains_key("stale-quota"));
+        assert!(quota.len() <= AGY_CACHE_MAX_ACCOUNTS);
+        assert!(quota.contains_key(&format!("acct-{}", AGY_CACHE_MAX_ACCOUNTS + 9)));
     }
 }

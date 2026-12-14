@@ -675,7 +675,7 @@ impl AgentCockpitApp {
                 v_flex()
                     .p_3()
                     .gap_2()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(surface)
                     .border_1()
                     .border_color(pal.hairline)

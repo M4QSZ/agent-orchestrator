@@ -20,6 +20,8 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
     surface_elevated: gpui::Rgba,
     hover_bg: gpui::Rgba,
     free_col: gpui::Rgba,
+    pop_w: gpui::Pixels,
+    pop_max_h: gpui::Pixels,
     dismiss: fn(&mut V, &mut Window, &mut Context<V>),
     pop_cx: &mut Context<V>,
 ) -> gpui::AnyElement {
@@ -36,7 +38,16 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             }
         }
     };
-            let coordinating = view.read(pop_cx).coordinating();
+            let (coordinating, pinned_ais_all, pinned_keys, model_notice) = {
+                let app = view.read(pop_cx);
+                (
+                    app.coordinating(),
+                    app.pinned_models_resolved(),
+                    app.pinned_ai_keys.clone(),
+                    app.model_notice.clone(),
+                )
+            };
+            let pinned_total = pinned_keys.len();
             let total_connected = connected_models.len();
             let show_search = total_connected > 8;
             let search_q = if show_search {
@@ -51,6 +62,11 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                 let hay = format!("{} {} {}", m.label, m.id, friendly_provider(m)).to_ascii_lowercase();
                 search_q.split_whitespace().all(|tok| hay.contains(tok))
             };
+
+            let pinned_ais: Vec<(usize, ActiveModel)> = pinned_ais_all
+                .into_iter()
+                .filter(|(_, m)| matches_q(m))
+                .collect();
 
             let claude_list: Vec<(usize, ActiveModel)> = connected_models
                 .iter()
@@ -88,6 +104,12 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             let render_simple_row = |ix: usize, m: ActiveModel| {
                 let is_sel = !auto_mode && Some(ix) == selected_ix;
                 let v = view.clone();
+                let v_pin = view.clone();
+                let m_for_pin = m.clone();
+                let pin_key = orchestrator_runtime::pinned_ais::format_key(m.kind, &m.id);
+                let is_pinned = pinned_keys
+                    .iter()
+                    .any(|k| k.eq_ignore_ascii_case(&pin_key));
                 let is_free = router::classify_cost_tier(m.kind, &m.id, m.is_free_hint)
                     == router::CostTier::Free;
                 let (_, specialty_line, _) =
@@ -218,7 +240,20 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             })
                             .when(is_sel, |row| {
                                 row.child(Icon::new(LucideIconName::Check).size(ui_px(13.)).text_color(primary))
-                            }),
+                            })
+                            .child(render_pin_toggle_button(
+                                v_pin,
+                                "simple-pin-model",
+                                ix,
+                                m_for_pin,
+                                is_pinned,
+                                pinned_total,
+                                is_dark,
+                                muted,
+                                fg,
+                                hover_bg,
+                                pop_cx,
+                            )),
                     )
             };
 
@@ -264,8 +299,8 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             let has_search = !search_q.is_empty();
 
             v_flex()
-                .w(ui_px(POPOVER_MENU_W))
-                .max_h(ui_px(POPOVER_MENU_MAX_H))
+                .w(pop_w)
+                .max_h(pop_max_h)
                 .gap_1p5()
                 .child(
                     h_flex()
@@ -282,7 +317,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                 .id("simple-stage2-back")
                                 .flex_shrink_0()
                                 .size(ui_px(24.))
-                                .rounded(crate::theme::radius::compact())
+                                .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -348,6 +383,9 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             )
                         }),
                 )
+                .when_some(model_notice, |col, notice| {
+                    col.child(render_model_notice_pill(notice, is_dark, hairline, fg))
+                })
                 .child(
                     div()
                         .id("simple-model-pop-scroll")
@@ -360,6 +398,24 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             v_flex()
                                 .w_full()
                                 .gap_1()
+                                .when(!pinned_ais.is_empty(), |col| {
+                                    col.child(render_pinned_ais_section(
+                                        view.clone(),
+                                        pinned_ais,
+                                        pinned_total,
+                                        selected_ix,
+                                        auto_mode,
+                                        "simple-stage2-pinned-ai",
+                                        "simple-stage2-unpin-ai",
+                                        is_dark,
+                                        muted,
+                                        fg,
+                                        hairline,
+                                        hover_bg,
+                                        dismiss,
+                                        pop_cx,
+                                    ))
+                                })
                                 .when(coordinating, |col| col.child(
                                     // Pinned Automático option at top
                                     h_flex()

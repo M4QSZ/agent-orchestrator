@@ -278,6 +278,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         } else {
             cur_lf.clone()
         };
+        let _ = crate::local_history::record_before_write(&resolved);
         return match std::fs::write(path, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
@@ -334,6 +335,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             Ok(v) => v,
             Err(e) => return err_text(e),
         };
+        let _ = crate::local_history::record_before_write(&resolved);
         return match std::fs::write(path, &res.updated_source) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
@@ -363,6 +365,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             Err(e) => return err_text(e),
         };
         let final_content = if had_crlf { next_lf.replace('\n', "\r\n") } else { next_lf.clone() };
+        let _ = crate::local_history::record_before_write(&resolved);
         return match std::fs::write(path, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
@@ -382,6 +385,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         if let Some(parent) = p.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        let _ = crate::local_history::record_before_write(&resolved);
         return match std::fs::write(p, replacement) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
@@ -427,6 +431,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
     } else {
         next_lf.clone()
     };
+    let _ = crate::local_history::record_before_write(&resolved);
     match std::fs::write(path, final_content) {
         Ok(()) => {
             invalidate_read_dedup_for(path);

@@ -473,9 +473,9 @@ fn http_html_response(title: &str, body_msg: &str) -> String {
     let safe_title = html_escape(title);
     let safe_body = html_escape(body_msg);
     let html = format!(
-        "<!doctype html><html><head><meta charset='utf-8'><title>{safe_title}</title>\
-         <style>body{{font-family:system-ui,sans-serif;background:#111318;color:#eef1f6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}\
-         .card{{max-width:420px;padding:28px;border-radius:16px;background:#191c24;border:1px solid #2b303d;text-align:center}}\
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{safe_title}</title>\
+         <style>body{{font-family:system-ui,sans-serif;background:#111318;color:#eef1f6;display:flex;align-items:center;justify-content:center;min-height:100dvh;margin:0;padding:16px;box-sizing:border-box}}\
+         .card{{width:100%;max-width:420px;padding:28px;border-radius:16px;background:#191c24;border:1px solid rgba(255,255,255,0.12);text-align:center}}\
          h2{{margin:0 0 10px;font-size:18px}}p{{margin:0;color:#9aa3b2;font-size:14px;line-height:1.5}}</style></head>\
          <body><div class='card'><h2>{safe_title}</h2><p>{safe_body}</p></div></body></html>"
     );

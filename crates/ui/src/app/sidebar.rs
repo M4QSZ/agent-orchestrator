@@ -182,7 +182,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .h(ui_px(HEADER_HEIGHT))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { ui_px(76.) } else { ui_px(ACTION_CENTER - NAV_ICON / 2.) })
+                    .pl(if left_traffic_inset { px(78.).max(ui_px(78.)) } else { ui_px(ACTION_CENTER - NAV_ICON / 2.) })
                     .pr(ui_px(HEADER_INSET))
                     .gap_1p5()
                     .items_center()
@@ -1085,7 +1085,7 @@ impl AgentCockpitApp {
                                                 .id("recents-drop-zone")
                                                 .gap(ui_px(ROW_GAP))
                                                 .rounded(crate::theme::radius::surface())
-                                                .rounded_smoothing_ios()
+                                                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                                 .drag_over::<DraggedThread>(|style, _, _, cx| {
                                                     style
                                                         .bg(cx.theme().primary.opacity(0.14))

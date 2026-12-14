@@ -60,7 +60,7 @@ pub(in crate::app) fn attach_header_panel_menu(
         is_fullscreen,
         simple_mode,
     } = ctx;
-    popover.content(move |_, _, pop_cx| {
+    popover.content(move |_, window, pop_cx| {
                                     let dark_now = pop_cx.theme().is_dark();
                                     let pal = floating_palette(dark_now);
                                     let pm = pop_cx.theme().muted_foreground;
@@ -150,7 +150,10 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     };
 
                                     v_flex()
-                                        .w(ui_px(POPOVER_MENU_W))
+                                        .id("header-panel-menu-scroll")
+                                        .w(clamped_popover_w(POPOVER_MENU_W, window))
+                                        .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H + 140., window))
+                                        .overflow_y_scroll()
                                         .gap(ui_px(2.))
                                         .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
                                         .child(panel_row(

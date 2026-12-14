@@ -95,7 +95,7 @@ impl AgentCockpitApp {
                                                 .py(ui_px(if crate::readability::compact() { 4. } else { 10. }))
                                                 .gap_2()
                                                 .rounded(crate::theme::radius::surface())
-                                                .rounded_smoothing_ios()
+                                                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                                 .border_1()
                                                 .border_color(bubble_border)
                                                 .bg(bubble_bg)

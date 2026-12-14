@@ -276,7 +276,7 @@ impl AgentCockpitApp {
                                 .flex().flex_col().items_center().justify_center()
                                 .px_3p5()
                                 .py_3()
-                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                 .cursor_pointer()
                                 .border_1()
                                 .border_color(card_border)

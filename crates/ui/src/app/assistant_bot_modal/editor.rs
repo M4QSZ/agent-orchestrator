@@ -40,7 +40,7 @@ impl AgentCockpitApp {
             .p_2()
             .items_center()
             .rounded(crate::theme::radius::surface())
-            .rounded_smoothing_ios()
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
             .border_color(accent.opacity(0.45))
             .bg(pal.pill_bg)
@@ -410,8 +410,6 @@ impl AgentCockpitApp {
                     .w_full()
                     .flex_shrink_0()
                     .gap_1p5()
-                    .border_t_1()
-                    .border_color(pal.hairline)
                     .px_5()
                     .py_3()
                     .when_some(

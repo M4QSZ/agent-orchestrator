@@ -103,6 +103,11 @@ impl AgentCockpitApp {
                     if map.get(&tid_s) == Some(&fp) {
                         false
                     } else {
+                        const MAX_FTS_FP_ENTRIES: usize = 512;
+                        if map.len() >= MAX_FTS_FP_ENTRIES && !map.contains_key(&tid_s) {
+                            map.clear();
+                            map.shrink_to(64);
+                        }
                         map.insert(tid_s.clone(), fp);
                         true
                     }

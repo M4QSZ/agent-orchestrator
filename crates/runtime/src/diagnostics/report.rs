@@ -393,6 +393,8 @@ fn humanize_other_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         "connection refused",
         "broken pipe",
         "unexpected eof",
+        "badrecordmac",
+        "bad record mac",
         "dns",
         "network",
     ];

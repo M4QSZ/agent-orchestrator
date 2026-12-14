@@ -47,6 +47,50 @@ pub fn current_branch(repo_root: &Path) -> Option<String> {
     (!b.is_empty() && b != "HEAD").then(|| b.to_string())
 }
 
+/// Lista las ramas locales del repositorio (`git branch --format=%(refname:short)`).
+pub fn list_local_branches(dir: &Path) -> Result<Vec<String>, String> {
+    let root = is_git_repo(dir).ok_or_else(|| "Not a Git repository.".to_string())?;
+    let out = git_output(&root, &["branch", "--format=%(refname:short)"])?;
+    let mut branches: Vec<String> = out
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    branches.sort();
+    branches.dedup();
+    Ok(branches)
+}
+
+fn validate_branch_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.contains(' ')
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err("Invalid branch name.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Cambia a una rama local existente (`git checkout <branch>`).
+pub fn checkout_branch(dir: &Path, branch: &str) -> Result<String, String> {
+    let root = is_git_repo(dir).ok_or_else(|| "Not a Git repository.".to_string())?;
+    let clean = validate_branch_name(branch)?;
+    git_output(&root, &["checkout", &clean])?;
+    Ok(clean)
+}
+
+/// Crea y cambia a una nueva rama local (`git checkout -b <name>`).
+pub fn create_and_checkout_branch(dir: &Path, name: &str) -> Result<String, String> {
+    let root = is_git_repo(dir).ok_or_else(|| "Not a Git repository.".to_string())?;
+    let clean = validate_branch_name(name)?;
+    git_output(&root, &["checkout", "-b", &clean])?;
+    Ok(clean)
+}
+
 /// Normaliza un título libre a un slug corto válido para ramas y carpetas de worktree.
 pub fn sanitize_slug(raw: &str) -> String {
     let mut s: String = raw

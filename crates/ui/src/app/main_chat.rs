@@ -101,13 +101,15 @@ impl AgentCockpitApp {
             .min_w_0()
             .min_h_0()
             .h_full()
-            .border_r_1()
-            .border_color(border)
+            .pr_1p5()
             .child(
                 h_flex()
+                    .mx_2p5()
+                    .mt_2()
                     .px_3()
                     .py_1p5()
-                    .border_b_1()
+                    .rounded(crate::theme::radius::control())
+                    .border_1()
                     .border_color(border)
                     .bg(pal.glass_card_bg())
                     .items_center()
@@ -176,7 +178,7 @@ impl AgentCockpitApp {
                                     .p_2p5()
                                     .gap_1()
                                     .rounded(crate::theme::radius::surface())
-                                    .rounded_smoothing_ios()
+                                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(pal.border)
                                     .bg(if is_user { pal.row_active } else { pal.glass_card_bg() })
@@ -385,9 +387,12 @@ impl AgentCockpitApp {
                             .unwrap_or_else(|| crate::i18n::t("Active chat", "Chat activo").into());
                         col.child(
                             h_flex()
+                                .mx_2p5()
+                                .mt_2()
                                 .px_3()
                                 .py_1p5()
-                                .border_b_1()
+                                .rounded(crate::theme::radius::control())
+                                .border_1()
                                 .border_color(pal.hairline)
                                 .bg(pal.glass_card_bg())
                                 .items_center()
@@ -752,6 +757,9 @@ impl AgentCockpitApp {
         if self.live_voice.has_top_hud() {
             h += if self.live_voice.collapsed { 48.0 } else { 196.0 };
         }
+        if !self.pinned_ai_keys.is_empty() {
+            h += 32.0;
+        }
         if !self.attachments.is_empty()
             || !self.code_quotes.is_empty()
             || self.voice_error.is_some()
@@ -907,7 +915,7 @@ impl AgentCockpitApp {
                     .p_2p5()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(if all_done && !is_archived {
                         ok_col.opacity(0.45)

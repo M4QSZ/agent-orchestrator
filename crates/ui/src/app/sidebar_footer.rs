@@ -9,7 +9,6 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let is_dark = cx.theme().is_dark();
         let (identity, subtitle, initial, avatar_path) = self.resolved_user_identity();
-        let plan_tier = self.license_state.effective_tier();
         let has_avatar = avatar_path.is_some();
         let simple_mode_now = self.simple_mode;
         let pal = crate::theme::current_palette();
@@ -25,17 +24,27 @@ impl AgentCockpitApp {
                 "Cuentas, Usos, Equipos, MCP, Skills y VPN",
             )
         );
-        div()
+        let lang_now = self.ui_language;
+        let lang_code = if lang_now == crate::i18n::UiLanguage::En { "EN" } else { "ES" };
+        let lang_tip = crate::i18n::tr(
+            lang_now,
+            "Switch language (EN / ES)",
+            "Cambiar idioma (ES / EN)",
+        );
+        h_flex()
             .w_full()
             .flex_shrink_0()
             .px(ui_px(BODY_INSET))
             .py_2()
+            .items_center()
+            .gap_1p5()
             .child(
                 h_flex()
                     .id("sidebar-account-options-btn")
                     .map(|b| cockpit_button::keyboard_button(b, crate::i18n::t("Profile and account", "Perfil y cuenta")))
                     .child(crate::pet_surfaces::edge("sidebar-account-options-btn"))
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .h(ui_px(44.))
                     .pl(ui_px(inset(28.))).pr(ui_px(inset(12.)))
                     .py_1()
@@ -105,11 +114,7 @@ impl AgentCockpitApp {
                                                     .text_color(cx.theme().foreground)
                                                     .child(identity.clone()),
                                             )
-                                            .child(render_cockpit_plan_badge(
-                                                plan_tier,
-                                                is_dark,
-                                                muted,
-                                            )),
+                                            .child(render_byok_badge(true, is_dark, muted)),
                                     )
                                     .child(
                                         div()
@@ -130,29 +135,45 @@ impl AgentCockpitApp {
                             .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                     ),
             )
+            .child(
+                cockpit_button::keyboard_button(
+                    h_flex().id("sidebar-footer-lang-btn"),
+                    lang_tip,
+                )
+                .flex_shrink_0()
+                .h(ui_px(32.))
+                .px_2p5()
+                .rounded_full()
+                .bg(pal.pill_bg)
+                .border_1()
+                .border_color(pal.hairline)
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(row_hover_bg))
+                .tooltip(move |w, cx| make_wrapped_tooltip(lang_tip.to_string(), w, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_ui_language(window, cx);
+                }))
+                .child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(lang_code),
+                ),
+            )
     }
 }
 
-/// Etiqueta compacta del plan activo de Cockpit (`Free`, `Cloud`, `Pro`, `Teams`) mostrada junto al nombre.
-pub(in crate::app) fn cockpit_plan_short_label(
-    tier: orchestrator_runtime::license::LicenseTier,
-) -> &'static str {
-    match tier {
-        orchestrator_runtime::license::LicenseTier::Free => "Free",
-        orchestrator_runtime::license::LicenseTier::Cloud => "Cloud",
-        orchestrator_runtime::license::LicenseTier::Pro => "Pro",
-        orchestrator_runtime::license::LicenseTier::Teams => "Teams",
-    }
-}
-
-pub(in crate::app) fn render_cockpit_plan_badge(
-    tier: orchestrator_runtime::license::LicenseTier,
+/// Etiqueta limpia Open Source BYOK mostrada junto al nombre (sin niveles comerciales SaaS).
+pub(in crate::app) fn render_byok_badge(
+    compact: bool,
     dark_now: bool,
     muted: gpui::Hsla,
 ) -> impl IntoElement {
     let pal = floating_palette(dark_now);
-    let is_paid = tier.is_paid();
-    let ok_col = gpui::rgb_to_hsla(crate::theme::current_palette().ok);
+    let label = if compact { "BYOK" } else { "Open Source · BYOK" };
     div()
         .flex_shrink_0()
         .px_1p5()
@@ -160,21 +181,13 @@ pub(in crate::app) fn render_cockpit_plan_badge(
         .line_height(ui_px(14.))
         .flex().items_center().justify_center()
         .rounded_full()
-        .bg(if is_paid {
-            ok_col.opacity(if dark_now { 0.18 } else { 0.14 })
-        } else {
-            gpui::rgb_to_hsla(pal.pill_bg)
-        })
+        .bg(gpui::rgb_to_hsla(pal.pill_bg))
         .border_1()
-        .border_color(if is_paid {
-            ok_col.opacity(0.42)
-        } else {
-            gpui::rgb_to_hsla(pal.hairline)
-        })
+        .border_color(gpui::rgb_to_hsla(pal.hairline))
         .text_size(ui_px(CAPTION))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(if is_paid { ok_col } else { muted })
-        .child(cockpit_plan_short_label(tier))
+        .text_color(muted)
+        .child(label)
 }
 
 /// Tarjeta compacta de perfil e indicador inferior de desplazamiento para el menú del pie lateral.
@@ -185,7 +198,6 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
     initial: String,
     name: String,
     subtitle: String,
-    plan_tier: orchestrator_runtime::license::LicenseTier,
     active: bool,
     dark_now: bool,
     pfg: gpui::Hsla,
@@ -239,7 +251,7 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                                         .text_color(pfg)
                                         .child(name),
                                 )
-                                .child(render_cockpit_plan_badge(plan_tier, dark_now, pm)),
+                                .child(render_byok_badge(true, dark_now, pm)),
                         )
                         .child(
                             div()

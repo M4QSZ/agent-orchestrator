@@ -55,6 +55,23 @@ pub(in crate::app) fn should_inherit_thread_plan(
     thread_plan_done < thread_plan_total || thread_plan_reopened > 0 || !any_turn_has_plan
 }
 
+/// Forwards compact checklist progress (`☐ En curso:` / `☑ Completado:`) to Cluster's
+/// local bridge when a `cluster_task_id` is linked (non-blocking, zero error if Cluster is offline).
+pub(in crate::app) fn sync_plan_with_cluster(
+    cluster_task_id: Option<u64>,
+    plan: &orchestrator_core::TaskPlan,
+) {
+    let Some(task_id) = cluster_task_id.or_else(|| {
+        std::env::var("COCKPIT_CLUSTER_TASK_ID")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+    }) else {
+        return;
+    };
+    let checklist = orchestrator_runtime::mcp_server::format_plan_compact_checklist(plan);
+    orchestrator_runtime::mcp_server::sync_checklist_to_cluster_async(task_id, checklist);
+}
+
 impl AgentCockpitApp {
     /// Resolves the effective task plan to show at the top of an assistant turn.
     /// - Any turn with its own non-empty `task_plan` always shows it (never hidden by length or minimize).
@@ -620,7 +637,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
             .border_color(pal.border)
             .bg(pal.glass_card_bg())

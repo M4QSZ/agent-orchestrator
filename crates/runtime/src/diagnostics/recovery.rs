@@ -95,6 +95,7 @@ impl Recovery {
             "cua_repl/js" if cause.contains(r#"keynotfound("shift")"#) => Some(Self::Modifier),
             "cua_repl/js" | "node_repl/js" => {
                 if cause.contains("native pipe is unavailable")
+                    || cause.contains("native pipe unavailable")
                     || cause.contains("failed to connect native pipe")
                 {
                     Some(Self::Pipe)

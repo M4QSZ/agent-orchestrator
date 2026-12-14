@@ -100,12 +100,13 @@ pub(in crate::app) fn render_copy_parts_popover(
         .trigger(
             Button::new(btn_id)
                 .xsmall()
+                .rounded_full()
                 .outline()
                 .icon(LucideIconName::Copy)
                 .label(label)
                 .tooltip(tooltip),
         )
-        .content(move |_, _, pop_cx| {
+        .content(move |_, window, pop_cx| {
             let dark_now = pop_cx.theme().is_dark();
             let pal = floating_palette(dark_now);
             let pop_fg = pop_cx.theme().foreground;
@@ -113,7 +114,8 @@ pub(in crate::app) fn render_copy_parts_popover(
             let card_bg = modal_surface_bg(dark_now);
             let row_hover = pal.row_hover;
             v_flex()
-                .w(ui_px(POPOVER_MENU_W))
+                .w(clamped_popover_w(POPOVER_MENU_W, window))
+                .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H, window))
                 .gap(ui_px(4.))
                 .child(menu_section_header(
                     crate::i18n::t("SECTIONS TO COPY", "APARTADOS PARA COPIAR"),
@@ -123,7 +125,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                     div()
                         .id(scroll_id)
                         .w_full()
-                        .max_h(ui_px(320.))
+                        .max_h(clamped_popover_max_h(320., window))
                         .overflow_y_scroll()
                         .pr_1()
                         .child(

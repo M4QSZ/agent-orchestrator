@@ -488,7 +488,8 @@ Usa este flujo siempre que el usuario pida generar, dibujar, diseñar o editar u
 - Llama directamente a la herramienta nativa **`cockpit_generate_image`** (100% Rust, sin Python ni navegador):
   - `prompt`: descripción visual detallada (sujeto, composición, iluminación, estilo, paleta y texto exacto si lleva tipografía).
   - `model` (opcional):
-    - `gemini-nano-banana-2.1` *(default)*: mejor equilibrio calidad/velocidad/texto/edición.
+    - `gemini-nano-banana-3` *(default)*: última generación Nano Banana 3 (mejor calidad/texto/edición).
+    - `gemini-nano-banana-2.1`: generación anterior estable GA.
     - `gemini-3.1-flash-lite-image`: ultrarrápido y económico para borradores o varias variantes.
     - `gemini-3-pro-image`: diseños complejos con mucha tipografía o precisión de marca.
   - `aspect_ratio` (opcional): `1:1`, `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`, `4:5`, `21:9`.
@@ -555,7 +556,7 @@ pub(super) fn builtin_skills() -> Vec<SkillInfo> {
         ("roblox-level-design", "Escala en studs (avatar R15 = 5 studs), accesos/proporciones, chequeo Luau GetBoundingBox/GetPartBoundsInBox para 0 choques y verificación en 3 vistas."),
         ("video-edit", "Análisis y edición de video con 10x-50x menos tokens usando cockpit_video_keyframes (timestamps + .srt) y cockpit_video_edit (cut_list.json no destructivo)."),
         ("evolve-lab", "Laboratorio de matemáticas formales (Lean 4, Z3, SymPy, SAT, OEIS/arXiv) y audio/música (FluidSynth, Demucs, LUFS, Faust DSP) vía cockpit_evolve."),
-        ("nano-banana", "Generación y edición nativa de imágenes con Nano Banana 2.1 (`cockpit_generate_image`) en 1 paso sin abrir navegador ni Python."),
+        ("nano-banana", "Generación y edición nativa de imágenes con Nano Banana 3 (`cockpit_generate_image`) en 1 paso sin abrir navegador ni Python."),
     ];
     SPECS
         .iter()

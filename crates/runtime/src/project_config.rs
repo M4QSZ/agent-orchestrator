@@ -28,10 +28,17 @@ pub struct ProjectCloudLink {
 
 impl ProjectCloudLink {
     pub fn inferred_provider(url: &str) -> &'static str {
-        let lower = url.to_ascii_lowercase();
-        if lower.contains("drive.google.com") || lower.contains("docs.google.com") {
+        let lower = url.replace('\\', "/").to_ascii_lowercase();
+        if lower.contains("drive.google.com")
+            || lower.contains("docs.google.com")
+            || lower.contains("googledrive")
+            || lower.contains("google drive")
+        {
             "Google Drive"
-        } else if lower.contains("icloud.com") {
+        } else if lower.contains("icloud.com")
+            || lower.contains("mobile documents/com~apple~clouddocs")
+            || lower.contains("/icloud")
+        {
             "iCloud"
         } else if lower.contains("github.com") {
             "GitHub"
@@ -39,9 +46,12 @@ impl ProjectCloudLink {
             "Notion"
         } else if lower.contains("figma.com") {
             "Figma"
-        } else if lower.contains("dropbox.com") {
+        } else if lower.contains("dropbox.com") || lower.contains("/dropbox") {
             "Dropbox"
-        } else if lower.contains("onedrive.live.com") || lower.contains("sharepoint.com") {
+        } else if lower.contains("onedrive.live.com")
+            || lower.contains("sharepoint.com")
+            || lower.contains("onedrive")
+        {
             "OneDrive"
         } else if lower.contains("canva.com") {
             "Canva"
@@ -49,6 +59,72 @@ impl ProjectCloudLink {
             "Cloud"
         }
     }
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+/// Resolves a linked local or cloud-synced folder path (`file://`, `~/`, or a relocated
+/// `Library/CloudStorage/GoogleDrive-*` mount) to a live local `PathBuf`.
+pub fn resolve_linked_resource_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file://localhost") {
+        percent_decode_path(rest)
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        percent_decode_path(rest)
+    } else {
+        trimmed.to_string()
+    };
+    let expanded = if let Some(rest) = stripped
+        .strip_prefix("~/")
+        .or_else(|| stripped.strip_prefix("~\\"))
+        && let Some(home) = std::env::home_dir()
+    {
+        home.join(rest)
+    } else {
+        PathBuf::from(&stripped)
+    };
+    if expanded.exists() {
+        return expanded;
+    }
+    // Recover stale macOS Google Drive mount paths if the account folder suffix changed.
+    let norm = expanded.to_string_lossy().replace('\\', "/");
+    if let Some((_, after_cs)) = norm.split_once("Library/CloudStorage/")
+        && let Some((drive_dir, tail)) = after_cs.split_once('/')
+        && drive_dir.to_ascii_lowercase().starts_with("googledrive")
+        && let Some(home) = std::env::home_dir()
+    {
+        let cs_root = home.join("Library").join("CloudStorage");
+        if let Ok(entries) = std::fs::read_dir(&cs_root) {
+            for ent in entries.flatten() {
+                let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.starts_with("googledrive") {
+                    let candidate = ent.path().join(tail);
+                    if candidate.exists() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+    expanded
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -379,5 +455,19 @@ mod tests {
         assert!(!project_config_path(&dir).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn infers_local_cloud_drive_providers_and_resolves_file_urls() {
+        assert_eq!(
+            ProjectCloudLink::inferred_provider("/Users/me/Library/CloudStorage/GoogleDrive-a@b.com/My Drive/Work"),
+            "Google Drive"
+        );
+        assert_eq!(
+            ProjectCloudLink::inferred_provider("/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Notes"),
+            "iCloud"
+        );
+        let decoded = resolve_linked_resource_path("file:///tmp/My%20Drive/Folder");
+        assert_eq!(decoded, PathBuf::from("/tmp/My Drive/Folder"));
     }
 }

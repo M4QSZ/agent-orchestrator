@@ -21,7 +21,10 @@ pub use config::{
     CockpitWorktreeConfig, HookCommandOutcome, WorktreeHookReport, load_cockpit_worktree_config,
 };
 pub use diff::{diff_summary, discard_diff_hunk};
-pub use git::{current_branch, is_git_repo, sanitize_slug};
+pub use git::{
+    checkout_branch, create_and_checkout_branch, current_branch, is_git_repo, list_local_branches,
+    sanitize_slug,
+};
 pub use lifecycle::{create_pr_with_gh, create_worktree, merge_into_base, remove_worktree};
 pub use publish::{
     GitFileSection, GitStatusEntry, MultibufferHunk, PrDraft, commit_and_push,

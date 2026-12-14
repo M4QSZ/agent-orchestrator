@@ -545,6 +545,8 @@ impl AgentCockpitApp {
                     if is_fresh_plan && !thread_plan.is_empty() {
                         thread.action_plan_collapsed = false;
                     }
+                    let plan_for_cluster = thread_plan.clone();
+                    super::turn_plan::sync_plan_with_cluster(None, &plan_for_cluster);
                     self.save_workspace_snapshot();
                     return self.active_thread == Some(t_id);
                 }

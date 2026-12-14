@@ -185,7 +185,7 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .when(has_body, |card| {
-                card.rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                card.rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.border)
                     .bg(pal.glass_card_bg())

@@ -69,6 +69,308 @@ fn elevenlabs_requests_are_scoped_and_do_not_include_credentials() {
 }
 
 
+/// Official manual handoff URL for Google Flow (never automated or scraped).
+pub const GOOGLE_FLOW_URL: &str = "https://labs.google/fx/tools/flow";
+
+/// Allowed official Veo 3.1 Gemini/Vertex models.
+pub const VEO_31_MODELS: &[&str] = &[
+    "veo-3.1-generate-001",
+    "veo-3.1-fast-generate-001",
+];
+
+fn veo_request(args: &Value) -> Result<(String, String, Value), String> {
+    let prompt = args
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing `prompt` for veo_generate")?;
+    let model = args
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("veo-3.1-generate-001");
+    if !VEO_31_MODELS.contains(&model) {
+        return Err(format!(
+            "Unsupported Veo model `{model}`. Allowed: {}",
+            VEO_31_MODELS.join(", ")
+        ));
+    }
+    let aspect_ratio = args
+        .get("aspect_ratio")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| matches!(*s, "16:9" | "9:16" | "1:1"))
+        .unwrap_or("16:9");
+    let duration_secs = args
+        .get("duration")
+        .and_then(Value::as_u64)
+        .unwrap_or(6)
+        .clamp(4, 8);
+    let mut params = json!({
+        "aspectRatio": aspect_ratio,
+        "durationSeconds": duration_secs,
+    });
+    if let Some(neg) = args
+        .get("negative_prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        params["negativePrompt"] = json!(neg);
+    }
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:predictLongRunning"
+    );
+    let body = json!({
+        "instances": [{ "prompt": prompt }],
+        "parameters": params,
+    });
+    Ok((model.to_string(), url, body))
+}
+
+fn veo_generate(args: &Value) -> Result<Value, String> {
+    if args.get("open_browser").and_then(Value::as_bool) == Some(true) {
+        let _ = crate::browser_open::open_url(GOOGLE_FLOW_URL);
+    }
+    let (model, url, body) = veo_request(args)?;
+    let key = crate::provider_api::resolve_gemini_api_key_any()
+        .or_else(|_| {
+            std::env::var("VERTEX_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    "Missing GEMINI_API_KEY / VERTEX_API_KEY. Set your BYOK key or open Google Flow manually."
+                        .to_string()
+                })
+        })?;
+    let body_str = body.to_string();
+    let headers = [("x-goog-api-key", key.trim())];
+    let req = crate::http_client::HttpRequest {
+        method: "POST",
+        url: &url,
+        headers: &headers,
+        body: Some(body_str.as_bytes()),
+        content_type: Some("application/json"),
+        timeout_secs: 60,
+        connect_timeout_secs: 8,
+        max_bytes: 2 * 1024 * 1024,
+        allow_http: false,
+        proxy: None,
+    };
+    let resp = crate::http_client::send(&req)?;
+    if resp.status >= 400 {
+        let snippet = String::from_utf8_lossy(&resp.body);
+        return Err(format!(
+            "Veo 3.1 HTTP {}: {}",
+            resp.status,
+            snippet.chars().take(320).collect::<String>()
+        ));
+    }
+    let parsed: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
+    Ok(json!({
+        "ok": true,
+        "provider": "gemini_veo_3.1",
+        "model": model,
+        "operation": parsed.get("name").cloned().unwrap_or(Value::Null),
+        "response": parsed,
+        "flow_url": GOOGLE_FLOW_URL,
+        "flow_label": "Abrir en Google Flow",
+    }))
+}
+
+fn google_flow_handoff(args: &Value) -> Value {
+    let opened = if args.get("open_browser").and_then(Value::as_bool).unwrap_or(false) {
+        crate::browser_open::open_url(GOOGLE_FLOW_URL).is_ok()
+    } else {
+        false
+    };
+    let prompt = args
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    json!({
+        "ok": true,
+        "mode": "manual_handoff",
+        "flow_url": GOOGLE_FLOW_URL,
+        "label_es": "Abrir en Google Flow",
+        "label_en": "Open in Google Flow",
+        "opened_in_browser": opened,
+        "prompt": prompt,
+    })
+}
+
+fn leonardo_request(args: &Value) -> Result<(String, Value), String> {
+    let mode = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("image")
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "image" => {
+            let prompt = args
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("Missing `prompt` for leonardo_generate")?;
+            let width = args.get("width").and_then(Value::as_u64).unwrap_or(1024).clamp(512, 1536);
+            let height = args.get("height").and_then(Value::as_u64).unwrap_or(1024).clamp(512, 1536);
+            let num_images = args.get("num_images").and_then(Value::as_u64).unwrap_or(1).clamp(1, 4);
+            let mut body = json!({
+                "prompt": prompt,
+                "width": width,
+                "height": height,
+                "num_images": num_images,
+            });
+            if let Some(model_id) = args
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if model_id.len() > 128
+                    || !model_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    return Err("Invalid Leonardo `model` ID".into());
+                }
+                body["modelId"] = json!(model_id);
+            }
+            if let Some(neg) = args
+                .get("negative_prompt")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                body["negative_prompt"] = json!(neg);
+            }
+            Ok((
+                "https://cloud.leonardo.ai/api/rest/v1/generations".into(),
+                body,
+            ))
+        }
+        "motion" => {
+            let image_id = args
+                .get("image_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 128
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+                .ok_or("Missing or invalid `image_id` for leonardo_generate(mode:'motion')")?;
+            Ok((
+                "https://cloud.leonardo.ai/api/rest/v1/generations-motion-svd".into(),
+                json!({ "imageId": image_id }),
+            ))
+        }
+        other => Err(format!(
+            "Unsupported Leonardo mode `{other}`. Use `image` or `motion`."
+        )),
+    }
+}
+
+fn leonardo_generate(args: &Value) -> Result<Value, String> {
+    let (url, body) = leonardo_request(args)?;
+    let key = std::env::var("LEONARDO_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("Missing LEONARDO_API_KEY (BYOK). Set LEONARDO_API_KEY in your environment.")?;
+    let auth = format!("Bearer {}", key.trim());
+    let body_str = body.to_string();
+    let headers = [("Authorization", auth.as_str()), ("Accept", "application/json")];
+    let req = crate::http_client::HttpRequest {
+        method: "POST",
+        url: &url,
+        headers: &headers,
+        body: Some(body_str.as_bytes()),
+        content_type: Some("application/json"),
+        timeout_secs: 60,
+        connect_timeout_secs: 8,
+        max_bytes: 2 * 1024 * 1024,
+        allow_http: false,
+        proxy: None,
+    };
+    let resp = crate::http_client::send(&req)?;
+    if resp.status >= 400 {
+        let snippet = String::from_utf8_lossy(&resp.body);
+        return Err(format!(
+            "Leonardo.ai HTTP {}: {}",
+            resp.status,
+            snippet.chars().take(320).collect::<String>()
+        ));
+    }
+    let parsed: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
+    Ok(json!({
+        "ok": true,
+        "provider": "leonardo_rest_api",
+        "response": parsed,
+    }))
+}
+
+#[cfg(test)]
+#[test]
+fn veo_and_leonardo_requests_are_validated_and_byok_safe() {
+    let (model, url, body) = veo_request(&json!({
+        "prompt": "Aerial drone shot over snowy mountains",
+        "model": "veo-3.1-fast-generate-001",
+        "aspect_ratio": "9:16",
+        "duration": 8,
+        "api_key": "ignored"
+    }))
+    .unwrap();
+    assert_eq!(model, "veo-3.1-fast-generate-001");
+    assert_eq!(
+        url,
+        "https://generativelanguage.googleapis.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+    );
+    assert_eq!(body["parameters"]["aspectRatio"], "9:16");
+    assert_eq!(body["parameters"]["durationSeconds"], 8);
+    assert!(body.get("api_key").is_none());
+
+    let (default_model, _, _) = veo_request(&json!({ "prompt": "Sunset timelapse" })).unwrap();
+    assert_eq!(default_model, "veo-3.1-generate-001");
+    assert!(veo_request(&json!({ "prompt": "x", "model": "../evil" })).is_err());
+    assert!(veo_request(&json!({ "prompt": "" })).is_err());
+
+    let flow = google_flow_handoff(&json!({ "prompt": "Cinema scene" }));
+    assert_eq!(flow["flow_url"], GOOGLE_FLOW_URL);
+    assert_eq!(flow["opened_in_browser"], false);
+
+    let (leo_url, leo_body) = leonardo_request(&json!({
+        "prompt": "Product hero photo on marble",
+        "width": 1024,
+        "height": 1024,
+        "num_images": 2,
+        "model": "6bef9f1b-29cb-40c7-b9df-32b51c1f67d3",
+        "api_key": "ignored"
+    }))
+    .unwrap();
+    assert_eq!(leo_url, "https://cloud.leonardo.ai/api/rest/v1/generations");
+    assert_eq!(leo_body["num_images"], 2);
+    assert!(leo_body.get("api_key").is_none());
+
+    let (motion_url, motion_body) = leonardo_request(&json!({
+        "mode": "motion",
+        "image_id": "img_123-abc"
+    }))
+    .unwrap();
+    assert_eq!(
+        motion_url,
+        "https://cloud.leonardo.ai/api/rest/v1/generations-motion-svd"
+    );
+    assert_eq!(motion_body["imageId"], "img_123-abc");
+    assert!(leonardo_request(&json!({ "mode": "motion", "image_id": "../bad" })).is_err());
+    assert!(leonardo_request(&json!({})).is_err());
+}
+
 pub(super) fn handle_media_studio(args: &Value) -> Value {
     let Some(action) = args.get("action").and_then(Value::as_str) else {
         return err_text("Missing `action`".into());
@@ -76,6 +378,21 @@ pub(super) fn handle_media_studio(args: &Value) -> Value {
     if matches!(action, "elevenlabs_tts" | "elevenlabs_sfx") {
         return match eleven_audio(action, args) {
             Ok(path) => ok_text(path),
+            Err(error) => err_text(error),
+        };
+    }
+    if action == "veo_generate" {
+        return match veo_generate(args) {
+            Ok(val) => ok_text(val.to_string()),
+            Err(error) => err_text(error),
+        };
+    }
+    if action == "google_flow" {
+        return ok_text(google_flow_handoff(args).to_string());
+    }
+    if action == "leonardo_generate" {
+        return match leonardo_generate(args) {
+            Ok(val) => ok_text(val.to_string()),
             Err(error) => err_text(error),
         };
     }
@@ -250,7 +567,10 @@ pub(super) fn handle_media_studio(args: &Value) -> Value {
     }
 
     let mut cmd = std::process::Command::new(resolve_uv_binary());
-    cmd.args(&py_args).current_dir(&scripts_dir).env_remove("ELEVENLABS_API_KEY");
+    cmd.args(&py_args)
+        .current_dir(&scripts_dir)
+        .env_remove("ELEVENLABS_API_KEY")
+        .env_remove("LEONARDO_API_KEY");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

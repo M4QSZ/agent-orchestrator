@@ -97,9 +97,10 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     let use_dedup = !force && !compact && !hashline && focus_query.is_none() && !thread_id.is_empty();
     let prev_slice = if use_dedup {
         let key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), start, end);
-        if let Ok(map) = read_dedup_cache().lock()
-            && let Some(entry) = map.get(&key)
+        if let Ok(mut map) = read_dedup_cache().lock()
+            && let Some(entry) = map.get_mut(&key)
         {
+            entry.seq = next_read_cache_seq();
             if entry.mtime == mtime && entry.len == len {
                 crate::telemetry::record_token_saving("read_dedup", entry.slice.len().max(len as usize), 110, path);
                 return ok_text(format!(
@@ -169,21 +170,12 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     if use_dedup {
         let key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), start, end);
         if let Ok(mut map) = read_dedup_cache().lock() {
-            if map.len() > 256 {
-                map.clear();
-            }
-            map.insert(
-                key,
-                ReadCacheEntry {
-                    mtime,
-                    len,
-                    slice: if slice.len() <= 32_768 {
-                        slice.clone()
-                    } else {
-                        String::new()
-                    },
-                },
-            );
+            let cached_slice = if slice.len() <= 32_768 {
+                slice.clone()
+            } else {
+                String::new()
+            };
+            insert_read_dedup_entry(&mut map, key, mtime, len, cached_slice);
         }
         if persist_dedup {
             record_persisted_dedup(&thread_id, &dedup_scope, &canon, start, end, mtime, len);

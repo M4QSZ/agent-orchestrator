@@ -72,6 +72,13 @@ impl AgentCockpitApp {
             gpui::rgb_to_hsla(active_palette.glass_composer_border())
         };
 
+        let pinned_ais: Vec<(usize, ActiveModel)> =
+            if !compact && chat_area_w >= 620.0 && !self.pinned_ai_keys.is_empty() {
+                self.pinned_models_resolved()
+            } else {
+                Vec::new()
+            };
+
         v_flex()
             .id("composer-drop-zone")
             .child(crate::pet_surfaces::edge("composer-drop-zone"))
@@ -85,7 +92,7 @@ impl AgentCockpitApp {
             .pb(ui_px(if compact { 8. } else { 10. }))
             .gap(ui_px(if compact { 7. } else { 10. }))
             .rounded(crate::theme::radius::panel())
-            .rounded_smoothing_ios()
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
             .border_color(card_border)
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
@@ -681,6 +688,131 @@ impl AgentCockpitApp {
                         },
                     ),
             )
+            .when(!pinned_ais.is_empty(), |col| {
+                let primary = cx.theme().primary;
+                let fg = cx.theme().foreground;
+                let row_hover = pal.row_hover;
+                let pill_bg = pal.pill_bg;
+                let auto_mode = self.automatic_model();
+                let cur_kind = model.kind;
+                let cur_id = model.id.clone();
+                let sel_bg = gpui::Hsla {
+                    alpha: if active_palette.high_contrast {
+                        0.22
+                    } else if is_dark {
+                        0.16
+                    } else {
+                        0.12
+                    },
+                    ..primary
+                };
+                let sel_border = gpui::Hsla {
+                    alpha: if active_palette.high_contrast {
+                        0.85
+                    } else {
+                        0.36
+                    },
+                    ..primary
+                };
+                col.child(
+                    h_flex()
+                        .id("composer-pinned-ais-bar")
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .pt(ui_px(2.))
+                        .child(
+                            Icon::new(LucideIconName::Pin)
+                                .size(ui_px(11.))
+                                .text_color(gpui::Hsla {
+                                    alpha: 0.65,
+                                    ..muted
+                                }),
+                        )
+                        .children(pinned_ais.into_iter().map(|(ix, m)| {
+                            let is_sel = !auto_mode
+                                && m.kind == cur_kind
+                                && m.id.eq_ignore_ascii_case(&cur_id);
+                            let brand_hint = format!("{} {}", m.id, m.label);
+                            let brand_dot = crate::usage_ring::brand_accent_for_model(
+                                m.kind,
+                                &brand_hint,
+                                is_dark,
+                            );
+                            let short_label = compact_model_label(m.kind, &m.label);
+                            let tip: String =
+                                if self.ui_language == crate::i18n::UiLanguage::En {
+                                    format!(
+                                        "{} · {}\n1-click pinned favorite AI",
+                                        m.label,
+                                        m.kind.display_name()
+                                    )
+                                } else {
+                                    format!(
+                                        "{} · {}\nIA favorita fijada en 1 clic",
+                                        m.label,
+                                        m.kind.display_name()
+                                    )
+                                };
+                            let aria_label =
+                                format!("{} · {}", m.label, m.kind.display_name());
+                            cockpit_button::keyboard_button(
+                                div().id(("composer-pinned-ai", ix)),
+                                aria_label,
+                            )
+                            .aria_toggled(is_sel.into())
+                            .flex_shrink_0()
+                            .h(ui_px(26.))
+                            .px_2p5()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if is_sel {
+                                sel_border
+                            } else {
+                                gpui::rgb_to_hsla(hairline)
+                            })
+                            .bg(if is_sel {
+                                sel_bg
+                            } else {
+                                gpui::rgb_to_hsla(pill_bg)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .text_color(if is_sel { fg } else { muted })
+                            .when(!is_sel, |pill| {
+                                pill.hover(move |s| s.bg(row_hover).text_color(fg))
+                            })
+                            .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_pinned_model(ix, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(ui_px(6.))
+                                    .rounded_full()
+                                    .bg(brand_dot),
+                            )
+                            .child(
+                                div()
+                                    .max_w(ui_px(130.))
+                                    .text_size(ui_px(11.))
+                                    .line_height(ui_px(14.))
+                                    .font_weight(if is_sel {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .truncate()
+                                    .child(short_label),
+                            )
+                        })),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()

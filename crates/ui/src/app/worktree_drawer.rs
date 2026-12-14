@@ -102,7 +102,7 @@ impl AgentCockpitApp {
                 .w(ui_px(460.))
                 .max_w(ui_px(460.))
                 .rounded(crate::theme::radius::panel())
-                .rounded_smoothing_ios()
+                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                 .bg(drawer_bg)
                 .border_1()
                 .border_color(pal.border)

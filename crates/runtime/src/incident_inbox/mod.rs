@@ -93,15 +93,31 @@ fn read_page(key: &str, f: Filters) -> Result<Option<Page>, String> {
         .map_err(|_| "Respuesta de bandeja no válida.".into())
 }
 
+fn tr(en: &'static str, es: &'static str) -> String {
+    if crate::app_settings::load_snapshot()
+        .ui_language
+        .eq_ignore_ascii_case("en")
+    {
+        en.into()
+    } else {
+        es.into()
+    }
+}
+
 /// Never exchange an account token with the collector. The GitHub-issued OIDC
 /// identity attests to the hash of the secret held only by this process.
 pub fn load(f: Filters) -> Result<Page, String> {
     static SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
     let actor = github::api(&["user", "--jq", ".id"])?;
     if !matches!(actor.trim(), "175517184" | "367147582") {
-        return Err("Acceso reservado a creadores y moderadores de Cockpit.".into());
+        return Err(tr(
+            "Access is restricted to Cockpit creators and moderators.",
+            "Acceso reservado a creadores y moderadores de Cockpit.",
+        ));
     }
-    let mut session = SESSION.lock().map_err(|_| "Sesión no disponible.")?;
+    let mut session = SESSION.lock().map_err(|_| {
+        tr("Session unavailable.", "Sesión no disponible.")
+    })?;
     if let Some((who, key)) = session.as_ref()
         && who == &actor
         && let Some(page) = read_page(key, f)?
@@ -127,7 +143,10 @@ pub fn load(f: Filters) -> Result<Page, String> {
             return Ok(page);
         }
     }
-    Err("GitHub no confirmó el acceso a tiempo. Comprueba GitHub Actions.".into())
+    Err(tr(
+        "GitHub did not confirm access in time. Check GitHub Actions.",
+        "GitHub no confirmó el acceso a tiempo. Comprueba GitHub Actions.",
+    ))
 }
 
 #[test]

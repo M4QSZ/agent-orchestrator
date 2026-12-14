@@ -65,7 +65,7 @@ impl AgentCockpitApp {
                                         v_flex()
                                             .w_full()
                                             .flex_shrink_0()
-                                            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                             .border_1()
                                             .border_color(card_border)
                                             .overflow_hidden()

@@ -63,6 +63,15 @@ fn label(code: &str) -> String {
 }
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn open_bug_inbox(&mut self, cx: &mut Context<Self>) {
+        self.bug_copied = false;
+        self.bug_copied_id = None;
+        self.unseen_bug_count = 0;
+        self.modal_standalone = false;
+        self.active_modal = Some(ActiveModal::BugReport);
+        self.request_inbox(Filters::default(), cx);
+    }
+
     fn request_inbox(&mut self, filters: Filters, cx: &mut Context<Self>) {
         if self.inbox.loading {
             return;
@@ -290,7 +299,7 @@ impl AgentCockpitApp {
                     .gap_1()
                     .p_2p5()
                     .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(modal_surface_bg(cx.theme().is_dark()))

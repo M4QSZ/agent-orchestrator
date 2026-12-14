@@ -10,11 +10,58 @@ pub(super) fn record_mcp_file_touch(path: &str, modified: bool) {
     }
 }
 
+pub(super) const READ_DEDUP_MAX_ENTRIES: usize = 128;
+pub(super) const READ_DEDUP_MAX_BYTES: usize = 4 * 1024 * 1024;
+
 #[derive(Clone)]
 pub(super) struct ReadCacheEntry {
     pub(super) mtime: u64,
     pub(super) len: u64,
     pub(super) slice: String,
+    pub(super) seq: u64,
+}
+
+pub(super) fn next_read_cache_seq() -> u64 {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(super) fn insert_read_dedup_entry(
+    map: &mut std::collections::HashMap<DedupKey, ReadCacheEntry>,
+    key: DedupKey,
+    mtime: u64,
+    len: u64,
+    slice: String,
+) {
+    let stored_slice = if slice.len() <= READ_DEDUP_MAX_BYTES {
+        slice
+    } else {
+        String::new()
+    };
+    let seq = next_read_cache_seq();
+    map.insert(
+        key.clone(),
+        ReadCacheEntry {
+            mtime,
+            len,
+            slice: stored_slice,
+            seq,
+        },
+    );
+    let mut total_bytes: usize = map.values().map(|e| e.slice.len()).sum();
+    while map.len() > READ_DEDUP_MAX_ENTRIES || total_bytes > READ_DEDUP_MAX_BYTES {
+        let oldest = map
+            .iter()
+            .filter(|(k, _)| **k != key)
+            .min_by_key(|(_, entry)| entry.seq)
+            .map(|(k, _)| k.clone());
+        let Some(old_key) = oldest else {
+            break;
+        };
+        if let Some(removed) = map.remove(&old_key) {
+            total_bytes = total_bytes.saturating_sub(removed.slice.len());
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -262,5 +309,56 @@ pub(super) fn filter_slice_with_focus(lines: &[&str], start: usize, end: usize, 
         out.push(format!("... ({skipped} líneas omitidas) ..."));
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_dedup_cache_bounds_entries_and_bytes_evicting_oldest() {
+        let mut map = std::collections::HashMap::new();
+        for i in 0..(READ_DEDUP_MAX_ENTRIES + 32) {
+            let key: DedupKey = ("t1".into(), "s1".into(), format!("file_{i}.rs"), 1, 10);
+            insert_read_dedup_entry(&mut map, key, i as u64, 100, format!("line {i}"));
+        }
+        assert_eq!(map.len(), READ_DEDUP_MAX_ENTRIES);
+        assert!(
+            !map.contains_key(&("t1".into(), "s1".into(), "file_0.rs".into(), 1, 10)),
+            "oldest entry must be evicted once entry cap is exceeded"
+        );
+        let newest_idx = READ_DEDUP_MAX_ENTRIES + 31;
+        assert!(
+            map.contains_key(&(
+                "t1".into(),
+                "s1".into(),
+                format!("file_{newest_idx}.rs"),
+                1,
+                10
+            )),
+            "newest entry must remain cached"
+        );
+
+        // Now verify the 4 MiB byte cap evicts oldest slices cleanly.
+        let mut byte_map = std::collections::HashMap::new();
+        let chunk = "x".repeat(512 * 1024); // 512 KiB each; 10 entries = 5 MiB > 4 MiB cap
+        for i in 0..10 {
+            let key: DedupKey = ("t2".into(), "s2".into(), format!("big_{i}.rs"), 1, 500);
+            insert_read_dedup_entry(&mut byte_map, key, i as u64, chunk.len() as u64, chunk.clone());
+        }
+        let total_bytes: usize = byte_map.values().map(|e| e.slice.len()).sum();
+        assert!(
+            total_bytes <= READ_DEDUP_MAX_BYTES,
+            "cached slice bytes {total_bytes} exceeded {READ_DEDUP_MAX_BYTES}"
+        );
+        assert!(
+            !byte_map.contains_key(&("t2".into(), "s2".into(), "big_0.rs".into(), 1, 500)),
+            "oldest big slice must be evicted under byte cap"
+        );
+        assert!(
+            byte_map.contains_key(&("t2".into(), "s2".into(), "big_9.rs".into(), 1, 500)),
+            "newest big slice must remain cached"
+        );
+    }
 }
 

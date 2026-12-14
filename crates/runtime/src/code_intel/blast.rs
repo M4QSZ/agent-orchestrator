@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::repomap::git_short_output;
@@ -163,6 +164,36 @@ pub fn blast_radius(root: &Path, symbol: &str, max_refs: usize) -> String {
     out.trim_end().to_string()
 }
 
+const COCHANGE_CACHE_MAX_ENTRIES: usize = 16;
+type CoMap = HashMap<String, HashMap<String, usize>>;
+type CochangeCacheKey = (PathBuf, String, usize);
+
+fn next_cochange_seq() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn insert_bounded_cochange_cache(
+    cache: &mut HashMap<CochangeCacheKey, (u64, CoMap)>,
+    key: CochangeCacheKey,
+    map: CoMap,
+) {
+    let seq = next_cochange_seq();
+    cache.insert(key.clone(), (seq, map));
+    while cache.len() > COCHANGE_CACHE_MAX_ENTRIES {
+        let oldest = cache
+            .iter()
+            .filter(|(k, _)| **k != key)
+            .min_by_key(|(_, (s, _))| *s)
+            .map(|(k, _)| k.clone());
+        if let Some(old_key) = oldest {
+            cache.remove(&old_key);
+        } else {
+            break;
+        }
+    }
+}
+
 /// Analiza hasta `max_commits` del historial Git (cacheado por `(root, HEAD)`) para encontrar
 /// archivos que suelen cambiar junto a `target_rel`, omitiendo commits masivos (>25 archivos).
 pub fn cochange_neighbors(
@@ -171,8 +202,7 @@ pub fn cochange_neighbors(
     max_commits: usize,
     limit: usize,
 ) -> Vec<(String, usize)> {
-    type CoMap = HashMap<String, HashMap<String, usize>>;
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String, usize), CoMap>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<CochangeCacheKey, (u64, CoMap)>>> = OnceLock::new();
 
     let norm_target = target_rel
         .trim()
@@ -190,49 +220,51 @@ pub fn cochange_neighbors(
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let matrix = guard.entry(key).or_insert_with(|| {
+    if let Some((seq, _)) = guard.get_mut(&key) {
+        *seq = next_cochange_seq();
+    } else {
         let mut map: CoMap = HashMap::new();
         let cap_arg = format!("-n{}", max_commits.clamp(10, 400));
-        let Some(log_out) = git_short_output(
+        if let Some(log_out) = git_short_output(
             root,
             &["log", &cap_arg, "--name-only", "--pretty=format:---COMMIT---"],
-        ) else {
-            return map;
-        };
-        let mut current: Vec<String> = Vec::new();
-        let flush = |files: &mut Vec<String>, m: &mut CoMap| {
-            files.sort();
-            files.dedup();
-            if files.len() >= 2 && files.len() <= 25 {
-                for i in 0..files.len() {
-                    for j in (i + 1)..files.len() {
-                        *m.entry(files[i].clone())
-                            .or_default()
-                            .entry(files[j].clone())
-                            .or_insert(0) += 1;
-                        *m.entry(files[j].clone())
-                            .or_default()
-                            .entry(files[i].clone())
-                            .or_insert(0) += 1;
+        ) {
+            let mut current: Vec<String> = Vec::new();
+            let flush = |files: &mut Vec<String>, m: &mut CoMap| {
+                files.sort();
+                files.dedup();
+                if files.len() >= 2 && files.len() <= 25 {
+                    for i in 0..files.len() {
+                        for j in (i + 1)..files.len() {
+                            *m.entry(files[i].clone())
+                                .or_default()
+                                .entry(files[j].clone())
+                                .or_insert(0) += 1;
+                            *m.entry(files[j].clone())
+                                .or_default()
+                                .entry(files[i].clone())
+                                .or_insert(0) += 1;
+                        }
                     }
                 }
+                files.clear();
+            };
+            for line in log_out.lines() {
+                let trimmed = line.trim();
+                if trimmed == "---COMMIT---" {
+                    flush(&mut current, &mut map);
+                } else if !trimmed.is_empty() {
+                    current.push(trimmed.replace('\\', "/"));
+                }
             }
-            files.clear();
-        };
-        for line in log_out.lines() {
-            let trimmed = line.trim();
-            if trimmed == "---COMMIT---" {
-                flush(&mut current, &mut map);
-            } else if !trimmed.is_empty() {
-                current.push(trimmed.replace('\\', "/"));
-            }
+            flush(&mut current, &mut map);
         }
-        flush(&mut current, &mut map);
-        map
-    });
+        insert_bounded_cochange_cache(&mut guard, key.clone(), map);
+    }
 
-    let mut ranked: Vec<(String, usize)> = matrix
-        .get(&norm_target)
+    let mut ranked: Vec<(String, usize)> = guard
+        .get(&key)
+        .and_then(|(_, matrix)| matrix.get(&norm_target))
         .map(|peers| {
             peers
                 .iter()
@@ -343,5 +375,29 @@ pub fn impacted_tests_hint(project_root: &Path, edited_file: &Path) -> Option<St
             None
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cochange_cache_evicts_oldest_entries_beyond_sixteen() {
+        let mut cache = HashMap::new();
+        for i in 0..(COCHANGE_CACHE_MAX_ENTRIES + 8) {
+            let key: CochangeCacheKey = (PathBuf::from(format!("/repo-{i}")), format!("head-{i}"), 200);
+            insert_bounded_cochange_cache(&mut cache, key, HashMap::new());
+        }
+        assert_eq!(cache.len(), COCHANGE_CACHE_MAX_ENTRIES);
+        assert!(
+            !cache.contains_key(&(PathBuf::from("/repo-0"), "head-0".into(), 200)),
+            "oldest repo entry must be evicted"
+        );
+        let last = COCHANGE_CACHE_MAX_ENTRIES + 7;
+        assert!(
+            cache.contains_key(&(PathBuf::from(format!("/repo-{last}")), format!("head-{last}"), 200)),
+            "newest repo entry must remain cached"
+        );
     }
 }

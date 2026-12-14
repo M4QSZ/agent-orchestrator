@@ -44,6 +44,9 @@ mod tasks_store;
 mod whatsapp_tools;
 
 pub(crate) use dispatch::call_tool_from_hook;
+pub use cluster::{
+    format_compact_checklist, format_plan_compact_checklist, sync_checklist_to_cluster_async,
+};
 
 #[cfg(test)]
 mod compact_status_tests;

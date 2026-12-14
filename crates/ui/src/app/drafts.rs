@@ -637,7 +637,7 @@ impl AgentCockpitApp {
                             .w_full()
                             .min_w_0()
                             .flex_shrink_0()
-                            .rounded_lg()
+                            .rounded(crate::theme::radius::surface())
                             .px_3()
                             .py_2()
                             .gap_3()

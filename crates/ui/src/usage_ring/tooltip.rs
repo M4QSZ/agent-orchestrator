@@ -246,7 +246,7 @@ pub fn tooltip(
             )
     })
     .rounded(crate::theme::radius::surface())
-    .rounded_smoothing_ios()
+    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
     .p(ui_px(4.))
     .bg(shell_bg)
     .border_1()

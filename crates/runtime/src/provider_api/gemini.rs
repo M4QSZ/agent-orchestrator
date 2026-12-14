@@ -12,11 +12,12 @@ use super::http::{https, https_with_status, secret};
 /// Modelo por defecto para llamadas directas a Gemini API.
 pub const GEMINI_CHAT_DEFAULT_MODEL: &str = "gemini-3.1-flash-lite";
 
-/// Modelo por defecto de generación/edición nativa de imágenes (**Nano Banana 2.1 GA**).
-pub const GEMINI_IMAGE_DEFAULT_MODEL: &str = "gemini-nano-banana-2.1";
+/// Modelo por defecto de generación/edición nativa de imágenes (**Nano Banana 3**).
+pub const GEMINI_IMAGE_DEFAULT_MODEL: &str = "gemini-nano-banana-3";
 
 /// Modelos Nano Banana disponibles vía Gemini API.
 pub const GEMINI_IMAGE_MODELS: &[&str] = &[
+    "gemini-nano-banana-3",
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-lite-image",
     "gemini-3.1-flash-image",
@@ -483,7 +484,7 @@ pub fn gemini_generate_image(
     if extracted.is_none() {
         let fallback_models: Vec<String> = {
             let mut list = vec![primary_model.clone()];
-            for m in ["gemini-3.1-flash-image", "gemini-2.5-flash-image"] {
+            for m in ["gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-2.5-flash-image"] {
                 if !list.iter().any(|x| x == m) {
                     list.push(m.to_string());
                 }

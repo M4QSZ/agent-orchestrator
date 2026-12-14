@@ -58,66 +58,60 @@ impl AgentCockpitApp {
                 "Se eliminará de Cockpit y Cluster, se cerrará su mascota y dejarán de usarse sus vínculos. El chat se archivará con su memoria, destacados y borrador."
             )
         );
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            t("Remove assistant?", "¿Eliminar asistente?"),
-            Some(&detail),
-            &[
-                gpui::PromptButton::Cancel(t("Cancel", "Cancelar").into()),
-                gpui::PromptButton::Other(t("Remove", "Eliminar").into()),
-            ],
+        let view = cx.entity().downgrade();
+        crate::app::confirm_removal::ask(
+            detail,
+            true,
+            false,
+            window,
             cx,
+            move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let tid = thread_of(&saved);
+                    let busy = this
+                        .threads
+                        .iter()
+                        .any(|th| Some(th.id) == tid && th.history_busy());
+                    let result = if busy {
+                        Err(t(
+                            "Wait until the chat and queue finish.",
+                            "Espera a que terminen el chat y su cola.",
+                        )
+                        .to_owned())
+                    } else {
+                        update_bot_profiles(&this.assistant_bots, |profiles| {
+                            if *profiles.get_mut(profile)? != saved {
+                                return Err(t(
+                                    "The assistant changed. Reopen it.",
+                                    "El asistente cambió. Vuelve a abrirlo.",
+                                )
+                                .into());
+                            }
+                            profiles.remove_secondary(profile)
+                        })
+                    };
+                    match result {
+                        Ok(profiles) => {
+                            this.install_bot_profiles(profiles);
+                            this.active_modal = None;
+                            if tid.is_some() && this.active_thread == tid {
+                                this.open_bot_chat(0, window, cx);
+                            }
+                            this.save_workspace_snapshot();
+                        }
+                        Err(e) => {
+                            if this.bot_draft.profile_id != profile
+                                || this.active_modal != Some(ActiveModal::AssistantBot)
+                            {
+                                this.open_bot_editor(Some(profile), window, cx);
+                            }
+                            this.bot_notice = Some(e);
+                        }
+                    }
+                    cx.notify();
+                });
+            },
         );
-        cx.spawn_in(window, async move |view, cx| {
-            if answer.await.ok() != Some(1) {
-                return;
-            }
-            let _ = view.update_in(cx, |this, window, cx| {
-                let tid = thread_of(&saved);
-                let busy = this
-                    .threads
-                    .iter()
-                    .any(|th| Some(th.id) == tid && th.history_busy());
-                let result = if busy {
-                    Err(t(
-                        "Wait until the chat and queue finish.",
-                        "Espera a que terminen el chat y su cola.",
-                    )
-                    .to_owned())
-                } else {
-                    update_bot_profiles(&this.assistant_bots, |profiles| {
-                        if *profiles.get_mut(profile)? != saved {
-                            return Err(t(
-                                "The assistant changed. Reopen it.",
-                                "El asistente cambió. Vuelve a abrirlo.",
-                            )
-                            .into());
-                        }
-                        profiles.remove_secondary(profile)
-                    })
-                };
-                match result {
-                    Ok(profiles) => {
-                        this.install_bot_profiles(profiles);
-                        this.active_modal = None;
-                        if tid.is_some() && this.active_thread == tid {
-                            this.open_bot_chat(0, window, cx);
-                        }
-                        this.save_workspace_snapshot();
-                    }
-                    Err(e) => {
-                        if this.bot_draft.profile_id != profile
-                            || this.active_modal != Some(ActiveModal::AssistantBot)
-                        {
-                            this.open_bot_editor(Some(profile), window, cx);
-                        }
-                        this.bot_notice = Some(e);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn bot_link_choices(&self) -> Vec<(BotLink, String)> {

@@ -86,7 +86,7 @@ pub(super) fn ask(
 
     window.open_alert_dialog(cx, move |dialog, window, cx| {
         let _subscription = &keys;
-        let width = (crate::readability::logical(window.viewport_size().width.as_f32()) - 32.).clamp(160., 372.);
+        let width = super::clamped_popover_w(296., window);
         let decision = |id: &'static str, label: &'static str, accept: bool| {
             let pending = pending.clone();
             let remember = remember.clone();
@@ -115,8 +115,8 @@ pub(super) fn ask(
                 })
                 .aria_description(description.clone())
                 .justify_center()
-                .min_w(ui_px(56.))
-                .h(ui_px(32.))
+                .min_w(ui_px(64.))
+                .h(ui_px(30.))
                 .px_3()
                 .rounded_full()
                 .cursor_pointer()
@@ -149,13 +149,14 @@ pub(super) fn ask(
             .w_full()
             .flex()
             .flex_col()
-            .gap_3();
+            .items_center()
+            .gap_2();
         let dialog = dialog
             .keyboard(false)
             .on_ok(|_, _, _| false)
-            .width(ui_px(width))
-            .title(title)
-            .description(description.clone());
+            .width(width)
+            .title(div().w_full().text_center().child(title))
+            .description(div().w_full().text_center().child(description.clone()));
         if let Some(focus) = &option {
             let flag = remember.clone();
             let label = text("No volver a preguntar", "Don't ask again");
@@ -168,7 +169,7 @@ pub(super) fn ask(
                     .aria_toggled(checked.into())
                     .gap_2()
                     .p_1()
-                    .rounded_md()
+                    .rounded(crate::theme::radius::control())
                     .cursor_pointer()
                     .child(
                         div()
@@ -176,7 +177,7 @@ pub(super) fn ask(
                             .items_center()
                             .justify_center()
                             .size(ui_px(16.))
-                            .rounded_sm()
+                            .rounded_full()
                             .border_1()
                             .border_color(border)
                             .child(if checked { "✓" } else { "" }),
@@ -192,6 +193,9 @@ pub(super) fn ask(
         dialog.footer(
             controls.child(
                 DialogFooter::new()
+                    .w_full()
+                    .justify_center()
+                    .gap_2()
                     .child(decision("keep-item", text("No", "No"), false))
                     .child(decision("delete-item", text("Sí", "Yes"), true)),
             ),

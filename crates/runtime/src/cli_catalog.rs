@@ -6,20 +6,48 @@ pub const PIN_LIMIT: usize = 4;
 pub struct Cli {
     pub id: &'static str,
     pub name: &'static str,
+    pub free_or_oss: bool,
+    pub install_hint: &'static str,
 }
 
 macro_rules! catalog {
-    ($($id:literal => $name:literal),+ $(,)?) => {
-        pub const CATALOG: &[Cli] = &[$(Cli {id: $id, name: $name}),+];
+    ($($id:literal => ($name:literal, $free_or_oss:expr, $install_hint:literal)),+ $(,)?) => {
+        pub const CATALOG: &[Cli] = &[$(Cli {
+            id: $id,
+            name: $name,
+            free_or_oss: $free_or_oss,
+            install_hint: $install_hint,
+        }),+];
     };
 }
 
 catalog! {
-    "claude" => "Claude Code", "codex" => "Codex", "agy" => "Antigravity",
-    "opencode" => "OpenCode", "gemini" => "Gemini", "copilot" => "Copilot",
-    "qwen" => "Qwen Code", "aider" => "Aider", "amp" => "Amp",
-    "kiro-cli" => "Kiro", "goose" => "Goose", "cline" => "Cline",
-    "roo" => "Roo Code", "vibe" => "Mistral Vibe", "cursor-agent" => "Cursor",
+    "claude" => ("Claude Code", false, "npm i -g @anthropic-ai/claude-code"),
+    "codex" => ("Codex", false, "npm i -g @openai/codex"),
+    "agy" => ("Antigravity", true, "curl -fsSL https://antigravity.google/install.sh | sh"),
+    "grok" => ("Grok CLI", true, "npm i -g @vibe-kit/grok-cli"),
+    "opencode" => ("OpenCode", true, "curl -fsSL https://opencode.ai/install | bash"),
+    "gemini" => ("Gemini", true, "npm i -g @google/gemini-cli"),
+    "copilot" => ("Copilot", false, "npm i -g @github/copilot"),
+    "qwen" => ("Qwen Code", true, "npm i -g @qwen-code/qwen-code"),
+    "aider" => ("Aider", true, "pip install aider-install && aider-install"),
+    "amp" => ("Amp", false, "npm i -g @sourcegraph/amp"),
+    "kiro-cli" => ("Kiro", false, "curl -fsSL https://cli.kiro.dev/install | bash"),
+    "goose" => ("Goose", true, "brew install block-goose-cli"),
+    "cline" => ("Cline", true, "npm i -g cline"),
+    "roo" => ("Roo Code", true, "npm i -g @roocode/cli"),
+    "vibe" => ("Mistral Vibe", true, "pip install mistral-vibe"),
+    "cursor-agent" => ("Cursor", false, "curl -fsSL https://cursor.com/install | bash"),
+    "crush" => ("Crush", true, "brew install charmbracelet/tap/crush"),
+    "kilocode" => ("Kilo Code", true, "npm i -g @kilocode/cli"),
+    "plandex" => ("Plandex", true, "curl -sL https://plandex.ai/install.sh | bash"),
+    "cn" => ("Continue CLI", true, "npm i -g @continuedev/cli"),
+    "ollama" => ("Ollama", true, "brew install ollama · curl -fsSL https://ollama.com/install.sh | sh"),
+    "interpreter" => ("Open Interpreter", true, "pip install open-interpreter"),
+    "cody" => ("Cody", true, "npm i -g @sourcegraph/cody"),
+    "forge" => ("ForgeCode", true, "npm i -g forgecode"),
+    "mods" => ("Charm Mods", true, "brew install charmbracelet/tap/mods"),
+    "droid" => ("Droid", true, "curl -fsSL https://app.factory.ai/cli | sh"),
 }
 
 pub fn by_id(id: &str) -> Option<&'static Cli> {
@@ -45,13 +73,21 @@ fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|p| p.is_absolute())
         .collect();
-    if let Some(home) = std::env::home_dir() {
+    if let Some(home) = std::env::home_dir().filter(|p| p.is_absolute()) {
         for suffix in [
             ".local/bin",
             ".cargo/bin",
             ".gemini/bin",
+            ".agy/bin",
             ".opencode/bin",
             ".bun/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".pnpm",
+            ".nvm/current/bin",
+            ".pyenv/shims",
+            ".asdf/shims",
+            ".mise/shims",
             "AppData/Roaming/npm",
         ] {
             dirs.push(home.join(suffix));
@@ -195,5 +231,44 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"broken");
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn grok_and_free_oss_clis_are_cataloged_unique_and_have_install_hints() {
+        assert_eq!(PIN_LIMIT, 4);
+        let expected_new = [
+            ("grok", "Grok CLI"),
+            ("crush", "Crush"),
+            ("kilocode", "Kilo Code"),
+            ("plandex", "Plandex"),
+            ("cn", "Continue CLI"),
+            ("ollama", "Ollama"),
+            ("interpreter", "Open Interpreter"),
+            ("cody", "Cody"),
+            ("forge", "ForgeCode"),
+            ("mods", "Charm Mods"),
+            ("droid", "Droid"),
+        ];
+        for (id, name) in expected_new {
+            let cli = by_id(id).unwrap_or_else(|| panic!("missing CLI `{id}` in CATALOG"));
+            assert_eq!(cli.name, name);
+            assert!(cli.free_or_oss, "expected `{id}` to be marked free_or_oss");
+            assert!(
+                !cli.install_hint.trim().is_empty(),
+                "expected non-empty install_hint for `{id}`"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for cli in CATALOG {
+            assert!(seen.insert(cli.id), "duplicate CLI id `{}`", cli.id);
+            assert!(!cli.name.trim().is_empty());
+            assert!(
+                !cli.install_hint.trim().is_empty(),
+                "missing install_hint for `{}`",
+                cli.id
+            );
+        }
+        for dir in search_dirs() {
+            assert!(dir.is_absolute(), "search_dirs returned relative path: {dir:?}");
+        }
     }
 }

@@ -339,6 +339,76 @@ impl AgentCockpitApp {
         self.set_composer_mode(index, automatic, self.coordinating(), effort);
     }
 
+    pub(in crate::app) fn is_model_pinned(&self, model: &ActiveModel) -> bool {
+        let key = orchestrator_runtime::pinned_ais::format_key(model.kind, &model.id);
+        self.pinned_ai_keys
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(&key))
+    }
+
+    pub(in crate::app) fn toggle_pinned_model(
+        &mut self,
+        model: &ActiveModel,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        let key = orchestrator_runtime::pinned_ais::format_key(model.kind, &model.id);
+        match orchestrator_runtime::pinned_ais::toggle(&key) {
+            Ok((pins, now_pinned)) => {
+                self.pinned_ai_keys = pins;
+                self.model_notice = None;
+                cx.notify();
+                Ok(now_pinned)
+            }
+            Err(err) if err == "4/4" => {
+                let msg = crate::i18n::t(
+                    "Up to 4 favorite AIs can be pinned — unpin one first.",
+                    "Puedes fijar hasta 4 IAs favoritas — quita una primero.",
+                )
+                .to_string();
+                self.model_notice = Some(msg.clone());
+                self.prompt_opt_notice = Some(msg);
+                cx.notify();
+                Err("4/4".into())
+            }
+            Err(err) => {
+                self.model_notice = Some(err.clone());
+                self.prompt_opt_notice = Some(err.clone());
+                cx.notify();
+                Err(err)
+            }
+        }
+    }
+
+    pub(in crate::app) fn pinned_models_resolved(&self) -> Vec<(usize, ActiveModel)> {
+        let models = self.available_models();
+        self.pinned_ai_keys
+            .iter()
+            .filter_map(|raw| {
+                let (kind, id) = orchestrator_runtime::pinned_ais::parse_key(raw)?;
+                let (ix, model) = models
+                    .iter()
+                    .enumerate()
+                    .find(|(_, m)| m.kind == kind && m.id.eq_ignore_ascii_case(&id))?;
+                Some((ix, model.clone()))
+            })
+            .collect()
+    }
+
+    pub(in crate::app) fn select_pinned_model(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let eff = self.available_models().get(ix).and_then(|model| {
+            self.current_effort()
+                .filter(|e| model.efforts.iter().any(|s| s.as_str() == *e))
+                .or_else(|| {
+                    self.simple_mode
+                        .then(|| Self::map_simple_pace_effort(model, self.simple_pace_index()))
+                        .flatten()
+                })
+        });
+        self.model_picker_browse = false;
+        self.set_model_selection(Some(ix), false, eff);
+        cx.notify();
+    }
+
     pub(in crate::app) fn set_composer_mode(&mut self, index: Option<usize>, automatic: bool, coordinator: bool, effort: Option<&'static str>) {
         let automatic = automatic && coordinator;
         let model = index.and_then(|ix| self.available_models().into_iter().nth(ix))

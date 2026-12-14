@@ -21,6 +21,7 @@ impl AgentCockpitApp {
             .xsmall()
             .ghost()
             .rounded_full()
+            .flex_shrink_0()
             .accessibility_label(tip.clone())
             .tooltip(tip)
             .when(tight || count == 0, |b| b.size(ui_px(26.)).px_0())
@@ -154,33 +155,56 @@ impl AgentCockpitApp {
                             .icon(LucideIconName::Close)
                             .accessibility_label(remove)
                             .tooltip(remove)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                use orchestrator_runtime::pinned_rules as pins;
-                                let stale = t(
-                                    "Rules changed. Reopen the list.",
-                                    "Las reglas cambiaron. Vuelve a abrir la lista.",
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                let view = cx.entity().downgrade();
+                                let dir_del = dir.clone();
+                                let expected_del = expected.clone();
+                                let desc = format!(
+                                    "{}\n\n{}",
+                                    clip_chars(&expected_del, 140),
+                                    t(
+                                        "This rule will be removed.",
+                                        "Esta regla se eliminará.",
+                                    )
                                 );
-                                let result = if let Some(dir) = &dir {
-                                    if this.current_modal_project_dir() != *dir
-                                        || pins::load_project_learned_rules(dir).get(ix)
-                                            != Some(&expected)
-                                    {
-                                        Err(stale.to_owned())
-                                    } else {
-                                        pins::remove_project_learned_rule(
-                                            dir,
-                                            &(ix + 1).to_string(),
-                                        )
-                                        .map(|_| ())
-                                    }
-                                } else if this.active_chat_pinned_rules().get(ix) == Some(&expected)
-                                {
-                                    this.remove_pinned_rule_at(ix, cx).map(|_| ())
-                                } else {
-                                    Err(stale.to_owned())
-                                };
-                                this.pin_rule_notice = result.err();
-                                cx.notify();
+                                super::confirm_removal::ask(
+                                    desc,
+                                    true,
+                                    false,
+                                    window,
+                                    cx,
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            use orchestrator_runtime::pinned_rules as pins;
+                                            let stale = t(
+                                                "Rules changed. Reopen the list.",
+                                                "Las reglas cambiaron. Vuelve a abrir la lista.",
+                                            );
+                                            let result = if let Some(dir) = &dir_del {
+                                                if this.current_modal_project_dir() != *dir
+                                                    || pins::load_project_learned_rules(dir).get(ix)
+                                                        != Some(&expected_del)
+                                                {
+                                                    Err(stale.to_owned())
+                                                } else {
+                                                    pins::remove_project_learned_rule(
+                                                        dir,
+                                                        &(ix + 1).to_string(),
+                                                    )
+                                                    .map(|_| ())
+                                                }
+                                            } else if this.active_chat_pinned_rules().get(ix)
+                                                == Some(&expected_del)
+                                            {
+                                                this.remove_pinned_rule_at(ix, cx).map(|_| ())
+                                            } else {
+                                                Err(stale.to_owned())
+                                            };
+                                            this.pin_rule_notice = result.err();
+                                            cx.notify();
+                                        });
+                                    },
+                                );
                             })),
                     )
             }))

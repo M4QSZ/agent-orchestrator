@@ -313,7 +313,7 @@ impl AgentCockpitApp {
             .collect();
         let remaining_thumbs = filtered_count.saturating_sub(visible_thumbs.len());
 
-        let pal = floating_palette(is_dark);
+        let _pal = floating_palette(is_dark);
         let panel_close = || {
             Button::new("media-close-panel")
                 .xsmall()
@@ -336,10 +336,9 @@ impl AgentCockpitApp {
                 v_flex()
                     .w_full()
                     .px_3()
-                    .py_2p5()
+                    .pt_2p5()
+                    .pb_1p5()
                     .gap_1p5()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .w_full()
@@ -481,7 +480,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .p_4()
-                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                 .border_1()
                                 .border_color(border)
                                 .bg(card_bg)
@@ -508,7 +507,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .p_4()
-                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                 .border_1()
                                 .border_color(border)
                                 .bg(card_bg)
@@ -560,7 +559,7 @@ impl AgentCockpitApp {
                                 .w_full()
                                 .p_2()
                                 .gap_2()
-                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                 .border_1()
                                 .border_color(if is_fav { star_gold_border } else { border })
                                 .bg(card_bg)

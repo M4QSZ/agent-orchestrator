@@ -62,6 +62,10 @@ fn isolates_direct_engines_from_the_internal_proxy_only() {
             assert_eq!(changes, vec![("HTTPS_PROXY", None)]);
         }
     }
+    assert!(uses_cockpit_proxy(AgentKind::Antigravity));
+    assert!(uses_cockpit_proxy(AgentKind::ClaudeCode));
+    assert!(uses_cockpit_proxy(AgentKind::CodexCli));
+    assert!(!uses_cockpit_proxy(AgentKind::OpenCode));
 }
 
 #[cfg(target_os = "windows")]

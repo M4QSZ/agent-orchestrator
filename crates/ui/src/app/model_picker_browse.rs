@@ -29,6 +29,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
     surface_elevated: gpui::Rgba,
     hover_bg: gpui::Rgba,
     rail_bg: gpui::Rgba,
+    pop_w: gpui::Pixels,
+    pop_max_h: gpui::Pixels,
     dismiss: fn(&mut V, &mut Window, &mut Context<V>),
     pop_cx: &mut Context<V>,
 ) -> gpui::AnyElement {
@@ -53,7 +55,15 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
         dismiss,
     };
                 let _ = active_filter;
-                let coordinating = view.read(pop_cx).coordinating();
+                let (coordinating, pinned_ais_all, pinned_total, model_notice) = {
+                    let app = view.read(pop_cx);
+                    (
+                        app.coordinating(),
+                        app.pinned_models_resolved(),
+                        app.pinned_ai_keys.len(),
+                        app.model_notice.clone(),
+                    )
+                };
                 let matches_query = |m: &ActiveModel| -> bool {
                     if !coordinating && !routing::single_model(m) {
                         return false;
@@ -161,11 +171,19 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             || !oc_other_active.is_empty()
                             || !oc_go_inactive.is_empty()));
 
+                let pinned_ais: Vec<(usize, ActiveModel)> = pinned_ais_all
+                    .into_iter()
+                    .filter(|(_, m)| matches_query(m))
+                    .collect();
+
                 let pinned_active: Option<(usize, ActiveModel)> = if active_provider.is_none()
                     && !has_search
                     && !auto_mode
                 {
                     selected_ix.and_then(|ix| {
+                        if pinned_ais.iter().any(|(pix, _)| *pix == ix) {
+                            return None;
+                        }
                         models_list.get(ix).and_then(|m| {
                             if m.kind != AgentKind::ClaudeCode && matches_query(m) {
                                 Some((ix, m.clone()))
@@ -180,8 +198,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
 
                 // Stage 2: Raycast/Linear-style borderless command search + flat filter pills + crisp rows
                 v_flex()
-                    .w(ui_px(POPOVER_MENU_W))
-                    .max_h(ui_px(POPOVER_MENU_MAX_H))
+                    .w(pop_w)
+                    .max_h(pop_max_h)
                     .gap_1p5()
                     .child(
                         // Unified top search bar (back + borderless search input + clear + benchmark shortcut)
@@ -198,7 +216,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .id("model-stage2-back")
                                     .flex_shrink_0()
                                     .size(ui_px(24.))
-                                    .rounded(crate::theme::radius::compact())
+                                    .rounded_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -251,7 +269,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .id("pop-open-bench-btn")
                                     .flex_shrink_0()
                                     .size(ui_px(24.))
-                                    .rounded(crate::theme::radius::compact())
+                                    .rounded_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -345,6 +363,9 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     )
                             })),
                     )
+                    .when_some(model_notice, |col, notice| {
+                        col.child(render_model_notice_pill(notice, is_dark, hairline, fg))
+                    })
                     .child(
                         div()
                             .id("model-pop-scroll")
@@ -357,6 +378,24 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                 v_flex()
                                     .w_full()
                                     .gap_1()
+                                    .when(!pinned_ais.is_empty(), |col| {
+                                        col.child(render_pinned_ais_section(
+                                            view.clone(),
+                                            pinned_ais,
+                                            pinned_total,
+                                            selected_ix,
+                                            auto_mode,
+                                            "stage2-pinned-ai",
+                                            "stage2-unpin-ai",
+                                            is_dark,
+                                            muted,
+                                            fg,
+                                            hairline,
+                                            hover_bg,
+                                            dismiss,
+                                            pop_cx,
+                                        ))
+                                    })
                                     .when_some(pinned_active, |col, (sel_ix, sel_m)| {
                                         col.child(
                                             v_flex()

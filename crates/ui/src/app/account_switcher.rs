@@ -105,7 +105,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .p(if compact { ui_px(9.) } else { ui_px(12.) })
                     .gap_2p5()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(surface)
                     .border_1()
                     .border_color(pal.hairline)
@@ -357,14 +357,36 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .when(current_profile.is_some(), |r| {
+                                let profile_name = current_profile
+                                    .clone()
+                                    .unwrap_or_default();
                                 r.child(
                                     Button::new((prefix, 4004usize))
                                         .xsmall()
                                         .danger()
                                         .icon(LucideIconName::Delete)
                                         .tooltip(crate::i18n::t("Delete this profile", "Borrar este perfil"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.remove_current_account(cx);
+                                        .on_click(cx.listener(move |_, _, window, cx| {
+                                            let view = cx.entity().downgrade();
+                                            let desc = format!(
+                                                "{profile_name}\n{}",
+                                                crate::i18n::t(
+                                                    "This saved AI account profile will be removed from Cockpit.",
+                                                    "Este perfil de cuenta IA guardado se eliminará de Cockpit.",
+                                                )
+                                            );
+                                            super::confirm_removal::ask(
+                                                desc,
+                                                true,
+                                                false,
+                                                window,
+                                                cx,
+                                                move |_, _, cx| {
+                                                    let _ = view.update(cx, |this, cx| {
+                                                        this.remove_current_account(cx);
+                                                    });
+                                                },
+                                            );
                                         })),
                                 )
                             }),
@@ -442,7 +464,7 @@ impl AgentCockpitApp {
                 .p_2p5()
                 .gap_2()
                 .rounded(crate::theme::radius::surface())
-                .rounded_smoothing_ios()
+                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                 .bg(pal.pill_bg)
                 .border_1()
                 .border_color(pal.hairline)

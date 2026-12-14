@@ -16,7 +16,10 @@ const PROXY_KEYS: [&str; 6] = [
 ];
 
 pub fn uses_cockpit_proxy(kind: AgentKind) -> bool {
-    matches!(kind, AgentKind::ClaudeCode | AgentKind::CodexCli)
+    matches!(
+        kind,
+        AgentKind::ClaudeCode | AgentKind::CodexCli | AgentKind::Antigravity
+    )
 }
 
 fn is_cockpit_proxy(value: &str) -> bool {

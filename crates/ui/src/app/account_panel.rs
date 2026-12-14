@@ -40,6 +40,7 @@ impl AgentCockpitApp {
         let panel_close = || {
             Button::new("rp-account-close")
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
@@ -63,8 +64,6 @@ impl AgentCockpitApp {
                     .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
@@ -75,7 +74,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(crate::i18n::t("Account · Tokens · Plan", "Cuenta · Tokens · Plan")),
+                                    .child(crate::i18n::t("Account · Tokens · BYOK", "Cuenta · Tokens · BYOK")),
                             ),
                     )
                     .child(
@@ -85,6 +84,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("rp-open-native-browser")
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(LucideIconName::Monitor)
                                     .tooltip(crate::i18n::t("Open built-in browser", "Abrir navegador interno"))
@@ -95,6 +95,7 @@ impl AgentCockpitApp {
                             .child(
                                 Button::new("rp-refresh-all")
                                     .xsmall()
+                                    .rounded_full()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
                                     .tooltip(crate::i18n::t("Refresh accounts and quotas", "Actualizar cuentas y cuotas"))
@@ -120,7 +121,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_1p5()
-                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -192,10 +193,11 @@ impl AgentCockpitApp {
                                     })
                                     .child(
                                         div()
-                                            .pt_1()
-                                            .mt_0p5()
-                                            .border_t_1()
-                                            .border_color(cx.theme().border)
+                                            .px_2()
+                                            .py_1()
+                                            .mt_1()
+                                            .rounded(crate::theme::radius::control())
+                                            .bg(pal.pill_bg)
                                             .child(metric_row(
                                                 crate::i18n::t("Session total (all)", "Total sesión (todos)"),
                                                 format!("{} · ~${all_api_usd:.2} API", fmt_tokens(all_tokens)),
@@ -204,7 +206,7 @@ impl AgentCockpitApp {
                                     ),
                             )
                             .when(estimate.score > 0, |column| {
-                                column.child(v_flex().p_2p5().gap_1().rounded(crate::theme::radius::surface()).rounded_smoothing_ios().border_1().border_color(rp_card_border).bg(rp_card_bg)
+                                column.child(v_flex().p_2p5().gap_1().rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios()).border_1().border_color(rp_card_border).bg(rp_card_bg)
                                     .child(metric_row(crate::i18n::t("Estimated complexity", "Complejidad estimada"), format!("{}/100", estimate.score), muted))
                                     .child(div().h(ui_px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
                                         .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
@@ -213,7 +215,7 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .p_2p5()
-                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -224,7 +226,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_2()
-                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -286,7 +288,7 @@ impl AgentCockpitApp {
                                     v_flex()
                                         .px_2p5()
                                         .py_1p5()
-                                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                         .border_1()
                                         .border_color(rp_card_border)
                                         .bg(rp_card_bg)

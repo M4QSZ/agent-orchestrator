@@ -134,7 +134,7 @@ impl AgentCockpitApp {
         use crate::i18n::tr;
         [
             tr(lang, "Add a task…", "Añade una tarea…"),
-            tr(lang, "Add a project task or chat subtask…", "Añade una tarea de proyecto o una subtarea del chat…"),
+            tr(lang, "Add a task or subtask…", "Añadir tarea o subtarea…"),
             tr(lang, "Add a subtask to this chat…", "Añade una subtarea a este chat…"),
         ]
     }
@@ -573,7 +573,7 @@ impl AgentCockpitApp {
                         .px_3p5()
                         .py_3()
                         .rounded(crate::theme::radius::surface())
-                        .rounded_smoothing_ios()
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .bg(modal_surface_bg(pal.is_dark))
                         .border_1()
                         .border_color(pal.hairline)

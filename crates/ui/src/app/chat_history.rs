@@ -403,41 +403,36 @@ impl AgentCockpitApp {
         let revision = self.timeline_selection.revision;
         let from_rail = prepare_history_focus(&self.timeline_focus, window, cx);
         self.reset_timeline_hover();
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            title,
-            Some(&detail),
-            &[
-                gpui::PromptButton::Cancel(t("Cancel", "Cancelar").into()),
-                gpui::PromptButton::Other(action.into()),
-            ],
+        let _ = action;
+        let view = cx.entity().downgrade();
+        super::confirm_removal::ask(
+            format!("{title}\n\n{detail}"),
+            true,
+            false,
+            window,
             cx,
-        );
-        cx.spawn_in(window, async move |view, cx| {
-            let accepted = answer.await.ok() == Some(1);
-            let _ = view.update_in(cx, |this, window, cx| {
-                if this.timeline_selection.revision != revision
-                    || this.history_edit_thread(id, &target).is_none()
-                {
-                    return;
-                }
-                if accepted {
+            move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if this.timeline_selection.revision != revision
+                        || this.history_edit_thread(id, &target).is_none()
+                    {
+                        return;
+                    }
                     this.commit_history_edit(id, target, plan, cx);
-                }
-                if this.active_modal.is_some() || this.active_thread != Some(id)
-                    || (from_rail && (this.simple_mode || !this.chat_timeline_open || this.split_thread.is_some()))
-                {
-                    return;
-                }
-                let has_exchanges = this.active_thread_ref()
-                    .is_some_and(|thread| thread.turns.iter().any(|turn| turn.is_user));
-                restore_history_focus(
-                    &this.timeline_focus, &this.prompt_input.read(cx).focus_handle(cx),
-                    from_rail, has_exchanges, accepted, window, cx,
-                );
-            });
-        })
-        .detach();
+                    if this.active_modal.is_some() || this.active_thread != Some(id)
+                        || (from_rail && (this.simple_mode || !this.chat_timeline_open || this.split_thread.is_some()))
+                    {
+                        return;
+                    }
+                    let has_exchanges = this.active_thread_ref()
+                        .is_some_and(|thread| thread.turns.iter().any(|turn| turn.is_user));
+                    restore_history_focus(
+                        &this.timeline_focus, &this.prompt_input.read(cx).focus_handle(cx),
+                        from_rail, has_exchanges, true, window, cx,
+                    );
+                });
+            },
+        );
         cx.notify();
     }
 

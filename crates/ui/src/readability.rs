@@ -159,6 +159,8 @@ fn change(w: &mut Window, cx: &mut App, edit: impl FnOnce(&mut Options)) {
     });
     if updated {
         apply(w);
+        gpui_kit::component::Theme::global_mut(cx).radius = theme::radius::control();
+        gpui_kit::component::Theme::global_mut(cx).radius_lg = theme::radius::surface();
         w.refresh();
         cx.refresh_windows();
     }

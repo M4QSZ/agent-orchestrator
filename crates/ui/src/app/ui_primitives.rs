@@ -11,6 +11,27 @@ pub(in crate::app) const MODAL_MAX_H: f32 = 660.0;
 pub(in crate::app) const POPOVER_MENU_W: f32 = 320.0;
 pub(in crate::app) const POPOVER_MENU_MAX_H: f32 = 420.0;
 
+pub(in crate::app) fn clamp_overlay_dim(preferred_px: f32, viewport_px: f32, margin_px: f32, floor_px: f32) -> f32 {
+    let max_px = (viewport_px - margin_px).max(floor_px.min(viewport_px));
+    preferred_px.min(max_px)
+}
+
+/// Clamps a logical popover width against the live window viewport so menus stay
+/// fully inside the window at 160–200% zoom and on narrow 340px windows.
+pub(in crate::app) fn clamped_popover_w(preferred_logical: f32, window: &Window) -> gpui::Pixels {
+    let vp_w = window.viewport_size().width.as_f32();
+    let margin = (ui_px(24.).as_f32()).min(vp_w * 0.12);
+    px(clamp_overlay_dim(ui_px(preferred_logical).as_f32(), vp_w, margin, 120.0))
+}
+
+/// Clamps a logical popover max-height against the live window viewport so tall
+/// dropdowns always remain scrollable inside the visible window.
+pub(in crate::app) fn clamped_popover_max_h(preferred_logical: f32, window: &Window) -> gpui::Pixels {
+    let vp_h = window.viewport_size().height.as_f32();
+    let reserve = (ui_px(84.).as_f32()).min(vp_h * 0.24);
+    px(clamp_overlay_dim(ui_px(preferred_logical).as_f32(), vp_h, reserve, 140.0))
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::app) struct FloatingPalette {
     pub(in crate::app) menu_bg: gpui::Rgba,
@@ -145,10 +166,10 @@ pub(in crate::app) fn menu_pill_badge(
 pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Popover {
     let pal = floating_palette(is_dark);
     popover
-        .offset(px(6.))
+        .offset(ui_px(6.))
         .p(ui_px(6.))
         .rounded(crate::theme::radius::surface())
-        .rounded_smoothing_ios()
+        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
         .bg(pal.menu_bg)
         .border_1()
         .border_color(pal.border)
@@ -304,7 +325,7 @@ pub(in crate::app) type ThreadId = AgentId;
 
 #[cfg(test)]
 mod tests {
-    use super::clean_internal_agent_noise;
+    use super::{POPOVER_MENU_W, clamp_overlay_dim, clean_internal_agent_noise};
 
     #[test]
     fn clean_internal_agent_noise_strips_codex_stderr_lines_and_keeps_reply() {
@@ -312,6 +333,18 @@ mod tests {
         let (cleaned, had_noise) = clean_internal_agent_noise(input);
         assert!(had_noise);
         assert_eq!(cleaned, "Voy a abrir el diseño.");
+    }
+
+    #[test]
+    fn popover_clamping_fits_340px_and_20_to_200_zoom() {
+        for zoom in [0.2_f32, 0.6, 1.0, 1.6, 2.0] {
+            for vp in [340.0_f32, 600.0, 1280.0] {
+                let margin = (24.0 * zoom).min(vp * 0.12);
+                let w = clamp_overlay_dim(POPOVER_MENU_W * zoom, vp, margin, 120.0);
+                assert!(w <= vp, "zoom={zoom} vp={vp} w={w}");
+                assert!(w > 0.0, "zoom={zoom} vp={vp} w={w}");
+            }
+        }
     }
 }
 

@@ -56,11 +56,13 @@ pub(in crate::app) fn coordinator_toggle<V: 'static>(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
     view: Entity<AgentCockpitApp>,
     view_browse: Entity<AgentCockpitApp>,
     cur_m: ActiveModel,
-    _auto_mode: bool,
+    selected_ix: Option<usize>,
+    auto_mode: bool,
     pop_effort: Option<&'static str>,
     telemetry_snap: &[Option<accounts::AccountTelemetry>; 4],
     is_dark: bool,
@@ -72,9 +74,20 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
     surface_elevated: gpui::Rgba,
     hover_bg: gpui::Rgba,
     cc_track_bg: gpui::Rgba,
+    pop_w: gpui::Pixels,
+    pop_max_h: gpui::Pixels,
+    dismiss: fn(&mut V, &mut Window, &mut Context<V>),
     pop_cx: &mut Context<V>,
 ) -> gpui::AnyElement {
-    let _ = (hairline_strong, surface_elevated, hover_bg);
+    let _ = (hairline_strong, surface_elevated);
+    let (pinned_ais, pinned_total, model_notice) = {
+        let app = view.read(pop_cx);
+        (
+            app.pinned_models_resolved(),
+            app.pinned_ai_keys.len(),
+            app.model_notice.clone(),
+        )
+    };
                     let cur_brand_hint = format!("{} {}", cur_m.id, cur_m.label);
                     let cur_brand = crate::usage_ring::brand_accent_for_model(
                         cur_m.kind,
@@ -113,10 +126,35 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                     let fill_frac = ((active_ix + 1) as f32 / count as f32).clamp(0.0, 1.0);
                     let v_reset = view.clone();
 
+                    let v_pinned = view.clone();
                     v_flex()
-                        .w(ui_px(POPOVER_MENU_W))
+                        .id("model-stage1-scroll")
+                        .w(pop_w)
+                        .max_h(pop_max_h)
+                        .overflow_y_scroll()
                         .p(ui_px(2.))
                         .gap_2p5()
+                        .when_some(model_notice, |col, notice| {
+                            col.child(render_model_notice_pill(notice, is_dark, hairline, fg))
+                        })
+                        .when(!pinned_ais.is_empty(), |col| {
+                            col.child(render_pinned_ais_section(
+                                v_pinned,
+                                pinned_ais,
+                                pinned_total,
+                                selected_ix,
+                                auto_mode,
+                                "stage1-pinned-ai",
+                                "stage1-unpin-ai",
+                                is_dark,
+                                muted,
+                                fg,
+                                hairline,
+                                hover_bg,
+                                dismiss,
+                                pop_cx,
+                            ))
+                        })
                         .child(
                             // Borderless hero row -> drills into Stage 2 model list
                             h_flex()
@@ -249,7 +287,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                     div()
                                                         .id("stage1-effort-reset")
                                                         .flex_shrink_0().size(ui_px(24.))
-                                                        .rounded(crate::theme::radius::compact())
+                                                        .rounded_full()
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()

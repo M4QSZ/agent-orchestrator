@@ -438,7 +438,7 @@ impl AgentCockpitApp {
                     v_flex()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.border)
                         .bg(surface)
@@ -547,10 +547,11 @@ impl AgentCockpitApp {
                             .children(self.custom_bridges.iter().enumerate().map(|(ix, cb)| {
                                 let id_toggle = cb.id.clone();
                                 let id_del = cb.id.clone();
+                                let name_del = cb.name.clone();
                                 v_flex()
                                     .p_3()
                                     .gap_2()
-                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                     .border_1()
                                     .border_color(if cb.enabled { pal.row_active_border } else { pal.hairline })
                                     .bg(surface)
@@ -622,8 +623,28 @@ impl AgentCockpitApp {
                                                     .xsmall()
                                                     .ghost()
                                                     .icon(LucideIconName::Close)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.remove_custom_bridge_by_id(&id_del, cx);
+                                                    .on_click(cx.listener(move |_, _, window, cx| {
+                                                        let view = cx.entity().downgrade();
+                                                        let bridge_id = id_del.clone();
+                                                        let desc = format!(
+                                                            "{name_del}\n{}",
+                                                            crate::i18n::t(
+                                                                "This custom MCP connection will be removed from Cockpit.",
+                                                                "Esta conexión MCP personalizada se eliminará de Cockpit.",
+                                                            )
+                                                        );
+                                                        super::confirm_removal::ask(
+                                                            desc,
+                                                            true,
+                                                            false,
+                                                            window,
+                                                            cx,
+                                                            move |_, _, cx| {
+                                                                let _ = view.update(cx, |this, cx| {
+                                                                    this.remove_custom_bridge_by_id(&bridge_id, cx);
+                                                                });
+                                                            },
+                                                        );
                                                     })),
                                             ),
                                     )
@@ -633,7 +654,7 @@ impl AgentCockpitApp {
             .child(if filtered_indices.is_empty() {
                 div()
                     .p_6()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
@@ -672,7 +693,7 @@ impl AgentCockpitApp {
                         v_flex()
                             .p_3()
                             .gap_2()
-                            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .border_1()
                             .border_color(card_border)
                             .bg(surface)

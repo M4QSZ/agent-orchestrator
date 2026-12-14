@@ -151,7 +151,7 @@ impl AgentCockpitApp {
                     .overflow_hidden()
                     .gap_1()
                     .p_3()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
@@ -168,7 +168,7 @@ impl AgentCockpitApp {
                         .min_w_0()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
@@ -215,11 +215,28 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .ghost()
                                                 .label(crate::i18n::t("Clear crash.log", "Limpiar crash.log"))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    let path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
-                                                    let _ = std::fs::remove_file(path);
-                                                    this.bug_notice = None;
-                                                    cx.notify();
+                                                .on_click(cx.listener(|_, _, window, cx| {
+                                                    let view = cx.entity().downgrade();
+                                                    let desc = crate::i18n::t(
+                                                        "Delete the local crash.log file? This cannot be undone.",
+                                                        "¿Eliminar el archivo local crash.log? No se puede deshacer.",
+                                                    )
+                                                    .to_string();
+                                                    super::confirm_removal::ask(
+                                                        desc,
+                                                        true,
+                                                        false,
+                                                        window,
+                                                        cx,
+                                                        move |_, _, cx| {
+                                                            let _ = view.update(cx, |this, cx| {
+                                                                let path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
+                                                                let _ = std::fs::remove_file(path);
+                                                                this.bug_notice = None;
+                                                                cx.notify();
+                                                            });
+                                                        },
+                                                    );
                                                 })),
                                         ),
                                 ),
@@ -249,7 +266,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .p_3()
                     .gap_2()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)

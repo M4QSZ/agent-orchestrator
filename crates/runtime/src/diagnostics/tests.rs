@@ -522,9 +522,33 @@ fn connector_failures_keep_evidence_and_offer_scoped_recovery() {
         ),
         (
             "cua_repl/js",
+            "timeoutReached",
+            "{}",
+            "instancias",
+        ),
+        (
+            "cua_repl/js",
             "cannotClickOffscreenElement",
             "{}",
             "accesibilidad",
+        ),
+        (
+            "cua_repl/js",
+            "AXError.notImplemented",
+            "{}",
+            "accesibilidad",
+        ),
+        (
+            "cua_repl/js",
+            "Kernel state was reset",
+            "{}",
+            "sesión",
+        ),
+        (
+            "cua_repl/js",
+            "native pipe unavailable",
+            "{}",
+            "pc_ui_tree",
         ),
     ] {
         entry.tool = Some(tool.to_string());
@@ -549,4 +573,17 @@ fn connector_failures_keep_evidence_and_offer_scoped_recovery() {
     entry.message = "Blocked by approval policy".into();
     assert_eq!(humanize_entry(&entry).tag, "Permisos");
     assert!(recovery::for_entry(&entry).is_none());
+
+    // TLS BadRecordMac and MCP AuthRequired classify cleanly.
+    assert_eq!(classify_failure("AuthRequired: session missing"), FailureKind::Access);
+    let mut tls_entry = sample_entry();
+    tls_entry.category = Category::Agent;
+    tls_entry.tool = Some("mcp/request".into());
+    tls_entry.message = "rustls alert received: BadRecordMac".into();
+    assert_eq!(humanize_entry(&tls_entry).tag, "Red / Conexión");
+    let mut auth_entry = sample_entry();
+    auth_entry.category = Category::Agent;
+    auth_entry.tool = Some("mcp/request".into());
+    auth_entry.message = "AuthRequired".into();
+    assert_eq!(humanize_entry(&auth_entry).tag, "Sesión / Auth");
 }

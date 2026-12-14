@@ -129,7 +129,41 @@ impl Player {
         }
     }
 }
-pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<(u64, String)>, mono: bool) -> impl IntoElement {
+pub(super) fn activity_badge_color(
+    status: Option<orchestrator_core::AgentStatus>,
+    mono: bool,
+) -> Option<Hsla> {
+    use orchestrator_core::AgentStatus;
+    match status? {
+        AgentStatus::Thinking => Some(if mono {
+            hsla(0., 0., 0.78, 1.)
+        } else {
+            rgb_to_hsla(rgb(0x3b82f6))
+        }),
+        AgentStatus::Waiting => Some(if mono {
+            hsla(0., 0., 0.65, 1.)
+        } else {
+            rgb_to_hsla(rgb(0xf59e0b))
+        }),
+        AgentStatus::Error => Some(if mono {
+            hsla(0., 0., 0.50, 1.)
+        } else {
+            rgb_to_hsla(rgb(0xef4444))
+        }),
+        AgentStatus::Completed => Some(if mono {
+            hsla(0., 0., 0.85, 1.)
+        } else {
+            rgb_to_hsla(rgb(0x22c55e))
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn overlay(
+    player: Rc<RefCell<Player>>,
+    ids: Vec<(u64, String, Option<orchestrator_core::AgentStatus>)>,
+    mono: bool,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |area, _, window, cx| {
@@ -140,9 +174,14 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<(u64, String)>, mono
             }
             let reduced = cx.reduce_motion() || !window.is_window_active();
             let edges = if reduced { &[][..] } else { crate::pet_surfaces::edges(window, cx) };
-            player.advance(ids.iter().map(|(profile, _)| *profile), area, reduced, edges);
+            player.advance(ids.iter().map(|(profile, _, _)| *profile), area, reduced, edges);
             let mut delay: Option<Duration> = None;
-            for (pet, (_, id)) in player.pets.iter_mut().zip(&ids) {
+            let ring_col = if crate::theme::current_palette().is_dark {
+                hsla(0., 0., 0.08, 0.92)
+            } else {
+                hsla(0., 0., 0.98, 0.95)
+            };
+            for (pet, (_, id, status)) in player.pets.iter_mut().zip(&ids) {
                 let pose = if reduced {
                     "paused"
                 } else {
@@ -151,6 +190,20 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<(u64, String)>, mono
                 if let Some(image) = art::desktop_clip(id, pose, mono) {
                     let frame = pet.clock.show(&image, reduced);
                     let _ = window.paint_image(pet.rect, pet.rect, Default::default(), 0., image, frame, false);
+                    if let Some(badge_color) = activity_badge_color(*status, mono) {
+                        let dot = px(10.);
+                        let badge_rect = Bounds::new(
+                            point(pet.rect.right() - dot - px(2.), pet.rect.top() + px(2.)),
+                            size(dot, dot),
+                        );
+                        window.paint_quad(
+                            PaintQuad::new(badge_rect)
+                                .background(badge_color)
+                                .border_color(ring_col)
+                                .border_widths(px(1.5))
+                                .corner_radii(px(999.)),
+                        );
+                    }
                     if !reduced && delay != Some(Duration::ZERO) {
                         let next = pet.redraw_delay(area);
                         delay = Some(delay.map_or(next, |old| old.min(next)));
@@ -175,6 +228,17 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<(u64, String)>, mono
 mod tests {
     use super::{Duration, Instant, Player, motion};
     use gpui::{Bounds, Pixels, point, px, size};
+
+    #[test]
+    fn activity_badge_maps_active_agent_statuses_for_embedded_pets() {
+        use orchestrator_core::AgentStatus;
+        assert!(super::activity_badge_color(Some(AgentStatus::Thinking), false).is_some());
+        assert!(super::activity_badge_color(Some(AgentStatus::Waiting), false).is_some());
+        assert!(super::activity_badge_color(Some(AgentStatus::Error), false).is_some());
+        assert!(super::activity_badge_color(Some(AgentStatus::Completed), false).is_some());
+        assert!(super::activity_badge_color(Some(AgentStatus::Thinking), true).is_some());
+        assert!(super::activity_badge_color(None, false).is_none());
+    }
 
     fn area() -> Bounds<Pixels> {
         Bounds::new(point(px(0.), px(0.)), size(px(380.), px(410.)))

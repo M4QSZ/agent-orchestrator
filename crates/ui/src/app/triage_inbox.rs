@@ -368,7 +368,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .px_3()
                     .py_2p5()
-                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(surface)
                     .border_1()
                     .border_color(if is_active { float_pal.row_active_border } else { float_pal.hairline })
