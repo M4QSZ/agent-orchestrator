@@ -46,6 +46,9 @@ impl AgentCockpitApp {
             let mut thread = ChatThread::blank(
                 id, make_chat_title(&user_prompt), thread_cwd, kind, model.label.clone(),
             );
+            if thread_wt.is_some() {
+                self.spaces.assign(&thread.working_dir, self.spaces.active);
+            }
             thread.worktree = thread_wt;
             thread.permission_profile = self.access;
             // Only a new composer owns pending pins. Remote/queued turns with
@@ -91,7 +94,7 @@ impl AgentCockpitApp {
         let pin = self.threads[t_ix].model_selection.as_ref();
         let coordinator = pin.is_some_and(|p| p.coordinator);
         let automatic = pin.is_some_and(routing::auto_enabled);
-        let saved = pin.and_then(|p| saved_effort(p.effort.as_deref()));
+        let saved = routing::thread_effort(&self.threads[t_ix]);
         let (model, kind, slot, effort_override) = if !automatic && pin.is_some() {
             let selected = self.thread_model(thread_id);
             let selected_kind = selected.kind;
@@ -105,8 +108,15 @@ impl AgentCockpitApp {
             (model, kind, slot, saved.or(effort_override))
         };
         // Check the target again here. Timers, queued turns and shortcuts bypass the composer.
+        // When the provider has no variants, its fixed/default level is the only valid choice.
+        let effort_override = effort_override.filter(|_| !model.efforts.is_empty());
         let paused_reason = if !usable_working_dir(&self.threads[t_ix].working_dir) {
             Some(unavailable_project(crate::i18n::current()))
+        } else if !automatic && effort_override.is_some_and(|e| !model.efforts.iter().any(|v| v == e)) {
+            Some(crate::i18n::t(
+                "This model does not advertise the chosen effort. Select Auto or a supported level.",
+                "Este modelo no ofrece el esfuerzo elegido. Selecciona Auto o un nivel compatible.",
+            ))
         } else if !coordinator && !routing::single_model(&model) {
             Some(crate::i18n::t(
                 "Choose a specific model with Coordinator off.",
@@ -437,6 +447,7 @@ impl AgentCockpitApp {
         // Remote turns always default to SafeReadOnly unless an explicitly trusted peer profile was vetted.
         let remote_override = self.remote_profile.take();
         let from_remote = is_remote_turn;
+        let continuing = status_hint.as_deref() == Some(persistence_mode::LABEL);
         let status_hint = if rebase.is_some() {
             Some(match status_hint {
                 Some(hint) => format!("{hint} · Contexto compactado"),
@@ -493,8 +504,13 @@ impl AgentCockpitApp {
 
         let untrusted_remote = from_remote
             && remote_override.is_none_or(|p| p == PermissionProfile::SafeReadOnly);
-        let thread_access = self.threads[t_ix].permission_profile;
+        // A queued /plan or /review only narrows this turn, never the saved profile.
+        let read_once = [slash_commands::PLAN, slash_commands::REVIEW].iter()
+            .any(|prefix| user_prompt.starts_with(*prefix));
+        let thread_access = if read_once { PermissionProfile::SafeReadOnly }
+            else { self.threads[t_ix].permission_profile };
         let run_id = AgentId::new();
+        let space_context = self.local_space_context(thread_id, run_id, from_remote, continuing, read_once);
         let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         base_env.push(("COCKPIT_COORDINATOR".into(), if coordinating { "1" } else { "0" }.into()));
@@ -603,6 +619,7 @@ impl AgentCockpitApp {
                             &bg_cwd,
                         );
                     let mut cli_base = cli_prompt;
+                    cli_base.push_str(&space_context);
                     if !smart_mention_blocks.is_empty() {
                         cli_base.push_str("\n\n");
                         cli_base.push_str(&smart_mention_blocks.join("\n\n"));

@@ -141,20 +141,8 @@ pub fn all_models_with_discovered(
         {
             continue;
         }
-        let efforts: Vec<String> = match cm.kind {
-            AgentKind::CodexCli => vec![
-                "low".into(),
-                "medium".into(),
-                "high".into(),
-                "xhigh".into(),
-                "max".into(),
-            ],
-            AgentKind::ClaudeCode => vec!["low".into(), "medium".into(), "high".into(), "max".into()],
-            AgentKind::Antigravity => {
-                vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()]
-            }
-            AgentKind::OpenCode => vec!["low".into(), "medium".into(), "high".into()],
-        };
+        // Unknown custom routes have no verified effort variants.
+        let efforts = Vec::new();
         out.push(ActiveModel {
             kind: cm.kind,
             id: cm.id.clone(),
@@ -171,6 +159,16 @@ pub fn all_models_with_discovered(
             context_window: None,
         });
     }
+    for model in &mut out {
+        if model.id.is_empty() || model.id.contains('#') {
+            model.efforts.clear();
+        }
+        model.efforts.retain(|level| match level.as_str() {
+            "low" | "medium" | "high" | "xhigh" | "max" => true,
+            "ultra" => model.kind == AgentKind::CodexCli,
+            _ => false,
+        });
+    }
     out
 }
 
@@ -179,109 +177,27 @@ pub fn resolve_active_model(
     model: &ActiveModel,
     effort: Option<&'static str>,
 ) -> (Option<String>, Option<String>) {
-    if model.kind == AgentKind::Antigravity {
-        if model.id.is_empty() {
-            let mapped = effort.map(|e| if e == "max" { "xhigh" } else { e }.to_string());
-            return (None, mapped);
-        }
-        if model.id.to_ascii_lowercase().contains("orchestrator") {
-            return (Some(model.id.clone()), None);
-        }
-        if model.efforts.is_empty() {
-            return (Some(model.id.clone()), None);
-        }
-        let want_rank = match effort {
-            Some("low") => 0,
-            Some("medium") | None => 1,
-            Some("high") => 2,
-            Some("xhigh") => 3,
-            Some("max") => 4,
-            Some("ultra") => 5,
-            _ => 3,
-        };
-        let ordered = ["low", "medium", "high", "xhigh", "max", "ultra"];
-        let suffix = ordered
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(i, s)| *i <= want_rank && model.efforts.iter().any(|e| e == *s))
-            .or_else(|| {
-                ordered
-                    .iter()
-                    .enumerate()
-                    .find(|(_, s)| model.efforts.iter().any(|e| e == *s))
-            })
-            .map(|(_, s)| *s)
-            .unwrap_or("medium");
-        return (Some(format!("{}-{suffix}", model.id)), None);
-    }
-
     let id = (!model.id.is_empty()).then(|| model.id.clone());
-    let eff = effort.map(|e| {
-        if model.efforts.iter().any(|x| x == e) {
-            e.to_string()
-        } else if e == "max" && model.efforts.iter().any(|x| x == "high") {
-            "high".to_string()
-        } else {
-            model
-                .efforts
-                .last()
-                .map(String::as_str)
-                .unwrap_or(e)
-                .to_string()
+    if model.kind == AgentKind::Antigravity && !model.id.is_empty() {
+        if model.id.to_ascii_lowercase().contains("orchestrator") || model.efforts.is_empty() {
+            return (id, None);
         }
-    });
-    (id, eff)
+        // AGY lists concrete model-level pairs. Auto selects an available default.
+        let suffix = effort.or_else(|| model.efforts.iter().find(|s| *s == "medium").map(String::as_str))
+            .or_else(|| model.efforts.first().map(String::as_str));
+        return (suffix.map(|e| format!("{}-{e}",model.id)), None);
+    }
+    // A manual selection is never remapped to a lower level. Dispatch validates
+    // the supported list before starting a turn.
+    (id, effort.map(str::to_owned))
 }
 
-/// Versión estática de resolución `(model_id, effort)` sobre `ModelChoice`.
 #[allow(dead_code)]
 pub fn resolve_model_and_effort(
     model: &ModelChoice,
     effort: Option<&'static str>,
 ) -> (Option<String>, Option<String>) {
-    if model.kind == AgentKind::Antigravity {
-        if model.id.is_empty() {
-            let mapped = effort.map(|e| if e == "max" { "xhigh" } else { e }.to_string());
-            return (None, mapped);
-        }
-        let want_rank = match effort {
-            Some("low") => 0,
-            Some("medium") | None => 1,
-            Some("high") => 2,
-            Some("xhigh") => 3,
-            Some("max") => 4,
-            Some("ultra") => 5,
-            _ => 3,
-        };
-        let ordered = ["low", "medium", "high", "xhigh", "max", "ultra"];
-        let suffix = ordered
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(i, s)| *i <= want_rank && model.efforts.contains(s))
-            .or_else(|| {
-                ordered
-                    .iter()
-                    .enumerate()
-                    .find(|(_, s)| model.efforts.contains(s))
-            })
-            .map(|(_, s)| *s)
-            .unwrap_or("medium");
-        return (Some(format!("{}-{suffix}", model.id)), None);
-    }
-
-    let id = (!model.id.is_empty()).then(|| model.id.to_string());
-    let eff = effort.map(|e| {
-        if model.efforts.contains(&e) {
-            e.to_string()
-        } else if e == "max" && model.efforts.contains(&"high") {
-            "high".to_string()
-        } else {
-            model.efforts.last().copied().unwrap_or(e).to_string()
-        }
-    });
-    (id, eff)
+    resolve_active_model(&static_choice_to_active(model), effort)
 }
 
 #[cfg(test)]
@@ -345,4 +261,60 @@ mod tests {
         assert!(list.iter().any(|m| m.kind == AgentKind::ClaudeCode && m.id == "opus"));
         assert!(list.iter().any(|m| m.kind == AgentKind::Antigravity && m.id == "gemini-4-neon"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn every_selectable_effort_matches_launch_arguments() {
+    use orchestrator_core::AgentLaunchSpec;
+    let discovered = if let Ok(file) = std::env::var("COCKPIT_TEST_CATALOG") {
+        let cache: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let mut models: Vec<DiscoveredModel> = serde_json::from_value(cache["models"].clone()).unwrap();
+        for model in &mut models {
+            if model.source == "opencode-cli" { model.efforts.clear(); }
+        }
+        models
+    } else { Vec::new() };
+    let models = all_models_with_discovered(&[], &discovered);
+    let mut pairs = 0;
+    let mut routes = 0;
+    for model in &models {
+        if model.id.is_empty() { continue }
+        routes += 1;
+        for level in ["low","medium","high","xhigh","max","ultra"].into_iter()
+            .filter(|key| model.efforts.iter().any(|e| e == key))
+        {
+            let (id, effort) = resolve_active_model(model, Some(level));
+            if model.kind == AgentKind::Antigravity {
+                assert_eq!(id,Some(format!("{}-{level}",model.id)));
+                assert_eq!(effort,None);
+            } else {
+                assert_eq!(effort.as_deref(), Some(level));
+                assert_eq!(id.as_deref(),Some(model.id.as_str()));
+            }
+            pairs += 1;
+            if std::env::var_os("COCKPIT_TEST_CATALOG").is_none() { continue; }
+            for resume in [None,Some("local-fixture".to_owned())] {
+                let mut spec = AgentLaunchSpec::new(model.kind, "local check", std::env::temp_dir());
+                spec.permission_profile = orchestrator_core::PermissionProfile::FullAutoBypass;
+                spec.model = id.clone();
+                spec.effort = effort.clone();
+                spec.resume_id = resume;
+                spec.pc_control = true;
+                spec.lean_mcp = true;
+                spec.env.push(("COCKPIT_THREAD_ID".into(),"local-fixture".into()));
+                let (_, args, _) = orchestrator_runtime::agent_runner::build_headless_invocation(&spec).unwrap();
+                let value = |flag: &str| args.windows(2).find(|p| p[0]==flag).map(|p|p[1].as_str());
+                match model.kind {
+                    AgentKind::CodexCli => assert!(args.contains(&format!("model_reasoning_effort=\"{level}\""))),
+                    AgentKind::ClaudeCode => assert_eq!(value("--effort"),Some(level)),
+                    AgentKind::Antigravity => assert_eq!(value("--model"),id.as_deref()),
+                    AgentKind::OpenCode => assert_eq!(value("-m"),Some(format!("{}#{level}",model.id).as_str())),
+                }
+                assert!(args.iter().any(|v|v.contains("pc_screenshot") && v.contains("pc_launch_app") && v.contains("fs_read_range")));
+            }
+        }
+    }
+    println!("effort matrix: {routes} model routes, {pairs} selectable levels, {} discovered",discovered.len());
+    assert!(pairs > 0);
 }

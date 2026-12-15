@@ -8,7 +8,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             json!({
                 "name": "pc_ui_tree",
                 "annotations": {"readOnlyHint": true},
-                "description": "Win32 UI Automation tree (#49): inspect native app buttons, inputs, text, and exact click centers (cx,cy) in ~200 tokens BEFORE taking a screenshot.",
+                "description": "Desktop accessibility tree on Windows, macOS and Linux: inspect native app buttons, inputs, text, and exact click centers (cx,cy) in ~200 tokens BEFORE taking a screenshot.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -19,7 +19,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_act",
-                "description": "Stagehand semantic UIA action (0 vision tokens): locate a native Windows control by name/automation_id via UIA and perform click/double_click/right_click/type without fragile coordinates.",
+                "description": "Locate a desktop control by name or accessibility ID and perform click/double_click/right_click/type without fragile coordinates.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -35,7 +35,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             json!({
                 "name": "pc_screenshot",
                 "annotations": {"readOnlyHint": true, "idempotentHint": true},
-                "description": "Capture the Windows desktop or a cropped region as compact JPEG. Prefer `pc_ui_tree` first for native apps; set `diff_prev:true` to return only the changed bounding box or UNCHANGED (0 vision tokens).",
+                "description": "Capture the desktop on Windows, macOS or Linux or a cropped region as compact JPEG. Prefer `pc_ui_tree` first for native apps; set `diff_prev:true` to return only the changed bounding box or UNCHANGED (0 vision tokens).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -58,7 +58,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             json!({
                 "name": "pc_list_windows",
                 "annotations": {"readOnlyHint": true, "idempotentHint": true},
-                "description": "List all visible Windows desktop applications with their title, bounds (x, y, width, height), minimized state, and active flag.",
+                "description": "List all visible desktop applications with their title, bounds (x, y, width, height), minimized state, and active flag.",
                 "inputSchema": { "type": "object", "properties": {} }
             }),
             json!({
@@ -72,7 +72,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_mouse",
-                "description": "Control the Windows mouse pointer. By default x/y are pixel coordinates matching the latest pc_screenshot image (pass screenshot_width/screenshot_height so DPI scaling maps accurately).",
+                "description": "Control the desktop mouse pointer. By default x/y are pixel coordinates matching the latest pc_screenshot image (pass screenshot_width/screenshot_height so DPI scaling maps accurately).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -101,7 +101,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_launch_app",
-                "description": "Launch a Windows application, file path, or URL (uses Windows shell `start`).",
+                "description": "Open an application, file path or URL on Windows, macOS or Linux.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "target": { "type": "string" } },

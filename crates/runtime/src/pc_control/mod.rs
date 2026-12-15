@@ -24,6 +24,9 @@ mod win_windows;
 #[cfg(not(target_os = "windows"))]
 mod unix_desktop;
 
+#[cfg(target_os = "macos")]
+pub(crate) use unix_desktop::macos_preflight_screen_capture;
+
 #[cfg(test)]
 mod tests;
 

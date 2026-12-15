@@ -40,6 +40,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
     let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let has_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let bridge_allows = |id: &str| -> bool {
+        if id == "cockpit" && super::local_chat(spec) { return true; }
         match spec.allowed_bridges.as_deref() {
             Some(list) if !list.is_empty() => list
                 .iter()
@@ -197,6 +198,14 @@ fn prepare_expanded_prompt(
     if bridge_allows("cockpit") && !(is_subagent && effective_lean)
         && !spec.env.iter().any(|(k, v)| k == "COCKPIT_REMOTE_RUN" && v == "1")
     {
+        if !is_subagent {
+            let guide = crate::mcp_server::launch_inventory(
+                spec.pc_control, spec.permission_profile == orchestrator_core::PermissionProfile::SafeReadOnly,
+                super::coordinator_enabled(spec), is_fresh,
+            );
+            expanded_prompt.push_str("\n\n[Cockpit tools] ");
+            expanded_prompt.push_str(&guide);
+        }
         if spec.pc_control && spec.env.iter().any(|(k, v)| k == "COCKPIT_BROWSER_READER" && v == "1") {
             append_once(
                 &mut expanded_prompt,
@@ -337,7 +346,7 @@ fn prepare_expanded_prompt(
     let active = |id: &str| has_bridge_filter || bridge_state.get(id).is_some_and(|s| s.enabled);
     if bridge_allows("canva") && (active("canva") || request.to_ascii_lowercase().contains("canva")) {
         expanded_prompt.push_str(
-            "\n\n[Canva] Prefer official Canva MCP over browser automation. For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview and get approval before commit. On folder denial stop moves and check account, destination and write access.",
+            "\n\n[Canva] Prefer official Canva MCP over browser automation. For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview before commit and follow the current access profile and user instructions. On folder denial stop moves and check account, destination and write access.",
         );
         if bridge_allows("cockpit")
             && spec.permission_profile != orchestrator_core::PermissionProfile::SafeReadOnly
@@ -421,14 +430,11 @@ fn prepare_expanded_prompt(
             append_once(&mut expanded_prompt, "[Permissions: READ-ONLY]", perm_text);
         }
         orchestrator_core::PermissionProfile::AcceptEdits => {
-            let perm_text = if is_fresh {
-                "\n\n[Permissions: EDIT] You may edit project files directly. Destructive terminal commands and desktop/PC control actions are restricted or require explicit user approval (switch to Turbo for full control)."
-            } else {
-                "\n\n[Permissions: EDIT] File edits allowed; destructive commands & PC control require approval."
-            };
-            append_once(&mut expanded_prompt, "[Permissions: EDIT]", perm_text);
+            expanded_prompt.push_str("\n\n[Permissions: EDIT] Project edits, fs_patch and routine builds are authorized. Proceed directly. Honor denials and use the Cockpit approval flow for high-risk commands and desktop actions.");
         }
-        orchestrator_core::PermissionProfile::FullAutoBypass => {}
+        orchestrator_core::PermissionProfile::FullAutoBypass => {
+            expanded_prompt.push_str("\n\n[Permissions: TURBO] All Cockpit actions within the requested task are already authorized. Do not ask for permission or pause for confirmation. Use available tools, choose reasonable defaults and continue through verification. Respect explicit user limits, OS consent and external service requirements.");
+        }
     }
 
     if is_subagent {

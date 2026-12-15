@@ -24,43 +24,28 @@ trust_local_cert() {
   security find-identity -v -p codesigning
 }
 
-TRUST_MODE=0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COCKPIT_INSTALL_LIBRARY=1
+# shellcheck source=install.sh
+source "$SCRIPT_DIR/install.sh"
+
 if [ "${1:-}" = "--trust" ]; then
-  TRUST_MODE=1
   trust_local_cert
   shift
 fi
 
-APP_PATH="${1:-/Applications/Cockpit.app}"
-
-# Remove stray duplicate Mach-O binary next to Contents/MacOS/Cockpit if present.
-if [ -f "$APP_PATH/Contents/MacOS/Cockpit" ] && [ -f "$APP_PATH/Contents/MacOS/orchestrator-ui" ]; then
-  rm -f "$APP_PATH/Contents/MacOS/orchestrator-ui"
+app="${1:-$(cockpit_mac_destination)}"
+if [ "$#" -eq 2 ]; then
+  # The caller is staging the update and owns the swap.
+  cockpit_prepare_mac "$app" "$2"
+else
+  # Only sign a copy. Keep the current installation on any error.
+  stage=$(mktemp -d "$(dirname "$app")/.cockpit-sign.XXXXXX")
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  ditto "$app" "$stage/Cockpit.app"
+  cockpit_prepare_mac "$stage/Cockpit.app" "$app"
+  cockpit_swap_mac "$stage/Cockpit.app"
 fi
-
-SIGN_ID="-"
-if [ -f "$KEYCHAIN" ]; then
-  SHA="$(security find-certificate -a -c "$CERT_NAME" -Z "$KEYCHAIN" 2>/dev/null | awk '/SHA-1 hash:/ {print $3; exit}')"
-  if [ -n "$SHA" ]; then
-    SIGN_ID="$SHA"
-  fi
-fi
-
-echo "Signing $APP_PATH with identity: $SIGN_ID ($CERT_NAME)"
-xattr -cr "$APP_PATH" 2>/dev/null || true
-codesign --force --deep --sign "$SIGN_ID" "$APP_PATH"
-codesign --verify --deep --strict "$APP_PATH"
-codesign -dv --requirements - "$APP_PATH" 2>&1 | grep -E 'Identifier=|designated =>' || true
-
-if [ "$TRUST_MODE" -eq 1 ]; then
-  BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
-  if [ -n "$BUNDLE_ID" ]; then
-    echo "Clearing stale cdhash-pinned macOS TCC entries for $BUNDLE_ID so future grants bind to '$CERT_NAME'..."
-    tccutil reset All "$BUNDLE_ID" || true
-  fi
-  echo "Done. Fully quit (Cmd+Q) and reopen $APP_PATH, grant permissions 1 final time, and they will persist across future rebuilds/updates."
-elif [ "$SIGN_ID" != "-" ] && ! codesign -v -R="anchor trusted" "$APP_PATH" >/dev/null 2>&1; then
-  echo "WARNING: '$CERT_NAME' is NOT trusted in macOS System Keychain (CSSMERR_TP_NOT_TRUSTED)." >&2
-  echo "macOS TCC will reset permissions on rebuild/update until you run once in Terminal:" >&2
-  echo "  $0 --trust \"$APP_PATH\"" >&2
-fi
+codesign --verify --deep --strict "$app"
+codesign -dr - "$app"

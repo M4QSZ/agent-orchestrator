@@ -44,7 +44,7 @@ impl AgentCockpitApp {
         &self,
     ) -> orchestrator_runtime::app_settings::AppSettingsSnapshot {
         let model = self.current_model();
-        let profile = match self.current_access() {
+        let profile = match self.default_access {
             PermissionProfile::SafeReadOnly => "read_only",
             PermissionProfile::AcceptEdits => "accept_edits",
             PermissionProfile::FullAutoBypass => "full_access",
@@ -291,6 +291,7 @@ impl AgentCockpitApp {
             .collect();
 
         SavedWorkspaceState {
+            spaces: self.space_snapshot(),
             open_projects: projects,
             project_sections: self.project_sections.clone(),
             active_working_dir: active_dir_str,
@@ -387,6 +388,9 @@ impl AgentCockpitApp {
         }
         let p = dir.to_path_buf();
         if !self.open_projects.contains(&p) {
+            if !self.spaces.projects.contains_key(p.to_string_lossy().as_ref()) {
+                self.spaces.assign(&p, self.spaces.active);
+            }
             self.open_projects.push(p);
         }
     }
@@ -434,7 +438,7 @@ impl AgentCockpitApp {
         self.open_projects.retain(|p| p != dir);
         self.collapsed_folders.remove(dir);
         if self.working_dir == dir
-            && let Some(next_dir) = self.open_projects.first().cloned()
+            && let Some(next_dir) = self.open_projects.iter().find(|d| self.in_space(d)).cloned()
         {
             self.working_dir = next_dir;
             self.refresh_workspace_entries(cx);
@@ -490,7 +494,7 @@ impl AgentCockpitApp {
         let attention_ids: Vec<ThreadId> = self
             .threads
             .iter()
-            .filter(|t| !t.is_trashed() && t.needs_attention.is_some())
+            .filter(|t| self.visible_chat(t) && !t.is_trashed() && t.needs_attention.is_some())
             .map(|t| t.id)
             .collect();
         if let Some(next_id) = attention_ids.first().copied() {
@@ -504,7 +508,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tid) = ChatThread::shortcut_target(&self.threads, one_based) {
+        if let Some(tid) = self.threads.iter().filter(|t| self.visible_chat(t) && !t.is_trashed()).nth(one_based.saturating_sub(1)).map(|t|t.id) {
             self.switch_to_thread(tid, window, cx);
         }
     }

@@ -24,13 +24,6 @@ impl AgentCockpitApp {
                 "Cuentas, Usos, Equipos, MCP, Skills y VPN",
             )
         );
-        let lang_now = self.ui_language;
-        let lang_code = if lang_now == crate::i18n::UiLanguage::En { "EN" } else { "ES" };
-        let lang_tip = crate::i18n::tr(
-            lang_now,
-            "Switch language (EN / ES)",
-            "Cambiar idioma (ES / EN)",
-        );
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -138,34 +131,6 @@ impl AgentCockpitApp {
                             .size(ui_px(12.))
                             .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                     ),
-            )
-            .child(
-                cockpit_button::keyboard_button(
-                    h_flex().id("sidebar-footer-lang-btn"),
-                    lang_tip,
-                )
-                .flex_shrink_0()
-                .h(ui_px(32.))
-                .px_2p5()
-                .rounded_full()
-                .bg(pal.pill_bg)
-                .border_1()
-                .border_color(pal.hairline)
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_hover_bg))
-                .tooltip(move |w, cx| make_wrapped_tooltip(lang_tip.to_string(), w, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_ui_language(window, cx);
-                }))
-                .child(
-                    div()
-                        .text_size(ui_px(11.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(lang_code),
-                ),
             )
     }
 }

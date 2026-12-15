@@ -97,6 +97,7 @@ use self::oracle_offload::*;
 use self::protocol::*;
 use self::protocol_modern::*;
 use self::schemas_core::*;
+pub(crate) use self::schemas_core::launch_inventory;
 use self::schemas_domain::*;
 use self::schemas_ext::*;
 use self::schemas_pc::*;

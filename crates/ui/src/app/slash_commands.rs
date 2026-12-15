@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(super) const REVIEW: &str = "Revisa el diff Git actual. Busca fallos y riesgos, indica archivos y pruebas pendientes. No modifiques archivos.";
+
+pub(super) const PLAN: &str = "Analiza y propone un plan concreto sin modificar archivos.";
+
 impl AgentCockpitApp {
     pub(in crate::app) fn execute_slash(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((command, args)) = orchestrator_runtime::slash::parse(text) else { return false; };
@@ -421,7 +425,6 @@ impl AgentCockpitApp {
                     .unwrap_or_else(|| self.working_dir.clone());
                 match orchestrator_runtime::skills_sync::scaffold_spec(&dir, args) {
                     Ok(spec_dir) => {
-                        self.set_access_temporary(PermissionProfile::SafeReadOnly);
                         self.command_result(
                             format!(
                                 "Spec-Driven creado en `{}` (`requirements.md`, `design.md`, `tasks.md`). Edítalo o pídele a la IA que lo complete antes de tocar código.",
@@ -766,11 +769,10 @@ impl AgentCockpitApp {
             }
             "plan" | "review" | "init" => {
                 let instruction = match command {
-                    "plan" => "Analiza y propone un plan concreto sin modificar archivos.",
-                    "review" => "Revisa el diff Git actual. Busca fallos y riesgos, indica archivos y pruebas pendientes. No modifiques archivos.",
+                    "plan" => PLAN,
+                    "review" => REVIEW,
                     _ => "Lee el proyecto y prepara o actualiza AGENTS.md con comandos reales de compilación, pruebas y convenciones. Conserva las instrucciones existentes.",
                 };
-                if command != "init" { self.set_access_temporary(PermissionProfile::SafeReadOnly); }
                 self.quick_send(&format!("{instruction}\n{args}"), window, cx);
             }
             _ => self.command_result("Acción aún no disponible en esta fase.".into(), cx),

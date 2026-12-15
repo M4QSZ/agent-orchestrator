@@ -200,7 +200,7 @@ fn default_ui_language() -> String {
 }
 
 fn default_profile() -> String {
-    "accept_edits".into()
+    "full_access".into()
 }
 
 fn default_effort() -> String {

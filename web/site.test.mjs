@@ -262,7 +262,10 @@ test("suite app colours match the website, native pickers and desktop themes", (
   assert.equal(selected.length, 5);
   const swift = read("../ios/CockpitMobile/Core/CockpitTheme.swift");
   const kotlin = read("../android/app/src/main/java/com/cockpit/mobile/CockpitTheme.kt");
-  const rust = read("../crates/ui/src/theme/suite_presets.rs");
+  const hues = new Map([...read("../crates/ui/src/theme/presets.rs")
+    .matchAll(/const (\w+): u32 = (0x[\da-fA-F]{6});/g)].map(([, key, value]) => [key, value]));
+  const rust = read("../crates/ui/src/theme/suite_presets.rs")
+    .replace(/signature_hues::(\w+)/g, (_, key) => hues.get(key));
   for (const t of selected) {
     const scope = t.id === "suite-obliterate" ? ":root" : "#" + t.name.toLowerCase();
     const block = css.split(scope + " {")[1].split("}")[0];

@@ -43,6 +43,7 @@ pub use split_store::{
     load_workspace_state, load_workspace_state_in, save_split_workspace_state_in,
     save_workspace_state, save_workspace_state_durable,
 };
+pub mod spaces;
 pub use types::{
     ARCHIVE_RETENTION_DAYS, AppDataCleanupReport, CliRecoveryResult, MergeReport, ProjectSection,
     SavedAttachment, SavedMarathonState, SavedModelSelection, SavedModifiedFile, SavedQueuedPrompt,

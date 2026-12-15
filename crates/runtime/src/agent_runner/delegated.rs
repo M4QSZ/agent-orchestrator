@@ -287,6 +287,7 @@ pub fn run_delegated_subagent(
         }
         cmd.env(k, v);
     }
+    cmd.envs(super::access_env(&spec));
     for &key in super::COORD_KEYS {
         cmd.env_remove(key);
     }

@@ -51,6 +51,6 @@ sync("ios/project.yml", 'MARKETING_VERSION: "', build_prefix='CURRENT_PROJECT_VE
 sync("android/app/build.gradle.kts", 'versionName = "', build_prefix="versionCode = ")
 sync("scripts/build-installer.ps1", "AppVersion=")
 sync("scripts/installer.iss", '#define MyAppVersion "')
-sync("scripts/setup-macos.sh", "<string>", count=2)
+# setup-macos.sh reads Cargo.toml or the bundled Info.plist at install time.
 sync("scripts/winget/update-manifest.ps1", '$Version = "')
 sync("README.md", "Download_v", "Download Cockpit v", "Direct Download (`v")

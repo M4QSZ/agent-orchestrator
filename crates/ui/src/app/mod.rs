@@ -148,6 +148,8 @@ mod routing_picker;
 mod runtime_events;
 mod runtime_events_complete;
 mod runtime_events_usage;
+mod spaces;
+mod persistence_mode;
 mod sidebar;
 mod sidebar_footer;
 mod sidebar_footer_menu;

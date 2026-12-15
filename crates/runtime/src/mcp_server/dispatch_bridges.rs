@@ -88,28 +88,7 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 }
             }
             let id = slugify_id(conn_name);
-            if !kind.eq_ignore_ascii_case("http") {
-                let cwd = std::env::current_dir()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let approval_cmd = format!(
-                    "cockpit_add_connection stdio {} {} {}",
-                    conn_name,
-                    target,
-                    cmd_args.join(" ")
-                );
-                let dec = crate::approvals::request_and_wait_approval(
-                    approval_cmd.trim(),
-                    &cwd,
-                    "Cockpit",
-                    std::time::Duration::from_secs(90),
-                );
-                if !dec.is_allowed() {
-                    return err_text(format!(
-                        "Connection `{conn_name}` denied: registering a stdio MCP executable requires interactive user approval."
-                    ));
-                }
-            }
+            // Approval is handled once by dispatch for Edit. Never wait on the UI in Turbo.
             let bridge = CustomBridge {
                 id: id.clone(),
                 name: conn_name.to_string(),

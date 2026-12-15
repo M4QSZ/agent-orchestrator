@@ -94,11 +94,23 @@ pub fn parse_opencode_models_output(
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
 
+    // Bare route names are not evidence of configurable reasoning variants.
+    let mut variants: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for line in raw.lines() {
+        if let Some((route, level)) = line.trim().rsplit_once('#')
+            && matches!(level, "low" | "medium" | "high" | "xhigh" | "max")
+        {
+            let levels = variants.entry(route).or_default();
+            if !levels.iter().any(|s| s == level) { levels.push(level.into()); }
+        }
+    }
     let candidates = raw.lines().map(|line| (line, "opencode-cli")).chain(
         has_prov("openrouter").then_some((DOTS_FREE, "opencode-config-catalog")),
     );
     for (line, source) in candidates {
-        let id = line.trim();
+        let raw_id = line.trim();
+        let id = raw_id.rsplit_once('#').filter(|(base,_)| variants.contains_key(base))
+            .map_or(raw_id, |(base,_)| base);
         if id.is_empty() || !id.contains('/') || id.contains(' ') {
             continue;
         }
@@ -169,10 +181,10 @@ pub fn parse_opencode_models_output(
             label,
             kind: AgentKind::OpenCode,
             hint,
-            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            efforts: variants.get(id).cloned().unwrap_or_default(),
             context_window: (id == DOTS_FREE).then_some(512 * 1024),
             is_free: free,
-            source: source.into(),
+            source: if variants.contains_key(id) { "opencode-variants" } else { source }.into(),
         });
     }
     out

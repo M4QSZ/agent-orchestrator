@@ -169,7 +169,7 @@ pub fn refresh_discovered_models_with_options(
             parse_opencode_models_output(raw, &connected)
         })
         .unwrap_or_default();
-    let oc_has_live_cli = oc_models.iter().any(|m| m.source == "opencode-cli");
+    let oc_has_live_cli = oc_models.iter().any(|m| matches!(m.source.as_str(), "opencode-cli" | "opencode-variants"));
     if !oc_has_live_cli {
         push_all(prev_for(AgentKind::OpenCode));
     } else {

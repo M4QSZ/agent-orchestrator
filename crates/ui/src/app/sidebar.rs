@@ -54,6 +54,7 @@ impl AgentCockpitApp {
         let pinned_threads: Vec<&ChatThread> = self
             .threads
             .iter()
+            .filter(|t| self.visible_chat(t))
             .filter(|t| t.pinned && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
         let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
@@ -63,6 +64,7 @@ impl AgentCockpitApp {
         let recent_threads: Vec<&ChatThread> = self
             .threads
             .iter()
+            .filter(|t| self.visible_chat(t))
             .filter(|t| {
                 !t.is_assistant_bot
                     && !t.archived
@@ -74,12 +76,14 @@ impl AgentCockpitApp {
         let archived_threads: Vec<&ChatThread> = self
             .threads
             .iter()
+            .filter(|t| self.visible_chat(t))
             .filter(|t| t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
         let archived_count = archived_threads.len();
         let starred_count: usize = self
             .threads
             .iter()
+            .filter(|t| self.visible_chat(t))
             .filter(|t| !t.is_trashed())
             .flat_map(|t| t.turns.iter())
             .filter(|tu| !tu.is_user && tu.starred)
@@ -108,6 +112,7 @@ impl AgentCockpitApp {
                 project_folders.push(t.working_dir.clone());
             }
         }
+        project_folders.retain(|p| self.in_space(p));
         let can_close_project = project_folders.len() > 1;
 
         let pal = crate::theme::current_palette();
@@ -607,7 +612,7 @@ impl AgentCockpitApp {
                         // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
                         let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
                         for th in &self.threads {
-                            if th.archived || th.is_trashed() {
+                            if !self.visible_chat(th) || th.archived || th.is_trashed() {
                                 continue;
                             }
                             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
@@ -911,7 +916,7 @@ impl AgentCockpitApp {
                                             matched.sort_by_key(|(_, folder)| {
                                                 std::cmp::Reverse(self.pinned_projects.contains(folder))
                                             });
-                                            section_blocks.push((s_ix, matched));
+                                            if !matched.is_empty() || (sec.projects.is_empty() && self.spaces.active == 0) { section_blocks.push((s_ix, matched)); }
                                         }
                                         let mut pinned_unassigned: Vec<(usize, PathBuf)> = Vec::new();
                                         let mut unassigned_folders: Vec<(usize, PathBuf)> = Vec::new();
@@ -1059,7 +1064,7 @@ impl AgentCockpitApp {
                                         )
                                     })
                                     // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
-                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot && !t.archived && !t.is_trashed()), |col| {
+                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| self.visible_chat(t) && !t.is_assistant_bot && !t.archived && !t.is_trashed()), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let recents_collapsed = self.recents_collapsed;
@@ -1087,7 +1092,8 @@ impl AgentCockpitApp {
                                                         .border_color(cx.theme().primary)
                                                 })
                                                 .on_drop(cx.listener(|this, dragged: &DraggedThread, _, cx| {
-                                                    this.move_thread_to_dir(dragged.thread_id, general_chat_dir(), cx);
+                                                    let dir = this.space_chat_dir();
+                                                    this.move_thread_to_dir(dragged.thread_id, dir, cx);
                                                 }))
                                                 .child(
                                                     h_flex()

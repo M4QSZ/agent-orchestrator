@@ -226,6 +226,9 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     // TaskPlanUpdated events, but this process must never write project files.
     let read_only = current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly;
     let thread = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+    // Concurrent test clients have no independent process environment.
+    #[cfg(test)]
+    let thread = format!("{thread}:{:?}", std::thread::current().id());
     // Delegates inherit their parent's thread ID. Never let them replace its plan.
     let persist_path = if read_only || depth > 0 {
         None

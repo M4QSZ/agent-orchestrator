@@ -76,7 +76,7 @@ impl AgentCockpitApp {
             let projects_n = app
                 .open_projects
                 .iter()
-                .filter(|p| !is_general_chat_dir(p))
+                .filter(|p| app.in_space(p) && !is_general_chat_dir(p))
                 .count();
             let repo = app.cockpit_repo_root.clone();
             let in_repo = repo.as_ref().is_some_and(|r| r == &app.working_dir);

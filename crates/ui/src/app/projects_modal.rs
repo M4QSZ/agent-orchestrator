@@ -44,7 +44,7 @@ impl AgentCockpitApp {
                 } else {
                     self.open_projects
                         .iter()
-                        .find(|p| !is_general_chat_dir(p))
+                        .find(|p| self.in_space(p) && !is_general_chat_dir(p))
                         .cloned()
                 }
             })
@@ -129,6 +129,7 @@ impl AgentCockpitApp {
 
     /// Aplica los defaults configurados en `<proyecto>/.cockpit/project.json` al abrir un chat nuevo.
     pub(in crate::app) fn apply_project_defaults_for_new_chat(&mut self, dir: &Path) {
+        self.access = self.default_access;
         if is_general_chat_dir(dir) {
             return;
         }
@@ -191,7 +192,7 @@ impl AgentCockpitApp {
             let mut list: Vec<PathBuf> = self
                 .open_projects
                 .iter()
-                .filter(|p| !is_general_chat_dir(p))
+                .filter(|p| self.in_space(p) && !is_general_chat_dir(p))
                 .cloned()
                 .collect();
             if !is_general_chat_dir(&self.working_dir) && !list.contains(&self.working_dir) {
@@ -200,6 +201,7 @@ impl AgentCockpitApp {
             if !is_general_chat_dir(&selected_dir) && !list.contains(&selected_dir) {
                 list.insert(0, selected_dir.clone());
             }
+            list.retain(|p|self.in_space(p));
             list
         } else {
             Vec::new()
@@ -737,7 +739,7 @@ impl AgentCockpitApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(muted)
-                                                .child(crate::i18n::tr(lang, "Effort", "Esfuerzo")),
+                                                .child(crate::i18n::tr(lang, "Effort for new chats", "Esfuerzo para chats nuevos")),
                                         )
                                         .child(
                                             h_flex()

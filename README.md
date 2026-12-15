@@ -4,7 +4,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 <p align="center">
   <a href="https://ckpit.pages.dev"><img src="https://img.shields.io/badge/Official_Website-ckpit.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
-  <a href="https://ckpit.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.116-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.116" /></a>
+  <a href="https://ckpit.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.117-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.117" /></a>
   <a href="https://ckpit.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
@@ -37,13 +37,19 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 Download directly from **[ckpit.pages.dev/#descargar](https://ckpit.pages.dev/#descargar)** or grab the latest release binary below:
 
-| Platform | Direct Download (`v0.2.116`) |
+| Platform | Direct Download (`v0.2.117`) |
 |---|---|
 | **Windows 10/11 (x64)** | [Download `Cockpit-windows-x86_64.zip`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-windows-x86_64.zip) |
 | **macOS (Apple Silicon)** | [Download `Cockpit-macos-arm64.dmg`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-macos-arm64.dmg) |
 | **Linux (x86_64)** | [Download `Cockpit-linux-x86_64.tar.gz`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-linux-x86_64.tar.gz) |
 | **Android 8.0+** | [Download `Cockpit-android-debug.apk`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-android-debug.apk) |
 | **iOS 16+ (personal signing required)** | [Download `Cockpit-iOS.ipa`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-iOS.ipa) |
+
+### Desktop spaces and permissions
+
+Open **Spaces** in the header to create a workspace. The original projects and chats start in **General**. Select a project or a standalone chat, open **Spaces** and use **Move project** or **Move chat** beside its destination. Moving a project groups its conversations without moving its files. Each space remembers its name, emoji or initials, instructions and appearance. Assistants remain available across spaces. Spaces organize views and are not security boundaries.
+
+**Persistent mode** is enabled per space. It can continue a local turn with unfinished tasks, up to 12 automatic follow-ups. Cancellation, blocked tasks, a paused queue and repeated lack of progress stop continuation. **Read** restricts changes. **Edit** allows project edits and routine commands. **Turbo** gives local tools full access without Cockpit prompts and is the initial desktop default. Choose Read or Edit before opening untrusted work. Operating system and provider consent still apply. Change the language under **Settings**.
 
 ### Personal assistants
 

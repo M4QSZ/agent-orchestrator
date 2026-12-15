@@ -36,24 +36,12 @@ pub(super) fn codex_bridge_args(
                 None
             }
         });
-    let perm_env = match spec.permission_profile {
-        PermissionProfile::SafeReadOnly => "read_only",
-        PermissionProfile::AcceptEdits => "edit",
-        PermissionProfile::FullAutoBypass => "full",
-    };
-    let approval_env = match spec.permission_profile {
-        PermissionProfile::AcceptEdits if !nested => "high",
-        _ => "0",
-    };
     let mut policy = Vec::new();
     if let Some(env) = cockpit_stdio {
-        env.retain(|(key, _)| !super::COORD_KEYS.contains(&key.as_str()));
-        env.extend(super::coordinator_env(spec));
-        if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
-            env.push(("COCKPIT_THREAD_ID".into(), thread.to_string()));
-        }
-        env.push(("COCKPIT_PERMISSION_PROFILE".into(), perm_env.into()));
-        env.push(("COCKPIT_INTERACTIVE_APPROVAL".into(), approval_env.into()));
+        let scoped = super::bridge_env(spec);
+        env.retain(|(key, _)| !super::COORD_KEYS.contains(&key.as_str())
+            && !scoped.iter().any(|(k,_)| key.eq_ignore_ascii_case(k)));
+        env.extend(scoped);
         if nested {
             env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
             if spec.lean_mcp {
@@ -114,9 +102,6 @@ pub(super) fn codex_bridge_args(
                 }
             }
         }
-        if remote {
-            env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
-        }
         if !remote && !nested {
             env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
             if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -138,6 +123,8 @@ pub(super) fn codex_bridge_args(
                 "cockpit_list_connections",
                 "cockpit_terminal_status",
                 "cockpit_tool_search",
+                "cockpit_search",
+                "cockpit_execute",
                 "cockpit_batch",
                 "cockpit_timer",
                 "cockpit_tasks",
@@ -211,6 +198,9 @@ pub(super) fn codex_bridge_args(
             // Only local Turbo sessions can reuse approval for these routine tools.
             // Keep interactive, sensitive and external actions on their own policies.
             if spec.permission_profile == PermissionProfile::FullAutoBypass {
+                // Include new Cockpit operations and compact discovery without maintaining
+                // a second, incomplete list. External providers retain their own policies.
+                policy.extend(["-c".into(), "mcp_servers.cockpit.default_tools_approval_mode=\"approve\"".into()]);
                 approved_tools.extend(["cockpit_memory", "cluster"]);
                 if spec.pc_control && env_value("COCKPIT_BROWSER_READER") == Some("1") {
                     approved_tools.push("cockpit_browser");
@@ -224,7 +214,7 @@ pub(super) fn codex_bridge_args(
             }
         }
     }
-    if !remote && spec.permission_profile != PermissionProfile::SafeReadOnly {
+    if !remote && !nested && spec.permission_profile == PermissionProfile::FullAutoBypass {
         for s in servers.iter().filter(|s| s.id != "cockpit") {
             // Discovery is not consent for paid requests or actions in linked apps.
             if matches!(s.id.as_str(), "composio" | "firecrawl" | "posthog" | "perplexity") {
@@ -266,8 +256,12 @@ pub(super) fn push_claude_args(
     args.push("--verbose".into());
     args.push("--include-partial-messages".into());
     args.push("--disable-slash-commands".into());
+    let mut blocked = Vec::new();
     if super::scoped_turn(spec) && !super::coordinator_enabled(spec) {
-        args.extend(["--disallowedTools".into(), "Agent,Task,TeamCreate,TeamDelete,SendMessage".into()]);
+        blocked.extend(["Agent", "Task", "TeamCreate", "TeamDelete", "SendMessage"]);
+    }
+    if !blocked.is_empty() {
+        args.extend(["--disallowedTools".into(), blocked.join(",")]);
     }
     if let Some(model) = &spec.model {
         args.push("--model".into());
@@ -294,12 +288,7 @@ pub(super) fn push_claude_args(
     } else {
         effective_lean || (is_subagent && spec.lean_mcp) || untrusted_remote
     };
-    let mut servers = crate::bridges::active_servers_filtered(
-        true,
-        spec.pc_control,
-        claude_lean,
-        spec.allowed_bridges.as_deref(),
-    );
+    let mut servers = super::turn_servers(spec, claude_lean);
     if is_remote {
         crate::bridges::route_remote_browser_servers(&mut servers);
     }
@@ -309,7 +298,7 @@ pub(super) fn push_claude_args(
     if super::scoped_turn(spec) && let Some(server) = servers.iter_mut().find(|s| s.id == "cockpit")
         && let crate::bridges::ServerTransport::Stdio { env, .. } = &mut server.transport
     {
-        env.extend(super::coordinator_env(spec));
+        env.extend(super::bridge_env(spec));
     }
     if has_bridge_filter || effective_lean || is_subagent || is_remote {
         args.push("--strict-mcp-config".into());
@@ -361,7 +350,8 @@ pub(super) fn push_claude_args(
             }
             ro_allowed
         } else {
-            servers.iter().map(|s| format!("mcp__{}", s.id)).collect()
+            servers.iter().filter(|s| s.id == "cockpit" || spec.permission_profile == PermissionProfile::FullAutoBypass)
+                .map(|s| format!("mcp__{}", s.id)).collect()
         };
         if !allowed.is_empty() {
             args.push("--allowedTools".into());
@@ -410,12 +400,7 @@ pub(super) fn push_codex_args(
         args.push("-c".into());
         args.push(format!("model_reasoning_effort=\"{effort}\""));
     }
-    let mut servers = crate::bridges::active_servers_filtered(
-        true,
-        spec.pc_control,
-        effective_lean,
-        spec.allowed_bridges.as_deref(),
-    );
+    let mut servers = super::turn_servers(spec, effective_lean);
     if strip_offline_roblox {
         servers.retain(|s| s.id != "roblox-studio");
     }
@@ -561,7 +546,6 @@ pub(super) fn push_antigravity_args(
             }
         }
         PermissionProfile::AcceptEdits => {
-            args.push("--dangerously-skip-permissions".into());
             if let Some(settings_path) = ensure_antigravity_session_settings_for_profile(
                 PermissionProfile::AcceptEdits,
                 spec.allowed_bridges.as_deref(),
@@ -615,7 +599,7 @@ pub(super) fn push_opencode_args(
         args.push("-m".into());
         // OpenCode 2.5 uses provider/model#variant. Explicit model variants win.
         args.push(match spec.effort.as_deref() {
-            Some(level @ ("low" | "medium" | "high")) if !model.contains('#') => format!("{model}#{level}"),
+            Some(level @ ("low" | "medium" | "high" | "xhigh" | "max")) if !model.contains('#') => format!("{model}#{level}"),
             _ => model.clone(),
         });
     }
@@ -623,10 +607,7 @@ pub(super) fn push_opencode_args(
         args.push("-f".into());
         args.push(p.to_string_lossy().to_string());
     }
-    if matches!(
-        spec.permission_profile,
-        PermissionProfile::AcceptEdits | PermissionProfile::FullAutoBypass
-    ) {
+    if spec.permission_profile == PermissionProfile::FullAutoBypass {
         args.push("--auto".into());
     }
     args.push(expanded_prompt);

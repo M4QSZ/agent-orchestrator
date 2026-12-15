@@ -200,18 +200,10 @@ fn locate_macos_cockpit_bundle() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn sync_macos_app_bundle(exe_path: &Path, log_path: &Path) -> Option<PathBuf> {
-    let app_bundle = locate_macos_cockpit_bundle()?;
-    let target_bin = app_bundle.join("Contents/MacOS/Cockpit");
-    if let Err(e) = atomic_swap_binary(exe_path, &target_bin, "Cockpit", log_path) {
-        append_log(
-            log_path,
-            &format!("Could not update macOS bundle {}: {e}", app_bundle.display()),
-        );
-        return None;
-    }
-    super::ota::resign_mac_app_with_local_identity(&app_bundle, log_path);
-    Some(app_bundle)
+fn sync_macos_app_bundle(exe_path: &Path, log_path: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(bundle) = locate_macos_cockpit_bundle() else { return Ok(None); };
+    super::ota::stage_mac_rebuild(&bundle, exe_path, log_path)?;
+    Ok(Some(bundle))
 }
 
 fn run_cargo_step(repo_root: &Path, args: &[String], log_path: &Path) -> i32 {
@@ -253,6 +245,7 @@ fn run_cargo_step(repo_root: &Path, args: &[String], log_path: &Path) -> i32 {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn atomic_swap_binary(src: &Path, dest: &Path, backup_prefix: &str, log_path: &Path) -> Result<(), String> {
     let Some(parent) = dest.parent() else {
         return Err(format!("Destino sin carpeta padre: {}", dest.display()));
@@ -522,16 +515,29 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
     }
 
     #[cfg(target_os = "macos")]
-    let mac_app_bundle = sync_macos_app_bundle(&exe_path, &log_path);
+    let mac_app_bundle = match sync_macos_app_bundle(&exe_path, &log_path) {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            append_log(&log_path, &format!("ABORTED: macOS update failed before relaunch: {e}"));
+            return 1;
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     let mac_app_bundle: Option<PathBuf> = None;
 
-    let stable_mcp_exe = if let Some(ref bundle) = mac_app_bundle {
-        // On macOS keep MCP inside the signed `.app` bundle so TCC inherits `com.cockpit.desktop`.
-        bundle.join("Contents/MacOS/Cockpit")
-    } else if cfg!(target_os = "macos") {
-        exe_path.clone()
-    } else {
+    #[cfg(target_os = "macos")]
+    let stable_mcp_exe = match &mac_app_bundle {
+        Some(bundle) => match super::ota::mac_bundle_executable(bundle) {
+            Ok(exe) => exe,
+            Err(error) => {
+                append_log(&log_path, &format!("ABORTED: {error}"));
+                return 1;
+            }
+        },
+        None => exe_path.clone(),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let stable_mcp_exe = {
         let stable_mcp_target = crate::bridges::stable_cockpit_mcp_target();
         match atomic_swap_binary(&exe_path, &stable_mcp_target, "cockpit-mcp", &log_path) {
             Ok(()) => stable_mcp_target,

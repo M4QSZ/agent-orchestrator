@@ -323,6 +323,8 @@ fn default_theme_glass() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWorkspaceState {
     #[serde(default)]
+    pub spaces: super::spaces::Spaces,
+    #[serde(default)]
     pub open_projects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub project_sections: Vec<ProjectSection>,
@@ -395,6 +397,7 @@ pub struct SavedWorkspaceState {
 impl Default for SavedWorkspaceState {
     fn default() -> Self {
         Self {
+            spaces: Default::default(),
             open_projects: Vec::new(),
             project_sections: Vec::new(),
             active_working_dir: String::new(),

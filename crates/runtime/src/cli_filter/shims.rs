@@ -234,6 +234,24 @@ pub fn prepend_cli_shims_to_path(
     std::env::join_paths(dirs).ok()
 }
 
+// A redirected build log is an artifact. The chat preview may be shortened,
+// but file output must keep the original streams, ordering and exit status.
+fn writing_log_file() -> bool {
+    #[cfg(unix)]
+    fn regular(stream: impl std::os::fd::AsFd) -> bool {
+        stream.as_fd().try_clone_to_owned().map(std::fs::File::from)
+            .and_then(|f| f.metadata()).is_ok_and(|m| m.is_file())
+    }
+    #[cfg(windows)]
+    fn regular(stream: impl std::os::windows::io::AsHandle) -> bool {
+        stream.as_handle().try_clone_to_owned().map(std::fs::File::from)
+            .and_then(|f| f.metadata()).is_ok_and(|m| m.is_file())
+    }
+    #[cfg(not(any(unix, windows)))]
+    fn regular<T>(_: T) -> bool { false }
+    regular(std::io::stdout()) || regular(std::io::stderr())
+}
+
 /// Ejecuta un subproceso directamente con filtrado determinista de salidas y registra ahorros reales en telemetría.
 pub fn run_cli_filter_exec(args: &[String]) -> i32 {
     let Some((prog, rest)) = args.split_first() else {
@@ -255,7 +273,7 @@ pub fn run_cli_filter_exec(args: &[String]) -> i32 {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    if !should_filter_cli_command(prog, rest) {
+    if !should_filter_cli_command(prog, rest) || writing_log_file() {
         return cmd
             .status()
             .map(|s| s.code().unwrap_or(1))

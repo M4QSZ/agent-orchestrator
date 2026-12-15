@@ -517,85 +517,140 @@ fn parse_keychain_cert_sha1(output: &str) -> Option<String> {
     None
 }
 
-/// Re-firma el `.app` con el certificado local estable (`Cockpit Local Signer`) si existe en el
-/// Keychain del usuario, evitando que macOS TCC invalide permisos (Accesibilidad, Pantalla,
-/// Archivos, Micrófono) tras cada actualización OTA o auto-rebuild al cambiar el `cdhash` ad-hoc.
+// A changed code requirement makes an update a different app for macOS privacy.
+// Compare the signed candidates, not the mutable name of a keychain entry.
 #[cfg(target_os = "macos")]
-pub(crate) fn resign_mac_app_with_local_identity(app_path: &Path, log_path: &Path) {
-    let macos_dir = app_path.join("Contents/MacOS");
-    let primary_bin = macos_dir.join("Cockpit");
-    let stray_bin = macos_dir.join("orchestrator-ui");
-    if primary_bin.is_file() && stray_bin.is_file() {
-        let _ = fs::remove_file(&stray_bin);
-    }
-    let mut clear_q = Command::new("xattr");
-    clear_q.args(["-dr", "com.apple.quarantine"]).arg(app_path);
-    let _ = run_hidden(&mut clear_q);
-
-    let cert_name = std::env::var("COCKPIT_SIGN_IDENTITY")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Cockpit Local Signer".to_string());
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return;
-    };
-    let keychain = home.join("Library/Keychains/login.keychain-db");
-    if !keychain.is_file() {
-        return;
-    }
-    let mut find = Command::new("security");
-    find.args(["find-certificate", "-a", "-c", &cert_name, "-Z"])
-        .arg(&keychain);
-    let Ok(out) = run_hidden(&mut find) else {
-        return;
-    };
-    if !out.status.success() {
-        return;
-    }
-    let Some(sha1) = parse_keychain_cert_sha1(&String::from_utf8_lossy(&out.stdout)) else {
-        return;
-    };
-    let mut sign = Command::new("codesign");
-    sign.args(["--force", "--deep", "--sign", &sha1])
-        .arg(app_path);
-    match run_hidden(&mut sign) {
-        Ok(res) if res.status.success() => {
-            if let Err(err) = verify_macos_codesign(app_path) {
-                append_log(
-                    log_path,
-                    &format!("Local re-sign verification warning ({cert_name}): {err}"),
-                );
-            } else {
-                append_log(
-                    log_path,
-                    &format!("Re-signed macOS bundle with local identity {cert_name} ({sha1}) to preserve TCC permissions."),
-                );
-                let mut anchor = Command::new("codesign");
-                anchor
-                    .args(["-v", "-R=anchor trusted"])
-                    .arg(app_path);
-                if run_hidden(&mut anchor).is_ok_and(|o| !o.status.success()) {
-                    append_log(
-                        log_path,
-                        &format!("WARNING: '{cert_name}' is not trusted in System.keychain; run `scripts/sign-macos-app.sh --trust {}` once so macOS TCC persists permissions.", app_path.display()),
-                    );
-                }
+fn mac_requirement(app: &Path) -> Result<Option<String>, String> {
+    let mut cmd = Command::new("/usr/bin/codesign");
+    cmd.args(["-dr", "-"]).arg(app);
+    let out = run_hidden(&mut cmd)?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if out.status.success() {
+        for line in stderr.lines().chain(stdout.lines()).map(str::trim) {
+            if line.starts_with("# designated => cdhash ") {
+                return Ok(None);
+            }
+            if let Some(requirement) = line.strip_prefix("designated => ") {
+                return Ok(Some(requirement.to_owned()));
             }
         }
-        Ok(res) => {
-            append_log(
-                log_path,
-                &format!(
-                    "Local re-sign skipped ({cert_name}): {}",
-                    String::from_utf8_lossy(&res.stderr).trim()
-                ),
-            );
+    }
+    Err(format!("No se pudo comprobar la identidad de {}", app.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn mac_plist_value(app: &Path, key: &str) -> Result<String, String> {
+    let mut cmd = Command::new("/usr/bin/plutil");
+    cmd.args(["-extract", key, "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"));
+    let out = run_hidden(&mut cmd)?;
+    if !out.status.success() {
+        return Err(format!("Info.plist inválido ({key})"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mac_bundle_executable(bundle: &Path) -> Result<PathBuf, String> {
+    let name = mac_plist_value(bundle, "CFBundleExecutable")?;
+    if !name.eq_ignore_ascii_case("cockpit") {
+        return Err("Ejecutable de Cockpit inválido.".into());
+    }
+    let dest = bundle.join("Contents/MacOS").join(name);
+    if dest.is_symlink() || !dest.is_file() {
+        return Err("Ejecutable de Cockpit no disponible.".into());
+    }
+    Ok(dest)
+}
+
+#[cfg(target_os = "macos")]
+fn prepare_mac_identity(
+    candidate: &Path,
+    installed: &Path,
+    log_path: &Path,
+    rebuilt: bool,
+) -> Result<(), String> {
+    mac_bundle_executable(candidate)?;
+    let incoming = mac_plist_value(candidate, "CFBundleIdentifier")?;
+    let supported = |id: &str| matches!(id, "com.m4qsz.cockpit" | "com.cockpit.desktop");
+    if !supported(&incoming) {
+        return Err("Identificador de Cockpit inválido.".into());
+    }
+    let (target_id, old) = if installed.exists() {
+        verify_macos_codesign(installed)?;
+        let id = mac_plist_value(installed, "CFBundleIdentifier")?;
+        if !supported(&id) {
+            return Err("Identidad de instalación desconocida.".into());
         }
-        Err(err) => {
-            append_log(log_path, &format!("Local re-sign skipped ({cert_name}): {err}"));
+        (id, mac_requirement(installed)?)
+    } else {
+        (incoming.clone(), None)
+    };
+
+    if !rebuilt && incoming == target_id && old.is_some() && mac_requirement(candidate)? == old {
+        return Ok(());
+    }
+
+    let cert_name = std::env::var("COCKPIT_SIGN_IDENTITY").unwrap_or_else(|_| "Cockpit Local Signer".into());
+    let mut find = Command::new("/usr/bin/security");
+    find.args(["find-certificate", "-a", "-c", &cert_name, "-Z"]);
+    let cert = run_hidden(&mut find)
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_keychain_cert_sha1(&String::from_utf8_lossy(&o.stdout)));
+    if cert.is_none() && !rebuilt && old.is_none() && target_id == incoming {
+        // An original distribution without a local identity can retain its verified signature.
+        return verify_macos_codesign(candidate);
+    }
+    let sha1 =
+        cert.ok_or_else(|| format!("Falta la identidad {cert_name}. Se conserva la app instalada."))?;
+    if incoming != target_id {
+        let mut change = Command::new("/usr/bin/plutil");
+        change
+            .args(["-replace", "CFBundleIdentifier", "-string", &target_id])
+            .arg(candidate.join("Contents/Info.plist"));
+        if !run_hidden(&mut change)?.status.success() {
+            return Err("No se pudo conservar el identificador de la app.".into());
         }
     }
+    let mut sign = Command::new("/usr/bin/codesign");
+    sign.args(["--force", "--deep", "--sign", &sha1]).arg(candidate);
+    let out = run_hidden(&mut sign)?;
+    if !out.status.success() {
+        return Err(format!(
+            "No se cambió la app. Falló la firma: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    verify_macos_codesign(candidate)?;
+    let new = mac_requirement(candidate)?;
+    if new.is_none() || (old.is_some() && old != new) {
+        return Err("La actualización cambiaría la identidad de macOS. Se conserva la app actual.".into());
+    }
+    append_log(
+        log_path,
+        &format!("macOS identity verified before replacement: {target_id}"),
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn stage_mac_rebuild(installed: &Path, exe: &Path, log: &Path) -> Result<(), String> {
+    let dir = tempfile::Builder::new()
+        .prefix("cockpit-stage-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let candidate = dir.path().join("Cockpit.app");
+    let mut copy = Command::new("/usr/bin/ditto");
+    copy.arg(installed).arg(&candidate);
+    if !run_hidden(&mut copy)?.status.success() {
+        return Err("No se pudo preparar el paquete macOS.".into());
+    }
+    let dest = mac_bundle_executable(&candidate)?;
+    fs::copy(exe, &dest).map_err(|e| e.to_string())?;
+    prepare_mac_identity(&candidate, installed, log, true)?;
+    swap_mac_app_bundle(&candidate, installed, log)
 }
 
 fn clear_macos_quarantine(path: &Path) -> Result<(), String> {
@@ -1363,7 +1418,7 @@ fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Resul
         return Err("Ruta de actualización contiene caracteres de control no permitidos.".into());
     }
     verify_macos_codesign(src_app)?;
-    resign_mac_app_with_local_identity(src_app, log_path);
+    prepare_mac_identity(src_app, dst_app, log_path, false)?;
 
     if backup_app.exists() {
         let _ = fs::remove_dir_all(&backup_app);
@@ -1390,15 +1445,27 @@ fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Resul
 
     match direct_attempt {
         Ok(()) => {
+            if let Err(e) = clear_macos_quarantine(dst_app) {
+                if backup_app.exists() {
+                    let failed = dst_app.with_extension("app.failed");
+                    fs::rename(dst_app, &failed).map_err(|err| err.to_string())?;
+                    fs::rename(&backup_app, dst_app).map_err(|err| err.to_string())?;
+                }
+                return Err(e);
+            }
             let _ = fs::remove_dir_all(&backup_app);
-            clear_macos_quarantine(dst_app)?;
-            append_log(log_path, &format!("Replaced macOS app bundle -> {}", dst_app.display()));
+            append_log(
+                log_path,
+                &format!("Replaced macOS app bundle -> {}", dst_app.display()),
+            );
             Ok(())
         }
         Err(direct_err) => {
             append_log(
                 log_path,
-                &format!("Direct macOS bundle swap failed ({direct_err}); restoring backup / trying elevated swap..."),
+                &format!(
+                    "Direct macOS bundle swap failed ({direct_err}); restoring backup / trying elevated swap..."
+                ),
             );
             if backup_app.exists() && !dst_app.exists() {
                 let _ = fs::rename(&backup_app, dst_app);
@@ -1887,6 +1954,80 @@ mod unit_tests {
         fs::create_dir_all(&src).unwrap();
         symlink("/etc/passwd", src.join("leak")).unwrap();
         assert!(copy_dir_recursive(&src, &dst).is_err());
+    }
+
+    // Opt in with a signed local fixture. All writes, including the negative
+    // case, are confined to disposable copies of the bundle.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_identity_survives_ota_and_local_rebuild() {
+        let Some(source) = std::env::var_os("COCKPIT_TEST_MAC_BUNDLE") else {
+            return;
+        };
+        let source = PathBuf::from(source);
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("Cockpit.app");
+        let incoming = dir.path().join("Incoming.app");
+        let log = dir.path().join("test.log");
+        let original = mac_requirement(&source).unwrap().unwrap();
+        let id = mac_plist_value(&source, "CFBundleIdentifier").unwrap();
+        let other_id = if id == "com.m4qsz.cockpit" {
+            "com.cockpit.desktop"
+        } else {
+            "com.m4qsz.cockpit"
+        };
+        let clone_app = |dest: &Path| {
+            assert!(
+                Command::new("/usr/bin/ditto")
+                    .arg(&source)
+                    .arg(dest)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        let change_id = |new_id: &str| {
+            assert!(
+                Command::new("/usr/bin/plutil")
+                    .args(["-replace", "CFBundleIdentifier", "-string", new_id])
+                    .arg(incoming.join("Contents/Info.plist"))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert!(
+                Command::new("/usr/bin/codesign")
+                    .args(["--force", "--deep", "--sign", "-"])
+                    .arg(&incoming)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        let check = || {
+            verify_macos_codesign(&installed).unwrap();
+            assert_eq!(mac_plist_value(&installed, "CFBundleIdentifier").unwrap(), id);
+            assert_eq!(mac_requirement(&installed).unwrap().unwrap(), original);
+        };
+        clone_app(&installed);
+        clone_app(&incoming);
+        change_id("invalid.fixture");
+        assert!(swap_mac_app_bundle(&incoming, &installed, &log).is_err());
+        check();
+        change_id(other_id);
+        swap_mac_app_bundle(&incoming, &installed, &log).unwrap();
+        check();
+        stage_mac_rebuild(&installed, Path::new("/usr/bin/true"), &log).unwrap();
+        check();
+        assert!(
+            fs::metadata(mac_bundle_executable(&installed).unwrap())
+                .unwrap()
+                .len()
+                < fs::metadata(mac_bundle_executable(&source).unwrap())
+                    .unwrap()
+                    .len()
+        );
+        println!("macOS identity verified for rejected update, OTA and rebuild: {id}");
     }
 
     #[test]

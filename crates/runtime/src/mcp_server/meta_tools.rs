@@ -2,6 +2,50 @@
 
 use super::*;
 
+// Match everyday desktop/file requests even when the engine searches in Spanish.
+pub(super) fn discovery_terms(name: &str) -> &'static str {
+    match name {
+        "pc_screenshot" => "captura capturas pantalla screenshot screen grab image imagen",
+        "pc_ui_tree" => "accesibilidad inspeccionar controles botones interfaz ui tree accessibility",
+        "pc_act" => "clic click control pulsar escribir interactuar",
+        "pc_launch_app" => "abrir iniciar lanzar programa apps aplicaciones open launch",
+        "pc_list_windows" => "listar ventanas abiertas apps windows running",
+        "pc_focus_window" => "enfocar activar ventana focus",
+        "pc_mouse" => "ratón raton mouse scroll arrastrar",
+        "pc_keyboard" => "teclado teclas atajos keyboard",
+        "fs_read_range" => "leer archivo archivos contenido líneas lineas read files",
+        "fs_tree" => "listar carpeta directorio carpetas árbol directory",
+        "fs_search" => "buscar texto archivos find grep",
+        "fs_patch" => "editar modificar guardar archivo crear parche write edit",
+        "pc_run_command_queued" => "terminal ejecutar comando compilar cola build shell",
+        "cockpit_list_connections" => "conexiones puentes integraciones conectores bridges",
+        _ => "",
+    }
+}
+
+// Screenshots return an image first, followed by dimensions and origin. Keep the
+// original media blocks outside text truncation and out of the reference parser.
+pub(super) fn operation_content(mut result: Value) -> (String, Vec<Value>) {
+    let mut media = Vec::new();
+    let mut text = Vec::new();
+    if let Some(blocks) = result["content"].as_array_mut() {
+        for block in blocks.drain(..) {
+            match block["type"].as_str() {
+                Some("image" | "audio") => media.push(block),
+                _ => if let Some(s) = block["text"].as_str() { text.push(s.to_owned()); }
+            }
+        }
+    }
+    (text.join("\n"), media)
+}
+
+pub(super) fn with_media(mut result: Value, media: Vec<Value>) -> Value {
+    if let Some(content) = result["content"].as_array_mut() {
+        content.extend(media);
+    }
+    result
+}
+
 pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
     let query = args
         .get("query")
@@ -38,6 +82,7 @@ pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u3
                 .to_ascii_lowercase();
             let score = tokens.iter().fold(0usize, |acc, tok| {
                 acc + usize::from(name.contains(tok)) * 3 + usize::from(desc.contains(tok))
+                    + usize::from(discovery_terms(&name).split_whitespace().any(|word| word == *tok)) * 5
             });
             (score > 0).then_some((score, tool))
         })
@@ -151,6 +196,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
         canon_path: Option<String>,
         label: String,
         clipped: String,
+        media: Vec<Value>,
         is_err: bool,
     }
 
@@ -180,7 +226,8 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
 
     let format_step = |step: BatchStepIn, res: Value| -> BatchStepOut {
         let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
-        let text = res["content"][0]["text"].as_str().unwrap_or("");
+        let (body, media) = operation_content(res);
+        let text = body.as_str();
         let filtered_buf;
         let effective = if text.len() > 1_200
             && matches!(
@@ -225,6 +272,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
             canon_path: step.canon_path,
             label,
             clipped,
+            media,
             is_err,
         }
     };
@@ -351,6 +399,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
     }
 
     let mut out = String::new();
+    let media = results.iter_mut().flat_map(|item| item.media.drain(..)).collect();
     for item in results {
         let entry = format!("== {} ==\n{}\n", item.label, item.clipped);
         if out.len() + entry.len() > MAX_TOTAL_CHARS {
@@ -361,11 +410,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
         }
         out.push_str(&entry);
     }
-    if aborted_err {
-        err_text(out)
-    } else {
-        ok_text(out)
-    }
+    with_media(if aborted_err { err_text(out) } else { ok_text(out) }, media)
 }
 
 
@@ -779,5 +824,20 @@ mod discovery_tests {
         );
         assert_eq!(search("fs_fast_context", false, 1).len(), 1);
         assert!(search("cockpit_delegate_agent", false, 1).is_empty());
+    }
+}
+
+#[test]
+fn discovery_and_multimodal_results_survive_compact_tools() {
+    let image = json!({"type":"image","data":"YWJj","mimeType":"image/jpeg"});
+    let (text, media) = operation_content(json!({"content":[image,{"type":"text","text":"origin 0,0"}]}));
+    let result = with_media(ok_text(text), media);
+    assert_eq!(result["content"][0]["text"],"origin 0,0");
+    assert_eq!(result["content"][1],image);
+    for (query, name) in [("captura pantalla","pc_screenshot"),("abrir aplicaciones","pc_launch_app"),("leer archivos","fs_read_range")] {
+        let args = json!({"query":query,"limit":1});
+        for res in [handle_tool_search(&args,true,0), handle_codemode_search(&args,true,0)] {
+            assert!(res["content"][0]["text"].as_str().unwrap().contains(name), "{res}");
+        }
     }
 }

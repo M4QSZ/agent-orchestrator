@@ -178,7 +178,7 @@ pub fn parse_codex_models_cache(json: &str) -> Vec<DiscoveredModel> {
         let clipped_desc: String = desc.chars().take(52).collect();
         let ctx = item.get("context_window").and_then(|v| v.as_u64());
         let prio = item.get("priority").and_then(|v| v.as_i64()).unwrap_or(99);
-        let mut efforts: Vec<String> = item
+        let efforts: Vec<String> = item
             .get("supported_reasoning_levels")
             .and_then(|v| v.as_array())
             .map(|levels| {
@@ -190,9 +190,6 @@ pub fn parse_codex_models_cache(json: &str) -> Vec<DiscoveredModel> {
                     .collect()
             })
             .unwrap_or_default();
-        if efforts.is_empty() {
-            efforts = vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()];
-        }
         let hint = if let Some(c) = ctx {
             format!("{} · {}K ctx", clipped_desc.trim_end_matches('.'), c / 1000)
         } else {

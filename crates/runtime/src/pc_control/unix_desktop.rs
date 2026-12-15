@@ -27,10 +27,7 @@ struct UnixPrevFrame {
 static PREV_UNIX_FRAME: OnceLock<Mutex<Option<UnixPrevFrame>>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
-static MACOS_SCREEN_PERM_REQUESTED: OnceLock<()> = OnceLock::new();
-
-#[cfg(target_os = "macos")]
-fn macos_preflight_screen_capture() -> bool {
+pub(crate) fn macos_preflight_screen_capture() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGPreflightScreenCaptureAccess() -> bool;
@@ -39,14 +36,19 @@ fn macos_preflight_screen_capture() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_request_screen_capture_once() {
-    MACOS_SCREEN_PERM_REQUESTED.get_or_init(|| {
-        #[link(name = "CoreGraphics", kind = "framework")]
-        unsafe extern "C" {
-            fn CGRequestScreenCaptureAccess() -> bool;
-        }
-        let _ = unsafe { CGRequestScreenCaptureAccess() };
-    });
+fn require_screen_capture(granted: bool) -> Result<(), String> {
+    if granted {
+        return Ok(());
+    }
+    Err("macOS aún no permite capturar la pantalla. Usa pc_ui_tree sin reintentar pc_screenshot. Para habilitarlo, ve a Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema. Activa Cockpit en la lista superior o añádelo con + si falta. El permiso de solo audio no incluye la pantalla.".into())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn missing_screen_access_explains_audio_only_and_keeps_ax_available() {
+    let message = require_screen_capture(false).unwrap_err();
+    assert!(message.contains("solo audio") && message.contains("pc_ui_tree"));
+    assert!(require_screen_capture(true).is_ok());
 }
 
 fn temp_png_path() -> PathBuf {
@@ -63,6 +65,11 @@ fn temp_png_path() -> PathBuf {
 fn capture_raw_unix(
     region: Option<(i32, i32, i32, i32)>,
 ) -> Result<(image::RgbImage, i32, i32, i32, i32), String> {
+    // Recheck on each request so a new grant takes effect without caching a
+    // denial. Never start screencapture or create a file before consent.
+    #[cfg(target_os = "macos")]
+    require_screen_capture(macos_preflight_screen_capture())?;
+
     let png = temp_png_path();
     let png_str = png.to_string_lossy().to_string();
 
@@ -125,14 +132,8 @@ fn capture_raw_unix(
             } else {
                 format!(" ({macos_stderr})")
             };
-            if !macos_preflight_screen_capture() {
-                macos_request_screen_capture_once();
-                return Err(format!(
-                    "No se pudo capturar pantalla en macOS{detail}. Activa el permiso en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema → Cockpit y reinicia Cockpit (si se resetea tras actualizar, corre 1 vez `scripts/sign-macos-app.sh --trust /Applications/Cockpit.app`)."
-                ));
-            }
             return Err(format!(
-                "No se pudo capturar pantalla en macOS{detail}. Verifica que la región solicitada esté dentro de una pantalla activa o reinicia Cockpit si acabas de recompilarlo."
+                "No se pudo capturar pantalla en macOS{detail}. Verifica que la región esté dentro de una pantalla activa o usa pc_ui_tree."
             ));
         }
         #[cfg(not(target_os = "macos"))]
@@ -687,7 +688,66 @@ function currentWindow(se, query) {
   try { return resolveWindow(se.applicationProcesses.whose({ visible: true })(), query); }
   catch (e) { return windowAccessError(e); }
 }
+// System Events often reports a role description ("text", "switch") instead
+// of a label. Read the displayed text or toggle state, never editable values.
+function axControlInfo(el, role) {
+  var label = "", identifier = "", state = "";
+  var toggle = role === "AXCheckBox" || role === "AXRadioButton" || role === "AXSwitch";
+  if (role === "AXStaticText") {
+    try {
+      var text = el.value();
+      if (typeof text === "string") label = text.trim();
+    } catch (e) {}
+  }
+  if (!label) { try { label = String(el.title() || "").trim(); } catch (e) {} }
+  if (toggle || (!label && role !== "AXStaticText")) {
+    try { identifier = String(el.attributes.byName("AXIdentifier").value() || "").trim(); } catch (e) {}
+  }
+  if (toggle) {
+    if (!label && /[_-]toggle$/i.test(identifier)) label = identifier.replace(/[_-]toggle$/i, "");
+    try {
+      var v = el.value();
+      if (v === true || v === 1 || v === "1") state = "on";
+      if (v === false || v === 0 || v === "0") state = "off";
+      if (v === 2 || v === "2") state = "mixed";
+    } catch (e) {}
+  }
+  if (!label) { try { label = String(el.description() || "").trim(); } catch (e) {} }
+  return { label: (label || identifier).slice(0, 120), id: identifier.slice(0, 120), state: state };
+}
+function axDisplayName(info) {
+  return info.state ? info.label + " [" + info.state + "]" : info.label;
+}
 "#;
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_ax_reads_visible_labels_and_switches_without_reading_inputs() {
+    let cases = r#"
+var valueReads = 0;
+function control(desc, value, id) {
+  return { title: function() { return ""; }, description: function() { return desc; },
+    value: function() { valueReads++; return value; },
+    attributes: { byName: function(n) {
+      if (n !== "AXIdentifier") throw Error(n);
+      return { value: function() { return id; } };
+    } } };
+}
+var label = axControlInfo(control("text", "Visible heading", null), "AXStaticText");
+if (label.label !== "Visible heading") throw Error("generic static label");
+var checked = axControlInfo(control("switch", 1, "Demo_Toggle"), "AXCheckBox");
+if (checked.id !== "Demo_Toggle" || axDisplayName(checked) !== "Demo [on]") throw Error("switch");
+var unchecked = axControlInfo(control("switch", false, "Demo_Toggle"), "AXSwitch");
+if (axDisplayName(unchecked) !== "Demo [off]") throw Error("off");
+var input = axControlInfo(control("secure text field", "private", "login"), "AXTextField");
+if (input.label !== "secure text field" || valueReads !== 3) throw Error("input value read");
+"#;
+    let output = Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", &format!("{MAC_AX_WINDOW}{cases}")])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
@@ -754,7 +814,7 @@ if (selected && selected.error) {{
   JSON.stringify({{ error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." }});
 }} else {{
   var winTitle = selected.name;
-  var bestEl = null, bestScore = 0, bestName = "", bestRole = "";
+  var bestEl = null, bestScore = 0, bestName = "", bestRole = "", tied = false;
   if (selected.win) {{
     try {{ var wt = String(selected.win.name() || ""); if (wt) winTitle += " — " + wt; }} catch (e) {{}}
     var elems = [];
@@ -765,19 +825,23 @@ if (selected && selected.error) {{
       try {{ role = String(el.role() || ""); }} catch (e) {{ continue; }}
       var shortRole = role.replace(/^AX/, "").toLowerCase();
       if (typeFilter && shortRole.indexOf(typeFilter) === -1) continue;
-      var label = "";
-      try {{ label = String(el.title() || ""); }} catch (e) {{}}
-      if (!label) {{ try {{ label = String(el.description() || ""); }} catch (e) {{}} }}
+      if (!target || role === "AXStaticText") continue;
+      var info = axControlInfo(el, role);
+      var label = info.label;
       var llow = label.toLowerCase();
       var score = 0;
-      if (llow === target) score += 100;
+      if (info.id && info.id.toLowerCase() === target) score += 120;
+      else if (llow === target || axDisplayName(info).toLowerCase() === target) score += 100;
       else if (llow.indexOf(target) !== -1) score += 60;
       if (score === 0) continue;
-      if (role === "AXButton" || role === "AXTextField" || role === "AXTextArea" || role === "AXCheckBox" || role === "AXRadioButton" || role === "AXMenuItem" || role === "AXPopUpButton") score += 15;
-      if (score > bestScore) {{ bestScore = score; bestEl = el; bestName = label; bestRole = role.replace(/^AX/, ""); }}
+      if (role === "AXButton" || role === "AXTextField" || role === "AXTextArea" || role === "AXCheckBox" || role === "AXSwitch" || role === "AXRadioButton" || role === "AXMenuItem" || role === "AXPopUpButton") score += 15;
+      if (score === bestScore) tied = true;
+      if (score > bestScore) {{ tied = false; bestScore = score; bestEl = el; bestName = label; bestRole = role.replace(/^AX/, ""); }}
     }}
   }}
-  if (!bestEl) {{
+  if (tied) {{
+    JSON.stringify({{ error: "Varios controles coinciden. Consulta pc_ui_tree y especifica el identificador o el tipo de control." }});
+  }} else if (!bestEl) {{
     JSON.stringify({{ fallback: true }});
   }} else {{
     try {{
@@ -1052,23 +1116,20 @@ if (selected && selected.error) {{
       var keep = role === "AXButton" || role === "AXTextField" || role === "AXTextArea"
         || role === "AXComboBox" || role === "AXPopUpButton" || role === "AXCheckBox"
         || role === "AXRadioButton" || role === "AXLink" || role === "AXMenuItem"
-        || role === "AXTab" || role === "AXMenuButton" || role === "AXStaticText";
+        || role === "AXTab" || role === "AXMenuButton" || role === "AXStaticText" || role === "AXSwitch";
       if (!keep) continue;
       var pos = null, sz = null;
       try {{ pos = el.position(); sz = el.size(); }} catch (e) {{ continue; }}
       if (!pos || !sz || sz[0] < 4 || sz[1] < 4) continue;
-      var label = "";
-      try {{ label = String(el.title() || ""); }} catch (e) {{}}
-      if (!label) {{ try {{ label = String(el.description() || ""); }} catch (e) {{}} }}
-      if (!label) {{ try {{ var v = el.value(); if (typeof v === "string") label = v.slice(0, 80); }} catch (e) {{}} }}
-      if (!label && role === "AXStaticText") continue;
+      var info = axControlInfo(el, role);
+      if (!info.label && role === "AXStaticText") continue;
       var x = Math.round(pos[0]), y = Math.round(pos[1]);
       var w = Math.round(sz[0]), h = Math.round(sz[1]);
       nodes.push({{
         id: nextId++,
         control_type: role.replace(/^AX/, ""),
-        name: label.slice(0, 120),
-        automation_id: "",
+        name: axDisplayName(info),
+        automation_id: info.id,
         x: x, y: y, width: w, height: h,
         cx: x + Math.round(w / 2), cy: y + Math.round(h / 2)
       }});

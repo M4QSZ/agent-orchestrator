@@ -40,6 +40,7 @@ impl AgentCockpitApp {
     ) -> bool {
                 orchestrator_runtime::diagnostics::clear_recovery(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
+                    self.finish_usage(agent_id, false);
                     self.turn_started_at.remove(&agent_id);
                     self.first_delta_at.remove(&agent_id);
                     self.last_tool_at.remove(&agent_id);
@@ -309,6 +310,7 @@ impl AgentCockpitApp {
                     turn_err_short,
                 )) = meta
                 {
+                    self.finish_usage(agent_id, turn_ok);
                     self.sync_thread_plan_from_tasks_jsonl(t_id);
                     let is_active = self.active_thread == Some(t_id);
                     let started_opt = self.turn_started_at.remove(&agent_id);
@@ -657,6 +659,12 @@ impl AgentCockpitApp {
                             }
                         }
                     }
+                    if turn_ok && !manually_stopped && !interrupted && !long_run_handled
+                        && !scheduled_resume && !failed_over && !retried_oc
+                        && self.composers.edits.get(t_id).is_none()
+                    {
+                        self.advance_persistent(t_id, agent_id, turn_ix);
+                    }
                     if turn_ok && !manually_stopped && !interrupted {
                         self.maybe_refresh_compaction_anchor_bg(t_id, cx);
                     }
@@ -731,6 +739,7 @@ impl AgentCockpitApp {
     ) -> bool {
                 orchestrator_runtime::diagnostics::clear_recovery(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
+                    self.finish_usage(agent_id, false);
                     self.turn_started_at.remove(&agent_id);
                     self.first_delta_at.remove(&agent_id);
                     self.last_tool_at.remove(&agent_id);
@@ -789,6 +798,7 @@ impl AgentCockpitApp {
                     err_meta = Some((t_id, turn_ix, turn_kind, turn_model, chosen));
                 }
                 if let Some((t_id, turn_ix, turn_kind, turn_model, msg_for_limit)) = err_meta {
+                    self.finish_usage(agent_id, false);
                     let is_active = self.active_thread == Some(t_id);
                     self.last_tool_at.remove(&agent_id);
                     self.last_event_at_by_run.remove(&agent_id);

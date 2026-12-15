@@ -147,6 +147,38 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
     ]
 }
 
+// Share the same inventory with all local CLI adapters. Never infer extra
+// permissions from a model name or advertise PC tools to restricted sessions.
+pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fresh: bool) -> String {
+    let mode = effective_mcp_mode(0);
+    let mut guide = if is_codemode_profile(&mode) {
+        "Only cockpit_search(query,detail:true) and cockpit_execute(ops:[{tool,args}]) are direct. Invoke every operation below through cockpit_execute.".to_owned()
+    } else {
+        "Find operations with cockpit_tool_search(query). If hidden, call cockpit_batch(steps:[{tool,args}]).".to_owned()
+    };
+    guide.push_str(" Files: fs_tree, fs_search, fs_read_range. Integrations: cockpit_list_connections.");
+    if pc && !read_only {
+        guide.push_str(" Desktop: pc_list_windows, pc_launch_app, pc_ui_tree, pc_act. Inspect before acting and verify after.");
+        #[cfg(target_os = "macos")]
+        let screen_allowed = pc_control::macos_preflight_screen_capture();
+        #[cfg(not(target_os = "macos"))]
+        let screen_allowed = true;
+        guide.push_str(if screen_allowed {
+            " For visual inspection use pc_screenshot. If vision is unavailable use the accessibility tree."
+        } else {
+            " macOS screen access is off. Use pc_ui_tree. Skip pc_screenshot until access changes. Only mention screen permission when pixels are essential."
+        });
+    }
+    if fresh {
+        let scope = CatalogScope { read_only, remote:false, allow_pc_control:pc && !read_only,
+            coordinator, delegated:false, gmail:std::env::var_os("COCKPIT_GMAIL_ACCESS_TOKEN").is_some() };
+        let names = build_catalog(scope).into_iter().filter_map(|v| v["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        guide.push_str("\nOperations: ");
+        guide.push_str(&names.join(", "));
+    }
+    guide
+}
+
 pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> Vec<Value> {
     let mode = effective_mcp_mode(depth);
     if is_codemode_profile(&mode) {
@@ -746,3 +778,20 @@ pub(super) fn minify_tool_definitions(mut tools: Vec<Value>) -> Vec<Value> {
     tools
 }
 
+
+#[test]
+fn inventory_matches_access_across_profiles() {
+    for mode in ["full","lazy","code","codemode"] {
+        with_mcp_profile_for_test(mode, || {
+            let allowed = launch_inventory(true, false, false, true);
+            let restricted = launch_inventory(true, true, false, true);
+            assert!(allowed.contains("fs_read_range") && restricted.contains("fs_read_range"));
+            assert!(!allowed.contains("cockpit_delegate_agent"));
+            for op in ["pc_ui_tree","pc_act","pc_launch_app","pc_screenshot","pc_keyboard","pc_mouse","fs_patch"] {
+                assert!(allowed.contains(op), "{mode} {op}");
+                assert!(!restricted.contains(op), "{mode} {op}");
+            }
+            assert_eq!(allowed.contains("cockpit_execute("), mode == "codemode");
+        });
+    }
+}

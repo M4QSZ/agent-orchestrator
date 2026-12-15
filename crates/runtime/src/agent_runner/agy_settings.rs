@@ -112,13 +112,14 @@ pub(super) fn antigravity_session_settings_payload_for_profile(
         append_readonly_rules(home_dir, &normalized_bridges, &mut allow, &mut deny);
     } else if edit_mode {
         append_edit_mode_deny_rules(home_dir, &mut deny);
+        allow.push("mcp(cockpit/*)".into());
     }
 
     if !normalized_bridges.is_empty() {
         for srv in configured_antigravity_mcp_servers(home_dir) {
             let norm = crate::bridges::normalize_bridge_id(&srv);
             // En `SafeReadOnly`, mantener `cockpit` disponible para `fs_tree`/`fs_search`/`fs_read_range`.
-            if read_only && norm == "cockpit" {
+            if norm == "cockpit" {
                 continue;
             }
             if !normalized_bridges
@@ -335,9 +336,7 @@ fn append_readonly_rules(
     deny.extend(RO_DENY.iter().map(|s| (*s).to_string()));
 }
 
-/// Reglas de seguridad para modo `Edit` (`AcceptEdits`): permite editar archivos del proyecto
-/// y ejecutar builds/tests normales, pero bloquea comandos destructivos de alto riesgo y
-/// escrituras en rutas sensibles del sistema (requieren modo `Turbo`).
+/// Allow project edits while denying destructive operations and sensitive paths.
 fn append_edit_mode_deny_rules(home_dir: Option<&Path>, deny: &mut Vec<String>) {
     const EDIT_HIGH_RISK_DENY: &[&str] = &[
         "command(rm -rf)",

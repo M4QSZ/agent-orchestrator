@@ -87,8 +87,13 @@ impl AgentCockpitApp {
         let search_input = self.model_search_input.clone();
         let muted_trig = cx.theme().muted_foreground;
 
+        // An open picker must not carry its controls into another conversation.
+        let picker_id = self.active_thread.map_or_else(
+            || "model-switcher-popover".into(),
+            |id| gpui::SharedString::from(format!("model-switcher-popover-{id}")),
+        );
         style_menu_popover(
-            Popover::new("model-switcher-popover")
+            Popover::new(picker_id)
                 .anchor(Anchor::BottomLeft),
             is_dark_trig,
         )

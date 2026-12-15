@@ -67,6 +67,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
     );
 
     let st = SavedWorkspaceState {
+        spaces: Default::default(),
         open_projects: vec!["C:\\RepoA".into(), "C:\\RepoB".into()],
         project_sections: Vec::new(),
         active_working_dir: "C:\\RepoB".into(),

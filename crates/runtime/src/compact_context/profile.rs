@@ -174,7 +174,15 @@ impl CompactionProfile {
                 AgentKind::OpenCode => ModelFamily::OpenWeightLocal,
             }
         };
-        Self::for_family(family)
+        let mut profile = Self::for_family(family);
+        // Keep long work sessions on Astra within the existing global ceiling.
+        // near_window_threshold still applies the reported model window and ratio.
+        if family == ModelFamily::GptCodex && has_token("astra") {
+            profile.active_token_cap = super::MAX_ACTIVE_CONTEXT_TOKENS;
+            profile.handoff_bytes = 4_800;
+            profile.rich_handoff = true;
+        }
+        profile
     }
 
     /// Umbral efectivo de tokens activos para disparar `RebaseReason::NearWindow`.
@@ -211,4 +219,12 @@ impl CompactionProfile {
             (self.fallback_step_limit, self.fallback_turn_limit)
         }
     }
+}
+
+#[test]
+fn astra_respects_window_and_other_gpt_profiles() {
+    let p = CompactionProfile::for_model(AgentKind::CodexCli,"gpt-6.3-astra","Astra");
+    assert_eq!(p.near_window_threshold(Some(272_000)),120_000);
+    assert_eq!(p.near_window_threshold(Some(64_000)),35_200);
+    assert_eq!(CompactionProfile::for_model(AgentKind::CodexCli,"gpt-6.2-sol","Sol").active_token_cap,72_000);
 }

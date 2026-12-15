@@ -34,7 +34,18 @@ const tags = {
   "catppuccin-latte": "Claro pastel"
 };
 
+const hues = new Map([...fs.readFileSync(path.join(repo, "crates/ui/src/theme/presets.rs"), "utf8")
+  .matchAll(/const (\w+): u32 = (0x[\da-fA-F]{6});/g)].map(([, key, value]) => [key, value]));
+
+function resolveHues(src) {
+  return src.replace(/signature_hues::(\w+)/g, (_, key) => {
+    if (!hues.has(key)) throw new Error("Unknown theme colour " + key);
+    return hues.get(key);
+  });
+}
+
 function parseThemeBlocks(src) {
+  src = resolveHues(src);
   const blocks = [];
   const re = /&ThemeSpec\s*\{([\s\S]*?)\n\s*\}/g;
   let m;

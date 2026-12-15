@@ -264,7 +264,7 @@ fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
             if action == "submit" {
                 let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
                 let (risk, _) = crate::approvals::classify_command_risk(cmd);
-                if risk != crate::approvals::CommandRisk::Safe {
+                if risk == crate::approvals::CommandRisk::High {
                     return Some(cmd.to_string());
                 }
             }
@@ -391,7 +391,8 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         ));
     }
     if perm_profile == orchestrator_core::PermissionProfile::AcceptEdits
-        && std::env::var("COCKPIT_INTERACTIVE_APPROVAL").ok().as_deref() != Some("0")
+        && (std::env::var("COCKPIT_INTERACTIVE_APPROVAL").as_deref() == Ok("all")
+            || (!cfg!(test) && std::env::var("COCKPIT_INTERACTIVE_APPROVAL").as_deref() != Ok("0")))
         && let Some(approval_cmd) = edit_mode_approval_command(name, args)
     {
         let cwd = std::env::current_dir()
@@ -653,4 +654,17 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         }
         _ => err_text(format!("Unknown or disabled tool `{name}`")),
     }
+}
+
+#[test]
+fn edit_allows_routine_work_and_gates_pc_actions_and_high_risk_commands() {
+    for name in ["pc_launch_app","pc_act","pc_keyboard","pc_mouse"] {
+        assert!(edit_mode_approval_command(name, &json!({})).is_some(), "{name}");
+    }
+    for name in ["cockpit_tool_search","cockpit_search","cockpit_execute","cockpit_batch","fs_read_range","cockpit_tasks","fs_patch","pc_ui_tree"] {
+        assert!(edit_mode_approval_command(name, &json!({})).is_none(), "{name}");
+    }
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"status"})).is_none());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"cargo build"})).is_none());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"git reset --hard"})).is_some());
 }

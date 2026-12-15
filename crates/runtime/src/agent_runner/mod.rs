@@ -16,6 +16,28 @@ fn coordinator_enabled(spec: &AgentLaunchSpec) -> bool {
             .is_some_and(|(_, value)| value == "1")
 }
 
+fn local_chat(spec: &AgentLaunchSpec) -> bool {
+    !nested(spec) && !spec.env.iter().any(|(k,_)| k == "COCKPIT_REMOTE_RUN")
+        && spec.env.iter().any(|(k,_)| k == "COCKPIT_THREAD_ID")
+}
+
+fn turn_servers(spec: &AgentLaunchSpec, lean: bool) -> Vec<crate::bridges::ServerSpec> {
+    let (pc, allowed) = turn_server_policy(spec);
+    crate::bridges::active_servers_filtered(true, pc, lean, allowed.as_deref())
+}
+
+fn turn_server_policy(spec: &AgentLaunchSpec) -> (bool, Option<Vec<String>>) {
+    let mut allowed = spec.allowed_bridges.clone();
+    if local_chat(spec) && let Some(list) = allowed.as_mut()
+        && !list.is_empty() && !list.iter().any(|k| k.eq_ignore_ascii_case("cockpit"))
+    {
+        list.push("cockpit".into());
+    }
+    let pc = spec.pc_control && spec.permission_profile != PermissionProfile::SafeReadOnly
+        && !spec.env.iter().any(|(k,_)| k == "COCKPIT_REMOTE_RUN");
+    (pc, allowed)
+}
+
 fn scoped_turn(spec: &AgentLaunchSpec) -> bool {
     spec.env.iter().any(|(key, _)| matches!(key.as_str(),
         "COCKPIT_COORDINATOR" | "COCKPIT_THREAD_ID" | "COCKPIT_REMOTE_RUN" | "COCKPIT_DELEGATE_DEPTH"))
@@ -25,6 +47,27 @@ const COORD_KEYS: &[&str] = &[
     "COCKPIT_COORDINATOR", "COCKPIT_COORD_PROJECT", "COCKPIT_COORD_WRITE",
     "COCKPIT_PIN_ENGINE", "COCKPIT_PIN_MODEL", "COCKPIT_PIN_EFFORT",
 ];
+
+// Build per-turn policy from the selected profile, never from the launching shell.
+fn access_env(spec: &AgentLaunchSpec) -> [(&'static str, &'static str); 2] {
+    let (profile, approval) = match spec.permission_profile {
+        PermissionProfile::SafeReadOnly => ("read_only", "0"),
+        PermissionProfile::AcceptEdits => ("edit", if nested(spec) { "0" } else { "high" }),
+        PermissionProfile::FullAutoBypass => ("full", "0"),
+    };
+    [("COCKPIT_PERMISSION_PROFILE", profile), ("COCKPIT_INTERACTIVE_APPROVAL", approval)]
+}
+
+fn bridge_env(spec: &AgentLaunchSpec) -> Vec<(String,String)> {
+    let mut env = coordinator_env(spec);
+    env.extend(access_env(spec).map(|(k,v)| (k.into(), v.into())));
+    for key in ["COCKPIT_THREAD_ID", "COCKPIT_REMOTE_RUN"] {
+        if let Some(pair) = spec.env.iter().rev().find(|(k,_)| k == key) {
+            env.push(pair.clone());
+        }
+    }
+    env
+}
 
 fn coordinator_env(spec: &AgentLaunchSpec) -> Vec<(String, String)> {
     let enabled = coordinator_enabled(spec);
@@ -58,7 +101,7 @@ fn apply_opencode_policy(cfg: &mut serde_json::Value, spec: &AgentLaunchSpec) {
         }
     }
     if cfg["mcp"]["servers"]["cockpit"].is_object() {
-        for (key, value) in coordinator_env(spec) {
+        for (key, value) in bridge_env(spec) {
             cfg["mcp"]["servers"]["cockpit"]["environment"][key] = serde_json::Value::String(value);
         }
     }

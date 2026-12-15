@@ -119,7 +119,9 @@ pub(in crate::app) fn general_chat_dir() -> PathBuf {
 }
 
 pub(in crate::app) fn is_general_chat_dir(path: &Path) -> bool {
-    if path == skills::app_data_dir().join("general-chats") {
+    let base = skills::app_data_dir().join("general-chats");
+    if path == base || (path.parent() == Some(base.as_path()) && path.file_name()
+        .and_then(|n| n.to_str()).is_some_and(|s|s.starts_with("space-"))) {
         return true;
     }
     let name_ok = path

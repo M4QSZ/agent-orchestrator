@@ -2,7 +2,28 @@
 
 use super::*;
 
+fn accumulate_usage(total: &mut accounts::UsageEvent, next: &accounts::UsageEvent) {
+    total.input = total.input.saturating_add(next.input);
+    total.output = total.output.saturating_add(next.output);
+    total.thinking = total.thinking.saturating_add(next.thinking);
+    total.cache = total.cache.saturating_add(next.cache);
+    total.api_cost_usd += next.api_cost_usd;
+    total.latency_ms = total.latency_ms.max(next.latency_ms);
+    total.task_category = next.task_category.clone();
+}
+
 impl AgentCockpitApp {
+    pub(in crate::app) fn finish_usage(&mut self, id: AgentId, succeeded: bool) {
+        let Some(mut ev) = self.pending_usage.remove(&id) else { return };
+        ev.succeeded = succeeded;
+        ev.ts_utc = chrono::Utc::now().timestamp();
+        if let Some(start) = self.turn_started_at.get(&id) {
+            ev.latency_ms = start.elapsed().as_millis() as u64;
+        }
+        self.usage_events.push(ev.clone());
+        std::thread::spawn(move || accounts::append_usage_event(&ev));
+    }
+
     pub(in crate::app) fn handle_tool_activity_event(
         &mut self,
         agent_id: AgentId,
@@ -247,12 +268,15 @@ impl AgentCockpitApp {
                         is_free,
                         project: project_name,
                         latency_ms,
-                        succeeded: true,
+                        succeeded: false,
                         undone: false,
                         steered: false,
                         task_category,
                     };
-                    self.usage_events.push(ev.clone());
+                    // A CLI can report many usage deltas. Only the terminal event
+                    // knows the outcome. Keep a single record per run.
+                    self.pending_usage.entry(agent_id)
+                        .and_modify(|total| accumulate_usage(total, &ev)).or_insert(ev);
                     let u = self.usage_per_model.entry(key).or_default();
                     u.input += delta_in;
                     u.output += delta_out;
@@ -283,9 +307,22 @@ impl AgentCockpitApp {
                         .collect();
                     std::thread::spawn(move || {
                         accounts::save_usage_stats(&snap);
-                        accounts::append_usage_event(&ev);
                     });
                 }
                 false
     }
+}
+
+#[test]
+fn usage_deltas_are_not_completed_turns() {
+    let mut ev: accounts::UsageEvent = serde_json::from_value(serde_json::json!({
+        "ts_utc":1,"model_key":"demo","input":10,"output":3,"cache":4,
+        "api_cost_usd":0.5,"succeeded":false,"latency_ms":200
+    })).unwrap();
+    let mut next = ev.clone();
+    next.latency_ms = 350;
+    accumulate_usage(&mut ev,&next);
+    assert_eq!((ev.input,ev.output,ev.cache,ev.latency_ms),(20,6,8,350));
+    assert!(!ev.succeeded);
+    assert_eq!(ev.api_cost_usd,1.0);
 }

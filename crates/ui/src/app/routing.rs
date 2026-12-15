@@ -299,7 +299,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn current_effort(&self) -> Option<&'static str> {
         match self.active_thread_ref() {
-            Some(thread) => thread.model_selection.as_ref().and_then(|model| saved_effort(model.effort.as_deref())),
+            Some(thread) => thread_effort(thread),
             None => self.effort_choice,
         }
     }
@@ -320,28 +320,12 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn set_access(&mut self, profile: PermissionProfile) {
-        self.set_access_inner(profile, true);
-    }
-
-    /// Cambio temporal de permisos (`/plan`, `/review`, `/spec`): no borra el
-    /// `allow_all_forever` global del usuario (antes se perdía y volvían los prompts).
-    pub(in crate::app) fn set_access_temporary(&mut self, profile: PermissionProfile) {
-        self.set_access_inner(profile, false);
-    }
-
-    fn set_access_inner(&mut self, profile: PermissionProfile, explicit: bool) {
+        self.default_access = profile;
         self.access = profile;
         if let Some(thread) = self.active_thread_mut() {
             thread.permission_profile = profile;
         }
-        // Selecting Read or Edit explicitly should enforce approvals instead of being silently
-        // bypassed by a prior global `allow_all_forever` flag.
-        if explicit && profile != PermissionProfile::FullAutoBypass {
-            let (allow_all, _) = orchestrator_runtime::approvals::permanent_approvals_summary();
-            if allow_all {
-                let _ = orchestrator_runtime::approvals::set_allow_all_forever(false);
-            }
-        }
+        // Read is enforced before approval lookup. Switching tabs must never revoke saved decisions.
         self.save_workspace_snapshot();
     }
 
@@ -453,6 +437,13 @@ impl AgentCockpitApp {
 
 }
 
+// The picker and dispatch must use the same saved choice, including Auto.
+// Pinned instructions are prompt text and cannot change the selection.
+pub(in crate::app) fn thread_effort(thread: &ChatThread) -> Option<&'static str> {
+    let pin = thread.model_selection.as_ref()?;
+    saved_effort(pin.effort.as_deref())
+}
+
 pub(in crate::app) fn apply_thread_selection(thread: &mut ChatThread, mut selection: SavedModelSelection) {
     selection.automatic &= selection.coordinator;
     if thread.model_selection.as_ref().is_some_and(|pin| pin.coordinator) != selection.coordinator {
@@ -540,4 +531,33 @@ fn manual_selection_survives_provider_outage_and_reordering() {
     assert_eq!(pinned_model(&list, &choice).label, "New label");
     list.reverse();
     assert_eq!(pinned_model(&list, &choice).id, choice.id);
+}
+
+#[cfg(test)]
+#[test]
+fn manual_effort_is_local_to_each_chat_and_ignores_rule_text() {
+    let make_chat = || ChatThread::blank(ThreadId::new(), "demo".into(), Default::default(),
+        AgentKind::CodexCli, "Demo".into());
+    let mut first = make_chat();
+    let mut second = make_chat();
+    let selection = |effort: Option<&str>| SavedModelSelection {
+        kind: AgentKind::CodexCli, id: "gpt-demo".into(), label: "GPT Demo".into(),
+        automatic: false, coordinator: false, effort: effort.map(str::to_owned),
+    };
+    apply_thread_selection(&mut first, selection(Some("max")));
+    apply_thread_selection(&mut second, selection(Some("high")));
+    assert_eq!(thread_effort(&first), Some("max"));
+    assert_eq!(thread_effort(&second), Some("high"));
+    second.pinned_rules.push("Usa únicamente GPT Demo con esfuerzo máximo (max) en este chat.".into());
+    for level in [Some("high"), Some("low"), None, Some("max"), Some("high")] {
+        apply_thread_selection(&mut second, selection(level));
+        let saved = serde_json::to_string(&second.model_selection).unwrap();
+        second.model_selection = serde_json::from_str(&saved).unwrap();
+        assert_eq!(thread_effort(&second), level);
+        assert_eq!(thread_effort(&first), Some("max"));
+        let model = pinned_model(&[], second.model_selection.as_ref().unwrap());
+        assert_eq!(resolve_active_model(&model, thread_effort(&second)).1.as_deref(), level);
+    }
+    second.pinned_rules.clear();
+    assert_eq!(thread_effort(&second), Some("high"));
 }

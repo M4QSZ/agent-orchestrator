@@ -282,3 +282,10 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
         Some("gemini-4-neon-high")
     );
 }
+
+#[test]
+fn no_synthetic_reasoning_levels_on_bare_opencode_routes() {
+    let routes = parse_opencode_models_output("opencode/big-pickle\nopencode/demo-free#high\nopencode/demo-free#max", &[]);
+    assert!(routes.iter().find(|m| m.id=="opencode/big-pickle").unwrap().efforts.is_empty());
+    assert_eq!(routes.iter().find(|m| m.id=="opencode/demo-free").unwrap().efforts, ["high","max"]);
+}

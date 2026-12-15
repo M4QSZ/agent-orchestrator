@@ -12,6 +12,79 @@ cleanup() {
     rm -rf "$stage"
 }
 
+# Shared by the standalone installer, setup-macos.sh and sign-macos-app.sh.
+cockpit_mac_destination() {
+    if [ -d /Applications/Cockpit.app ]; then
+        printf '%s\n' /Applications/Cockpit.app
+    else
+        printf '%s\n' "$HOME/Applications/Cockpit.app"
+    fi
+}
+
+cockpit_mac_id() {
+    mac_id=$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist") || return 1
+    case "$mac_id" in
+        com.m4qsz.cockpit|com.cockpit.desktop) printf '%s\n' "$mac_id" ;;
+        *) printf 'Unexpected Cockpit bundle ID %s\n' "$mac_id" >&2; return 1 ;;
+    esac
+}
+
+cockpit_mac_requirement() {
+    details=$(codesign -dr - "$1" 2>&1) || return 1
+    printf '%s\n' "$details" | awk '
+        /^designated => / {print; found=1}
+        /^# designated => cdhash / {print "adhoc"; found=1}
+        END {if (!found) exit 1}'
+}
+
+# Only modify a staged bundle. Refuse to downgrade a stable installation
+# when its original signing identity is unavailable.
+cockpit_prepare_mac() (
+    set -eu
+    candidate=$1
+    installed=$2
+    incoming=$(cockpit_mac_id "$candidate")
+    previous=adhoc
+    if [ -e "$installed" ]; then
+        codesign --verify --deep --strict "$installed"
+        original=$(cockpit_mac_id "$installed")
+        previous=$(cockpit_mac_requirement "$installed")
+        if [ "$original" != "$incoming" ]; then
+            plutil -replace CFBundleIdentifier -string "$original" "$candidate/Contents/Info.plist"
+        elif [ "$previous" != adhoc ] && codesign --verify --deep --strict "$candidate" 2>/dev/null &&
+             [ "$(cockpit_mac_requirement "$candidate")" = "$previous" ]; then
+            exit 0
+        fi
+    fi
+    cert_name=${COCKPIT_SIGN_IDENTITY:-Cockpit Local Signer}
+    certs=$(security find-certificate -a -c "$cert_name" -Z 2>/dev/null || true)
+    signer=$(printf '%s\n' "$certs" | awk '/^SHA-1 hash:/ && length($3)==40 {print $3; exit}')
+    if [ -z "$signer" ]; then
+        if [ "$previous" != adhoc ]; then
+            printf 'Missing signing identity. Keeping %s unchanged.\n' "$installed" >&2
+            exit 1
+        fi
+        if codesign --verify --deep --strict "$candidate" 2>/dev/null; then exit 0; fi
+        printf 'No local certificate. An ad hoc signature may require new permissions.\n' >&2
+        signer=-
+    fi
+    codesign --force --deep --sign "$signer" "$candidate"
+    codesign --verify --deep --strict "$candidate"
+    current=$(cockpit_mac_requirement "$candidate")
+    if [ "$previous" != adhoc ] && [ "$previous" != "$current" ]; then
+        printf 'The update changes the macOS identity. Keeping %s unchanged.\n' "$installed" >&2
+        exit 1
+    fi
+)
+
+cockpit_swap_mac() {
+    if [ -e "$app" ] || [ -L "$app" ]; then
+        mv "$app" "$stage/previous.app"
+    fi
+    # cleanup restores previous.app if the move fails.
+    mv "$1" "$app"
+}
+
 install_cockpit() {
     set -eu
     repo=${COCKPIT_REPO:-M4QSZ/agent-orchestrator}
@@ -33,7 +106,8 @@ install_cockpit() {
     case "$platform" in
         Darwin:arm64)
             release="Cockpit-macos-arm64"
-            install_dir="$HOME/Applications"
+            app=$(cockpit_mac_destination)
+            install_dir=$(dirname "$app")
             ;;
         Linux:x86_64)
             release="Cockpit-linux-x86_64"
@@ -114,23 +188,9 @@ install_cockpit() {
                 printf 'Code signature verification failed for %s; refusing to strip Gatekeeper quarantine.\n' "$bundle" >&2
                 exit 1
             fi
-            killall Cockpit 2>/dev/null || true
-            if [ -e "$app" ] || [ -L "$app" ]; then
-                mv "$app" "$stage/previous.app"
-            fi
-            mv "$bundle" "$app"
-            xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
-            # Preserve macOS TCC permissions across updates when local signing cert exists.
-            local_cert="${COCKPIT_SIGN_IDENTITY:-Cockpit Local Signer}"
-            local_keychain="$HOME/Library/Keychains/login.keychain-db"
-            if [ -f "$local_keychain" ]; then
-                local_sha="$(security find-certificate -a -c "$local_cert" -Z "$local_keychain" 2>/dev/null | awk '/SHA-1 hash:/ {print $3; exit}')"
-                if [ -n "$local_sha" ]; then
-                    codesign --force --deep --sign "$local_sha" "$app" >/dev/null 2>&1 \
-                        && codesign --verify --deep --strict "$app" >/dev/null 2>&1 \
-                        && printf 'Re-signed %s with local identity "%s" to preserve macOS permissions.\n' "$app" "$local_cert" || true
-                fi
-            fi
+            cockpit_prepare_mac "$bundle" "$app"
+            xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
+            cockpit_swap_mac "$bundle"
             ln -sfn "$app/Contents/MacOS/Cockpit" "$launcher"
             printf 'Installed %s (signature verified, Gatekeeper quarantine cleared).\n' "$app"
             if [ "${COCKPIT_OPEN:-0}" = "1" ]; then
@@ -153,4 +213,6 @@ install_cockpit() {
     esac
 }
 
-install_cockpit
+if [ "${COCKPIT_INSTALL_LIBRARY:-0}" != 1 ]; then
+    install_cockpit
+fi

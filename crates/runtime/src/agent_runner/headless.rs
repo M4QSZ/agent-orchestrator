@@ -450,32 +450,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     cmd.env("NO_COLOR", "1");
     cmd.env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1");
     cmd.env("COCKPIT_RUN_ID", spec.id.to_string());
-    cmd.env(
-        "COCKPIT_PERMISSION_PROFILE",
-        match spec.permission_profile {
-            PermissionProfile::SafeReadOnly => "read_only",
-            PermissionProfile::AcceptEdits => "edit",
-            PermissionProfile::FullAutoBypass => "full",
-        },
-    );
-    let is_subagent = spec
-        .env
-        .iter()
-        .any(|(key, value)| key == "COCKPIT_DELEGATE_DEPTH" && value != "0" && !value.is_empty());
-    let has_explicit_approval_env = spec
-        .env
-        .iter()
-        .any(|(key, _)| key == "COCKPIT_INTERACTIVE_APPROVAL")
-        || std::env::var_os("COCKPIT_INTERACTIVE_APPROVAL").is_some();
-    if spec.permission_profile == PermissionProfile::FullAutoBypass || is_subagent {
-        cmd.env("COCKPIT_INTERACTIVE_APPROVAL", "0");
-    } else if !has_explicit_approval_env {
-        let mode = match spec.permission_profile {
-            PermissionProfile::AcceptEdits => "high",
-            _ => "0",
-        };
-        cmd.env("COCKPIT_INTERACTIVE_APPROVAL", mode);
-    }
+    let is_subagent = super::nested(spec);
     if is_subagent {
         cmd.env_remove("COCKPIT_DEDUP_SCOPE");
     } else {
@@ -492,12 +467,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         let servers = if remote {
             Vec::new()
         } else {
-            crate::bridges::active_servers_filtered(
-                true,
-                spec.pc_control && spec.permission_profile != PermissionProfile::SafeReadOnly,
-                spec.lean_mcp,
-                spec.allowed_bridges.as_deref(),
-            )
+            super::turn_servers(spec, spec.lean_mcp)
         };
         let mut cfg: serde_json::Value = if servers.is_empty() {
             serde_json::json!({})
@@ -515,6 +485,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
             PermissionProfile::AcceptEdits => {
                 cfg["permission"] = serde_json::json!({
                     "edit": "allow",
+                    "cockpit_*": "allow",
                     "bash": {
                         "*": "allow",
                         "rm -rf*": "deny",
@@ -539,14 +510,15 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         cmd.env(k, v);
     }
     for (k, v) in &spec.env {
-        // Do not let a desktop config replace the restricted per-turn OpenCode policy.
+        // Keep the generated per-turn policy authoritative on all platforms.
+        if super::access_env(spec).iter().any(|(key,_)| k.eq_ignore_ascii_case(key)) { continue; }
         if spec.kind == AgentKind::OpenCode && k == "OPENCODE_CONFIG_CONTENT"
-            && remote
         {
             continue;
         }
         cmd.env(k, v);
     }
+    cmd.envs(super::access_env(spec));
     for &key in super::COORD_KEYS {
         cmd.env_remove(key);
     }

@@ -147,7 +147,7 @@ fn builds_headless_flags_for_claude_codex_and_antigravity() {
     assert!(agy_cmd.starts_with("agy -p review app"), "CMD={agy_cmd:?}");
     assert!(agy_cmd.contains("--output-format stream-json"));
     assert!(agy_cmd.contains("--disable-slash-commands"));
-    assert!(agy_cmd.contains("--dangerously-skip-permissions"));
+    assert!(!agy_cmd.contains("--dangerously-skip-permissions"));
     assert!(!agy_cmd.contains("accept-edits"));
 
     agy.permission_profile = PermissionProfile::SafeReadOnly;
@@ -172,14 +172,14 @@ fn builds_headless_flags_for_claude_codex_and_antigravity() {
     assert!(!oc_first_cmd.contains("--pure"));
     assert!(!oc_first_cmd.contains("--variant"));
     assert!(oc_first_cmd.contains("--title cockpit"));
-    assert!(oc_first_cmd.contains("--auto"));
+    assert!(!oc_first_cmd.contains("--auto"));
     assert!(oc_first_cmd.contains("-m opencode/big-pickle"));
     assert!(oc_first_cmd.contains("fs_patch"));
 
     oc.resume_id = Some("ses_123".into());
     let (_, _, oc_res_cmd) = build_headless_invocation(&oc).unwrap();
     assert!(oc_res_cmd.contains("--session ses_123"));
-    assert!(!oc_res_cmd.contains("fs_patch"));
+    assert!(oc_res_cmd.contains("fs_patch"));
     oc.effort = Some("medium".into());
     assert!(build_headless_invocation(&oc).unwrap().2.contains("opencode/big-pickle#medium"));
     oc.model = Some("opencode/big-pickle#high".into());
@@ -440,6 +440,8 @@ fn claude_blocks_native_workers_only_for_restricted_turns() {
         let mut args = Vec::new();
         super::invocation_engines::push_claude_args(&mut args, &spec, "check", None, false, true, false, false, false);
         assert_eq!(args.iter().any(|a| a == "--disallowedTools"), flag == "0");
+        assert!(!args.iter().any(|a| a.contains("NotebookEdit")));
+        assert!(args.iter().any(|a| a == "acceptEdits"));
         assert_eq!(args.iter().any(|a| a.contains("TeamCreate")), flag == "0");
         assert!(args.iter().any(|a| a == "--resume"));
     }
@@ -585,7 +587,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(!scope.iter().any(|arg| arg.contains("fs_patch.approval_mode=\"approve\"")));
     assert!(!scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("COCKPIT_COORD_WRITE=\"0\"")));
-    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 36);
+    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 38);
 
     spec.permission_profile = PermissionProfile::AcceptEdits;
     spec.pc_control = true;
@@ -605,9 +607,9 @@ fn approval_only_covers_scoped_coordinator_tools() {
     without_pc.pc_control = false;
     assert!(!codex_bridge_args(&without_pc, &mut servers()).iter()
         .any(|arg| arg.contains("cockpit_suite_releases.approval_mode")));
-    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 67);
+    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 69);
     assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode"))
-        .collect::<std::collections::HashSet<_>>().len(), 67);
+        .collect::<std::collections::HashSet<_>>().len(), 69);
     let mut turbo = spec.clone();
     turbo.permission_profile = PermissionProfile::FullAutoBypass;
     turbo.env.push(("COCKPIT_PIN_MODEL".into(), "gpt-6.3-astra".into()));
@@ -667,7 +669,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
 
     ext_spec.permission_profile = PermissionProfile::AcceptEdits;
     let edit_args = codex_bridge_args(&ext_spec, &mut ext_servers);
-    assert!(edit_args.iter().any(|arg| arg == "mcp_servers.roblox_studio.default_tools_approval_mode=\"approve\""));
+    assert!(!edit_args.iter().any(|arg| arg == "mcp_servers.roblox_studio.default_tools_approval_mode=\"approve\""));
 }
 
 #[test]
@@ -915,4 +917,58 @@ fn compact_resumed_prompts_deduplicate_static_blocks_and_emit_parallel_plan() {
     let coord_prompt = build_headless_invocation(&coord).unwrap().1[1].clone();
     assert!(coord_prompt.contains("[Coordinator]"));
     assert!(coord_prompt.contains("[Parallel Plan]"));
+}
+
+#[test]
+fn all_engines_use_the_selected_access_on_fresh_and_resumed_turns() {
+    for (kind, flag) in [
+        (AgentKind::CodexCli, "--dangerously-bypass-approvals-and-sandbox"),
+        (AgentKind::ClaudeCode, "--dangerously-skip-permissions"),
+        (AgentKind::Antigravity, "--dangerously-skip-permissions"),
+        (AgentKind::OpenCode, "--auto"),
+    ] {
+        for resume in [None, Some("fake-session".to_owned())] {
+            let mut spec = AgentLaunchSpec::new(kind, "test", std::env::temp_dir());
+            spec.env.push(("COCKPIT_THREAD_ID".into(), "test-chat".into()));
+            spec.env.push(("COCKPIT_INTERACTIVE_APPROVAL".into(), "high".into()));
+            spec.resume_id = resume;
+            for (profile, approval) in [(PermissionProfile::SafeReadOnly, "0"),
+                (PermissionProfile::AcceptEdits,"high"), (PermissionProfile::FullAutoBypass,"0")] {
+                spec.permission_profile = profile;
+                let (_, args, _) = build_headless_invocation(&spec).unwrap();
+                assert_eq!(args.iter().any(|arg| arg == flag), profile == PermissionProfile::FullAutoBypass);
+                assert_eq!(super::access_env(&spec)[1].1, approval);
+                if profile == PermissionProfile::AcceptEdits {
+                    if kind == AgentKind::CodexCli {
+                        assert!(args.iter().any(|a| a.contains("workspace-write")));
+                    }
+                    if kind == AgentKind::ClaudeCode {
+                        assert!(args.iter().any(|a| a == "acceptEdits"));
+                    }
+                }
+                assert_eq!(args.iter().any(|arg| arg.contains("[Permissions: TURBO]")), profile == PermissionProfile::FullAutoBypass);
+            }
+        }
+    }
+}
+
+#[test]
+fn optional_bridge_filter_keeps_local_tools_with_chat_profile() {
+    for kind in [AgentKind::ClaudeCode, AgentKind::CodexCli, AgentKind::OpenCode, AgentKind::Antigravity] {
+        let mut spec = AgentLaunchSpec::new(kind, "test", std::env::temp_dir());
+        spec.env.push(("COCKPIT_THREAD_ID".into(),"local-fixture".into()));
+        spec.allowed_bridges = Some(vec!["test-only-filter".into()]);
+        spec.pc_control = true;
+        for profile in [PermissionProfile::FullAutoBypass,PermissionProfile::SafeReadOnly] {
+            spec.permission_profile = profile;
+            let (pc, allowed) = super::turn_server_policy(&spec);
+            assert_eq!(allowed.unwrap(), ["test-only-filter", "cockpit"]);
+            assert_eq!(pc, profile == PermissionProfile::FullAutoBypass);
+        }
+        spec.permission_profile = PermissionProfile::FullAutoBypass;
+        spec.env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
+        let (pc, allowed) = super::turn_server_policy(&spec);
+        assert!(!pc);
+        assert_eq!(allowed.unwrap(), ["test-only-filter"]);
+    }
 }

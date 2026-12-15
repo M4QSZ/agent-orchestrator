@@ -58,7 +58,7 @@ pub fn has_authoritative_discovery(kind: AgentKind, discovered: &[DiscoveredMode
                 AgentKind::Antigravity => dm.source == "agy-cli",
                 AgentKind::CodexCli => dm.source == "codex-cache",
                 AgentKind::ClaudeCode => dm.source == "claude-catalog",
-                AgentKind::OpenCode => dm.source == "opencode-cli",
+                AgentKind::OpenCode => matches!(dm.source.as_str(),"opencode-cli" | "opencode-variants"),
             }
     })
 }
@@ -246,6 +246,8 @@ pub fn load_discovered_cache() -> DiscoveredModelsCache {
         if model.kind == AgentKind::OpenCode
             && let Some((provider, _)) = model.id.split_once('/')
         {
+            // Older caches assigned low/medium/high to every route unconditionally.
+            if model.source == "opencode-cli" { model.efforts.clear(); }
             model.is_free = model_is_free(provider, &model.id);
             model.hint = opencode_model_hint(provider, &model.id, model.is_free);
         } else if model.kind == AgentKind::Antigravity

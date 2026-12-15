@@ -100,7 +100,7 @@ impl AgentCockpitApp {
         {
             for fh in fts_hits {
                 if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
-                    && self.threads.iter().any(|t| t.id == tid && !t.is_trashed())
+                    && self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed())
                     && seen_fts.insert((tid, fh.turn_idx))
                 {
                     hits.push(Hit {
@@ -118,7 +118,7 @@ impl AgentCockpitApp {
             }
         }
         for th in &self.threads {
-            if th.is_trashed() { continue; }
+            if !self.visible_chat(th) || th.is_trashed() { continue; }
             let proj = th
                 .working_dir
                 .file_name()
@@ -201,9 +201,9 @@ impl AgentCockpitApp {
                     .text_color(muted)
                     .child(if query.is_empty() {
                         if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                            format!("Showing {} recent chats · type to search text across all threads.", hits.len())
+                            format!("Showing {} recent chats · type to search text in this space.", hits.len())
                         } else {
-                            format!("Mostrando {} chats recientes · escribe para buscar texto dentro de todos los hilos.", hits.len())
+                            format!("Mostrando {} chats recientes · escribe para buscar texto en este espacio.", hits.len())
                         }
                     } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
                         format!("{} matches for `{}`", hits.len(), query_trimmed)
@@ -382,7 +382,7 @@ impl AgentCockpitApp {
         let matched_threads: Vec<(ThreadId, String, String)> = self
             .threads
             .iter()
-            .filter(|th| !th.is_trashed() && !th.is_assistant_bot)
+            .filter(|th| self.visible_chat(th) && !th.is_trashed() && !th.is_assistant_bot)
             .filter_map(|th| {
                 let project = th.working_dir.file_name().unwrap_or_default().to_string_lossy();
                 palette_chat_matches(&th.title, &project, &query)

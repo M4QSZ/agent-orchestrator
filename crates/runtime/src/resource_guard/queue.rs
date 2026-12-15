@@ -92,7 +92,7 @@ pub fn prune_old_jobs(keep_finished: usize, max_age_secs: u64) -> usize {
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
             continue;
         };
-        if matches!(ext, "out" | "err" | "cancel") {
+        if matches!(ext, "out" | "err" | "cancel" | "lock") {
             let json_peer = path.with_extension("json");
             if !json_peer.exists() && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
@@ -121,9 +121,15 @@ fn read_job_in(root: &Path, id: &str) -> Option<QueuedCommand> {
     if job.state != "Ejecutando" {
         return Some(job);
     }
-    // The owner holds this lock through its final write, including while draining
-    // stdout after the child exits. Never race that write or replay a command.
-    let Ok(_permit) = try_lock_heavy_in(root) else { return Some(job) };
+    // A different chat can hold the shared build lock long after this worker
+    // has exited. Check the job's own lock through the final output write.
+    // Older workers only have the global lock.
+    let lock = if path.with_extension("lock").exists() {
+        lock_in(root, &format!("command_queue/{id}.lock"), false)
+    } else {
+        try_lock_heavy_in(root)
+    };
+    let Ok(_permit) = lock else { return Some(job) };
     let mut job = load()?;
     if job.state != "Ejecutando" || job.pid.is_some_and(|pid| queue_child_alive(pid, job.started_at)) {
         return Some(job);
@@ -521,6 +527,10 @@ fn select_waiting(queue: &[QueuedCommand], parallel: bool, owned: Option<&HashSe
             // currently running chat remain queued in their original order.
             job.thread_id.as_ref()?;
             if job.thread_id == active[0].thread_id { continue }
+            // Different chats may still write to the same project. Avoid overlapping builds.
+            let left = &job.cwd;
+            let right = &active[0].cwd;
+            if left.starts_with(right) || right.starts_with(left) { continue }
         }
         if parallel && owned.is_some_and(|ids| !ids.contains(&job.id)) {
             return None;
@@ -560,6 +570,8 @@ pub(super) fn run_next() -> Result<bool, String> {
         write_job(&job)?;
         return Ok(true);
     }
+    let owner = lock_in(&root, &format!("command_queue/{}.lock", job.id), false)
+        .map_err(|e| format!("No se pudo reservar el trabajo {}: {e:?}", job.id))?;
     job.state = "Ejecutando".into();
     job.started_at = Some(chrono::Utc::now().timestamp());
     write_job(&job)?;
@@ -646,6 +658,8 @@ pub(super) fn run_next() -> Result<bool, String> {
     }
     write_job(&job)?;
     let base = job_path(&job.id);
+    drop(owner);
+    let _ = std::fs::remove_file(base.with_extension("lock"));
     let _ = std::fs::remove_file(base.with_extension("out"));
     let _ = std::fs::remove_file(base.with_extension("err"));
     let _ = std::fs::remove_file(base.with_extension("cancel"));
@@ -957,7 +971,7 @@ mod output_tests {
     fn parallel_is_opt_in_ordered_and_bounded() {
         let f = |id: &str, chat: Option<&str>, state: &str| super::QueuedCommand {
             id: id.into(), thread_id: chat.map(str::to_owned), state: state.into(),
-            cwd: Default::default(), submitted_at: 0, started_at: None, pid: None,
+            cwd: std::path::PathBuf::from(chat.unwrap_or("unknown")), submitted_at: 0, started_at: None, pid: None,
             command: String::new(), output: String::new(), exit_code: None,
             cancel: false, timeout_secs: 10,
         };
@@ -968,6 +982,9 @@ mod output_tests {
         let next = |q: &[super::QueuedCommand], on| super::select_waiting(q,on,None).map(|j|j.id);
         assert_eq!(next(&queue,false),None);
         assert_eq!(next(&queue,true).as_deref(),Some("3"));
+        queue[2].cwd = "a/subproject".into();
+        assert_eq!(next(&queue,true).as_deref(),Some("4"));
+        queue[2].cwd = "b".into();
         queue[2].state="Ejecutando".into();
         assert_eq!(next(&queue,true),None);
         queue[0].state="Listo".into();
@@ -1037,6 +1054,11 @@ mod output_tests {
         assert_eq!(read().state, "Ejecutando");
         job.pid = Some(i32::MAX as u32);
         save(&job);
+        // An unrelated parallel build must not keep a dead worker in the FIFO.
+        let _other = super::lock_in(root.path(), "heavy-work.lock", true).unwrap();
+        let owner = super::lock_in(&dir, "test-id.lock", false).unwrap();
+        assert_eq!(read().state, "Ejecutando");
+        drop(owner);
         let recovered = read();
         assert_eq!(recovered.state, "Interrumpido");
         assert!(recovered.output.starts_with("[…] ") && recovered.output.len() < 9_000);

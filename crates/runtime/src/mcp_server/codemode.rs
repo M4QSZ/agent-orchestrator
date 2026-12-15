@@ -175,6 +175,7 @@ pub(super) fn handle_codemode_search(args: &Value, allow_pc_control: bool, depth
             let score = tokens.iter().fold(0usize, |acc, tok| {
                 let exact_bonus = usize::from(name_lc == *tok) * 10;
                 acc + exact_bonus
+                    + usize::from(discovery_terms(name).split_whitespace().any(|word| word == *tok)) * 5
                     + usize::from(name_lc.contains(tok)) * 4
                     + usize::from(cat.contains(tok)) * 2
                     + usize::from(params_lc.contains(tok)) * 2
@@ -630,6 +631,7 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
         .map(|n| n.clamp(1, 500) as usize);
     let page_offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
 
+    let mut media = Vec::new();
     let mut history: Vec<StepMemory> = Vec::with_capacity(ops.len());
     let mut summary_rows: Vec<(usize, String, String, bool, usize, String)> =
         Vec::with_capacity(ops.len());
@@ -655,7 +657,8 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
 
         let res = call_tool_with_depth(&tool, &resolved_args, allow_pc_control, depth);
         let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
-        let text = res["content"][0]["text"].as_str().unwrap_or("").to_string();
+        let (text, blocks) = operation_content(res);
+        media.extend(blocks);
         let parsed = serde_json::from_str::<Value>(&text).ok();
         let preview = sanitize_tsv_cell(&text, 72);
 
@@ -708,11 +711,7 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
         out = format!("{clipped}\n…[capped at 8KB]");
     }
 
-    if aborted {
-        err_text(out)
-    } else {
-        ok_text(out)
-    }
+    with_media(if aborted { err_text(out) } else { ok_text(out) }, media)
 }
 
 #[cfg(test)]

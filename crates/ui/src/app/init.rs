@@ -689,6 +689,10 @@ impl AgentCockpitApp {
                 )
             })
             .collect();
+        let spaces = saved_ws.as_ref().map(|ws| ws.spaces.clone()).unwrap_or_default().restore();
+        let space_name = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("Space name","Nombre del espacio")));
+        let space_icon = cx.new(|cx| InputState::new(window, cx).placeholder("◈"));
+        let space_rules = cx.new(|cx| TextareaState::new(window, cx).placeholder(crate::i18n::t("Instructions for chats in this space","Reglas para los chats de este espacio")));
         let has_saved_ws = saved_ws.is_some();
         let new_chat_model = saved_ws.as_ref().and_then(|ws| ws.new_chat_model.clone());
         let default_dir = default_working_dir();
@@ -905,6 +909,8 @@ impl AgentCockpitApp {
             project_verify_input,
             _project_verify_sub,
             project_instr_input,
+            spaces, space_name, space_icon, space_rules,
+            persistent_runs: HashMap::new(),
             _project_instr_sub,
             project_hub_dir: None,
             project_hub_desc_expanded: false,
@@ -982,6 +988,7 @@ impl AgentCockpitApp {
                 None => saved_effort(Some(&saved_settings.effort)),
             },
             new_chat_model,
+            default_access: saved_access,
             access: saved_access,
             browser: saved_settings.browser,
             pc_control: saved_settings.pc_control,
@@ -1256,6 +1263,7 @@ impl AgentCockpitApp {
             pair_check: PairCheck::Idle,
             pair_origin: None,
             usage_per_model: initial_usage,
+            pending_usage: HashMap::new(),
             usage_events: accounts::load_usage_events(),
             usage_period: accounts::UsagePeriod::Day,
             usage_tab: UsageModalTab::Quotas,
@@ -1351,6 +1359,7 @@ impl AgentCockpitApp {
             colab_notice: None,
             colab_guide_open: false,
         };
+        app.load_space_fields(window, cx);
         app.restore_bot_threads();
         app.restore_companions(window, cx);
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");

@@ -282,7 +282,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                     .text_color(muted)
                                                     .child(crate::i18n::t("Effort", "Esfuerzo")),
                                             )
-                                            .when(active_ix > 0, |hdr| {
+                                            .when(pop_effort.is_some(), |hdr| {
                                                 hdr.child(
                                                     div()
                                                         .id("stage1-effort-reset")
@@ -299,13 +299,14 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                                 this.set_model_selection(None, this.automatic_model(), None);
                                                                 cx.notify();
                                                             });
+                                                            cx.notify();
                                                         }))
                                                         .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(10.5)).text_color(muted)),
                                                 )
                                             }),
                                     )
                                     .child(
-                                        // Tactile pill-fill draggable bar:
+                                        // Select a level only on the clicked stop. Pointer motion is not a selection.
                                         // only shows the active stop's name; inactive stops show subtle dots.
                                         div()
                                             .relative()
@@ -336,9 +337,9 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                         let is_cur = s_ix == active_ix;
                                                         let is_filled = s_ix < active_ix;
                                                         let vs_down = view.clone();
-                                                        let vs_drag = view.clone();
+                                                        let stop_id = val.unwrap_or("auto");
                                                         div()
-                                                            .id(("stage1-effort-stop", s_ix))
+                                                            .id(gpui::SharedString::from(format!("stage1-effort-{stop_id}")))
                                                             .flex_1()
                                                             .h_full()
                                                             .flex()
@@ -347,9 +348,9 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                             .cursor_pointer()
                                                             .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
                                                             .tooltip(move |w, cx| {
-                                                                make_wrapped_tooltip(format!("{lbl} — {tip}"), w, cx)
+                                                                make_wrapped_tooltip(format!("{} {lbl}. {tip}", crate::i18n::t("Select", "Seleccionar")), w, cx)
                                                             })
-                                                            .on_mouse_down(MouseButton::Left, pop_cx.listener(move |_, _, _, cx| {
+                                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 vs_down.update(cx, |this, cx| {
                                                                     if this.current_effort() != val {
@@ -357,16 +358,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                                         cx.notify();
                                                                     }
                                                                 });
-                                                            }))
-                                                            .on_mouse_move(pop_cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
-                                                                if ev.pressed_button == Some(MouseButton::Left) {
-                                                                    vs_drag.update(cx, |this, cx| {
-                                                                        if this.current_effort() != val {
-                                                                            this.set_model_selection(None, this.automatic_model(), val);
-                                                                            cx.notify();
-                                                                        }
-                                                                    });
-                                                                }
+                                                                cx.notify();
                                                             }))
                                                             .child(if is_cur {
                                                                 div()

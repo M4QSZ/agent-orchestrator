@@ -12,7 +12,7 @@
   --page-ink: #f6eee1;
   --page-muted: #bfbcc0;
   --page-dim: #aaa4a1;
-  --page-accent: #ffab82;
+  --page-accent: #e0ba60;
   --pc-primary: #f6eee1;
   --pc-primary-fg: #171514;
   --topbar-height: 5rem;
@@ -424,10 +424,10 @@ h3 { letter-spacing: -.019em; }
 :is(#cluster,#tess) .product-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
 :is(#cluster,#tess) .emblem { grid-area: 1 / 1; }
 .emblem { width: clamp(8rem, 13.5vw, 12.5rem); justify-self: center; }
-#cockpit { --tone: #cebcff; --halo: #6446e044; --mist: #4d53b885; }
-#cluster { --tone: #89f0df; --halo: #1b9ca947; --mist: #147f9d80; }
-#kepler { --tone: #99dfff; --mist: #365ca482; }
-#tess { --tone: #ffc093; --mist: #a6385078; }
+#cockpit { --tone: #a886e8; --halo: #6446e044; --mist: #4d53b885; }
+#cluster { --tone: #52c4b0; --halo: #1b9ca947; --mist: #147f9d80; }
+#kepler { --tone: #5cb3e3; --mist: #365ca482; }
+#tess { --tone: #e08f7c; --mist: #a6385078; }
 [data-universe="orbit"] .nebula { background-image: url("/images/galaxy.svg"); }
 .planet { height: auto; translate: -50% -50%; }
 .ringed { width: min(41vw, 39rem); left: 51%; top: 84%; }

@@ -3,7 +3,10 @@
 set -euo pipefail
 contents=${1:?Pass the Cockpit.app/Contents directory}
 plist="$contents/Info.plist"
-[[ $(plutil -extract CFBundleIdentifier raw "$plist") == com.cockpit.desktop ]]
+case "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" in
+    com.m4qsz.cockpit|com.cockpit.desktop) ;;
+    *) echo "Expected Cockpit bundle" >&2; exit 1 ;;
+esac
 plutil -insert CFBundleDevelopmentRegion -string en "$plist"
 for lang in en es; do
     mkdir -p "$contents/Resources/$lang.lproj"

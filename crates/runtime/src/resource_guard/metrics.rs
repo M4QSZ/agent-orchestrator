@@ -225,7 +225,8 @@ pub fn start() {
                     last_dir_mtime = dir_mtime;
                     had_pending = run_next().unwrap_or(false);
                 }
-                std::thread::sleep(std::time::Duration::from_secs(if had_pending { 1 } else { 3 }));
+                // Checking the directory timestamp is cheap. Rescan jobs only on change.
+                std::thread::sleep(std::time::Duration::from_millis(if had_pending { 500 } else { 350 }));
             }
         });
     });

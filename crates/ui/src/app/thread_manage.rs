@@ -295,7 +295,8 @@ impl AgentCockpitApp {
                 let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
                     && !self.collapsed_folders.contains(&self.working_dir);
                 if cur_folder_expanded && self.threads[from_idx].working_dir == self.working_dir {
-                    self.move_thread_to_dir(dragged_id, general_chat_dir(), cx);
+                    let dir = self.space_chat_dir();
+                    self.move_thread_to_dir(dragged_id, dir, cx);
                     changed = true;
                 }
             }

@@ -49,8 +49,22 @@ else
   BIN_SRC="$REPO_ROOT/target/release/orchestrator-ui"
 fi
 
-# 6. Empaquetar bundle nativo ~/Applications/Cockpit.app
-APP_BUNDLE="$HOME/Applications/Cockpit.app"
+# 6. Preparar la actualización junto a la instalación existente.
+COCKPIT_INSTALL_LIBRARY=1
+# shellcheck source=install.sh
+source "$SCRIPT_DIR/install.sh"
+app=$(cockpit_mac_destination)
+mkdir -p "$(dirname "$app")"
+stage=$(mktemp -d "$(dirname "$app")/.cockpit-setup.XXXXXX")
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+APP_BUNDLE="$stage/Cockpit.app"
+if [ -f "$REPO_ROOT/Cargo.toml" ]; then
+  version=$(awk -F'"' '/^version = "/ {print $2; exit}' "$REPO_ROOT/Cargo.toml")
+else
+  version=$(plutil -extract CFBundleVersion raw -o - "$REPO_ROOT/Cockpit.app/Contents/Info.plist")
+fi
+test -n "$version"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/Cockpit"
 chmod +x "$APP_BUNDLE/Contents/MacOS/Cockpit"
@@ -69,11 +83,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
   <key>CFBundleDisplayName</key>
   <string>Cockpit</string>
   <key>CFBundleIdentifier</key>
-  <string>com.cockpit.desktop</string>
-  <key>CFBundleVersion</key>
-  <string>0.2.116</string>
-  <key>CFBundleShortVersionString</key>
-  <string>0.2.116</string>
+  <string>com.m4qsz.cockpit</string>
   <key>CFBundleExecutable</key>
   <string>Cockpit</string>
   <key>CFBundlePackageType</key>
@@ -83,10 +93,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
 </dict>
 </plist>
 EOF
+plutil -insert CFBundleVersion -string "$version" "$APP_BUNDLE/Contents/Info.plist"
+plutil -insert CFBundleShortVersionString -string "$version" "$APP_BUNDLE/Contents/Info.plist"
 bash "$SCRIPT_DIR/localize-macos.sh" "$APP_BUNDLE/Contents"
-
-if [ -x "$SCRIPT_DIR/sign-macos-app.sh" ]; then
-  "$SCRIPT_DIR/sign-macos-app.sh" "$APP_BUNDLE"
-fi
-
-echo "=== Listo! Abre ~/Applications/Cockpit.app o ejecuta: open \"$APP_BUNDLE\" ==="
+cockpit_prepare_mac "$APP_BUNDLE" "$app"
+cockpit_swap_mac "$APP_BUNDLE"
+echo "Cockpit instalado en $app"

@@ -287,7 +287,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.threads.iter().any(|t| t.id == tid && !t.is_trashed()) {
+        if !self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed()) {
             return;
         }
         self.reset_timeline_hover();
@@ -390,8 +390,8 @@ impl AgentCockpitApp {
         self.active_modal = None;
         self.project_hub_dir = None;
         self.store_current_draft_before_switch(cx);
-        if self.simple_mode && !usable_working_dir(&self.working_dir) {
-            self.working_dir = general_chat_dir();
+        if !self.in_space(&self.working_dir) || (self.simple_mode && !usable_working_dir(&self.working_dir)) {
+            self.working_dir = self.space_chat_dir();
         }
         self.active_thread = None;
         self.composer_dock_anim_at = None;
@@ -441,6 +441,11 @@ impl AgentCockpitApp {
             {
                 let _ = weak_self.update(cx, |this, cx| {
                     this.ensure_project_open(&dir);
+                    if !this.in_space(&dir) {
+                        this.attach_notice = Some(crate::i18n::t("This project belongs to another space.", "Este proyecto pertenece a otro espacio.").into());
+                        cx.notify();
+                        return;
+                    }
                     this.working_dir = dir.clone();
                     this.collapsed_folders.remove(&dir);
                     this.active_thread = None;
@@ -637,7 +642,7 @@ impl AgentCockpitApp {
         let Some(final_text) = self.with_draft_quotes(final_text, cx) else { return; };
         if self.active_thread.is_none() && !usable_working_dir(&self.working_dir) {
             if self.simple_mode {
-                self.working_dir = general_chat_dir();
+                self.working_dir = self.space_chat_dir();
             } else {
                 self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
                 cx.notify();

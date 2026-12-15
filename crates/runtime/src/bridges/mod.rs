@@ -46,7 +46,9 @@ pub use sync::{
 };
 #[cfg(windows)]
 pub(crate) use tools::sync_webview_loader;
-pub(crate) use tools::{find_uvx_exe, stable_cockpit_mcp_target};
+pub(crate) use tools::find_uvx_exe;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use tools::stable_cockpit_mcp_target;
 pub use tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, SCARLET_RELEASES_URL, blender_addon_installed,
     browser_work_profile_dir, chrome_cdp_preflight_summary, detect_chrome_attach_mode,
