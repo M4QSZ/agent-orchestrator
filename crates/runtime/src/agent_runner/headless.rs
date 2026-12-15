@@ -467,9 +467,11 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         .iter()
         .any(|(key, _)| key == "COCKPIT_INTERACTIVE_APPROVAL")
         || std::env::var_os("COCKPIT_INTERACTIVE_APPROVAL").is_some();
-    if !has_explicit_approval_env {
+    if spec.permission_profile == PermissionProfile::FullAutoBypass || is_subagent {
+        cmd.env("COCKPIT_INTERACTIVE_APPROVAL", "0");
+    } else if !has_explicit_approval_env {
         let mode = match spec.permission_profile {
-            PermissionProfile::AcceptEdits if !is_subagent => "high",
+            PermissionProfile::AcceptEdits => "high",
             _ => "0",
         };
         cmd.env("COCKPIT_INTERACTIVE_APPROVAL", mode);

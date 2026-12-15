@@ -473,7 +473,7 @@ pub(super) fn resolve_subagent_permission_profile(
     use orchestrator_core::PermissionProfile;
     let parent_cap = match parent_env.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
-        Some("full" | "full_auto" | "full_access" | "turbo" | "total") => PermissionProfile::FullAutoBypass,
+        Some("full" | "full_auto" | "full_access" | "turbo" | "bypass" | "total") => PermissionProfile::FullAutoBypass,
         _ => PermissionProfile::AcceptEdits,
     };
     if read_only_flag || parent_cap == PermissionProfile::SafeReadOnly {
@@ -482,7 +482,7 @@ pub(super) fn resolve_subagent_permission_profile(
     let desired = match requested.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
         Some("edit" | "accept_edits" | "escritura") => PermissionProfile::AcceptEdits,
-        Some("full" | "full_auto" | "full_access" | "turbo" | "total") => PermissionProfile::FullAutoBypass,
+        Some("full" | "full_auto" | "full_access" | "turbo" | "bypass" | "total") => PermissionProfile::FullAutoBypass,
         _ => parent_cap,
     };
     match (parent_cap, desired) {

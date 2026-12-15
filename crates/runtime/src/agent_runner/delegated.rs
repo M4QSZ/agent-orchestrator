@@ -257,6 +257,7 @@ pub fn run_delegated_subagent(
             },
         )
         .env("COCKPIT_DELEGATE_DEPTH", "1")
+        .env("COCKPIT_INTERACTIVE_APPROVAL", "0")
         .env("COCKPIT_LEAN_SUBAGENT", if cockpit_lean { "1" } else { "0" });
 
     if spec.working_dir.exists() {

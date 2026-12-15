@@ -320,13 +320,23 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn set_access(&mut self, profile: PermissionProfile) {
+        self.set_access_inner(profile, true);
+    }
+
+    /// Cambio temporal de permisos (`/plan`, `/review`, `/spec`): no borra el
+    /// `allow_all_forever` global del usuario (antes se perdía y volvían los prompts).
+    pub(in crate::app) fn set_access_temporary(&mut self, profile: PermissionProfile) {
+        self.set_access_inner(profile, false);
+    }
+
+    fn set_access_inner(&mut self, profile: PermissionProfile, explicit: bool) {
         self.access = profile;
         if let Some(thread) = self.active_thread_mut() {
             thread.permission_profile = profile;
         }
-        // Selecting Read or Edit should actually enforce approvals instead of being silently
+        // Selecting Read or Edit explicitly should enforce approvals instead of being silently
         // bypassed by a prior global `allow_all_forever` flag.
-        if profile != PermissionProfile::FullAutoBypass {
+        if explicit && profile != PermissionProfile::FullAutoBypass {
             let (allow_all, _) = orchestrator_runtime::approvals::permanent_approvals_summary();
             if allow_all {
                 let _ = orchestrator_runtime::approvals::set_allow_all_forever(false);

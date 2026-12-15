@@ -421,7 +421,7 @@ impl AgentCockpitApp {
                     .unwrap_or_else(|| self.working_dir.clone());
                 match orchestrator_runtime::skills_sync::scaffold_spec(&dir, args) {
                     Ok(spec_dir) => {
-                        self.set_access(PermissionProfile::SafeReadOnly);
+                        self.set_access_temporary(PermissionProfile::SafeReadOnly);
                         self.command_result(
                             format!(
                                 "Spec-Driven creado en `{}` (`requirements.md`, `design.md`, `tasks.md`). Edítalo o pídele a la IA que lo complete antes de tocar código.",
@@ -770,7 +770,7 @@ impl AgentCockpitApp {
                     "review" => "Revisa el diff Git actual. Busca fallos y riesgos, indica archivos y pruebas pendientes. No modifiques archivos.",
                     _ => "Lee el proyecto y prepara o actualiza AGENTS.md con comandos reales de compilación, pruebas y convenciones. Conserva las instrucciones existentes.",
                 };
-                if command != "init" { self.set_access(PermissionProfile::SafeReadOnly); }
+                if command != "init" { self.set_access_temporary(PermissionProfile::SafeReadOnly); }
                 self.quick_send(&format!("{instruction}\n{args}"), window, cx);
             }
             _ => self.command_result("Acción aún no disponible en esta fase.".into(), cx),
