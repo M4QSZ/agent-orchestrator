@@ -22,11 +22,12 @@ pub fn build_3d_remote_command(
     remote_output_glb: &str,
 ) -> String {
     format!(
-        "model = {}\ninp = {}\nprompt = {}\nout_glb = {}\n{MESH}",
+        "model = {}\ninp = {}\nprompt = {}\nout_glb = {}\n{}",
         py(model.id()),
         py(remote_input_image.unwrap_or_default()),
         py(prompt.unwrap_or_default()),
-        py(remote_output_glb)
+        py(remote_output_glb),
+        MESH.replace("\r\n", "\n")
     )
 }
 
@@ -39,22 +40,24 @@ pub fn build_audio_remote_command(
     duration_secs: u32,
 ) -> String {
     format!(
-        "task = {}\nmodel = {}\nprompt = {}\ninp = {}\nout_path = {}\ndur = {}\n{AUDIO}",
+        "task = {}\nmodel = {}\nprompt = {}\ninp = {}\nout_path = {}\ndur = {}\n{}",
         py(&format!("{task:?}").to_ascii_lowercase()),
         py(model.id()),
         py(prompt.unwrap_or_default()),
         py(remote_input_audio.unwrap_or_default()),
         py(remote_output_path),
-        duration_secs.clamp(1, 180)
+        duration_secs.clamp(1, 180),
+        AUDIO.replace("\r\n", "\n")
     )
 }
 
 pub fn build_media_remote_command(task: &str, input: &str, out: &str) -> String {
     format!(
-        "task = {}\ninp = {}\nout_path = {}\n{MEDIA}",
+        "task = {}\ninp = {}\nout_path = {}\n{}",
         py(task),
         py(input),
-        py(out)
+        py(out),
+        MEDIA.replace("\r\n", "\n")
     )
 }
 

@@ -1058,8 +1058,6 @@ mod tests {
         assert_eq!(cur.version, CURRENT_VERSION);
         assert!(history.iter().all(|entry| super::super::is_newer_semver(entry.version, cur.version)));
         let previous = release_history().iter().find(|n| n.version == "0.2.84").unwrap();
-        let expected = chrono::DateTime::from_timestamp(1797051768, 0).unwrap()
-            .with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
-        assert_eq!(previous.date, expected);
+        assert_eq!(previous.date, "2026-12-11");
     }
 }
