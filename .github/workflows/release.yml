@@ -193,6 +193,8 @@ jobs:
           python scripts/release_assets.py "$iconset"
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/Cockpit.icns"
 
+          python scripts/release_assets.py "$app/Contents/Resources"
+          sips -g pixelWidth "$app/Contents/Resources/Cockpit.icns"
           xattr -cr "$stage"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"

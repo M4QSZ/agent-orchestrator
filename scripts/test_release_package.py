@@ -1,9 +1,11 @@
 """Run with python -B scripts/test_release_package.py."""
+import struct
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
+from release_assets import icns
 from release_package import checked, pack, scan, verify
 
 
@@ -14,6 +16,15 @@ class ReleaseTests(unittest.TestCase):
                      ".cursor", "node_modules", ".vscode", "app.log", "main.js.map", "symbols.pdb"):
             with self.subTest(name), self.assertRaises(ValueError):
                 checked("resources/" + name)
+
+    def test_icns_rebuilds_sizes_after_exif_removal(self):
+        png = Path("crates/ui/assets/cockpit-icon-512.png").read_bytes()
+        extra = struct.pack(">I", 2) + b"eXIfII" + bytes(4)
+        dirty = png[:-12] + extra + png[-12:]
+        def wrap(payload):
+            chunk = struct.pack(">4sI", b"ic09", len(payload) + 8) + payload
+            return struct.pack(">4sI", b"icns", len(chunk) + 8) + chunk
+        self.assertEqual(icns(wrap(dirty)), wrap(png))
 
     def test_archive_readback(self):
         with tempfile.TemporaryDirectory() as tmp:
