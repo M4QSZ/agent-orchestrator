@@ -13,7 +13,7 @@ import zipfile
 BAD = re.compile(r"(?i)(?:\.git|\.idea|\.vscode|\.cursor|node_modules|__pycache__|\.cache|__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._.*|\.env(?:\..*)?|config\.local\..*|local\.properties|.*\.(?:log|map|pdb|dSYM|db|sqlite3?|jks|keystore|pem|p12|pyc|local\.json))")
 PATTERNS = {
     "build path": rb"(?:[A-Za-z]:[/\\]+Users[/\\]+|/Users/|/home/)[\w.-]+[/\\]+(?:\.cargo|\.rustup|work|runner|Documents|Library|projects|src|Desktop|Downloads|AppData|hostedtoolcache|actions-runner)[/\\]|[/\\]agent-orchestrator[/\\](?:crates|target)[/\\]|[/\\]Documents[/\\]Codes[/\\]agent-orchestrator",
-    "credential": rb"(?:sk-(?:proj-|ant-api\d+-)?[A-Za-z0-9]{20,}[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{32,}|sb_secret_[\w-]{20,}|AIza[\w-]{35}|AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|://user:pass@)",
+    "credential": rb"(?:(?<![a-zA-Z])sk-(?:proj-|ant-api\d+-)?[A-Za-z0-9]{20,}[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{32,}|sb_secret_[\w-]{20,}|AIza[\w-]{35}|AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|://user:pass@)",
     "fixed local URL": rb"(?:http|ws)s?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):[0-9]{1,5}(?=[/\s?#\x00\"']|$)",
     "source map": rb"[#@]\s*sourceMappingURL\s*=",
     "media metadata": rb"Exif\x00\x00(?:II|MM)|<x:xmpmeta\s|\x00\x00..\x65XIf(?:II|MM)",

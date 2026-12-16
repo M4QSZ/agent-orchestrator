@@ -34,7 +34,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check clean inputs and scrub metadata
-        run: python -B scripts/release_env.py
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -73,7 +76,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check clean inputs and scrub metadata
-        run: python -B scripts/release_env.py
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
 
       - name: Install GPUI / Linux system dependencies
         run: |
@@ -117,7 +123,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check clean inputs and scrub metadata
-        run: python -B scripts/release_env.py
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -192,6 +201,7 @@ jobs:
           ditto --noextattr --norsrc --noacl "$app" "$dmg_stage/Cockpit.app"
           ln -s /Applications "$dmg_stage/Applications"
           sudo chown -Rh 0:0 "$dmg_stage"
+          trap 'sudo chown -Rh "$(id -u):$(id -g)" "$dmg_stage" && rm -rf "$package_tmp"' EXIT
           hdiutil create -fs HFS+ -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
           python scripts/release_package.py verify dist/Cockpit-macos-arm64.dmg
 
@@ -215,7 +225,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check clean inputs and scrub metadata
-        run: python -B scripts/release_env.py
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -268,7 +281,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check clean inputs and scrub metadata
-        run: python -B scripts/release_env.py
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -295,3 +311,29 @@ jobs:
           name: Cockpit-android-apk
           path: dist/Cockpit-android-unsigned.apk
           if-no-files-found: error
+
+  # Tagged builds wait for all platforms before staging a draft for offline signing.
+  # No debug or unsigned Android build is ever attached to the release.
+  stage-release:
+    needs: [build-windows, build-linux, build-macos, build-ios, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages
+      - name: Stage verified packages for final signing and checksum review
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s Cockpit-android-unsigned.apk
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Cockpit $GITHUB_REF_NAME" --generate-notes \
+            Cockpit-windows-x86_64.zip Cockpit-linux-x86_64.tar.gz \
+            Cockpit-macos-arm64.dmg Cockpit-macos-arm64.tar.gz Cockpit-iOS.ipa
+          echo 'Sign the release APK offline and verify all six assets and SHA256SUMS.txt before publishing.' >> "$GITHUB_STEP_SUMMARY"
