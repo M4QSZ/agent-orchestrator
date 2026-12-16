@@ -457,7 +457,7 @@ fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
             "body": json!({"error": "ruta local no permitida en túnel"}).to_string(),
         });
     }
-    let url = format!("http://127.0.0.1:{local_port}{safe_path}");
+    let url = format!("{}{safe_path}", crate::http_client::loopback_origin(local_port));
     let method = match req.method.to_ascii_uppercase().as_str() {
         "POST" => "POST",
         "HEAD" => "HEAD",

@@ -334,7 +334,7 @@ pub async fn run_streamable_http(port: u16, allow_pc_control: bool) -> Result<()
         .map_err(|e| format!("No se pudo abrir MCP Streamable HTTP en {addr}: {e}"))?;
     // El puerto solicitado puede ser 0, en cuyo caso lo asigna el sistema operativo.
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let endpoint = format!("http://127.0.0.1:{port}/mcp");
+    let endpoint = format!("{}/mcp", crate::http_client::loopback_origin(port));
     let (token, from_env) = load_or_generate_http_token();
     let token = Arc::new(token);
     let token_src = if from_env {

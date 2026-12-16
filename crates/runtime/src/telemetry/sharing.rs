@@ -673,7 +673,7 @@ fn post_compact_ingest(
         timeout_secs: 10,
         connect_timeout_secs: 4,
         max_bytes: 8 * 1024,
-        allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+        allow_http: crate::http_client::local_http_host(&url).is_some(),
         proxy: None,
     };
     let resp = http_send(&req)?;
@@ -865,7 +865,7 @@ pub fn submit_bug_report(req: &UserBugReportRequest) -> Result<usize, String> {
         timeout_secs: 12,
         connect_timeout_secs: 4,
         max_bytes: 8 * 1024,
-        allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+        allow_http: crate::http_client::local_http_host(&url).is_some(),
         proxy: None,
     };
     let resp = http_send(&http_req)?;

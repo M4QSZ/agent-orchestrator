@@ -89,7 +89,7 @@ curl -fsS --max-time 420 -H 'Content-Type: application/json' --data-binary {prob
 
 /// Sondea `http://127.0.0.1:<port>/v1/models` hasta recibir `200 OK` o agotar `max_wait_secs`.
 pub fn wait_for_local_models_ready(local_port: u16, max_wait_secs: u64) -> Result<(), String> {
-    let url = validate_local_endpoint(&format!("http://127.0.0.1:{local_port}/v1/models"))?;
+    let url = validate_local_endpoint(&format!("{}/v1/models", crate::http_client::loopback_origin(local_port)))?;
     let deadline = Instant::now() + Duration::from_secs(max_wait_secs.max(1));
     let mut last_err = String::from("sin respuesta del túnel local");
     while Instant::now() < deadline {
@@ -122,8 +122,8 @@ pub fn register_colab_llm_plan(
     plan: &ResolvedColabLlmPlan,
     local_port: u16,
 ) -> Result<String, String> {
-    let openai_url = validate_local_endpoint(&format!("http://127.0.0.1:{local_port}/v1"))?;
-    let anthropic_url = validate_local_endpoint(&format!("http://127.0.0.1:{local_port}"))?;
+    let openai_url = validate_local_endpoint(&format!("{}/v1", crate::http_client::loopback_origin(local_port)))?;
+    let anthropic_url = validate_local_endpoint(&crate::http_client::loopback_origin(local_port))?;
     let model_id = plan.model_id.clone();
     let opencode_prefix = if plan.uses_maya { "colab-g4" } else { "colab" };
     let hint = format!(
@@ -257,7 +257,7 @@ pub fn start_llm_adaptive(
 ) -> Result<ColabStatusSnapshot, String> {
     let _reservation = super::reserve_runner()?;
     let local_port = port_override.unwrap_or(DEFAULT_COLAB_LLM_PORT);
-    let _ = validate_local_endpoint(&format!("http://127.0.0.1:{local_port}/v1"))?;
+    let _ = validate_local_endpoint(&format!("{}/v1", crate::http_client::loopback_origin(local_port)))?;
     let now = chrono::Utc::now().timestamp();
 
     let mut state = load_state();

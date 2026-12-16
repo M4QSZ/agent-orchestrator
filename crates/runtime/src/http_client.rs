@@ -102,6 +102,21 @@ fn build_custom_agent(
     Ok(builder.build())
 }
 
+/// Construct the origin from the actual local service port.
+pub(crate) fn loopback_origin(port: u16) -> String {
+    format!("http://{}", std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+}
+
+/// Only accept an explicit local TCP port, without userinfo or extra host text.
+pub(crate) fn local_http_host(url: &str) -> Option<&str> {
+    let authority = url.strip_prefix("http://")?.split(['/', '?', '#']).next()?;
+    let (host, port) = authority.split_once(':')?;
+    (matches!(host, "localhost" | "127.0.0.1")
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0))
+        .then_some(host)
+}
+
 pub fn validate_url_scheme(url: &str, allow_http: bool) -> Result<(), String> {
     let trimmed = url.trim();
     if trimmed.starts_with("https://") {

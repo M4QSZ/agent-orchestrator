@@ -818,12 +818,12 @@ impl ColabRunnerState {
 
     /// URL base local OpenAI-compatible (siempre loopback `127.0.0.1`).
     pub fn local_openai_base_url(&self) -> String {
-        format!("http://127.0.0.1:{}/v1", self.local_port)
+        format!("{}/v1", crate::http_client::loopback_origin(self.local_port))
     }
 
     /// URL base local Anthropic-compatible (siempre loopback `127.0.0.1`).
     pub fn local_anthropic_base_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.local_port)
+        crate::http_client::loopback_origin(self.local_port)
     }
 }
 

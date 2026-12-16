@@ -532,10 +532,10 @@ pub(super) fn reconcile_chrome_devtools_args(
         strip_flag_occurrences(args, &dir_flags);
         match mode {
             ChromeAttachMode::WorkCdp => {
-                args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+                args.push(format!("--browserUrl={}", crate::http_client::loopback_origin(CHROME_WORK_CDP_PORT)));
             }
             ChromeAttachMode::PersonalCdp(port) => {
-                args.push(format!("--browserUrl=http://127.0.0.1:{port}"));
+                args.push(format!("--browserUrl={}", crate::http_client::loopback_origin(port)));
             }
             ChromeAttachMode::PersonalAutoConnect(_) => {
                 args.push("--autoConnect".into());
@@ -622,12 +622,12 @@ pub(super) fn reconcile_playwright_args(
             ChromeAttachMode::WorkCdp => {
                 strip_browser_chrome_flag(args);
                 args.push("--cdp-endpoint".into());
-                args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+                args.push(crate::http_client::loopback_origin(CHROME_WORK_CDP_PORT));
             }
             ChromeAttachMode::PersonalCdp(port) => {
                 strip_browser_chrome_flag(args);
                 args.push("--cdp-endpoint".into());
-                args.push(format!("http://127.0.0.1:{port}"));
+                args.push(crate::http_client::loopback_origin(port));
             }
             ChromeAttachMode::PersonalAutoConnect(_) | ChromeAttachMode::IsolatedProfile => {
                 if has_chrome

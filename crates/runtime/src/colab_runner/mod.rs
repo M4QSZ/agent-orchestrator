@@ -553,8 +553,8 @@ pub fn active_llm_env_for_model(kind: AgentKind, model: Option<&str>) -> Vec<(St
     } else {
         state.local_port
     };
-    let openai_url = format!("http://127.0.0.1:{port}/v1");
-    let anthropic_url = format!("http://127.0.0.1:{port}");
+    let openai_url = format!("{}/v1", crate::http_client::loopback_origin(port));
+    let anthropic_url = crate::http_client::loopback_origin(port);
     if validate_local_endpoint(&openai_url).is_err() {
         return Vec::new();
     }

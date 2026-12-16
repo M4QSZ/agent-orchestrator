@@ -158,9 +158,7 @@ pub fn validate_supabase_config(cfg: &SupabaseConfig) -> Result<SupabaseConfig, 
     if url.is_empty() && key.is_empty() {
         return Ok(SupabaseConfig::default());
     }
-    let valid_scheme = url.starts_with("https://")
-        || url.starts_with("http://127.0.0.1:")
-        || url.starts_with("http://localhost:");
+    let valid_scheme = url.starts_with("https://") || allow_http_for(&url);
     if !valid_scheme {
         return Err("La URL de Supabase debe usar HTTPS (ej. https://tu-proyecto.supabase.co).".into());
     }
@@ -265,7 +263,7 @@ fn require_config() -> Result<SupabaseConfig, String> {
 }
 
 fn allow_http_for(url: &str) -> bool {
-    url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+    crate::http_client::local_http_host(url).is_some()
 }
 
 fn extract_supabase_error(body: &str, status: u16) -> String {
@@ -497,7 +495,8 @@ fn build_oauth_authorize_url(
     // `/auth/v1/authorize` con su propio UUID interno, pero preserva los query params
     // embebidos en `redirect_to` al redirigir de vuelta a `127.0.0.1:<puerto>/auth/callback`.
     let redirect_to = format!(
-        "http://127.0.0.1:{port}/auth/callback?state={}",
+        "{}/auth/callback?state={}",
+        crate::http_client::loopback_origin(port),
         percent_encode(expected_state)
     );
     format!(
@@ -886,6 +885,15 @@ pub fn sign_out() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_http_requires_real_port_and_exact_authority() {
+        assert!(allow_http_for("http://localhost:43210/callback"));
+        assert!(allow_http_for("http://127.0.0.1:8080/api"));
+        for url in ["http://localhost:", "http://127.0.0.1:65536", "http://localhost:1234@example.org/"] {
+            assert!(!allow_http_for(url));
+        }
+    }
 
     #[test]
     fn validates_supabase_config_and_rejects_secret_keys() {

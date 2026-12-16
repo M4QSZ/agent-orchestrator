@@ -51,7 +51,7 @@ pub fn scan_local_preview_targets(project_root: &Path, extra_urls: &[String]) ->
     for &port in COMMON_DEV_PORTS {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         if TcpStream::connect_timeout(&addr, Duration::from_millis(35)).is_ok() {
-            let url = format!("http://127.0.0.1:{port}");
+            let url = crate::http_client::loopback_origin(port);
             let alt = format!("http://localhost:{port}");
             if !targets.iter().any(|t| t.url == url || t.url == alt) {
                 targets.push(PreviewTarget {

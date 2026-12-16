@@ -192,7 +192,7 @@ pub fn stage_ephemeral_url(file_path: &Path, ttl_secs: u64) -> Result<EphemeralS
         .map_err(|e| format!("Respuesta JSON inválida del relay: {e}"))?;
     let url = val["url"]
         .as_str()
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1:"))
+        .filter(|u| u.starts_with("https://") || crate::http_client::local_http_host(u) == Some("127.0.0.1"))
         .ok_or_else(|| format!("El relay no devolvió URL efímera válida: {val}"))?
         .to_string();
 

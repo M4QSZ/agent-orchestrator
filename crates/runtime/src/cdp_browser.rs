@@ -452,7 +452,7 @@ pub fn list_cdp_pages() -> Result<Vec<CdpPageInfo>, String> {
         .build();
     let mut last_err = String::new();
     for port in ports {
-        let endpoint = format!("http://127.0.0.1:{port}/json/list");
+        let endpoint = format!("{}/json/list", crate::http_client::loopback_origin(port));
         match agent.get(&endpoint).call() {
             Ok(resp) => {
                 if let Ok(body) = resp.into_string()

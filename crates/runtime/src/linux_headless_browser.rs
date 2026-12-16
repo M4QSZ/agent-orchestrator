@@ -129,7 +129,7 @@ fn cdp_http_agent() -> ureq::Agent {
 
 fn read_pages(port: u16) -> Result<Vec<CdpPageInfo>, String> {
     let body = cdp_http_agent()
-        .get(&format!("http://127.0.0.1:{port}/json/list"))
+        .get(&format!("{}/json/list", crate::http_client::loopback_origin(port)))
         .call()
         .map_err(|e| format!("Chromium interno no responde: {e}"))?
         .into_string()
@@ -179,7 +179,7 @@ fn launch(profile: BrowserProfile, initial_url: &str) -> Result<OwnedBrowser, St
             && previous.as_ref() != Some(&raw)
             && let Some((port, browser_ws)) = endpoint_from_file(&raw)
             && let Ok(response) = cdp_http_agent()
-                .get(&format!("http://127.0.0.1:{port}/json/version"))
+                .get(&format!("{}/json/version", crate::http_client::loopback_origin(port)))
                 .call()
             && let Ok(version) = serde_json::from_reader::<_, Value>(response.into_reader())
             && version["webSocketDebuggerUrl"].as_str() == Some(&browser_ws)
@@ -258,7 +258,7 @@ pub fn open_linux_embedded_tab(profile: BrowserProfile, url: &str) -> Result<Cdp
 
 fn new_tab(port: u16, url: &str) -> Result<CdpPageInfo, String> {
     let query = sanitize_cdp_new_tab_query(url)?;
-    let endpoint = format!("http://127.0.0.1:{port}/json/new?{query}");
+    let endpoint = format!("{}/json/new?{query}", crate::http_client::loopback_origin(port));
     let response = cdp_http_agent()
         .put(&endpoint)
         .call()
@@ -275,7 +275,7 @@ pub fn close_linux_embedded_tab(profile: BrowserProfile, page_id: &str) -> Resul
     }
     with_browser(profile, None, |port| {
         cdp_http_agent()
-            .get(&format!("http://127.0.0.1:{port}/json/close/{page_id}"))
+            .get(&format!("{}/json/close/{page_id}", crate::http_client::loopback_origin(port)))
             .call()
             .map_err(|e| format!("No se pudo cerrar la pestaña: {e}"))?;
         Ok(())

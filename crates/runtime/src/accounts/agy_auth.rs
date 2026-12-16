@@ -513,8 +513,7 @@ pub fn detect_clipboard_agy_auth_code(raw: &str) -> Option<String> {
     let joined: String = trimmed.lines().map(str::trim).collect();
     let lower = joined.to_ascii_lowercase();
     if lower.starts_with("https://antigravity.google/")
-        || lower.starts_with("http://localhost:")
-        || lower.starts_with("http://127.0.0.1:")
+        || crate::http_client::local_http_host(&lower).is_some()
     {
         let code = extract_query_param(&joined, "code")?;
         return ((16..=512).contains(&code.len()) && code.chars().all(|c| c.is_ascii_graphic()))

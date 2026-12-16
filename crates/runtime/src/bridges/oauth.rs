@@ -577,7 +577,7 @@ pub fn oauth_login_bridge_blocking(bridge_id: &str, mcp_url: &str) -> Result<Str
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("Error configurando socket OAuth: {e}"))?;
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let redirect_uri = format!("{}/callback", crate::http_client::loopback_origin(port));
 
     let agent = http_agent(15);
     let (client_id, client_secret) =
