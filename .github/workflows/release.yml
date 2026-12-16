@@ -204,7 +204,7 @@ jobs:
           ln -s /Applications "$dmg_stage/Applications"
           sudo chown -Rh 0:0 "$dmg_stage"
           trap 'sudo chown -Rh "$(id -u):$(id -g)" "$dmg_stage" && rm -rf "$package_tmp"' EXIT
-          hdiutil create -fs HFS+ -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
+          sudo hdiutil create -anyowners -srcowners any -fs HFS+ -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
           python scripts/release_package.py verify dist/Cockpit-macos-arm64.dmg
 
       - name: Upload artifacts (macOS)
@@ -262,6 +262,7 @@ jobs:
           stage=$(mktemp -d)
           mkdir -p "$stage/Payload" dist
           ditto --noextattr --norsrc --noacl "$app" "$stage/Payload/Cockpit.app"
+          python scripts/release_assets.py "$stage/Payload/Cockpit.app"
           python scripts/release_package.py pack "$stage" dist/Cockpit-iOS.ipa
           unzip -tq dist/Cockpit-iOS.ipa
 

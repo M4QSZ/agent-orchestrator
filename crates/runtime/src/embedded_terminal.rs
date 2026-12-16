@@ -845,11 +845,7 @@ impl Drop for EmbeddedTerminal {
 
 /// Detecta URLs locales (`http://localhost:<puerto>` o `http://127.0.0.1:<puerto>`) en la salida.
 pub fn extract_local_urls(line: &str, out: &mut Vec<String>) {
-    for prefix in [
-        "http://localhost:",
-        "http://127.0.0.1:",
-        "https://localhost:",
-    ] {
+    for prefix in ["http://localhost", "http://127.0.0.1", "https://localhost"] {
         let mut rest = line;
         while let Some(idx) = rest.find(prefix) {
             let tail = &rest[idx..];
@@ -859,7 +855,11 @@ pub fn extract_local_urls(line: &str, out: &mut Vec<String>) {
                 })
                 .unwrap_or(tail.len());
             let candidate = tail[..end].trim_end_matches(['.', '/']).to_string();
-            if candidate.len() > prefix.len() && !out.contains(&candidate) {
+            let port = candidate[prefix.len()..]
+                .strip_prefix(':')
+                .and_then(|s| s.split(['/', '?', '#']).next())
+                .and_then(|s| s.parse::<u16>().ok());
+            if port.is_some_and(|p| p > 0) && !out.contains(&candidate) {
                 out.push(candidate);
                 if out.len() > 8 {
                     out.remove(0);
@@ -933,6 +933,7 @@ mod tests {
             "Listening on http://127.0.0.1:3000 and http://localhost:5173",
             &mut urls,
         );
+        extract_local_urls("https://localhost:not-a-port http://localhost:99999", &mut urls);
         assert_eq!(urls, vec!["http://localhost:5173", "http://127.0.0.1:3000"]);
     }
 

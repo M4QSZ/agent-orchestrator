@@ -32,6 +32,9 @@ class ReleaseTests(unittest.TestCase):
             stage.mkdir()
             payload = stage / "app"
             payload.write_bytes(b"mask-typefilterUnitscolor-profilespacetext-decoration-fillfont")
+            # Adjacent Rust string literals aren't UTF-16. Never join across NULs.
+            payload.write_bytes(b":\0/\0\0https://localhost:\0\0\0\0" + b"23/other")
+            scan(payload)
             for ext in [".zip", ".tar.gz"]:
                 pack(stage, stage.with_suffix(ext))
             tampered = stage.with_suffix(".zip")
@@ -39,7 +42,7 @@ class ReleaseTests(unittest.TestCase):
                 fd.writestr("extra/file", b"//# sourceMappingURL=private.map")
             with self.assertRaisesRegex(ValueError, "source map"):
                 verify(tampered)
-            for body in [b"/Users/demo/.cargo/src", b"sk-proj-" + b"A" * 48,
+            for body in ["http://localhost:3000/".encode("utf-16le"), b"/Users/demo/.cargo/src", b"sk-proj-" + b"A" * 48,
                          b"http://localhost:5371/", b"Exif\0\0II", b"sb_secret_" + b"x" * 32,
                          r"C:\Users\user\Documents\data".encode("utf-16le")]:
                 payload.write_bytes(body)

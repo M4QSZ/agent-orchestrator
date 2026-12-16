@@ -30,14 +30,14 @@ def checked(path):
 
 def scan(file):
     raw = file.read_bytes()
-    # Also inspect wide strings in Windows resources.
-    blobs = [raw]
-    if b":\0/\0" in raw or b":\0\\\0" in raw:
-        blobs.append(raw.replace(b"\0", b""))
-    for data in blobs:
+    # Collect actual wide strings. Removing every NUL concatenates unrelated
+    # Rust literals, for example a URL parser prefix and an unrelated number.
+    wide = b"\n".join(m[0][::2] for m in re.finditer(rb"(?:[\x20-\x7e]\x00){4,}", raw))
+    for encoding, data in (("bytes", raw), ("wide", wide)):
         for label, regex in CHECKS.items():
-            if regex.search(data):
-                raise ValueError(f"{label} in {file.name}")
+            if hit := regex.search(data):
+                detail = f" {hit[0].decode('ascii')}" if label == "fixed local URL" else ""
+                raise ValueError(f"{label}{detail} in {file.name} ({encoding}, offset {hit.start()})")
         for value in os.getenv("RELEASE_DENY", "").splitlines():
             if value and value.lower().encode() in data.lower():
                 raise ValueError(f"Private identifier in {file.name}")
