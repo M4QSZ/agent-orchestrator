@@ -65,7 +65,7 @@ Ejemplo para [hooks de Codex](https://learn.chatgpt.com/docs/hooks). Sustituye l
 {
   "hooks": {
     "PreToolUse": [{
-      "matcher": "^mcp__((canva__|codex_apps__canva[._])(edit[-_]design|merge[-_]designs)|codex_apps__google_drive[._](get_file_metadata|list_folder_page)|chrome[-_]devtools__upload_file|[Rr]oblox[-_][Ss]tudio__.*)$",
+      "matcher": "^mcp__((canva__|codex_apps__canva[._])(edit[-_]design|merge[-_]designs)|codex_apps__google_drive[._].*|chrome[-_]devtools__upload_file|[Rr]oblox[-_][Ss]tudio__.*)$",
       "hooks": [{"type":"command","command":"\"/path/to/orchestrator-ui\" --mcp-guard","timeout":5}]
     }],
     "PostToolUse": [{
@@ -76,7 +76,7 @@ Ejemplo para [hooks de Codex](https://learn.chatgpt.com/docs/hooks). Sustituye l
 }
 ```
 
-- `PreToolUse` rechaza errores de campos conocidos, dos rutas antiguas de documentación de Roblox y solicitudes de Studio sin identificador. El listado de instancias siempre puede consultarse.
+- `PreToolUse` comprueba que las llamadas de Google Drive incluyan un `link_id` no vacío. También rechaza errores de campos conocidos, dos rutas antiguas de documentación de Roblox y solicitudes de Studio sin identificador. El listado de instancias siempre puede consultarse.
 - `PostToolUse` responde a resultados MCP con `isError: true`. Por ejemplo, ante una pestaña cerrada indica cómo identificar la pestaña correcta y volver a consultar sus controles. Si una carpeta deniega el acceso, pide detener los movimientos.
 - El ejecutable limita la entrada a 8 MiB. Un evento inválido, una versión incompatible, un hook desactivado o una llamada que no pasa por esos eventos pueden dejar la solicitud sin revisar. Un fallo del hook no garantiza que Codex detenga la acción.
 - Con o sin hooks, los errores registrados por Cockpit siguen visibles en el diagnóstico. Si el agente vuelve a llamar al puente de Cockpit durante esa ejecución, el puente adjunta las indicaciones pendientes compatibles con los permisos de la sesión.
