@@ -188,6 +188,68 @@ pub(super) fn handle_bg_delegate_lookup(
     ok_text(json!({ "ok": true, "background_delegates": jobs }).to_string())
 }
 
+// Validate the entire addition before merging anything into the existing journal.
+fn append_batch(
+    plan: &mut orchestrator_core::TaskPlan,
+    parent: Option<&str>,
+    args: &Value,
+) -> Result<(), &'static str> {
+    use orchestrator_core::TaskPlan;
+    fn prepare(
+        tasks: &mut [Value],
+        plan: &TaskPlan,
+        ids: &mut std::collections::HashSet<String>,
+        next: &mut usize,
+    ) -> Result<(), &'static str> {
+        for task in tasks {
+            if !task["title"].as_str().is_some_and(|s| !s.trim().is_empty()) {
+                return Err("Each task in add requires a title.");
+            }
+            let id = match task.get("id") {
+                Some(v) => v
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Expected a non-empty task ID.")?
+                    .to_string(),
+                None => loop {
+                    *next += 1;
+                    let candidate = format!("task-{next}");
+                    if !plan.contains_id(&candidate) && !ids.contains(&candidate) {
+                        break candidate;
+                    }
+                },
+            };
+            if plan.contains_id(&id) || !ids.insert(id.to_ascii_lowercase()) {
+                return Err("Duplicate task ID. Use update for existing tasks.");
+            }
+            task["id"] = Value::String(id);
+            if let Some(children) = task.get_mut("children") {
+                prepare(
+                    children.as_array_mut().ok_or("Invalid children.")?,
+                    plan,
+                    ids,
+                    next,
+                )?;
+            } else {
+                task["children"] = json!([]);
+            }
+        }
+        Ok(())
+    }
+    let mut input = args.clone();
+    let items = input["tasks"]
+        .as_array_mut()
+        .ok_or("Expected a tasks array.")?;
+    prepare(items, plan, &mut Default::default(), &mut 0)?;
+    let (batch, _) = TaskPlan::from_tool_input("cockpit_tasks", &input)
+        .ok_or("Provide at least one task to add.")?;
+    for task in batch.tasks {
+        plan.upsert_child(parent, task);
+    }
+    Ok(())
+}
+
 pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
     use std::sync::Mutex;
@@ -308,6 +370,19 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             }
             mutated = true;
             made_progress = true;
+        }
+        "add" if args.get("tasks").is_some() => {
+            let parent = args.get("parent_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            if parent.is_some_and(|id| !plan.contains_id(id)) {
+                return err_text("Unknown parent task ID.".into());
+            }
+            match append_batch(&mut plan, parent, args) {
+                Ok(()) => {
+                    mutated = true;
+                    made_progress = true;
+                }
+                Err(message) => return err_text(message.into()),
+            }
         }
         "add" => {
             let parent_id = args.get("parent_id").and_then(Value::as_str);
@@ -578,6 +653,24 @@ mod plan_tests {
         append_persisted_task_plan(&file, "two", &Default::default()).unwrap();
         assert_eq!(load_persisted_task_plan(&file, "one").unwrap().leaf_counts(), (0, 1));
         assert!(append_persisted_task_plan(dir.path(), "one", &plan).is_err());
+    }
+
+    #[test]
+    fn append_batch_preserves_active_and_rejects_partial_writes() {
+        let mut plan = orchestrator_core::TaskPlan::default();
+        let batch = |tasks: Value| json!({"action":"add", "tasks":tasks});
+        append_batch(&mut plan, None, &batch(json!([{"id":"a","title":"Current","status":"in_progress"}]))).unwrap();
+        append_batch(&mut plan, None, &batch(json!([
+            {"id":"b","title":"Next","blocked_by":["a"]}, {"title":"Later"}
+        ]))).unwrap();
+        assert_eq!(plan.tasks.len(), 3);
+        assert_eq!(plan.tasks[1].blocked_by, ["a"]);
+        assert_eq!(plan.active_task_id().as_deref(), Some("a"));
+        for invalid in [json!({"title":"Duplicate","id":"A"}), json!({"title":" "}),
+            json!({"title":"Parent","children":[{"id":"b","title":"Duplicate child"}]})] {
+            assert!(append_batch(&mut plan, None, &batch(json!([{"title":"Partial"},invalid]))).is_err());
+            assert_eq!(plan.tasks.len(), 3);
+        }
     }
 
     #[test]

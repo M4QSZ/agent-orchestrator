@@ -344,20 +344,24 @@ fn prepare_expanded_prompt(
     // Only infer optional command suggestions from the new request. The full
     // transcript, skill instructions and persistent rules still reach the model.
     let active = |id: &str| has_bridge_filter || bridge_state.get(id).is_some_and(|s| s.enabled);
+    let topic = request.to_ascii_lowercase();
+    if ["drive", "sheets", "spreadsheet", "hoja de cálculo"].iter().any(|word| topic.contains(word)) {
+        expanded_prompt.push_str("\n\n[Google Drive] For codex_apps check the live account link_id and required fields before each call. get_file_metadata needs link_id and fileId. Check MIME type and shortcut target before list_folder_page. Stop approval-blocked writes and report them without retrying.");
+    }
     if bridge_allows("canva") && (active("canva") || request.to_ascii_lowercase().contains("canva")) {
         expanded_prompt.push_str(
-            "\n\n[Canva] Prefer official Canva MCP over browser automation. For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview before commit and follow the current access profile and user instructions. On folder denial stop moves and check account, destination and write access.",
+            "\n\n[Canva] Prefer official Canva MCP over browser automation. For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. For update_fill use locator_id, asset_id, alt_text and asset_type (image/video) directly, never nested fill. For page names use update_title with title, no page_id. Never guess formatting.font* fields. Verify source and target are paginated before merge-designs, use one operation per request and check page order after each change. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview before commit and follow the current access profile and user instructions. On folder denial stop moves and check account, destination and write access.",
         );
         if bridge_allows("cockpit")
             && spec.permission_profile != orchestrator_core::PermissionProfile::SafeReadOnly
             && !spec.env.iter().any(|(k, v)| k == "COCKPIT_REMOTE_RUN" && v == "1")
         {
-            expanded_prompt.push_str(" Before sending, check the live schema and use cockpit_canva_studio(action:'validate_edit',edit:{...}) when available. Fix rejected fields locally.");
+            expanded_prompt.push_str(" Before sending, check the live schema and use cockpit_canva_studio(action:'validate_edit',edit:{...}) or validate_merge with merge:{...} when available. Fix rejected fields locally.");
         }
     }
     if bridge_allows("chrome-devtools") && active("chrome-devtools") {
         expanded_prompt.push_str(
-            "\n\n[Chrome DevTools] If a tab closed or none is selected, list_pages, select_page with the verified pageId, then take_snapshot. For upload_file use a fresh uid of the file input or chooser trigger. Check selection and uploaded files before retrying. Never bypass Cloudflare/CAPTCHA; ask the user to complete verification in the visible Chrome window.",
+            "\n\n[Chrome DevTools] On Target.setDiscoverTargets closed, restore the browser connection before listing pages again. If a tab closed or none is selected, list_pages, select_page with the verified pageId, then take_snapshot. For upload_file use a fresh uid of the file input or chooser trigger. Check selection and uploaded files before retrying. Never bypass Cloudflare/CAPTCHA; ask the user to complete verification in the visible Chrome window.",
         );
     }
     if bridge_allows("cockpit")

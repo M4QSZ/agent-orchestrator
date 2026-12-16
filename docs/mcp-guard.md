@@ -51,6 +51,10 @@ La herramienta `cockpit_canva_studio` admite `action: "validate_edit"`. Coloca l
 
 El resultado `ok: true` solo indica que se cumplieron las comprobaciones de campos conocidas. El conector determina las operaciones vigentes, la validez de la transacción, los identificadores y los permisos. Usa `read-design` con el identificador del diseño y la transacción actual para revisar el borrador. Muestra la vista previa y pide aprobación antes de guardar.
 
+Para cambiar una imagen, usa los campos locator_id, asset_type, alt_text y asset_id directamente en update_fill. Para títulos usa update_title con title y sin page_id. Verifica page_index desde 1. El validador rechaza variantes de fuente que el conector ya rechazó.
+
+Para revisar una combinación, usa cockpit_canva_studio con action igual a validate_merge y los argumentos propuestos en merge. Puedes incluir document_types fuera de merge con el tipo confirmado de cada diseño por ID. Una operación insert_pages puede incluir varias páginas de un origen. El servidor actualmente admite una operación por solicitud y rechaza pizarras sin páginas. Comprueba la numeración tras cada cambio.
+
 ## Llamadas directas de Codex
 
 Cuando Codex llama a otro servidor MCP directamente, la herramienta local de validación solo interviene si se invoca. Para comprobar estas llamadas automáticamente, una compilación compatible de Cockpit ofrece `--mcp-guard`. Recibe un evento JSON por entrada estándar. Nunca aprueba ni ejecuta acciones. No guarda los argumentos ni llama a servicios externos.
@@ -61,11 +65,11 @@ Ejemplo para [hooks de Codex](https://learn.chatgpt.com/docs/hooks). Sustituye l
 {
   "hooks": {
     "PreToolUse": [{
-      "matcher": "^mcp__(canva__edit[-_]design|chrome[-_]devtools__upload_file|[Rr]oblox[-_][Ss]tudio__.*)$",
+      "matcher": "^mcp__((canva__|codex_apps__canva[._])(edit[-_]design|merge[-_]designs)|codex_apps__google_drive[._](get_file_metadata|list_folder_page)|chrome[-_]devtools__upload_file|[Rr]oblox[-_][Ss]tudio__.*)$",
       "hooks": [{"type":"command","command":"\"/path/to/orchestrator-ui\" --mcp-guard","timeout":5}]
     }],
     "PostToolUse": [{
-      "matcher": "^mcp__(canva__(edit[-_]design|move[-_]item[-_]to[-_]folder)|chrome[-_]devtools__.*|cua_repl__js|[Rr]oblox[-_][Ss]tudio__.*)$",
+      "matcher": "^mcp__((canva__|codex_apps__canva[._])(edit[-_]design|merge[-_]designs|resolve[-_]shortlink|move[-_]item[-_]to[-_]folder)|codex_apps__google_drive[._].*|playwright__browser_tabs|chrome[-_]devtools__.*|cua_repl__js|[Rr]oblox[-_][Ss]tudio__.*)$",
       "hooks": [{"type":"command","command":"\"/path/to/orchestrator-ui\" --mcp-guard","timeout":5}]
     }]
   }

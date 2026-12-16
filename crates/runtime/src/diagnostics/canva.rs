@@ -16,6 +16,13 @@ pub(crate) enum CanvaIssue {
     Empty,
     Finalize,
     FolderDenied,
+    Fill,
+    Font,
+    Title,
+    Merge,
+    MergeCount,
+    Unbounded,
+    Shortlink,
 }
 
 fn has_string(value: &Value, key: &str) -> bool {
@@ -43,7 +50,27 @@ pub(crate) fn validate(args: &Value) -> Result<(), CanvaIssue> {
         return if closing { Ok(()) } else { Err(Empty) };
     }
     for op in ops {
+        if ["font_id", "font_name", "font_family", "font_ref", "fontRef"]
+            .iter()
+            .any(|key| op["formatting"].get(*key).is_some())
+        {
+            return Err(Font);
+        }
         match op["type"].as_str() {
+            Some("update_fill")
+                if !has_string(op, "locator_id")
+                    || !has_string(op, "asset_id")
+                    || !op["alt_text"].is_string()
+                    || !matches!(op["asset_type"].as_str(), Some("image" | "video"))
+                    || op.get("fill").is_some()
+                    || op.get("element_id").is_some() =>
+            {
+                return Err(Fill);
+            }
+            Some("rename_page" | "update_page_title") => return Err(Title),
+            Some("update_title") if op.get("page_id").is_some() || !op["title"].is_string() => {
+                return Err(Title);
+            }
             Some("set_speaker_notes") => return Err(Notes),
             Some("set_sheet_range") => return Err(Cells),
             Some("replace_text" | "format_text") if !has_string(op, "locator_id") => {
@@ -59,6 +86,59 @@ pub(crate) fn validate(args: &Value) -> Result<(), CanvaIssue> {
         return Err(PageIndex);
     }
     Ok(())
+}
+
+// The deployed merge endpoint currently rejects multiple operations even
+// though the discovery schema exposes an array. Never split writes implicitly.
+pub(crate) fn validate_merge(args: &Value, document_types: &Value) -> Result<(), CanvaIssue> {
+    use CanvaIssue::*;
+    let [op] = args["operations"].as_array().ok_or(Merge)?.as_slice() else {
+        return Err(MergeCount);
+    };
+    let check_design = |v: &Value| {
+        let id = v["design_id"]
+            .as_str()
+            .filter(|s| s.starts_with('D') && s.len() > 1)
+            .ok_or(Merge)?;
+        match document_types[id].as_str() {
+            Some("unbounded" | "whiteboard") => Err(Unbounded),
+            _ => Ok(()),
+        }
+    };
+    let pages = |v: &Value| {
+        v.as_array()
+            .is_some_and(|a| !a.is_empty() && a.iter().all(|n| n.as_u64().is_some_and(|n| n > 0)))
+    };
+    let existing = match args["type"].as_str() {
+        Some("modify_existing_design") => {
+            check_design(args)?;
+            true
+        }
+        Some("create_new_design")
+            if has_string(args, "title") && args.get("design_id").is_none() =>
+        {
+            false
+        }
+        _ => return Err(Merge),
+    };
+    match op["type"].as_str() {
+        Some("insert_pages")
+            if op["source"]["type"] == "design"
+                && op["source"].get("page_numbers").is_none_or(pages)
+                && op.get("after_page_number").is_none_or(Value::is_u64) =>
+        {
+            check_design(&op["source"])
+        }
+        Some("move_pages")
+            if existing
+                && pages(&op["from_page_numbers"])
+                && op["to_after_page_number"].is_u64() =>
+        {
+            Ok(())
+        }
+        Some("delete_pages") if existing && pages(&op["page_numbers"]) => Ok(()),
+        _ => Err(Merge),
+    }
 }
 
 // Diagnostic excerpts may end halfway through the first operation. Match only
@@ -86,6 +166,20 @@ pub(crate) fn detect(tool: &str, cause: &str, args: Option<&str>) -> Option<Canv
             .contains("not allowed to access this folder")
             .then_some(FolderDenied);
     }
+    if matches!(name, "merge-designs" | "merge_designs") {
+        return if cause.contains("only a single operation") {
+            Some(MergeCount)
+        } else if cause.contains("unsupported document type: unbounded") {
+            Some(Unbounded)
+        } else {
+            None
+        };
+    }
+    if matches!(name, "resolve-shortlink" | "resolve_shortlink")
+        && cause.contains("shortlink not found")
+    {
+        return Some(Shortlink);
+    }
     if !matches!(name, "edit-design" | "edit_design") {
         return None;
     }
@@ -96,11 +190,26 @@ pub(crate) fn detect(tool: &str, cause: &str, args: Option<&str>) -> Option<Canv
         return Some(Empty);
     }
     let discriminator = cause.contains("invalid discriminator");
-    if !discriminator && !cause.contains("-32602") && !cause.contains("input validation error") {
+    let schema = cause.contains("connector schema validation");
+    if !schema
+        && !discriminator
+        && !cause.contains("-32602")
+        && !cause.contains("input validation error")
+    {
         return None;
     }
     let args = args.unwrap_or_default();
-    if cause.contains("].locator_id") {
+    if cause.contains(".formatting.font") {
+        Some(Font)
+    } else if mentions_type(args, "update_fill") || cause.contains("].asset_id") {
+        Some(Fill)
+    } else if cause.contains("update_title")
+        || mentions_type(args, "update_title")
+        || mentions_type(args, "rename_page")
+        || mentions_type(args, "update_page_title")
+    {
+        Some(Title)
+    } else if cause.contains("].locator_id") {
         Some(Locator)
     } else if cause.contains("].page_id") {
         Some(PageId)
@@ -110,7 +219,7 @@ pub(crate) fn detect(tool: &str, cause: &str, args: Option<&str>) -> Option<Canv
         Some(Notes)
     } else if mentions_type(args, "set_sheet_range") || cause.contains("set_sheet_range") {
         Some(Cells)
-    } else if discriminator {
+    } else if discriminator || schema {
         Some(Operation)
     } else {
         None
@@ -120,6 +229,41 @@ pub(crate) fn detect(tool: &str, cause: &str, args: Option<&str>) -> Option<Canv
 impl CanvaIssue {
     pub(crate) fn summary(self) -> HumanSummary {
         let (tag, title, hint) = match self {
+            Self::Fill => (
+                "Canva · Relleno",
+                "El reemplazo de imagen o video no es válido",
+                "Usa page_index desde 1 y los campos locator_id, asset_type (image o video), asset_id y alt_text dentro de update_fill. Verifica el recurso y el localizador en el borrador.",
+            ),
+            Self::Font => (
+                "Canva · Fuente",
+                "Canva rechazó el campo de fuente",
+                "No pruebes variantes de font_id, font_name, font_family o font_ref. Consulta formatting en el esquema activo. Si no admite esa fuente, conserva el original y usa el editor autorizado.",
+            ),
+            Self::Title => (
+                "Canva · Título",
+                "El cambio de título no es válido",
+                "Usa update_title con title, sin page_id. Verifica page_index desde 1 en la raíz de edit-design.",
+            ),
+            Self::Merge => (
+                "Canva · Páginas",
+                "Revisa los campos de merge-designs",
+                "Para crear usa title e insert_pages. Para modificar usa design_id. Verifica los diseños, las páginas desde 1 y la posición de inserción desde 0.",
+            ),
+            Self::MergeCount => (
+                "Canva · Páginas",
+                "El servidor admite una operación por solicitud",
+                "Agrupa páginas del mismo diseño en source.page_numbers de insert_pages. Verifica el resultado y la numeración antes de cada operación adicional autorizada.",
+            ),
+            Self::Unbounded => (
+                "Canva · Formato",
+                "No se puede combinar una pizarra sin páginas",
+                "Verifica el tipo de origen y destino. Usa diseños paginados compatibles. No vuelvas a enviar la misma combinación.",
+            ),
+            Self::Shortlink => (
+                "Canva · Enlace",
+                "Canva no reconoce el enlace corto",
+                "Verifica el enlace original y la cuenta. Si tienes un enlace directo de diseño, usa su design_id con read-design.",
+            ),
             Self::Transaction => (
                 "Canva · Transacción",
                 "Falta la transacción de edición",
@@ -272,5 +416,57 @@ mod tests {
             Some(FolderDenied)
         );
         assert_eq!(detect("canva/edit-design", denied, None), None);
+    }
+}
+
+#[cfg(test)]
+mod reported_cases {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn validates_fill_font_and_page_title() {
+        use CanvaIssue::*;
+        let check = |op| validate(&json!({"transaction_id":"t","page_index":1,"operations":[op]}));
+        assert_eq!(
+            check(json!({"type":"update_fill","element_id":"e","fill":{"media_id":"m"}})),
+            Err(Fill)
+        );
+        let mut fill = json!({"type":"update_fill","locator_id":"l","asset_type":"video","asset_id":"a"});
+        assert_eq!(check(fill.clone()), Err(Fill));
+        fill["alt_text"] = json!("Sample");
+        assert!(check(fill).is_ok());
+        for field in ["font_id", "font_name", "font_family", "font_ref", "fontRef"] {
+            assert_eq!(
+                check(json!({"type":"format_text","locator_id":"l","formatting":{(field):"x"}})),
+                Err(Font)
+            );
+        }
+        for op in ["rename_page", "update_page_title", "update_title"] {
+            assert_eq!(
+                check(json!({"type":op,"page_id":"p","title":"Example"})),
+                Err(Title)
+            );
+        }
+        assert!(check(json!({"type":"update_title","title":"Example"})).is_ok());
+    }
+
+    #[test]
+    fn validates_merge_without_sending_or_splitting() {
+        use CanvaIssue::*;
+        let op = json!({"type":"insert_pages","source":{"type":"design","design_id":"Dsrc","page_numbers":[1,3]}});
+        let mut args =
+            json!({"type":"modify_existing_design","design_id":"Ddst","operations":[op]});
+        assert_eq!(validate_merge(&args, &Value::Null), Ok(()));
+        for id in ["Dsrc", "Ddst"] {
+            assert_eq!(
+                validate_merge(&args, &json!({(id):"unbounded"})),
+                Err(Unbounded)
+            );
+        }
+        args["operations"] = json!([op, op]);
+        assert_eq!(validate_merge(&args, &Value::Null), Err(MergeCount));
+        args["operations"] = json!([{"type":"delete_pages","page_numbers":[0]}]);
+        assert_eq!(validate_merge(&args, &Value::Null), Err(Merge));
     }
 }

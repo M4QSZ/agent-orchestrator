@@ -29,7 +29,10 @@ fn keeps_specific_raw_failure_instead_of_a_generic_exit_or_retry() {
 fn classifies_delegation_and_supabase_separately() {
     let blocked = "MCP tool call requires approval, but approval policy is never";
     assert_eq!(classify("cockpit", "cockpit_delegate_agent", blocked), Some(Category::Delegation));
-    assert_eq!(classify("codex", "mcp", blocked), Some(Category::Delegation));
+    assert_eq!(classify("codex", "mcp", blocked), Some(Category::Permission));
+    assert_eq!(classify("codex_apps", "google_drive.batch_update_spreadsheet", blocked), Some(Category::Permission));
+    assert_eq!(classify("playwright", "browser_tabs", blocked), Some(Category::Permission));
+    assert_eq!(classify("codex_apps", "canva.edit-design", "Parameters failed connector schema validation: font_id is not allowed"), Some(Category::Agent));
     assert_eq!(classify("supabase", "execute_sql", "Unauthorized"), Some(Category::Supabase));
     assert_eq!(
         classify(

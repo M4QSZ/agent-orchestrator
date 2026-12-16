@@ -8,6 +8,13 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Recovery {
     Canva(super::canva::CanvaIssue),
+    DriveAccount,
+    DriveFolder,
+    DriveItem,
+    ConnectorApproval,
+    BrowserHost,
+    DesktopWindow,
+    ImageQuota,
     OpenCodeSession,
     ChromePage,
     ChromeUpload,
@@ -58,6 +65,37 @@ impl Recovery {
         if let Some(issue) = super::canva::detect(tool, &cause, args) {
             return Some(Self::Canva(issue));
         }
+        if tool.starts_with("codex_apps/google_drive.")
+            || tool.starts_with("codex_apps/google_drive_")
+            || tool.starts_with("mcp__codex_apps__google_drive_")
+        {
+            if cause.contains("non-empty string link_id") {
+                return Some(Self::DriveAccount);
+            }
+            if cause.contains("google drive item is not a folder") {
+                return Some(Self::DriveFolder);
+            }
+        }
+        if cause.contains("mcp tool call requires approval")
+            && cause.contains("approval policy is never")
+            && !tool.contains("delegate")
+        {
+            return Some(Self::ConnectorApproval);
+        }
+        if tool == "cua_repl/js" && cause.contains("browser access host is unavailable") {
+            return Some(Self::BrowserHost);
+        }
+        if matches!(
+            tool,
+            "cockpit/pc_focus_window" | "cockpit/pc_ui_tree" | "cockpit/pc_act"
+        ) && (cause.contains("no se encontró la ventana")
+            || cause.contains("no se pudo activar la aplicación"))
+        {
+            return Some(Self::DesktopWindow);
+        }
+        if tool == "cockpit/cockpit_generate_image" && cause.contains("429") {
+            return Some(Self::ImageQuota);
+        }
         if (tool.is_empty() || tool.starts_with("opencode"))
             && cause.contains("failed to drain session")
         {
@@ -76,7 +114,8 @@ impl Recovery {
             if cause.contains("file:") && cause.contains("protocol is blocked") {
                 return Some(Self::BrowserFileProtocol);
             }
-            if cause.contains("could not connect to chrome")
+            if cause.contains("target.setdiscovertargets") && cause.contains("target closed")
+                || cause.contains("could not connect to chrome")
                 || cause.contains("waiting for the browser connection")
             {
                 return Some(Self::BrowserConnection);
@@ -142,9 +181,10 @@ impl Recovery {
             {
                 Some(Self::Control)
             }
-            "cua_repl/js" if cause.contains("transport closed")
-                && !cause.contains("not allowed to use the app")
-                && !cause.contains("blocked by approval policy") =>
+            "cua_repl/js"
+                if cause.contains("transport closed")
+                    && !cause.contains("not allowed to use the app")
+                    && !cause.contains("blocked by approval policy") =>
             {
                 Some(Self::TransportClosed)
             }
@@ -210,6 +250,41 @@ impl Recovery {
     pub(crate) fn summary(self) -> HumanSummary {
         let (tag, title, hint) = match self {
             Self::Canva(issue) => return issue.summary(),
+            Self::DriveAccount => (
+                "Drive · Cuenta",
+                "Falta la conexión de Drive",
+                "Consulta el esquema del conector activo y usa el link_id de la cuenta correcta junto con fileId. No inventes ni reutilices un identificador de otra cuenta.",
+            ),
+            Self::DriveItem => (
+                "Drive · Elemento",
+                "Falta el identificador del archivo",
+                "Verifica la cuenta y envía fileId con el identificador o enlace del elemento en get_file_metadata.",
+            ),
+            Self::DriveFolder => (
+                "Drive · Carpeta",
+                "El elemento seleccionado no es una carpeta",
+                "Consulta get_file_metadata. Verifica mimeType y el destino de accesos directos. Usa list_folder_page solo con una carpeta confirmada.",
+            ),
+            Self::ConnectorApproval => (
+                "MCP · Permisos",
+                "La sesión no puede solicitar la aprobación que requiere esta herramienta",
+                "No repitas la llamada ni cambies permisos. Conserva el trabajo pendiente e indica qué acción requiere aprobación en el cliente conectado.",
+            ),
+            Self::BrowserHost => (
+                "Computer Use · Conexión",
+                "El servicio de acceso al navegador no está disponible",
+                "Verifica la conexión antes de recuperar la pestaña y leer su estado. No reintentes el canal desde node_repl. Para una ventana local autorizada usa pc_ui_tree.",
+            ),
+            Self::DesktopWindow => (
+                "Escritorio · Ventana",
+                "La ventana solicitada no está disponible",
+                "Actualiza pc_list_windows y usa el nombre completo de la ventana en pc_ui_tree. Para una pestaña en segundo plano, verifica el navegador y la pestaña antes de actuar.",
+            ),
+            Self::ImageQuota => (
+                "Gemini · Cuota",
+                "Gemini limitó la generación de imágenes",
+                "Respeta el tiempo indicado por Gemini. No repitas la solicitud ni cambies de modelo para evitar el límite. Continúa con las tareas independientes.",
+            ),
             Self::OpenCodeSession => (
                 "OpenCode · Sesión",
                 "OpenCode no pudo drenar la sesión previa",
@@ -374,7 +449,10 @@ pub(super) fn for_entry(entry: &super::Entry) -> Option<Recovery> {
     )?;
     // Never replace an app restriction or a local permission policy with recovery advice.
     if entry.category == super::Category::Permission
-        && code != Recovery::Canva(super::canva::CanvaIssue::FolderDenied)
+        && !matches!(
+            code,
+            Recovery::Canva(super::canva::CanvaIssue::FolderDenied) | Recovery::ConnectorApproval
+        )
     {
         return None;
     }
@@ -441,6 +519,10 @@ pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
                     | Recovery::DataStores
                     | Recovery::Docs
                     | Recovery::Assemblies
+                    | Recovery::DriveAccount
+                    | Recovery::DriveFolder
+                    | Recovery::ConnectorApproval
+                    | Recovery::ImageQuota
                     | Recovery::Canva(_)
                     | Recovery::OpenCodeSession
                     | Recovery::BrowserPath
@@ -463,6 +545,71 @@ pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_errors_have_distinct_recovery_steps() {
+        use super::super::canva::CanvaIssue;
+        use Recovery::*;
+        for (tool, message, expected) in [
+            (
+                "codex_apps/google_drive.get_file_metadata",
+                "This app tool requires a non-empty string link_id argument",
+                DriveAccount,
+            ),
+            (
+                "codex_apps/google_drive.list_folder_page",
+                "The requested Google Drive item is not a folder.",
+                DriveFolder,
+            ),
+            (
+                "codex_apps/canva.edit-design",
+                "Parameters failed connector schema validation: operations[0].formatting.fontRef is not allowed",
+                Canva(CanvaIssue::Font),
+            ),
+            (
+                "canva/edit-design",
+                "MCP error -32602: expected string at operations[0].asset_id",
+                Canva(CanvaIssue::Fill),
+            ),
+            (
+                "codex_apps/canva.merge-designs",
+                "Only a single operation per merge request is supported",
+                Canva(CanvaIssue::MergeCount),
+            ),
+            (
+                "canva/merge-designs",
+                "unsupported document type: unbounded",
+                Canva(CanvaIssue::Unbounded),
+            ),
+            (
+                "codex_apps/canva.resolve-shortlink",
+                "Shortlink not found: example",
+                Canva(CanvaIssue::Shortlink),
+            ),
+            (
+                "chrome_devtools/list_pages",
+                "Protocol error (Target.setDiscoverTargets): Target closed",
+                BrowserConnection,
+            ),
+            (
+                "cua_repl/js",
+                "The browser access host is unavailable",
+                BrowserHost,
+            ),
+            (
+                "playwright/browser_tabs",
+                "MCP tool call requires approval, but approval policy is never",
+                ConnectorApproval,
+            ),
+            (
+                "cockpit/cockpit_generate_image",
+                "Gemini API HTTP 429",
+                ImageQuota,
+            ),
+        ] {
+            assert_eq!(Recovery::detect(tool, message, None), Some(expected));
+        }
+    }
 
     #[test]
     fn notice_is_scoped_consumed_once_and_never_relays_arbitrary_text() {

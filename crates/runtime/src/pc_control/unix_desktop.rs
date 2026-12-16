@@ -517,16 +517,22 @@ pub(super) fn focus_window(query: &str) -> Result<String, String> {
         return Err("La consulta de ventana contiene caracteres de control inválidos.".into());
     }
     if cfg!(target_os = "macos") {
-        let safe = q.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("tell application \"{safe}\" to activate");
-        let status = Command::new("osascript")
-            .args(["-e", &script])
-            .status()
+        let query = serde_json::to_string(q).map_err(|e| e.to_string())?;
+        let script = format!(
+            r#"{MAC_AX_WINDOW}
+JSON.stringify(focusSelected(currentWindow(Application("System Events"), {query})))"#
+        );
+        let out = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", &script])
+            .output()
             .map_err(|e| format!("Error ejecutando osascript: {e}"))?;
-        if status.success() {
-            return Ok(q.to_string());
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
         }
-        return Err(format!("No se pudo activar la aplicación `{q}` en macOS."));
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+        return result["title"].as_str().map(str::to_string).ok_or_else(|| {
+            result["error"].as_str().unwrap_or("No se pudo verificar la ventana activa.").to_owned()
+        });
     }
 
     if Command::new("wmctrl")
@@ -652,37 +658,68 @@ function windowAccessError(e) {
 function firstWindow(p) {
   try {
     var wins = p.windows();
-    return wins.length ? { name: String(p.name()), win: wins[0] } : null;
+    return wins.length ? { name: String(p.name()), proc: p, win: wins[0] } : null;
   } catch (e) { return windowAccessError(e); }
 }
+function windowKey(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
 function resolveWindow(procs, query) {
-  var partial = null;
+  query = windowKey(query);
+  var partial = [], best = null, rank = 0, tied = false;
   for (var i = 0; i < procs.length; i++) {
     try {
-      var p = procs[i], name = String(p.name() || ""), lower = name.toLowerCase();
+      var p = procs[i], lower = windowKey(p.name());
       if (!query && (!p.frontmost() || lower === "cockpit" || lower === "orchestrator-ui")) continue;
       if (!query || lower === query) return firstWindow(p);
-      if (!partial && lower.indexOf(query) !== -1) partial = p;
+      if (lower.indexOf(query) !== -1) partial.push(p);
     } catch (e) {
       var denied = windowAccessError(e);
       if (denied) return denied;
     }
   }
   if (!query) return null;
-  if (partial) return firstWindow(partial);
+  var ambiguous = { error: "Varias ventanas coinciden. Usa el título completo de pc_list_windows." };
   for (var j = 0; j < procs.length; j++) {
     try {
-      var wins = procs[j].windows();
+      var proc = procs[j], pname = String(proc.name()), wins = proc.windows();
       for (var w = 0; w < wins.length; w++) {
-        if (String(wins[w].name() || "").toLowerCase().indexOf(query) !== -1)
-          return { name: String(procs[j].name()), win: wins[w] };
+        var title = windowKey(wins[w].name());
+        var full = windowKey(pname) + " \u2014 " + title;
+        var score = full === query ? 3 : title === query ? 2 : title.indexOf(query) !== -1 ? 1 : 0;
+        if (score > rank) {
+          best = { name: pname, proc: proc, win: wins[w] };
+          rank = score;
+          tied = false;
+        } else if (score && score === rank) tied = true;
       }
     } catch (e) {
       var denied = windowAccessError(e);
       if (denied) return denied;
     }
   }
-  return null;
+  if (best) return tied ? ambiguous : best;
+  if (partial.length > 1) return ambiguous;
+  return partial.length ? firstWindow(partial[0]) : null;
+}
+function focusSelected(selected) {
+  if (!selected) return { error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." };
+  if (selected.error) return selected;
+  try {
+    var p = selected.proc, title = String(selected.win.name() || "");
+    p.frontmost = true;
+    if (String(p.windows()[0].name() || "") !== title)
+      selected.win.actions.byName("AXRaise").perform();
+    for (var i = 0; i < 10; i++) {
+      if (p.frontmost() && String(p.windows()[0].name() || "") === title)
+        return { title: title ? selected.name + " \u2014 " + title : selected.name };
+      delay(0.05);
+    }
+  } catch (e) {
+    var denied = windowAccessError(e);
+    if (denied) return denied;
+  }
+  return { error: "No se pudo verificar la ventana activa. Actualiza pc_list_windows." };
 }
 function currentWindow(se, query) {
   try { return resolveWindow(se.applicationProcesses.whose({ visible: true })(), query); }
@@ -758,6 +795,20 @@ function proc(name, titles, front) {
     windows: function() { return titles.map(function(t) { return { name: function() { return t; } }; }); } };
 }
 var procs = [proc("Editor", ["Demo", "Notes"], true), proc("Demo", ["Work"], false)];
+if (resolveWindow(procs, "Editor \u2014  NOTES").win.name() !== "Notes") throw Error("full title");
+var tabs = [proc("One", ["January", "January Sheet"], true), proc("Two", ["January Calendar"], false)];
+if (!resolveWindow(tabs, "jan").error) throw Error("ambiguous partial");
+if (resolveWindow(tabs, "January").win.name() !== "January") throw Error("exact title");
+if (focusSelected(null).title) throw Error("stale focus");
+var front = false, windows = [{name:function(){ return "Other"; }}, {name:function(){ return "Target"; }}];
+var testProc = { windows:function(){ return windows; }, name:function(){ return "Test"; } };
+Object.defineProperty(testProc, "frontmost", {set:function(v){front=v;},get:function(){return function(){return front;};}});
+windows[1].actions = {byName:function(action){
+  if (action !== "AXRaise") throw Error("bad action");
+  return {perform:function(){windows.reverse();}};
+}};
+if (focusSelected(resolveWindow([testProc], "Target")).title !== "Test \u2014 Target" || !front)
+  throw Error("did not raise and verify");
 if (resolveWindow(procs, "missing") !== null) throw Error("stale target");
 if (resolveWindow(procs, "demo").win.name() !== "Work") throw Error("exact process");
 if (resolveWindow(procs, "notes").win.name() !== "Notes") throw Error("second window");

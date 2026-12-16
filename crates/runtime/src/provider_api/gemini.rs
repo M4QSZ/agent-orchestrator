@@ -390,6 +390,83 @@ fn extract_image_from_generate_content(parsed: &Value) -> Option<(String, String
     })
 }
 
+// Cool down only the affected image model and credential in this bridge.
+// Store neither key material nor prompts, and never sleep on the MCP thread.
+fn image_quota(key: &str, model: &str, rejection: Option<&[u8]>) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
+        time::{Duration, Instant},
+    };
+    static UNTIL: LazyLock<Mutex<HashMap<[u8; 32], Instant>>> = LazyLock::new(Default::default);
+    let id: [u8; 32] = Sha256::new()
+        .chain_update(key)
+        .chain_update([0])
+        .chain_update(model)
+        .finalize()
+        .into();
+    let mut limits = UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    limits.retain(|_, expires| *expires > now);
+    if let Some(body) = rejection {
+        let seconds = serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| {
+                v["error"]["details"].as_array()?.iter().find_map(|detail| {
+                    detail["retryDelay"]
+                        .as_str()?
+                        .strip_suffix('s')?
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite() && *n > 0.)
+                })
+            })
+            .unwrap_or(60.)
+            .ceil()
+            .min(86400.) as u64;
+        let deadline = now + Duration::from_secs(seconds);
+        limits
+            .entry(id)
+            .and_modify(|t| *t = (*t).max(deadline))
+            .or_insert(deadline);
+    }
+    if let Some(deadline) = limits.get(&id) {
+        let remaining = (*deadline - now).as_secs_f64().ceil() as u64;
+        let reason = if rejection.is_some() {
+            "Cuota de imágenes agotada"
+        } else {
+            "Solicitud omitida por cuota"
+        };
+        return Err(format!(
+            "{reason} en Gemini API (HTTP 429). Espera al menos {remaining} s y revisa los límites de tu cuenta."
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn image_quota_respects_retry_delay_and_isolates_accounts() {
+    let response = br#"{"error":{"details":[{"retryDelay":"12.5s"}]}}"#;
+    assert!(
+        image_quota("a", "img", Some(response))
+            .unwrap_err()
+            .contains("13 s")
+    );
+    assert!(
+        image_quota("a", "img", None)
+            .unwrap_err()
+            .contains("omitida")
+    );
+    assert!(image_quota("b", "img", None).is_ok());
+    assert!(image_quota("a", "other", None).is_ok());
+    assert!(
+        image_quota("b", "img", Some(b""))
+            .unwrap_err()
+            .contains("60 s")
+    );
+}
+
 /// Genera o edita una imagen directamente vía Gemini Nano Banana API en Rust puro (0 navegador, 0 Python).
 pub fn gemini_generate_image(
     prompt: &str,
@@ -405,6 +482,7 @@ pub fn gemini_generate_image(
     let key = resolve_gemini_api_key_any()?;
     let primary_model = normalize_gemini_model(model.or(Some(GEMINI_IMAGE_DEFAULT_MODEL)))?;
 
+    image_quota(&key, &primary_model, None)?;
     let ref_b64: Option<(String, &'static str)> = match reference_image {
         Some(p) => {
             let bytes = std::fs::read(p)
@@ -471,6 +549,9 @@ pub fn gemini_generate_image(
             }
         }
         Ok(resp) => {
+            if resp.status == 429 {
+                image_quota(&key, &primary_model, Some(&resp.body))?;
+            }
             last_err = classify_gemini_http_error(resp.status, &resp.body);
             // No reintentar si la clave es inválida o cuota agotada.
             if matches!(resp.status, 401 | 403 | 429) {
@@ -508,6 +589,7 @@ pub fn gemini_generate_image(
         .to_string();
 
         for candidate_model in fallback_models {
+            image_quota(&key, &candidate_model, None)?;
             let url = format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
             );
@@ -535,6 +617,9 @@ pub fn gemini_generate_image(
                     last_err = format!("Modelo `{candidate_model}` devolvió texto sin imagen.");
                 }
                 Ok(resp) => {
+                    if resp.status == 429 {
+                        image_quota(&key, &candidate_model, Some(&resp.body))?;
+                    }
                     last_err = classify_gemini_http_error(resp.status, &resp.body);
                     if matches!(resp.status, 401 | 403 | 429) {
                         return Err(last_err);

@@ -641,6 +641,12 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
 
 pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> Value {
     let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    // A local cooldown hit made no provider call. Keep the actual 429 visible.
+    if is_err && name == "cockpit_generate_image" && result["content"][0]["text"].as_str()
+        .is_some_and(|s| s.contains("Solicitud omitida por cuota en Gemini API (HTTP 429)"))
+    {
+        return result;
+    }
     let skip_queued_when_ok = name == "pc_run_command_queued" && !is_err;
     if (name != "pc_run_command_queued" && should_skip_loop_guard(name, args))
         || skip_queued_when_ok

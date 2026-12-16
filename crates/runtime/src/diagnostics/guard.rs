@@ -6,8 +6,41 @@ use std::io::Read;
 
 fn preflight(tool: &str, input: &Value) -> Option<Recovery> {
     match tool {
-        "canva/edit-design" | "canva/edit_design" => {
-            canva::validate(input).err().map(Recovery::Canva)
+        "canva/edit-design"
+        | "canva/edit_design"
+        | "codex_apps/canva.edit-design"
+        | "codex_apps/canva.edit_design"
+        | "codex_apps/canva_edit_design"
+        | "codex_apps/canva_edit-design" => canva::validate(input).err().map(Recovery::Canva),
+        "canva/merge-designs"
+        | "canva/merge_designs"
+        | "codex_apps/canva.merge-designs"
+        | "codex_apps/canva.merge_designs"
+        | "codex_apps/canva_merge_designs"
+        | "codex_apps/canva_merge-designs" => canva::validate_merge(input, &Value::Null)
+            .err()
+            .map(Recovery::Canva),
+        "codex_apps/google_drive.get_file_metadata"
+        | "codex_apps/google_drive_get_file_metadata"
+        | "codex_apps/google_drive.list_folder_page"
+        | "codex_apps/google_drive_list_folder_page" => {
+            let missing = |field: &str| input[field].as_str().is_none_or(|s| s.trim().is_empty());
+            if missing("link_id") {
+                return Some(Recovery::DriveAccount);
+            }
+            if tool.ends_with("get_file_metadata") {
+                return missing("fileId").then_some(Recovery::DriveItem);
+            }
+            let url = input["url"].as_str().unwrap_or_default().trim();
+            let direct_file = [
+                "https://docs.google.com/spreadsheets/d/",
+                "https://docs.google.com/document/d/",
+                "https://docs.google.com/presentation/d/",
+                "https://drive.google.com/file/d/",
+            ]
+            .iter()
+            .any(|prefix| url.starts_with(prefix));
+            (url.is_empty() || direct_file).then_some(Recovery::DriveFolder)
         }
         "chrome_devtools/upload_file" | "chrome-devtools/upload_file" => {
             let present = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
@@ -150,6 +183,48 @@ mod tests {
     }
 
     #[test]
+    fn codex_app_preflight_handles_both_tool_spellings_and_never_replays() {
+        for prefix in [
+            "mcp__codex_apps__canva.",
+            "mcp__codex_apps__canva_",
+            "mcp__canva__",
+        ] {
+            for (method, payload) in [
+                (
+                    "edit-design",
+                    json!({"transaction_id":"secret","page_index":1,"operations":[{"type":"rename_page"}]}),
+                ),
+                (
+                    "merge-designs",
+                    json!({"type":"create_new_design","title":"secret","operations":[{},{}]}),
+                ),
+            ] {
+                let out = response(&json!({"hook_event_name":"PreToolUse","tool_name":format!("{prefix}{method}"),"tool_input":payload})).unwrap();
+                assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+                assert!(!out.to_string().contains("secret"));
+            }
+        }
+        let metadata = "codex_apps/google_drive.get_file_metadata";
+        assert_eq!(
+            preflight(metadata, &json!({"fileId":"a","link_id":"  "})),
+            Some(Recovery::DriveAccount)
+        );
+        assert_eq!(
+            preflight(metadata, &json!({"fileId":"a","link_id":"b"})),
+            None
+        );
+        let list = "codex_apps/google_drive_list_folder_page";
+        assert_eq!(
+            preflight(
+                list,
+                &json!({"url":"https://docs.google.com/spreadsheets/d/example","link_id":"b"})
+            ),
+            Some(Recovery::DriveFolder)
+        );
+        assert_eq!(preflight(list, &json!({"url":"root","link_id":"b"})), None);
+    }
+
+    #[test]
     fn transport_recovery_is_specific_to_failed_computer_use_calls() {
         let mut event = json!({
             "hook_event_name":"PostToolUse","tool_name":"mcp__cua_repl__js",
@@ -158,7 +233,9 @@ mod tests {
             ]}
         });
         let output = response(&event).unwrap();
-        let hint = output["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        let hint = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
         assert!(hint.contains("sesión") && hint.contains("Verifica"));
         assert!(!hint.contains("sensitive") && !hint.contains("Untrusted"));
         event["tool_response"]["isError"] = json!(false);

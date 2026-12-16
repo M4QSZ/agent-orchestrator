@@ -288,8 +288,7 @@ fn is_cua_refresh_request(server: &str, tool: &str, message: &str) -> bool {
 pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     let is_supabase_tool = contains(server, "supabase") || contains(tool, "supabase");
     let is_delegate = contains(tool, "delegate")
-        || contains(message, "[subagente:")
-        || contains(message, "approval policy is never");
+        || contains(message, "[subagente:");
     if is_supabase_tool {
         Some(Category::Supabase)
     } else if is_delegate {
@@ -300,6 +299,10 @@ pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
             || (tool.is_empty() && contains(message, "supabase")))
     {
         Some(Category::Supabase)
+    } else if contains(message, "parameters failed connector schema validation")
+        || contains(message, "additionalproperties") && contains(message, "is not allowed")
+    {
+        Some(Category::Agent)
     } else if is_permission_block(message) {
         Some(Category::Permission)
     } else if (is_builtin_server(server) && !tool.is_empty())
