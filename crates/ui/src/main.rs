@@ -171,7 +171,7 @@ fn main() {
         let port = args
             .get(pos + 1)
             .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(48622);
+            .unwrap_or(orchestrator_runtime::mcp_server::DEFAULT_HTTP_PORT);
         let allow_pc = args.iter().any(|a| a == "--pc-control");
         if let Err(e) = orchestrator_runtime::mcp_server::run_streamable_http_blocking(port, allow_pc) {
             eprintln!("{e}");

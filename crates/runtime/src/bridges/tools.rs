@@ -1331,24 +1331,24 @@ pub fn detect_cockpit_repo_root() -> Option<PathBuf> {
             }
         }
     }
-    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .map(Path::to_path_buf);
-    if let Some(root) = manifest_root.filter(|p| is_cockpit_repo(p)) {
-        return Some(root);
+    // Release builds must never embed or search the build host's checkout.
+    #[cfg(debug_assertions)]
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)
+        && is_cockpit_repo(root)
+    {
+        return Some(root.to_path_buf());
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         let h = PathBuf::from(home);
         for rel in [
-            "Documents/Codes/agent-orchestrator",
-            "Documents/Code/agent-orchestrator",
-            "Projects/agent-orchestrator",
-            "Code/agent-orchestrator",
-            "dev/agent-orchestrator",
-            "agent-orchestrator",
+            "Documents/Codes",
+            "Documents/Code",
+            "Projects",
+            "Code",
+            "dev",
+            "",
         ] {
-            let cand = h.join(rel);
+            let cand = h.join(rel).join("agent-orchestrator");
             if is_cockpit_repo(&cand) {
                 return Some(cand);
             }

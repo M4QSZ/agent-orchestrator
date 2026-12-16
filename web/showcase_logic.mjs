@@ -214,7 +214,7 @@ export const PLATFORMS = {
     quarantineCommand: "xattr -dr com.apple.quarantine /Applications/Cockpit.app",
   },
   linux: release("linux", "Linux", "Cockpit-linux-x86_64.tar.gz", unixInstall),
-  android: release("android", "Android", "Cockpit-android-debug.apk", "cd android && ./gradlew assembleDebug"),
+  android: release("android", "Android", "Cockpit-android.apk", "cd android && gradle assembleRelease"),
   ios: {
     ...release("ios", "iOS", "Cockpit-iOS.ipa", "cd ios && xcodegen generate"),
   },

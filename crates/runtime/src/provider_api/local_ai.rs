@@ -34,31 +34,32 @@ impl LocalAiEngine {
         }
     }
 
-    pub fn default_base_url(self) -> &'static str {
+    fn origin(self) -> String {
+        let port = match self {
+            Self::Ollama => 11434,
+            Self::LmStudio => 1234,
+            Self::LlamaCpp => 8080,
+            Self::MlxLm => 8081,
+        };
+        format!("http://{}:{port}", std::net::Ipv4Addr::LOCALHOST)
+    }
+
+    pub fn default_base_url(self) -> String {
         match self {
-            Self::Ollama => "http://127.0.0.1:11434",
-            Self::LmStudio => "http://127.0.0.1:1234/v1",
-            Self::LlamaCpp => "http://127.0.0.1:8080/v1",
-            Self::MlxLm => "http://127.0.0.1:8081/v1",
+            Self::Ollama => self.origin(),
+            _ => format!("{}/v1", self.origin()),
         }
     }
 
-    pub fn probe_url(self) -> &'static str {
+    pub fn probe_url(self) -> String {
         match self {
-            Self::Ollama => "http://127.0.0.1:11434/api/tags",
-            Self::LmStudio => "http://127.0.0.1:1234/v1/models",
-            Self::LlamaCpp => "http://127.0.0.1:8080/v1/models",
-            Self::MlxLm => "http://127.0.0.1:8081/v1/models",
+            Self::Ollama => format!("{}/api/tags", self.origin()),
+            _ => format!("{}/models", self.default_base_url()),
         }
     }
 
-    pub fn openai_chat_url(self) -> &'static str {
-        match self {
-            Self::Ollama => "http://127.0.0.1:11434/v1/chat/completions",
-            Self::LmStudio => "http://127.0.0.1:1234/v1/chat/completions",
-            Self::LlamaCpp => "http://127.0.0.1:8080/v1/chat/completions",
-            Self::MlxLm => "http://127.0.0.1:8081/v1/chat/completions",
-        }
+    pub fn openai_chat_url(self) -> String {
+        format!("{}/v1/chat/completions", self.origin())
     }
 
     pub fn all() -> &'static [Self] {
@@ -157,7 +158,7 @@ pub fn parse_ollama_tags(json: &Value) -> Vec<LocalModelEntry> {
                 engine: LocalAiEngine::Ollama,
                 id: format!("ollama/{name}"),
                 label: format!("{name} (Ollama)"),
-                base_url: LocalAiEngine::Ollama.default_base_url().to_string(),
+                base_url: LocalAiEngine::Ollama.default_base_url(),
                 size_gb,
                 quant,
             })
@@ -182,7 +183,7 @@ pub fn parse_openai_local_models(engine: LocalAiEngine, json: &Value) -> Vec<Loc
                 engine,
                 id: format!("{}/{raw_id}", engine.id()),
                 label: format!("{short_name} ({})", engine.label()),
-                base_url: engine.default_base_url().to_string(),
+                base_url: engine.default_base_url(),
                 size_gb: None,
                 quant: None,
             })
@@ -195,7 +196,7 @@ pub fn discover_local_ai_engines() -> Vec<LocalEngineStatus> {
     LocalAiEngine::all()
         .iter()
         .map(|&engine| {
-            let probe = loopback_http_json(engine.probe_url(), None, 2);
+            let probe = loopback_http_json(&engine.probe_url(), None, 2);
             match probe {
                 Ok(json) => {
                     let models = if engine == LocalAiEngine::Ollama {
@@ -207,7 +208,7 @@ pub fn discover_local_ai_engines() -> Vec<LocalEngineStatus> {
                         engine,
                         label: engine.label().to_string(),
                         online: true,
-                        base_url: engine.default_base_url().to_string(),
+                        base_url: engine.default_base_url(),
                         models,
                     }
                 }
@@ -215,7 +216,7 @@ pub fn discover_local_ai_engines() -> Vec<LocalEngineStatus> {
                     engine,
                     label: engine.label().to_string(),
                     online: false,
-                    base_url: engine.default_base_url().to_string(),
+                    base_url: engine.default_base_url(),
                     models: Vec::new(),
                 },
             }

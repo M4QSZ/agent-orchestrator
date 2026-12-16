@@ -253,7 +253,7 @@ impl Recovery {
             Self::DriveAccount => (
                 "Drive · Cuenta",
                 "Falta la conexión de Drive",
-                "Consulta el esquema del conector activo y usa el link_id de la cuenta correcta junto con fileId. No inventes ni reutilices un identificador de otra cuenta.",
+                "Consulta el esquema del conector activo y usa el link_id de la cuenta correcta y los campos requeridos por esa operación. No inventes ni reutilices un identificador de otra cuenta.",
             ),
             Self::DriveItem => (
                 "Drive · Elemento",

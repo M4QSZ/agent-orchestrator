@@ -17,9 +17,9 @@ pub fn detect_live_proxy_url() -> Option<String> {
     {
         return Some(v);
     }
-    let addr: std::net::SocketAddr = "127.0.0.1:18080".parse().ok()?;
+    let addr: std::net::SocketAddr = (std::net::Ipv4Addr::LOCALHOST, 18080).into();
     if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(45)).is_ok() {
-        return Some("http://127.0.0.1:18080".into());
+        return Some(format!("http://{addr}"));
     }
     None
 }

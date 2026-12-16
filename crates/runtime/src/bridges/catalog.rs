@@ -337,7 +337,7 @@ pub const CATALOG: &[Bridge] = &[
         name: "Base SQL (DBHub)",
         category: "Desarrollo",
         description: "Consulta segura en Postgres, MySQL, MariaDB, SQL Server o SQLite (reemplaza server-postgres).",
-        note: "Ejemplo: postgres://user:pass@localhost:5432/db",
+        note: "PostgreSQL connection URI (provided at runtime)",
         command: "cmd.exe",
         args: &["/c", "npx", "-y", "@bytebase/dbhub@latest", "--transport", "stdio"],
         input: Input::Arg { flag: Some("--dsn"), label: "Database URL (DSN)" },

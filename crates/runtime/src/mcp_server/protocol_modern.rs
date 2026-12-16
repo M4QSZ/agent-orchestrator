@@ -60,7 +60,7 @@ pub(super) fn handle_server_discover(id: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
-        "result": discovery_document("http://127.0.0.1:48622/mcp")
+        "result": discovery_document(&format!("http://{}:{}/mcp", std::net::Ipv4Addr::LOCALHOST, super::DEFAULT_HTTP_PORT))
     })
 }
 

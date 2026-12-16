@@ -7,104 +7,42 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  COPYFILE_DISABLE: "1"
+  GENERATE_SOURCEMAP: "false"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
+  COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
+  COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
+  COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
+  COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
 
 jobs:
-  # A tag published with verified local assets already has its notes and checksums.
-  # Manual workflow dispatch remains available for an explicit rebuild.
-  publish-release-notes:
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]'))
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Generate structured What's New release notes
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, subprocess, pathlib
-
-          tag = os.environ["GITHUB_REF_NAME"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          tags = subprocess.check_output(
-              ["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True
-          ).splitlines()
-          prev = next((t for t in tags if t != tag), None)
-          rev_range = f"{prev}..{tag}" if prev else tag
-          log_lines = subprocess.check_output(
-              ["git", "log", rev_range, "--no-merges", "--pretty=format:%h\t%s"], text=True
-          ).splitlines()
-
-          feats, ui, fixes, other = [], [], [], []
-          for line in log_lines:
-              if "\t" not in line:
-                  continue
-              sha, subj = line.split("\t", 1)
-              low = subj.lower()
-              if "chore(release)" in low or "[skip version]" in low:
-                  continue
-              bullet = f"- {subj} (`{sha}`)"
-              if low.startswith("fix"):
-                  fixes.append(bullet)
-              elif low.startswith("ui(") or "(ui)" in low or "(macos)" in low:
-                  ui.append(bullet)
-              elif low.startswith("feat"):
-                  feats.append(bullet)
-              else:
-                  other.append(bullet)
-
-          sections = [f"## What's New in Cockpit {tag}", ""]
-          if feats:
-              sections += ["### Features / Novedades", *feats, ""]
-          if ui:
-              sections += ["### UI & Design / Interfaz", *ui, ""]
-          if fixes:
-              sections += ["### Fixes / Correcciones", *fixes, ""]
-          if other:
-              sections += ["### Improvements / Mejoras", *other, ""]
-          if not (feats or ui or fixes or other):
-              sections += ["- Maintenance & build update.", ""]
-          if prev:
-              sections += [
-                  f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}",
-                  "",
-              ]
-          pathlib.Path("RELEASE_BODY.md").write_text("\n".join(sections))
-          PY
-          cat RELEASE_BODY.md
-
-      - name: Create or update GitHub Release with What's New
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Cockpit ${{ github.ref_name }}
-          body_path: RELEASE_BODY.md
-          prerelease: ${{ contains(github.ref_name, '-') }}
-
   build-windows:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        run: python -B scripts/release_env.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
 
       - name: Run unit tests (core + runtime)
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        env:
-          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
-          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
-          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
-          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
-          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --locked --release -p orchestrator-ui
 
       - name: Package Cockpit portable zip (Windows)
@@ -114,13 +52,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/orchestrator-ui.exe" "$stage/orchestrator-ui.exe"
           & ./scripts/copy-webview-loader.ps1 -Executable target/release/orchestrator-ui.exe -Destination $stage
-          Copy-Item -Recurse "scripts" "$stage/scripts"
-          Copy-Item "AGENTS.md" "$stage/AGENTS.md"
-          if (Test-Path "docs/cockpit-observatory.html") {
-            New-Item -ItemType Directory -Force -Path "$stage/docs" | Out-Null
-            Copy-Item "docs/cockpit-observatory.html" "$stage/docs/cockpit-observatory.html"
-          }
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/Cockpit-windows-x86_64.zip" -Force
+          python scripts/release_package.py stage "$stage"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/release_package.py pack "$stage" dist/Cockpit-windows-x86_64.zip
 
       - name: Upload artifact (Windows)
         uses: actions/upload-artifact@v4
@@ -128,20 +62,18 @@ jobs:
           name: Cockpit-windows-x86_64
           path: dist/Cockpit-windows-x86_64.zip
 
-      - name: Attach to GitHub Release (Windows)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-windows-x86_64.zip
-
   build-linux:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        run: python -B scripts/release_env.py
 
       - name: Install GPUI / Linux system dependencies
         run: |
@@ -154,19 +86,10 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
-
       - name: Run unit tests (core + runtime)
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        env:
-          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
-          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
-          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
-          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
-          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --locked --release -p orchestrator-ui
 
       - name: Package Cockpit tarball (Linux)
@@ -174,9 +97,8 @@ jobs:
           stage="dist/Cockpit-linux-x86_64"
           mkdir -p "$stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
-          cp -r scripts "$stage/scripts"
-          cp AGENTS.md "$stage/AGENTS.md"
-          tar -czf dist/Cockpit-linux-x86_64.tar.gz -C dist Cockpit-linux-x86_64
+          python scripts/release_package.py stage "$stage"
+          python scripts/release_package.py pack "$stage" dist/Cockpit-linux-x86_64.tar.gz
 
       - name: Upload artifact (Linux)
         uses: actions/upload-artifact@v4
@@ -184,37 +106,26 @@ jobs:
           name: Cockpit-linux-x86_64
           path: dist/Cockpit-linux-x86_64.tar.gz
 
-      - name: Attach to GitHub Release (Linux)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-linux-x86_64.tar.gz
-
   build-macos:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        run: python -B scripts/release_env.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
 
       - name: Run unit tests (core + runtime)
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        env:
-          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
-          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
-          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
-          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
-          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --locked --release -p orchestrator-ui
 
       - name: Package Cockpit app, DMG, and tarball (macOS)
@@ -235,9 +146,8 @@ jobs:
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
           cp target/release/orchestrator-ui "$app/Contents/MacOS/Cockpit"
           chmod +x "$stage/orchestrator-ui" "$app/Contents/MacOS/Cockpit"
-          cp -r scripts "$stage/scripts"
-          cp -r scripts "$app/Contents/Resources/scripts"
-          cp AGENTS.md "$stage/AGENTS.md"
+          python scripts/release_package.py stage "$stage"
+          cp -R "$stage/scripts" "$app/Contents/Resources/scripts"
           cat > "$app/Contents/Info.plist" <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -271,15 +181,19 @@ jobs:
             retina=$((size * 2))
             sips -z "$retina" "$retina" "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png"
           done
+          python scripts/release_assets.py "$iconset"
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/Cockpit.icns"
 
+          xattr -cr "$stage"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          tar -czf dist/Cockpit-macos-arm64.tar.gz -C dist Cockpit-macos-arm64
+          python scripts/release_package.py pack "$stage" dist/Cockpit-macos-arm64.tar.gz
 
-          ditto "$app" "$dmg_stage/Cockpit.app"
+          ditto --noextattr --norsrc --noacl "$app" "$dmg_stage/Cockpit.app"
           ln -s /Applications "$dmg_stage/Applications"
-          hdiutil create -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
+          sudo chown -Rh 0:0 "$dmg_stage"
+          hdiutil create -fs HFS+ -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
+          python scripts/release_package.py verify dist/Cockpit-macos-arm64.dmg
 
       - name: Upload artifacts (macOS)
         uses: actions/upload-artifact@v4
@@ -290,20 +204,18 @@ jobs:
             dist/Cockpit-macos-arm64.tar.gz
           if-no-files-found: error
 
-      - name: Attach to GitHub Release (macOS)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-macos-arm64.dmg dist/Cockpit-macos-arm64.tar.gz
-
   build-ios:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        run: python -B scripts/release_env.py
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -321,7 +233,8 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO STRIP_INSTALLED_PRODUCT=YES \
+            "OTHER_SWIFT_FLAGS=\$(inherited) -debug-prefix-map $GITHUB_WORKSPACE=/build/app -file-prefix-map $HOME=/build/home"
 
       - name: Package iOS IPA for personal signing
         shell: bash
@@ -333,8 +246,8 @@ jobs:
 
           stage=$(mktemp -d)
           mkdir -p "$stage/Payload" dist
-          ditto "$app" "$stage/Payload/Cockpit.app"
-          ditto -c -k --keepParent "$stage/Payload" dist/Cockpit-iOS.ipa
+          ditto --noextattr --norsrc --noacl "$app" "$stage/Payload/Cockpit.app"
+          python scripts/release_package.py pack "$stage" dist/Cockpit-iOS.ipa
           unzip -tq dist/Cockpit-iOS.ipa
 
       - name: Upload iOS IPA artifact
@@ -344,20 +257,18 @@ jobs:
           path: dist/Cockpit-iOS.ipa
           if-no-files-found: error
 
-      - name: Attach iOS IPA to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-iOS.ipa
-
   build-android:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        run: python -B scripts/release_env.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -373,24 +284,14 @@ jobs:
       - name: Build Android APK
         working-directory: android
         run: |
-          gradle assembleDebug assembleRelease
+          gradle --no-daemon --no-build-cache assembleRelease
           mkdir -p ../dist
-          cp app/build/outputs/apk/debug/app-debug.apk ../dist/Cockpit-android-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ../dist/Cockpit-android-unsigned.apk
+          python ../scripts/release_package.py verify ../dist/Cockpit-android-unsigned.apk
 
-      - name: Upload Android APK artifact
+      - name: Upload release APK for offline signing
         uses: actions/upload-artifact@v4
         with:
           name: Cockpit-android-apk
-          path: |
-            dist/Cockpit-android-debug.apk
-            android/app/build/outputs/apk/release/*.apk
-
-      - name: Attach Android APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-android-debug.apk
-
+          path: dist/Cockpit-android-unsigned.apk
+          if-no-files-found: error

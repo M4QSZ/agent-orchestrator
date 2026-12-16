@@ -78,3 +78,11 @@ media-studio/**/*.mp3
 media-studio/**/*.gif
 media-studio/**/*.png
 media-studio/**/*.ass
+config.local.*
+local.properties
+.cursor/
+node_modules/
+__MACOSX/
+._*
+desktop.ini
+*.map

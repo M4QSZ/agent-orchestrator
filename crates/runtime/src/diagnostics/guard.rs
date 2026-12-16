@@ -20,16 +20,18 @@ fn preflight(tool: &str, input: &Value) -> Option<Recovery> {
         | "codex_apps/canva_merge-designs" => canva::validate_merge(input, &Value::Null)
             .err()
             .map(Recovery::Canva),
-        "codex_apps/google_drive.get_file_metadata"
-        | "codex_apps/google_drive_get_file_metadata"
-        | "codex_apps/google_drive.list_folder_page"
-        | "codex_apps/google_drive_list_folder_page" => {
+        _ if tool.starts_with("codex_apps/google_drive.")
+            || tool.starts_with("codex_apps/google_drive_") =>
+        {
             let missing = |field: &str| input[field].as_str().is_none_or(|s| s.trim().is_empty());
             if missing("link_id") {
                 return Some(Recovery::DriveAccount);
             }
             if tool.ends_with("get_file_metadata") {
                 return missing("fileId").then_some(Recovery::DriveItem);
+            }
+            if !tool.ends_with("list_folder_page") {
+                return None;
             }
             let url = input["url"].as_str().unwrap_or_default().trim();
             let direct_file = [
@@ -203,6 +205,10 @@ mod tests {
                 assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
                 assert!(!out.to_string().contains("secret"));
             }
+        }
+        for tool in ["codex_apps/google_drive.get_spreadsheet", "codex_apps/google_drive_batch_update_spreadsheet"] {
+            assert_eq!(preflight(tool, &json!({})), Some(Recovery::DriveAccount));
+            assert_eq!(preflight(tool, &json!({"link_id":"valid"})), None);
         }
         let metadata = "codex_apps/google_drive.get_file_metadata";
         assert_eq!(

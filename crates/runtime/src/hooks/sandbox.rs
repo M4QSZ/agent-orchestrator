@@ -181,9 +181,10 @@ pub fn run_sandboxed_command(
     {
         // Egress blackhole determinista cuando no hay aislamiento de red a nivel de kernel
         // (Windows o fallback Unix sin Seatbelt/bwrap/firejail).
-        cmd.env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("HTTPS_PROXY", "http://127.0.0.1:9")
-            .env("ALL_PROXY", "http://127.0.0.1:9")
+        let discard = format!("http://{}:{}", std::net::Ipv4Addr::LOCALHOST, 9);
+        cmd.env("HTTP_PROXY", &discard)
+            .env("HTTPS_PROXY", &discard)
+            .env("ALL_PROXY", &discard)
             .env("NO_PROXY", "127.0.0.1,localhost");
     }
     for (k, v) in extra_env {

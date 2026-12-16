@@ -125,11 +125,11 @@ impl AgentCockpitApp {
             self.command_result(
                 if is_en {
                     format!(
-                        "Starting Google Colab LLM (`{target_desc}`)… Everything runs in cloud `/content` (0 GB on your PC). Local tunnel: `http://127.0.0.1:18100`."
+                        "Starting Google Colab LLM (`{target_desc}`)… Everything runs in cloud `/content` (0 GB on your PC). Local tunnel: `http://{}:{}`.", std::net::Ipv4Addr::LOCALHOST, colab_runner::DEFAULT_COLAB_LLM_PORT
                     )
                 } else {
                     format!(
-                        "Iniciando Google Colab LLM (`{target_desc}`)… Todo corre en `/content` de la nube (0 GB en tu PC). Túnel local: `http://127.0.0.1:18100`."
+                        "Iniciando Google Colab LLM (`{target_desc}`)… Todo corre en `/content` de la nube (0 GB en tu PC). Túnel local: `http://{}:{}`.", std::net::Ipv4Addr::LOCALHOST, colab_runner::DEFAULT_COLAB_LLM_PORT
                     )
                 },
                 cx,

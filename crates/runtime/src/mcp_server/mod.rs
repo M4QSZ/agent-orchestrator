@@ -31,6 +31,7 @@ mod fs_read;
 mod fs_read_dedup;
 mod game_audits;
 mod http_transport;
+pub const DEFAULT_HTTP_PORT: u16 = 48622;
 mod media_video;
 mod meta_tools;
 mod oracle_offload;

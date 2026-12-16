@@ -405,19 +405,12 @@ mod opencode_tests {
 
 fn is_managed_loopback_cdp(url: &str) -> bool {
     let clean = url.trim().trim_end_matches('/').to_ascii_lowercase();
-    let cur_http_ip = format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}");
-    let cur_http_lh = format!("http://localhost:{CHROME_WORK_CDP_PORT}");
-    let cur_ws_ip = format!("ws://127.0.0.1:{CHROME_WORK_CDP_PORT}");
-    let cur_ws_lh = format!("ws://localhost:{CHROME_WORK_CDP_PORT}");
-    clean == "chrome"
-        || clean == "http://127.0.0.1:9222"
-        || clean == "http://localhost:9222"
-        || clean == "ws://127.0.0.1:9222"
-        || clean == "ws://localhost:9222"
-        || clean == cur_http_ip
-        || clean == cur_http_lh
-        || clean == cur_ws_ip
-        || clean == cur_ws_lh
+    clean == "chrome" || clean.split_once("://").is_some_and(|(scheme, addr)| {
+        matches!(scheme, "http" | "ws") && addr.split_once(':').is_some_and(|(host, port)| {
+            matches!(host, "127.0.0.1" | "localhost")
+                && (port == "9222" || port == CHROME_WORK_CDP_PORT.to_string())
+        })
+    })
 }
 
 fn extract_flag_values<'a>(args: &'a [String], names: &[&str]) -> Vec<&'a str> {

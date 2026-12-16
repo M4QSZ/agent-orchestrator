@@ -131,7 +131,7 @@ pub fn builtin_provider_presets() -> Vec<ExternalProviderConfig> {
             id: "ollama".into(),
             name: "Ollama (Local $0)".into(),
             protocol: UniversalProtocol::OpenAiCompat,
-            base_url: "http://127.0.0.1:11434/v1".into(),
+            base_url: format!("{}/v1", super::LocalAiEngine::Ollama.default_base_url()),
             api_key_env: String::new(),
             default_model: "qwen2.5-coder:14b".into(),
             prompt_caching: true,
