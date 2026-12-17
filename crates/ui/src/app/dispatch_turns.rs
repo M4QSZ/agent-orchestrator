@@ -145,13 +145,17 @@ impl AgentCockpitApp {
         }
         self.threads[t_ix].auto_resume_at = None;
         self.threads[t_ix].auto_resume_prompt = None;
-        // Resolve on the destination, not the foreground chat. Don't let a provider
-        // resume another assistant after relinking, finishing a task, or restarting.
-        self.refresh_bot_profiles();
+        // Only dedicated assistant/mascot chats (`is_assistant_bot`) inject a bot persona.
+        // Normal chats stay clean with 0 persona tokens and never reset sessions on bot edits.
+        if self.threads[t_ix].is_assistant_bot {
+            self.refresh_bot_profiles();
+        }
         let destination = &self.threads[t_ix];
-        let assistant = self.assistant_for_destination(destination);
-        let persona = assistant.and_then(|bot| bot.persona(destination.is_assistant_bot));
-        let key = assistant.zip(persona.as_deref()).map(|(b, text)| b.context_key(text));
+        let is_bot_chat = destination.is_assistant_bot;
+        let assistant = is_bot_chat
+            .then(|| self.bot_for_thread(destination.id))
+            .flatten();
+        let (persona, key) = thread_bot_persona_and_key(is_bot_chat, assistant);
         let th = &mut self.threads[t_ix];
         if th.assistant_context != key {
             th.assistant_context = key;
@@ -395,7 +399,11 @@ impl AgentCockpitApp {
             None
         };
         let preset_instr_opt = if native_resume.is_none() {
-            self.active_preset_instructions.clone()
+            thread_preset_instructions(
+                is_bot_chat,
+                self.active_preset_id.as_deref(),
+                self.active_preset_instructions.as_deref(),
+            )
         } else {
             None
         };
@@ -859,5 +867,88 @@ impl AgentCockpitApp {
         })
         .detach();
     }
+}
 
+fn thread_bot_persona_and_key(
+    is_assistant_bot: bool,
+    bot: Option<&orchestrator_runtime::assistant_bot::PersonalBotConfig>,
+) -> (Option<String>, Option<String>) {
+    if !is_assistant_bot {
+        return (None, None);
+    }
+    let Some(bot) = bot else {
+        return (None, None);
+    };
+    let Some(persona) = bot.build_system_block() else {
+        return (None, None);
+    };
+    let key = bot.context_key(&persona);
+    (Some(persona), Some(key))
+}
+
+fn thread_preset_instructions(
+    is_assistant_bot: bool,
+    active_preset_id: Option<&str>,
+    active_preset_instructions: Option<&str>,
+) -> Option<String> {
+    if !is_assistant_bot
+        && active_preset_id.is_some_and(|id| id.starts_with("pet:"))
+    {
+        return None;
+    }
+    active_preset_instructions.map(str::to_owned)
+}
+
+#[cfg(test)]
+mod bot_isolation_tests {
+    use super::{thread_bot_persona_and_key, thread_preset_instructions};
+    use orchestrator_runtime::assistant_bot::PersonalBotConfig;
+
+    #[test]
+    fn normal_chats_never_receive_mascot_persona_or_context_key() {
+        let mut bot = PersonalBotConfig::default();
+        bot.name = "Kitsu".into();
+        bot.memory_notes.push("private note".into());
+        assert_eq!(thread_bot_persona_and_key(false, Some(&bot)), (None, None));
+        assert_eq!(thread_bot_persona_and_key(false, None), (None, None));
+    }
+
+    #[test]
+    fn dedicated_bot_chats_receive_persona_memory_and_key_only_when_enabled() {
+        let mut bot = PersonalBotConfig::default();
+        bot.name = "Kitsu".into();
+        bot.memory_notes.push("private note".into());
+        let (persona, key) = thread_bot_persona_and_key(true, Some(&bot));
+        let persona = persona.expect("enabled bot chat must include persona");
+        assert!(persona.contains("[Personal Assistant Bot · Kitsu]"));
+        assert!(persona.contains("private note"));
+        assert!(key.is_some());
+
+        bot.enabled = false;
+        assert_eq!(thread_bot_persona_and_key(true, Some(&bot)), (None, None));
+        assert_eq!(thread_bot_persona_and_key(true, None), (None, None));
+    }
+
+    #[test]
+    fn pet_quick_presets_only_apply_to_dedicated_bot_chats() {
+        let pet_instr = "[Active Companion Presets]\n- Coding mode";
+        assert_eq!(
+            thread_preset_instructions(false, Some("pet:coding"), Some(pet_instr)),
+            None
+        );
+        assert_eq!(
+            thread_preset_instructions(true, Some("pet:coding"), Some(pet_instr)),
+            Some(pet_instr.to_string())
+        );
+
+        let normal_instr = "Canva template studio rules";
+        assert_eq!(
+            thread_preset_instructions(false, Some("canva-studio"), Some(normal_instr)),
+            Some(normal_instr.to_string())
+        );
+        assert_eq!(
+            thread_preset_instructions(true, Some("canva-studio"), Some(normal_instr)),
+            Some(normal_instr.to_string())
+        );
+    }
 }

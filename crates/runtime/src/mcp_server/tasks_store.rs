@@ -274,7 +274,10 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         .unwrap_or_default();
     let wait_secs = args.get("wait_secs").and_then(Value::as_u64).unwrap_or(0);
 
-    if matches!(action.as_str(), "delegate_status" | "delegates" | "delegate")
+    if matches!(
+        action.as_str(),
+        "delegate_status" | "delegates" | "delegate" | "delegate_list" | "list_delegates"
+    )
         || !req_ids.is_empty()
         || (action == "get" && req_id.is_some_and(|id| id.starts_with("bg-") || load_bg_delegate_job(id).is_some()))
     {
@@ -719,6 +722,16 @@ mod plan_tests {
             assert_eq!(done3["next_active_id"], "step-2");
             assert_eq!(done3["remaining_pending"], 1);
             assert!(done3["verification_warning"].as_str().is_some());
+
+            // delegate_list / list_delegates route to background delegate lookup (never checklist error).
+            for alias in ["delegate_list", "list_delegates"] {
+                let res = dispatch_tool_with_depth("cockpit_tasks", &json!({"action": alias}), false, 0);
+                assert_ne!(
+                    res.get("isError").and_then(Value::as_bool),
+                    Some(true),
+                    "alias {alias} should not error: {res}"
+                );
+            }
         });
     }
 }

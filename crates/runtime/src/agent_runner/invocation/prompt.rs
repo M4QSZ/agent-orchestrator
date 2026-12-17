@@ -250,7 +250,21 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
     }
 
     // Desarrollo, bases de datos y cloud
-    if low.contains("github") {
+    if has_any_substr(
+        &low,
+        &[
+            "github",
+            "pull request",
+            "repositorio",
+            "readme.md",
+            "git diff",
+            "git log",
+            "git push",
+            "git commit",
+            "git status",
+        ],
+    ) || has_any_word(&low, &["gh", "repo", "repos", "pr", "prs", "git"])
+    {
         push_unique(&mut bridges, "github");
     }
     if low.contains("supabase") {
@@ -413,6 +427,8 @@ fn optional_bridges_ignore_substrings_and_internal_hints() {
         "[Bridge Rules]\n- Chrome\n\nabre Canva",
         "OneDrive",
         "GitHub",
+        "revisa el README.md del repo",
+        "haz git push de los cambios",
         "PostgreSQL",
         "Busca con Perplexity",
         "Firecrawl",

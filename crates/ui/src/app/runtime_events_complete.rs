@@ -3,9 +3,19 @@
 use super::*;
 
 const OPENCODE_DRAIN_RETRY_REASON: &str = "⚡ OpenCode · sesión reiniciada (reintentando en sesión limpia)";
+const AGY_STALE_SESSION_RETRY_REASON: &str = "⚡ Antigravity · sesión reiniciada (reintentando en sesión limpia)";
 
 pub(in crate::app) fn is_opencode_drain_session_error(message: &str) -> bool {
     message.to_ascii_lowercase().contains("failed to drain session")
+}
+
+pub(in crate::app) fn is_agy_stale_session_error(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    low.contains("invalid_argument")
+        || low.contains("invalid argument")
+        || low.contains("code 400")
+        || low.contains("code: 400")
+        || low.contains("status 400")
 }
 
 /// Decide si al terminar un turno debe despacharse inmediatamente el siguiente mensaje en cola.
@@ -225,6 +235,10 @@ impl AgentCockpitApp {
                         if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(error) {
                             // Clear stale OpenCode session ID so retries start on a clean session.
                             thread.cli_sessions[slot] = None;
+                        } else if turn_kind == AgentKind::Antigravity && is_agy_stale_session_error(error) {
+                            // Clear broken AGY conversation_id on INVALID_ARGUMENT / 400 and force compaction.
+                            thread.cli_sessions[slot] = None;
+                            thread.compact_pending = true;
                         }
                         if !thread.queued_prompts.is_empty() {
                             thread.queue_paused = true;
@@ -502,7 +516,7 @@ impl AgentCockpitApp {
                     self.sync_tray_attention_badge();
                     let retried_oc = !manually_stopped
                         && err_hint.as_deref().is_some_and(|hint| {
-                            self.try_retry_opencode_stale_session(t_id, turn_ix, turn_kind, hint, cx)
+                            self.try_retry_stale_session(t_id, turn_ix, turn_kind, hint, cx)
                         });
                     let failed_over = !manually_stopped
                         && !retried_oc
@@ -782,6 +796,10 @@ impl AgentCockpitApp {
                         // Self-heal stale AGY conversation_id so retries don't loop `interrupted` 10x.
                         thread.cli_sessions[kind_slot(turn_kind)] = None;
                         chosen = "Antigravity devolvió 'interrupted' en la sesión previa; sesión reiniciada automáticamente (pulsa Continuar donde quedó o escribe para retomar en sesión limpia).".into();
+                    } else if turn_kind == AgentKind::Antigravity && is_agy_stale_session_error(&chosen) {
+                        // Self-heal broken AGY conversation_id on INVALID_ARGUMENT / code 400.
+                        thread.cli_sessions[kind_slot(turn_kind)] = None;
+                        thread.compact_pending = true;
                     } else if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(&chosen) {
                         // Self-heal stale OpenCode session ID so the automatic retry runs on a fresh session.
                         thread.cli_sessions[kind_slot(turn_kind)] = None;
@@ -865,7 +883,7 @@ impl AgentCockpitApp {
                     std::thread::spawn(move || {
                         orchestrator_runtime::telemetry::append_trajectory_trace(&err_trace);
                     });
-                    let retried_oc = self.try_retry_opencode_stale_session(
+                    let retried_oc = self.try_retry_stale_session(
                         t_id,
                         turn_ix,
                         turn_kind,
@@ -893,9 +911,10 @@ impl AgentCockpitApp {
                 false
     }
 
-    /// Al recibir `Failed to drain Session` de OpenCode, limpia el ID de sesión obsoleto (`--session`)
-    /// y reintenta automáticamente una sola vez el mismo turno en una sesión limpia.
-    pub(in crate::app) fn try_retry_opencode_stale_session(
+    /// Al recibir `Failed to drain Session` (OpenCode) o `INVALID_ARGUMENT / code 400` (AGY),
+    /// limpia el ID de sesión obsoleto y reintenta automáticamente una sola vez el mismo turno
+    /// en una sesión limpia (con compactación pendiente para AGY).
+    pub(in crate::app) fn try_retry_stale_session(
         &mut self,
         thread_id: ThreadId,
         turn_ix: usize,
@@ -903,9 +922,19 @@ impl AgentCockpitApp {
         err_text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if turn_kind != AgentKind::OpenCode || !is_opencode_drain_session_error(err_text) {
-            return false;
-        }
+        let (retry_reason, dispatch_reason, force_compact) = match turn_kind {
+            AgentKind::OpenCode if is_opencode_drain_session_error(err_text) => (
+                OPENCODE_DRAIN_RETRY_REASON,
+                "OpenCode · sesión limpia (reintento 1/1)",
+                false,
+            ),
+            AgentKind::Antigravity if is_agy_stale_session_error(err_text) => (
+                AGY_STALE_SESSION_RETRY_REASON,
+                "Antigravity · sesión limpia (reintento 1/1)",
+                true,
+            ),
+            _ => return false,
+        };
         let (turn_id, model_label, orig_prompt, attachments) = {
             let Some(thread) = self.threads.iter().find(|t| t.id == thread_id && !t.is_trashed()) else {
                 return false;
@@ -915,7 +944,7 @@ impl AgentCockpitApp {
             };
             if self.failover_attempted_turns.contains(&turn.id)
                 || !turn.markdown_text.trim().is_empty()
-                || turn.status_reason.as_deref() == Some(OPENCODE_DRAIN_RETRY_REASON)
+                || turn.status_reason.as_deref() == Some(retry_reason)
             {
                 return false;
             }
@@ -923,7 +952,7 @@ impl AgentCockpitApp {
                 .iter()
                 .rev()
                 .find(|t| !t.is_user)
-                .is_some_and(|prev| prev.status_reason.as_deref() == Some(OPENCODE_DRAIN_RETRY_REASON));
+                .is_some_and(|prev| prev.status_reason.as_deref() == Some(retry_reason));
             if already_retried {
                 return false;
             }
@@ -949,29 +978,32 @@ impl AgentCockpitApp {
         };
 
         self.failover_attempted_turns.insert(turn_id);
-        let slot = kind_slot(AgentKind::OpenCode);
+        let slot = kind_slot(turn_kind);
         if let Some(th) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             th.cli_sessions[slot] = None;
+            if force_compact && !th.turns.is_empty() {
+                th.compact_pending = true;
+            }
             th.queue_paused = false;
             if let Some(turn) = th.turns.get_mut(turn_ix) {
-                turn.status_reason = Some(OPENCODE_DRAIN_RETRY_REASON.into());
+                turn.status_reason = Some(retry_reason.into());
             }
         }
 
         let model = self
             .available_models()
             .into_iter()
-            .find(|m| m.kind == AgentKind::OpenCode && m.label == model_label)
+            .find(|m| m.kind == turn_kind && m.label == model_label)
             .unwrap_or_else(|| self.thread_model(thread_id));
         self.dispatch_turn_in_thread(
             Some(thread_id),
             orig_prompt,
             model,
-            AgentKind::OpenCode,
+            turn_kind,
             slot,
             attachments,
             None,
-            Some("OpenCode · sesión limpia (reintento 1/1)".into()),
+            Some(dispatch_reason.into()),
             cx,
         );
         true
@@ -1105,5 +1137,14 @@ mod opencode_recovery_tests {
             "Error: failed to drain session (exit 1)"
         ));
         assert!(!is_opencode_drain_session_error("rate limit exceeded"));
+    }
+
+    #[test]
+    fn detects_agy_invalid_argument_and_code_400_errors() {
+        assert!(is_agy_stale_session_error("API error: INVALID_ARGUMENT (code 400)"));
+        assert!(is_agy_stale_session_error("rpc error: code: 400 bad request"));
+        assert!(is_agy_stale_session_error("HTTP status 400 invalid argument"));
+        assert!(!is_agy_stale_session_error("rate limit exceeded (429)"));
+        assert!(!is_agy_stale_session_error("timeout after 4000ms"));
     }
 }

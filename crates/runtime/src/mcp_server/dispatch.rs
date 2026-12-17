@@ -215,8 +215,17 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
         "cockpit_benchmark_models" => matches!(act.as_str(), "" | "status" | "traces"),
         "cockpit_tasks" => matches!(
             act.as_str(),
-            "" | "list" | "get" | "delegate_status" | "delegates" | "delegate"
-                | "set" | "add" | "update" | "complete"
+            "" | "list"
+                | "get"
+                | "delegate_status"
+                | "delegates"
+                | "delegate"
+                | "delegate_list"
+                | "list_delegates"
+                | "set"
+                | "add"
+                | "update"
+                | "complete"
         ),
         "cockpit_timer" => act == "list",
         "cockpit_lsp" => act != "shutdown",

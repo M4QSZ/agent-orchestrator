@@ -17,9 +17,9 @@ fn extract_fast_context_query(v: &Value) -> Option<&str> {
 }
 
 pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
-    let mut queries: Vec<String> = args
-        .get("queries")
-        .and_then(Value::as_array)
+    let mut queries: Vec<String> = ["queries", "symbols", "patterns", "terms"]
+        .iter()
+        .find_map(|key| args.get(*key).and_then(Value::as_array))
         .map(|arr| {
             arr.iter()
                 .filter_map(extract_fast_context_query)
@@ -31,7 +31,7 @@ pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
         })
         .unwrap_or_default();
     if queries.is_empty() {
-        for key in ["queries", "query", "pattern"] {
+        for key in ["queries", "query", "pattern", "symbol", "symbols"] {
             if let Some(single) = args.get(key).and_then(extract_fast_context_query) {
                 let trimmed = single.trim();
                 if !trimmed.is_empty() {
@@ -208,6 +208,26 @@ pub(super) fn collect_fast_context_files(
             }
             out.push(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_symbols_alias_for_queries() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.rs");
+        std::fs::write(&file, "pub fn unique_kitsu_marker() -> usize { 42 }\n").unwrap();
+        let res = handle_fs_fast_context(&json!({
+            "path": dir.path().to_string_lossy(),
+            "symbols": ["unique_kitsu_marker"]
+        }));
+        assert_ne!(res.get("isError").and_then(Value::as_bool), Some(true));
+        let text = res["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("unique_kitsu_marker"), "unexpected output: {text}");
     }
 }
 
