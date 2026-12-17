@@ -1,7 +1,7 @@
 //! Native macOS click-through AppKit overlay for Cockpit Dive In Mode.
 //!
 //! Renders directly on Cockpit's AppKit main thread using borderless, non-activating `NSPanel`s:
-//! 1. **Glowing Custom Cursor Panel** (`148×148pt`, Retina 2×): rounded triangular pointer (`@shot-2.png`)
+//! 1. **Glowing Custom Cursor Panel** (`96×96pt`, Retina 2×): sleek rounded triangular pointer (`@shot-2.png`)
 //!    tinted to the user's selected Cockpit theme with pulsing radiant under-glow, smooth flight
 //!    interpolation, and expanding click ripples.
 //! 2. **Target Element Highlight Panel**: subtle glowing frame around the active Accessibility target.

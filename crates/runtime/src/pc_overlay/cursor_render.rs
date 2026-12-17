@@ -15,10 +15,10 @@ pub const DEFAULT_CURSOR_ACCENT_HEX: u32 = 0x2563EB;
 pub const DEFAULT_CURSOR_GLOW_HEX: u32 = 0x38BDF8;
 
 /// Logical pixel canvas size for the floating cursor overlay window.
-pub const CURSOR_CANVAS_LOGICAL: u32 = 148;
+pub const CURSOR_CANVAS_LOGICAL: u32 = 96;
 /// Hotspot offset from the top-left of the cursor canvas in logical pixels.
 /// The pointer tip sits right at `(CURSOR_HOTSPOT_LOGICAL, CURSOR_HOTSPOT_LOGICAL)`.
-pub const CURSOR_HOTSPOT_LOGICAL: f32 = 52.0;
+pub const CURSOR_HOTSPOT_LOGICAL: f32 = 36.0;
 
 /// Pixel byte layout requested by the platform overlay surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,7 +284,7 @@ pub fn render_cursor_bitmap(
     let sf = scale_factor.clamp(0.5, 4.0);
     let hot_x = CURSOR_HOTSPOT_LOGICAL * sf;
     let hot_y = CURSOR_HOTSPOT_LOGICAL * sf;
-    let cursor_px = 34.0 * sf * params.scale.clamp(0.65, 1.45);
+    let cursor_px = 20.5 * sf * params.scale.clamp(0.65, 1.45);
     let inv_cursor = 1.0 / cursor_px.max(1.0);
     let aa = (1.15 / cursor_px).max(0.006);
 
@@ -308,8 +308,8 @@ pub fn render_cursor_bitmap(
     let glow_cy = hot_y + cursor_px * 0.64;
     let tip_cx = hot_x + cursor_px * 0.055;
     let tip_cy = hot_y + cursor_px * 0.055;
-    let wide_sigma2 = 2.0 * (26.0 * sf).powi(2);
-    let core_sigma2 = 2.0 * (13.0 * sf).powi(2);
+    let wide_sigma2 = 2.0 * (14.5 * sf).powi(2);
+    let core_sigma2 = 2.0 * (7.2 * sf).powi(2);
     let shadow_cx = hot_x + cursor_px * 0.43;
     let shadow_cy = hot_y + cursor_px * 0.54;
 
@@ -343,8 +343,8 @@ pub fn render_cursor_bitmap(
 
             // 2. Click ripple ring radiating directly from the visual tip apex.
             if let Some(rt) = params.ripple_t {
-                let r_rad = (4.0 + rt * 28.0) * sf;
-                let ring_w = (2.6 * (1.0 - rt * 0.55)) * sf;
+                let r_rad = (3.0 + rt * 17.0) * sf;
+                let ring_w = (1.9 * (1.0 - rt * 0.55)) * sf;
                 let d_tip = (fx - tip_cx).hypot(fy - tip_cy);
                 let ring_d = (d_tip - r_rad).abs();
                 if ring_d < ring_w + sf {

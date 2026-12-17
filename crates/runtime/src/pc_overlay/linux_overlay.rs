@@ -2,7 +2,7 @@
 //!
 //! Uses runtime `dlopen` against `libX11.so.6` and `libXext.so.6` (zero extra shared-library
 //! link dependencies and safe no-op fallback on headless or pure Wayland sessions without XWayland):
-//! 1. **Glowing Custom Cursor Window** (`148×148`, 32-bit ARGB TrueColor): rounded arrowhead pointer
+//! 1. **Glowing Custom Cursor Window** (`96×96`, 32-bit ARGB TrueColor): rounded arrowhead pointer
 //!    tinted to the active Cockpit theme with pulsing radiant under-glow, smooth flight interpolation,
 //!    and click ripple.
 //! 2. **Target Element Highlight Window**: glowing frame around the active AT-SPI2 / UI target.

@@ -46,7 +46,7 @@ fn cached_cursor_preview(accent_hex: u32, glow_enabled: bool) -> Arc<RenderImage
             accent_hex: key.0,
             glow_hex: derive_glow_hex(key.0),
             phase: 0.9,
-            scale: 1.25,
+            scale: 1.15,
             tilt_rad: 0.0,
             glow_enabled,
             ripple_t: None,

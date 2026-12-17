@@ -59,12 +59,12 @@ fn cockpit_cursor_sdf_matches_rounded_arrowhead_and_glow_renders_valid_premul() 
             lit_pixels += 1;
         }
     }
-    assert!(lit_pixels > 400, "expected cursor + glow pixels, got {lit_pixels}");
+    assert!(lit_pixels > 200, "expected cursor + glow pixels, got {lit_pixels}");
     // Top-left corner of canvas must remain completely transparent.
     assert_eq!(rgba[3], 0);
     // Under-glow below the arrow body must have non-zero translucent halo.
-    let glow_y = (CURSOR_HOTSPOT_LOGICAL + 28.0) as usize;
-    let glow_x = (CURSOR_HOTSPOT_LOGICAL + 22.0) as usize;
+    let glow_y = (CURSOR_HOTSPOT_LOGICAL + 16.0) as usize;
+    let glow_x = (CURSOR_HOTSPOT_LOGICAL + 12.0) as usize;
     let glow_a = rgba[(glow_y * dim as usize + glow_x) * 4 + 3];
     assert!(glow_a > 20, "expected under-glow alpha > 20, got {glow_a}");
 
@@ -82,8 +82,8 @@ fn cockpit_cursor_sdf_matches_rounded_arrowhead_and_glow_renders_valid_premul() 
         },
         PixelFormat::BgraPremul,
     );
-    let body_idx = (((CURSOR_HOTSPOT_LOGICAL + 10.0) as usize) * dim as usize
-        + ((CURSOR_HOTSPOT_LOGICAL + 10.0) as usize))
+    let body_idx = (((CURSOR_HOTSPOT_LOGICAL + 7.0) as usize) * dim as usize
+        + ((CURSOR_HOTSPOT_LOGICAL + 7.0) as usize))
         * 4;
     assert!(bgra[body_idx + 2] > bgra[body_idx], "red channel should exceed blue in BGRA");
 
@@ -147,8 +147,8 @@ fn cursor_flight_glides_smoothly_and_converts_macos_coordinates() {
     assert!((flight.cur_x - 500.0).abs() < 0.5);
     assert!((flight.cur_y - 300.0).abs() < 0.5);
 
-    let (ax, ay, aw, ah) = cg_to_appkit_rect(200.0, 100.0, 148.0, 148.0, 1080.0);
-    assert_eq!((ax, ay, aw, ah), (200.0, 832.0, 148.0, 148.0));
+    let (ax, ay, aw, ah) = cg_to_appkit_rect(200.0, 100.0, 96.0, 96.0, 1080.0);
+    assert_eq!((ax, ay, aw, ah), (200.0, 884.0, 96.0, 96.0));
 }
 
 #[test]

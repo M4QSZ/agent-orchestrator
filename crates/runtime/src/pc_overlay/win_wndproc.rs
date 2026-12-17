@@ -293,9 +293,10 @@ fn ensure_overlay_thread() {
                     WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     pill_cls.as_ptr(), pill_cls.as_ptr(), WS_POPUP, 0, 0, 400, 36, 0, 0, hinst, null_mut(),
                 );
+                let cursor_dim = super::cursor_render::CURSOR_CANVAS_LOGICAL as i32;
                 let cursor_hwnd = CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                    cursor_cls.as_ptr(), cursor_cls.as_ptr(), WS_POPUP, 0, 0, 148, 148, 0, 0, hinst, null_mut(),
+                    cursor_cls.as_ptr(), cursor_cls.as_ptr(), WS_POPUP, 0, 0, cursor_dim, cursor_dim, 0, 0, hinst, null_mut(),
                 );
                 if glow_hwnd != 0 {
                     let _ = SetWindowDisplayAffinity(glow_hwnd, WDA_EXCLUDEFROMCAPTURE);
