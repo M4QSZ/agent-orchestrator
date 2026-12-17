@@ -131,7 +131,7 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
                             "properties": {
                                 "id": {"type": "string"},
                                 "tool": {"type": "string"},
-                                "args": {"type": "object"},
+                                "args": {"type": "object", "additionalProperties": true},
                                 "max_chars": {"type": "integer"}
                             },
                             "required": ["tool"]
@@ -225,11 +225,12 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
         }),
         json!({
             "name": "cockpit_self_rebuild",
-            "description": "Run `cargo test` + `cargo check -p orchestrator-ui` safely while GUI is open; set apply_and_restart:true to release-build and relaunch.",
+            "description": "Run `cargo test` + `cargo check -p orchestrator-ui` safely while GUI is open; set stage_only:true to release-build without closing GUI, or apply_and_restart:true to relaunch.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "apply_and_restart": { "type": "boolean", "description": "Default false. true = release build + relaunch." }
+                    "apply_and_restart": { "type": "boolean", "description": "Default false. true = release build + relaunch." },
+                    "stage_only": { "type": "boolean", "description": "Default false. true = release build + atomic swap without closing GUI (`--no-launch`)." }
                 }
             }
         }),
@@ -484,7 +485,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                             "properties": {
                                 "id": { "type": "string" },
                                 "tool": { "type": "string" },
-                                "args": { "type": "object" },
+                                "args": { "type": "object", "additionalProperties": true },
                                 "max_chars": { "type": "integer" }
                             },
                             "required": ["tool"]

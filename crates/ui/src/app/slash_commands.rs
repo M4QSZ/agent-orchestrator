@@ -418,6 +418,69 @@ impl AgentCockpitApp {
             "learn" => self.save_learned_rule(args, cx),
             "pin" => self.handle_pin_command(args, cx),
             "unpin" => self.handle_unpin_command(args, cx),
+            "skill" => {
+                let mut parts = args.split_whitespace();
+                let sub = parts.next().unwrap_or("").to_ascii_lowercase();
+                let target = parts.collect::<Vec<_>>().join(" ").trim().trim_start_matches('/').to_string();
+                match sub.as_str() {
+                    "" | "list" | "listar" => {
+                        self.skills = skills::discover_skills(&self.current_project());
+                        self.active_modal = Some(ActiveModal::Skills);
+                        cx.notify();
+                    }
+                    "pin" | "fijar" => {
+                        if target.is_empty() {
+                            self.command_result("Usa `/skill pin <nombre>` (ej. `/skill pin catch-up`).".into(), cx);
+                        } else if self.toggle_pin_skill_in_active_thread(&target, true, cx) {
+                            self.command_result(format!("📌 Skill `/{target}` fijada en este chat."), cx);
+                        } else {
+                            self.command_result("Abre o inicia un chat primero para fijar una skill.".into(), cx);
+                        }
+                    }
+                    "unpin" | "desfijar" | "quitar" => {
+                        if target.eq_ignore_ascii_case("all") || target.eq_ignore_ascii_case("todas") {
+                            if let Some(tid) = self.active_thread
+                                && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
+                            {
+                                th.pinned_skills.clear();
+                                self.save_workspace_snapshot();
+                                cx.notify();
+                                self.command_result("Todas las skills fijadas fueron quitadas de este chat.".into(), cx);
+                            }
+                        } else if target.is_empty() {
+                            self.command_result("Usa `/skill unpin <nombre|all>`.".into(), cx);
+                        } else {
+                            self.toggle_pin_skill_in_active_thread(&target, false, cx);
+                            self.command_result(format!("Skill `/{target}` desfijada de este chat."), cx);
+                        }
+                    }
+                    "mute" | "silenciar" => {
+                        if target.is_empty() {
+                            self.command_result("Usa `/skill mute <nombre>` para silenciar auto-activación en este chat.".into(), cx);
+                        } else if self.set_skill_muted_in_active_thread(&target, true, cx) {
+                            self.command_result(format!("🔇 Auto-activación de `/{target}` silenciada en este chat."), cx);
+                        } else {
+                            self.command_result("Abre o inicia un chat primero.".into(), cx);
+                        }
+                    }
+                    "unmute" | "activar" => {
+                        if target.is_empty() {
+                            self.command_result("Usa `/skill unmute <nombre>`.".into(), cx);
+                        } else {
+                            self.set_skill_muted_in_active_thread(&target, false, cx);
+                            self.command_result(format!("✨ Auto-activación de `/{target}` reactivada en este chat."), cx);
+                        }
+                    }
+                    other => {
+                        if self.toggle_pin_skill_in_active_thread(other, true, cx) {
+                            self.command_result(format!("📌 Skill `/{other}` fijada en este chat."), cx);
+                        } else {
+                            self.active_modal = Some(ActiveModal::Skills);
+                            cx.notify();
+                        }
+                    }
+                }
+            }
             "spec" => {
                 let dir = self
                     .active_thread_ref()
@@ -917,6 +980,9 @@ impl AgentCockpitApp {
                     is_assistant_bot: st.is_assistant_bot,
                     assistant_context: st.assistant_context.clone(),
                     pinned_rules: st.pinned_rules.clone(),
+                    pinned_skills: st.pinned_skills.clone(),
+                    muted_skills: st.muted_skills.clone(),
+                    last_active_skills: Vec::new(),
                     worktree: None,
                     needs_attention: None,
                     attention_dismissed_turns: None,

@@ -480,7 +480,14 @@ impl AgentCockpitApp {
                                     )
                                     .child(div().text_size(ui_px(11.)).text_color(muted).child(s.description.clone())),
                             )
-                            .child(menu_pill_badge(s.source, false, false, is_dark, fg, muted)),
+                            .child(menu_pill_badge(
+                                if s.source == "Cockpit" { s.category } else { s.source },
+                                false,
+                                false,
+                                is_dark,
+                                fg,
+                                muted,
+                            )),
                     )
             }))
     }

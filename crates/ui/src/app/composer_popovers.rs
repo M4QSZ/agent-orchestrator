@@ -263,7 +263,67 @@ impl AgentCockpitApp {
             })
     }
 
-    /// Botón accesible de skills creadas/importadas por el usuario junto a Permisos (`Edit`).
+    pub(in crate::app) fn toggle_pin_skill_in_active_thread(
+        &mut self,
+        raw_name: &str,
+        pin: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clean = raw_name.trim().trim_start_matches('/').to_string();
+        if clean.is_empty() {
+            return false;
+        }
+        let Some(tid) = self.active_thread else {
+            return false;
+        };
+        let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) else {
+            return false;
+        };
+        if pin {
+            if !th.pinned_skills.iter().any(|s| s.eq_ignore_ascii_case(&clean)) {
+                th.pinned_skills.push(clean.clone());
+            }
+            th.muted_skills.retain(|s| !s.eq_ignore_ascii_case(&clean));
+        } else {
+            th.pinned_skills.retain(|s| !s.eq_ignore_ascii_case(&clean));
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+        true
+    }
+
+    pub(in crate::app) fn set_skill_muted_in_active_thread(
+        &mut self,
+        raw_name: &str,
+        mute: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clean = raw_name.trim().trim_start_matches('/').to_string();
+        if clean.is_empty() {
+            return false;
+        }
+        let Some(tid) = self.active_thread else {
+            return false;
+        };
+        let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) else {
+            return false;
+        };
+        if mute {
+            if !th.muted_skills.iter().any(|s| s.eq_ignore_ascii_case(&clean)) {
+                th.muted_skills.push(clean.clone());
+            }
+            th.pinned_skills.retain(|s| !s.eq_ignore_ascii_case(&clean));
+            th.last_active_skills.retain(|s| !s.eq_ignore_ascii_case(&clean));
+        } else {
+            th.muted_skills.retain(|s| !s.eq_ignore_ascii_case(&clean));
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+        true
+    }
+
+    /// Botón accesible de skills (propias + integradas Cockpit) organizadas por dominio
+    /// con fijado 1-clic (`📌`) por chat junto a Permisos (`Edit`).
     pub(in crate::app) fn render_skills_popover(
         &self,
         icon_only: bool,
@@ -272,17 +332,27 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let view = cx.entity().clone();
         let muted_trigger = cx.theme().muted_foreground;
-        let user_skills: Vec<(String, String, &'static str)> = self
+        let active_filter = self.skill_filter_category;
+        let pinned_in_chat: Vec<String> = self
+            .active_thread_ref()
+            .map(|t| t.pinned_skills.clone())
+            .unwrap_or_default();
+        let all_skills: Vec<(String, String, &'static str, &'static str)> = self
             .skills
             .iter()
-            .filter(|s| s.source != "Cockpit")
-            .map(|s| (s.name.clone(), s.description.clone(), s.source))
+            .map(|s| (s.name.clone(), s.description.clone(), s.source, s.category))
             .collect();
-        let skill_count = user_skills.len();
+        let filtered_skills: Vec<(String, String, &'static str, &'static str)> = all_skills
+            .iter()
+            .filter(|(_, _, _, cat)| active_filter.is_none_or(|f| *cat == f))
+            .cloned()
+            .collect();
+        let skill_count = all_skills.len();
+        let pinned_count = pinned_in_chat.len();
         let tip = crate::i18n::tr(
             lang,
-            "Your skills · Insert or manage custom /skills",
-            "Tus skills · Inserta o gestiona tus /skills creadas",
+            "Skills · Insert /skill or pin to this chat (Win/Mac/Linux)",
+            "Habilidades · Inserta /skill o fíjala en este chat (Win/Mac/Linux)",
         );
 
         style_menu_popover(
@@ -302,7 +372,11 @@ impl AgentCockpitApp {
                     h_flex()
                         .items_center()
                         .gap_1()
-                        .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted_trigger))
+                        .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(if pinned_count > 0 {
+                            cx.theme().primary
+                        } else {
+                            muted_trigger
+                        }))
                         .when(!icon_only, |row| {
                             row.child(
                                 div()
@@ -311,12 +385,20 @@ impl AgentCockpitApp {
                                     .child(crate::i18n::t("Skills", "Habilidades")),
                             )
                         })
-                        .when(!icon_only && skill_count > 0, |row| {
+                        .when(!icon_only && (pinned_count > 0 || skill_count > 0), |row| {
                             row.child(
                                 div()
                                     .text_size(ui_px(10.))
-                                    .text_color(muted_trigger)
-                                    .child(skill_count.to_string()),
+                                    .text_color(if pinned_count > 0 {
+                                        cx.theme().primary
+                                    } else {
+                                        muted_trigger
+                                    })
+                                    .child(if pinned_count > 0 {
+                                        format!("{pinned_count}")
+                                    } else {
+                                        skill_count.to_string()
+                                    }),
                             )
                         })
                         .when(!icon_only, |row| {
@@ -332,17 +414,56 @@ impl AgentCockpitApp {
             let primary = pop_cx.theme().primary;
             let row_hover = pal.row_hover;
             let hairline = pal.hairline;
-            let has_skills = !user_skills.is_empty();
+            let has_skills = !filtered_skills.is_empty();
             let v_manage = view.clone();
+            let categories: Vec<(Option<&'static str>, &'static str)> = std::iter::once((
+                None,
+                crate::i18n::tr(lang, "All", "Todas"),
+            ))
+            .chain(skills::SKILL_CATEGORIES.iter().map(|&c| (Some(c), c)))
+            .collect();
 
             v_flex()
-                .w(clamped_popover_w(POPOVER_MENU_W, window))
-                .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H, window))
+                .w(clamped_popover_w(POPOVER_MENU_W + 44., window))
+                .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H + 40., window))
                 .gap(ui_px(4.))
                 .child(menu_section_header(
-                    crate::i18n::tr(lang, "YOUR SKILLS", "TUS SKILLS"),
+                    crate::i18n::tr(lang, "SKILLS BY DOMAIN", "HABILIDADES POR DOMINIO"),
                     muted,
                 ))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(ui_px(3.))
+                        .px_1()
+                        .children(categories.into_iter().enumerate().map(|(cix, (cat_opt, label))| {
+                            let is_active = active_filter == cat_opt;
+                            let v_cat = view.clone();
+                            div()
+                                .id(("skill-cat-pill", cix))
+                                .px_2()
+                                .py(ui_px(2.5))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .text_size(ui_px(10.))
+                                .font_weight(if is_active {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::MEDIUM
+                                })
+                                .bg(if is_active { pal.pill_active_bg } else { pal.pill_bg })
+                                .text_color(if is_active { fg } else { muted })
+                                .hover(move |s| s.bg(row_hover).text_color(fg))
+                                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                    v_cat.update(cx, |this, cx| {
+                                        this.skill_filter_category = cat_opt;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(label)
+                        })),
+                )
                 .when(!has_skills, |col| {
                     col.child(
                         div()
@@ -353,8 +474,8 @@ impl AgentCockpitApp {
                             .whitespace_normal()
                             .child(crate::i18n::tr(
                                 lang,
-                                "No custom skills yet. Create or import one to invoke it with /skill.",
-                                "Aún no has creado skills. Crea o importa una para usarla con /skill.",
+                                "No skills in this category yet. Create or import one below.",
+                                "No hay skills en esta categoría. Crea o importa una abajo.",
                             )),
                     )
                 })
@@ -365,56 +486,90 @@ impl AgentCockpitApp {
                             .max_h(clamped_popover_max_h(260., window))
                             .overflow_y_scroll()
                             .gap(ui_px(2.))
-                            .children(user_skills.iter().enumerate().map(|(ix, (name, desc, source))| {
-                                let name_click = name.clone();
-                                let v = view.clone();
-                                h_flex()
-                                    .id(("pick-user-skill", ix))
-                                    .w_full()
-                                    .px_2()
-                                    .py(ui_px(6.))
-                                    .gap_2()
-                                    .rounded(crate::theme::radius::control())
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover))
-                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
-                                        let token = format!("/{name_click}");
-                                        v.update(cx, |this, cx| {
-                                            this.apply_autocomplete_token(token, window, cx);
-                                        });
-                                        pop.dismiss(window, cx);
-                                    }))
-                                    .child(
-                                        Icon::new(LucideIconName::Sparkles)
-                                            .size(ui_px(12.5))
-                                            .text_color(primary),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(ui_px(1.))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(fg)
-                                                    .truncate()
-                                                    .child(format!("/{name}")),
-                                            )
-                                            .when(!desc.is_empty(), |info| {
-                                                info.child(
+                            .children(filtered_skills.iter().enumerate().map(
+                                |(ix, (name, desc, source, category))| {
+                                    let name_click = name.clone();
+                                    let name_pin = name.clone();
+                                    let is_pinned = pinned_in_chat
+                                        .iter()
+                                        .any(|p| p.eq_ignore_ascii_case(name));
+                                    let v = view.clone();
+                                    let v_pin = view.clone();
+                                    let badge = if *source == "Cockpit" { *category } else { *source };
+                                    h_flex()
+                                        .id(("pick-user-skill", ix))
+                                        .w_full()
+                                        .px_2()
+                                        .py(ui_px(5.5))
+                                        .gap_1p5()
+                                        .rounded(crate::theme::radius::control())
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(row_hover))
+                                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                            let token = format!("/{name_click}");
+                                            v.update(cx, |this, cx| {
+                                                this.apply_autocomplete_token(token, window, cx);
+                                            });
+                                            pop.dismiss(window, cx);
+                                        }))
+                                        .child(
+                                            Icon::new(LucideIconName::Sparkles)
+                                                .size(ui_px(12.))
+                                                .text_color(if is_pinned { primary } else { muted }),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(ui_px(1.))
+                                                .child(
                                                     div()
-                                                        .text_size(ui_px(10.5))
-                                                        .text_color(muted)
+                                                        .text_xs()
+                                                        .font_weight(if is_pinned {
+                                                            gpui::FontWeight::SEMIBOLD
+                                                        } else {
+                                                            gpui::FontWeight::MEDIUM
+                                                        })
+                                                        .text_color(fg)
                                                         .truncate()
-                                                        .child(desc.clone()),
+                                                        .child(format!("/{name}")),
                                                 )
-                                            }),
-                                    )
-                                    .child(menu_pill_badge(*source, false, false, dark_now, fg, muted))
-                            })),
+                                                .when(!desc.is_empty(), |info| {
+                                                    info.child(
+                                                        div()
+                                                            .text_size(ui_px(10.5))
+                                                            .text_color(muted)
+                                                            .truncate()
+                                                            .child(desc.clone()),
+                                                    )
+                                                }),
+                                        )
+                                        .child(menu_pill_badge(badge, is_pinned, false, dark_now, fg, muted))
+                                        .child(
+                                            div()
+                                                .id(("pin-skill-btn", ix))
+                                                .px_1p5()
+                                                .py(ui_px(2.))
+                                                .rounded(crate::theme::radius::compact())
+                                                .cursor_pointer()
+                                                .text_size(ui_px(10.))
+                                                .bg(if is_pinned { pal.pill_active_bg } else { pal.pill_bg })
+                                                .text_color(if is_pinned { primary } else { muted })
+                                                .hover(move |s| s.text_color(fg))
+                                                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    let next_pin = !is_pinned;
+                                                    v_pin.update(cx, |this, cx| {
+                                                        this.toggle_pin_skill_in_active_thread(
+                                                            &name_pin, next_pin, cx,
+                                                        );
+                                                    });
+                                                }))
+                                                .child(if is_pinned { "Fija" } else { "Fijar" }),
+                                        )
+                                },
+                            )),
                     )
                 })
                 .child(

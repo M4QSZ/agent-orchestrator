@@ -91,6 +91,7 @@ fn agent_errors_distinguish_browser_and_account_failures_from_network() {
         ("chrome-devtools/wait_for", "Timed out after waiting 20000ms. Text matching is case-sensitive", "Navegador · Elemento"),
         ("playwright/browser_navigate", "Could not connect to chrome", "Navegador · Conexión"),
         ("github/push_files", "403 Resource not accessible by personal access token", "GitHub · Permisos"),
+        ("cockpit/cockpit_execute", "Op #0 is null (4/4 items in `ops` were null — host CLI tool serializer likely dropped nested objects).", "Code Mode · Payload"),
         ("", "Model is not supported when using Codex with a ChatGPT account.", "Codex · Modelo"),
         ("chrome-devtools/click", "connection reset", "Red / Conexión"),
     ] {

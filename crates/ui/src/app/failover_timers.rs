@@ -417,20 +417,19 @@ impl AgentCockpitApp {
     }
 
     /// Watchdog silencioso para trabajos largos: si un turno lleva `SILENT_HANG_SECS` sin emitir
-    /// ningún evento (o `SILENT_HANG_ACTIVE_PROC_SECS` cuando tiene un proceso hijo de build/script vivo)
-    /// y no tiene subagentes `bg-*` activos en ese hilo, lo detiene limpio, rota sesión CLI
+    /// ningún evento (o `SILENT_HANG_NATIVE_SUBAGENT_SECS` con subagentes nativos en vuelo, o
+    /// `SILENT_HANG_ACTIVE_PROC_SECS` con un proceso hijo de build/script vivo) y no tiene
+    /// subagentes delegados ni actividad nativa reciente en disco, lo detiene limpio, rota sesión CLI
     /// (`compact_pending = true`) y programa reanudación automática en 3s.
     pub(in crate::app) fn tick_long_run_watchdog(
         &mut self,
         busy_child_threads: &HashSet<String>,
+        native_liveness: &HashMap<String, orchestrator_runtime::long_run::NativeLivenessReport>,
         cx: &mut Context<Self>,
     ) {
-        let threshold = std::time::Duration::from_secs(orchestrator_runtime::long_run::SILENT_HANG_SECS);
-        let active_proc_threshold = std::time::Duration::from_secs(
-            orchestrator_runtime::long_run::SILENT_HANG_ACTIVE_PROC_SECS,
-        );
         let mut hung: Vec<(ThreadId, AgentId, usize, u64)> = Vec::new();
         let mut desynced: Vec<(ThreadId, AgentId)> = Vec::new();
+        let mut native_status_updates: Vec<(ThreadId, usize, usize)> = Vec::new();
         for th in &self.threads {
             let Some(run_id) = th.active_run_id else {
                 continue;
@@ -456,20 +455,53 @@ impl AgentCockpitApp {
                     .active_processes
                     .iter()
                     .any(|p| p.thread_id.as_deref() == Some(tid_str.as_str()));
-            let effective_threshold = if has_active_child {
-                active_proc_threshold
-            } else {
-                threshold
-            };
             let last_ev = self
                 .last_event_at_by_run
                 .get(&run_id)
                 .or_else(|| self.turn_started_at.get(&run_id))
                 .copied();
-            if last_ev.is_some_and(|t| t.elapsed() >= effective_threshold) {
-                let turn_ix = th.active_turn_ix.unwrap_or_else(|| th.turns.len().saturating_sub(1));
-                hung.push((th.id, run_id, turn_ix, effective_threshold.as_secs() / 60));
+            let Some(ui_silence_secs) = last_ev.map(|t| t.elapsed().as_secs()) else {
+                continue;
+            };
+            let turn_ix = th.active_turn_ix.unwrap_or_else(|| th.turns.len().saturating_sub(1));
+            match orchestrator_runtime::long_run::evaluate_watchdog_timeout(
+                ui_silence_secs,
+                has_active_child,
+                native_liveness.get(&tid_str),
+            ) {
+                orchestrator_runtime::long_run::WatchdogVerdict::Hung { timeout_mins } => {
+                    hung.push((th.id, run_id, turn_ix, timeout_mins));
+                }
+                orchestrator_runtime::long_run::WatchdogVerdict::Alive {
+                    active_native_subagents,
+                } => {
+                    if active_native_subagents > 0 && ui_silence_secs >= 60 {
+                        native_status_updates.push((th.id, turn_ix, active_native_subagents));
+                    }
+                }
             }
+        }
+        let mut status_changed = false;
+        for (tid, turn_ix, sub_count) in native_status_updates {
+            if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
+                && let Some(turn) = th.turns.get_mut(turn_ix)
+                && turn.status.is_active()
+            {
+                let label = if sub_count == 1 {
+                    "Subagente nativo activo (1)…".to_string()
+                } else {
+                    format!("Subagentes nativos activos ({sub_count})…")
+                };
+                if turn.status_reason.as_deref() != Some(label.as_str()) {
+                    turn.status_reason = Some(label);
+                    if self.active_thread == Some(tid) {
+                        status_changed = true;
+                    }
+                }
+            }
+        }
+        if status_changed && desynced.is_empty() && hung.is_empty() {
+            cx.notify();
         }
         if !desynced.is_empty() {
             for (tid, run_id) in desynced {
@@ -503,6 +535,7 @@ impl AgentCockpitApp {
             let retries = self.long_run_retry_counts.entry(tid).or_insert(0);
             if *retries >= 2 {
                 // Abort cleanly instead of leaving a dead process stuck in running state forever.
+                self.long_run_retry_counts.remove(&tid);
                 self.watchdog_killed_runs.insert(run_id);
                 self.orchestrator.stop_agent(run_id);
                 self.last_event_at_by_run.remove(&run_id);

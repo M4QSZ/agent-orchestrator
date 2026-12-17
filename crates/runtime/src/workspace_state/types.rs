@@ -195,6 +195,10 @@ pub struct SavedThread {
     pub assistant_context: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_rules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::worktree::WorktreeInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

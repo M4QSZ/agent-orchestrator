@@ -1095,22 +1095,22 @@ impl AgentCockpitApp {
         } else if let Some((start, end, query)) = extract_trigger_at_cursor(&text, cursor, '/') {
             let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let native_commands = orchestrator_runtime::slash::autocomplete();
+            let mut seen_names = std::collections::HashSet::<String>::new();
             let mut scored: Vec<(i32, SkillInfo)> = native_commands
                 .iter()
                 .chain(self.skills.iter())
+                .filter(|s| seen_names.insert(s.name.to_ascii_lowercase()))
                 .filter_map(|s| {
                     let name_sc = fuzzy_match_score(&query, &s.name).map(|v| v + 40);
                     let desc_sc = fuzzy_match_score(&query, &s.description);
-                    let best = match (name_sc, desc_sc) {
-                        (Some(a), Some(b)) => Some(a.max(b)),
-                        (a, b) => a.or(b),
-                    }?;
+                    let cat_sc = fuzzy_match_score(&query, s.category).map(|v| v.saturating_sub(5));
+                    let best = [name_sc, desc_sc, cat_sc].into_iter().flatten().max()?;
                     let freq_bonus = self.autocomplete_usage.slash_bonus(&s.name, now_secs);
                     Some((best + freq_bonus, s.clone()))
                 })
                 .collect();
             scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
-            let items: Vec<SkillInfo> = scored.into_iter().take(10).map(|(_, s)| s).collect();
+            let items: Vec<SkillInfo> = scored.into_iter().take(12).map(|(_, s)| s).collect();
             self.autocomplete = Some(AutocompleteKind::SlashSkills {
                 start,
                 end,
@@ -1723,6 +1723,9 @@ impl AgentCockpitApp {
                 is_assistant_bot: false,
                 assistant_context: None,
                 pinned_rules: Vec::new(),
+                pinned_skills: Vec::new(),
+                muted_skills: Vec::new(),
+                last_active_skills: Vec::new(),
                 worktree: None,
                 needs_attention: None,
                 attention_dismissed_turns: None,

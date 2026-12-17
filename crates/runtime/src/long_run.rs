@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::workspace_state::atomic_write_bytes;
 
+#[path = "long_run_liveness.rs"]
+mod liveness;
+pub use liveness::*;
+
 #[path = "long_run_plan.rs"]
 mod plan;
 pub use plan::*;

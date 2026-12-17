@@ -513,6 +513,9 @@ fn restore_workspace_in(
                     pinned_rules: orchestrator_runtime::pinned_rules::restore_thread_rules_in(
                         data_dir, &tid.to_string(), &st.pinned_rules,
                     ).unwrap_or(st.pinned_rules),
+                    pinned_skills: st.pinned_skills,
+                    muted_skills: st.muted_skills,
+                    last_active_skills: Vec::new(),
                     worktree: st.worktree,
                     needs_attention: restored_attention,
                     attention_dismissed_turns: st.attention_dismissed_turns,

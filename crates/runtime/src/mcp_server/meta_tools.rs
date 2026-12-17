@@ -200,14 +200,31 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
         is_err: bool,
     }
 
+    let null_count = steps.iter().filter(|s| s.is_null()).count();
     let mut parsed: Vec<BatchStepIn> = Vec::new();
     for (idx, step) in steps.iter().enumerate() {
-        let tool = step.get("tool").and_then(Value::as_str).unwrap_or("");
+        if step.is_null() {
+            return err_text(format!(
+                "Batch step #{idx} is null ({null_count}/{} items in `steps` were null — host CLI serializer dropped nested objects). Retry with explicit {{\"tool\":\"...\",\"args\":{{...}}}} objects or split into 1-2 steps.",
+                steps.len()
+            ));
+        }
+        let tool = step
+            .get("tool")
+            .or_else(|| step.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if tool.is_empty() || tool == "cockpit_batch" {
             return err_text(format!("Invalid batch step tool `{tool}`"));
         }
         let step_id = step.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-        let step_args = step.get("args").cloned().unwrap_or_else(|| json!({}));
+        let step_args = step
+            .get("args")
+            .or_else(|| step.get("arguments"))
+            .or_else(|| step.get("params"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         let max_chars = step.get("max_chars").and_then(Value::as_u64).unwrap_or(1_800) as usize;
         let canon_path = step_args.get("path").and_then(Value::as_str).map(|p| {
             std::fs::canonicalize(p)

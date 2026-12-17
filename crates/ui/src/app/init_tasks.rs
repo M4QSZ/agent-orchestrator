@@ -114,11 +114,51 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     rbx_focus,
                     wants_quota_tick,
                     unfocused_idle,
+                    silent_probes,
                 ) = weak_self
                     .read_with(cx, |this, _| {
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
                         let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
                         let unfocused_idle = !this.window_active && !running;
+                        let silent_probes: Vec<orchestrator_runtime::long_run::NativeLivenessProbe> =
+                            if running {
+                                this.threads
+                                    .iter()
+                                    .filter_map(|th| {
+                                        let run_id = th.active_run_id?;
+                                        if th.interrupting {
+                                            return None;
+                                        }
+                                        let silence_secs = this
+                                            .last_event_at_by_run
+                                            .get(&run_id)
+                                            .or_else(|| this.turn_started_at.get(&run_id))
+                                            .map(|t| t.elapsed().as_secs())
+                                            .unwrap_or(0);
+                                        if silence_secs < 30 {
+                                            return None;
+                                        }
+                                        let kind = th
+                                            .active_turn_ix
+                                            .and_then(|ix| th.turns.get(ix))
+                                            .map(|u| u.kind)
+                                            .unwrap_or(th.last_kind);
+                                        let cli_session_id =
+                                            th.cli_sessions[kind_slot(kind)].clone()?;
+                                        if cli_session_id.trim().is_empty() {
+                                            return None;
+                                        }
+                                        Some(orchestrator_runtime::long_run::NativeLivenessProbe {
+                                            thread_id: th.id.to_string(),
+                                            kind,
+                                            cli_session_id,
+                                            working_dir: th.working_dir.clone(),
+                                        })
+                                    })
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
                         if hidden_after || unfocused_idle {
                             return (
                                 None,
@@ -129,6 +169,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 false,
                                 false,
                                 unfocused_idle,
+                                silent_probes,
                             );
                         }
                         let ws = this
@@ -155,9 +196,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             rbx_focus,
                             wants_quota,
                             false,
+                            silent_probes,
                         )
                     })
-                    .unwrap_or((None, None, false, false, false, false, false, false));
+                    .unwrap_or((None, None, false, false, false, false, false, false, Vec::new()));
                 let bg_throttled = hidden_after || unfocused_idle;
                 let rbx_interval = if rbx_focus {
                     std::time::Duration::from_secs(8)
@@ -193,6 +235,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     active_timers,
                     active_procs,
                     busy_child_threads,
+                    native_liveness,
                     roblox_probe,
                     colab_autostopped,
                     local_dispatches,
@@ -213,16 +256,29 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             std::collections::HashSet::new()
                         };
+                        let native_live = if !silent_probes.is_empty() {
+                            orchestrator_runtime::long_run::probe_threads_native_liveness(
+                                &silent_probes,
+                            )
+                        } else {
+                            std::collections::HashMap::new()
+                        };
+                        let delegated = if has_running_threads || !bg_throttled {
+                            Some(orchestrator_runtime::coordination::recent_delegated_sessions(900))
+                        } else {
+                            None
+                        };
                         let dispatches = orchestrator_runtime::offload::drain_local_dispatches(6);
                         let patches = orchestrator_runtime::app_settings::drain_patches(12);
                         let approvals = orchestrator_runtime::approvals::list_pending_approvals();
                         if bg_throttled {
                             return (
-                                None,
+                                delegated,
                                 due,
                                 active,
                                 None,
                                 busy_children,
+                                native_live,
                                 None,
                                 colab_auto,
                                 dispatches,
@@ -230,8 +286,6 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 approvals,
                             );
                         }
-                        let delegated =
-                            orchestrator_runtime::coordination::recent_delegated_sessions(900);
                         let procs = if poll_procs {
                             Some(orchestrator_runtime::resource_guard::active_terminal_processes_scoped(
                                 active_ws.as_deref(),
@@ -255,11 +309,12 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             None
                         };
                         (
-                            Some(delegated),
+                            delegated,
                             due,
                             active,
                             procs,
                             busy_children,
+                            native_live,
                             rbx,
                             colab_auto,
                             dispatches,
@@ -319,36 +374,6 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             false
                         };
-                        if has_auto_resume {
-                            this.tick_auto_resume(cx);
-                        }
-                        if has_running_threads || !busy_child_threads.is_empty() {
-                            this.tick_long_run_watchdog(&busy_child_threads, cx);
-                        }
-                        if !local_dispatches.is_empty() {
-                            this.apply_local_dispatches(local_dispatches, cx);
-                        }
-                        if !settings_patches.is_empty() {
-                            this.apply_settings_patches(settings_patches, cx);
-                        }
-                        this.apply_pending_approvals(pending_approvals, cx);
-                        this.tick_remote_server(cx);
-                        if !bg_throttled {
-                            this.tick_peers(cx);
-                        }
-                        this.tick_cloud_and_telemetry(cx);
-                        if has_running_threads || !bg_throttled {
-                            this.poll_steer_receipts(cx);
-                        }
-                        let agy_changed = this.tick_agy_login(cx);
-                        let suppress_notify = crate::tray::is_hidden_in_tray()
-                            || (!this.window_active
-                                && !this.threads.iter().any(|t| t.active_run_id.is_some()));
-                        let timers_changed = this.agent_timers != active_timers;
-                        this.agent_timers = active_timers;
-                        for timer in due_timers {
-                            this.fire_agent_timer(timer, cx);
-                        }
                         let subagent_panel_visible =
                             this.right_panel_open && this.subagent_view.is_some();
                         let delegated_changed = if let Some(recent_delegated) = recent_delegated {
@@ -375,6 +400,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                         .insert(session.run_id.clone(), session.clone());
                                     if !was_known
                                         && is_active_sub
+                                        && !bg_throttled
                                         && active_tid_s.as_deref() == Some(session.thread_id.as_str())
                                         && !this.right_panel_changes_open
                                         && !this.right_panel_media_open
@@ -403,6 +429,40 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             false
                         };
+                        if has_auto_resume {
+                            this.tick_auto_resume(cx);
+                        }
+                        if has_running_threads || !busy_child_threads.is_empty() {
+                            this.tick_long_run_watchdog(
+                                &busy_child_threads,
+                                &native_liveness,
+                                cx,
+                            );
+                        }
+                        if !local_dispatches.is_empty() {
+                            this.apply_local_dispatches(local_dispatches, cx);
+                        }
+                        if !settings_patches.is_empty() {
+                            this.apply_settings_patches(settings_patches, cx);
+                        }
+                        this.apply_pending_approvals(pending_approvals, cx);
+                        this.tick_remote_server(cx);
+                        if !bg_throttled {
+                            this.tick_peers(cx);
+                        }
+                        this.tick_cloud_and_telemetry(cx);
+                        if has_running_threads || !bg_throttled {
+                            this.poll_steer_receipts(cx);
+                        }
+                        let agy_changed = this.tick_agy_login(cx);
+                        let suppress_notify = crate::tray::is_hidden_in_tray()
+                            || (!this.window_active
+                                && !this.threads.iter().any(|t| t.active_run_id.is_some()));
+                        let timers_changed = this.agent_timers != active_timers;
+                        this.agent_timers = active_timers;
+                        for timer in due_timers {
+                            this.fire_agent_timer(timer, cx);
+                        }
                         let roblox_changed = if let Some((studio_live, ws_is_rbx)) = roblox_probe {
                             let changed = this.roblox_explorer.studio_online != studio_live
                                 || this.roblox_explorer.is_roblox_workspace != ws_is_rbx;

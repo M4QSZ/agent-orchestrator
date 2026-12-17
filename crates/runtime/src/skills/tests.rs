@@ -111,7 +111,7 @@ fn parses_frontmatter_and_expands_skill() {
         ("roblox-backend", "profilestore", "ProcessReceipt"),
         ("blender-pbr-export", "blender-bake", "SurfaceAppearance"),
         ("roblox-level-design", "level-design", "GetPartBoundsInBox"),
-        ("video-edit", "video-keyframes", "cut_list.json"),
+        ("video-studio", "video-edit", "cut_list.json"),
         ("evolve-lab", "math-lab", "novelty_radar"),
     ] {
         assert!(found.iter().any(|s| s.name == name), "missing skill {name}");
@@ -171,6 +171,116 @@ fn parses_frontmatter_and_expands_skill() {
         "expected custom trigger skill activation: {auto_custom}"
     );
     assert!(auto_custom.contains("acentos cian"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn team_and_noncode_builtins_are_cross_platform_and_support_pin_mute_tier3() {
+    let root = std::env::temp_dir().join(format!("skill2026-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let found = discover_skills(&root);
+
+    // 1) Todas las skills de equipo (incl. catch-up / chat-up) y multi-dominio están integradas.
+    for (name, alias, expected_cat, needle) in [
+        ("catch-up", "chat-up", "Equipo", "Dónde nos quedamos"),
+        ("full-send", "fullsend", "Equipo", "gh pr create"),
+        ("full-stop", "fullstop", "Equipo", "NUNCA ejecutes `gh pr merge`"),
+        ("council", "consejo", "Equipo", "cockpit_delegate_agent"),
+        ("sol-loop", "solloop", "Equipo", "cockpit_delegate_agent"),
+        ("takeover", "relevo", "Equipo", "Co-Authored-By"),
+        ("babysit-pr", "babysit", "Equipo", "cockpit_timer"),
+        ("file-pr", "abrir-pr", "Equipo", "gh pr create"),
+        ("leaving-pr-comments", "pr-comment", "Equipo", "responding on behalf of"),
+        ("modernize", "modernizar-pr", "Equipo", "--force-with-lease"),
+        ("daily-brief", "mi-dia", "Personal", "Top 3 prioridades"),
+        ("sales-crm-outreach", "ventas", "Negocio", "borradores"),
+        ("finance-sheets", "finanzas", "Negocio", "=SUM"),
+        ("meeting-notes", "acta", "Personal", "Decisiones cerradas"),
+        ("content-studio", "guion", "Creativo", "3 variantes de hook"),
+        ("study-tutor", "flashcards", "Personal", "Feynman"),
+        ("decision-matrix", "decidir", "Negocio", "irreversible"),
+        ("contract-review", "contrato", "Negocio", "Propiedad intelectual"),
+        ("pitch-deck", "slides", "Negocio", "1-idea-por-diapositiva"),
+        ("video-studio", "video-keyframes", "Creativo", "cockpit_media_studio"),
+    ] {
+        let info = found
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("missing builtin skill {name}"));
+        assert_eq!(info.category, expected_cat, "wrong category for {name}");
+        let body = expand_named_skill(alias, &root)
+            .unwrap_or_else(|| panic!("alias {alias} did not resolve {name}"));
+        assert!(body.contains(needle), "{name} missing `{needle}`");
+    }
+
+    // 2) Cero rutas hardcodeadas de usuario/SO en skills integradas (100% Win/Mac/Linux).
+    for info in found.iter().filter(|s| s.source == "Cockpit") {
+        let body = expand_named_skill(&info.name, &root).unwrap();
+        assert!(
+            !body.contains("C:\\Users\\") && !body.contains("/Users/") && !body.contains("AppData\\Local"),
+            "builtin skill {} has OS/user-specific path!",
+            info.name
+        );
+    }
+
+    // 3) Auto-detección natural (`chat up`, `full send`, `flujo de caja`) + slash alias (`/chat-up`).
+    let catchup = expand_skills_in_prompt("hazme un chat up del proyecto porfa", &root);
+    assert!(catchup.contains("### Skill: catch-up"));
+    let slash_alias = expand_skills_in_prompt("usa /chat-up ahora", &root);
+    assert!(slash_alias.contains("(skill: catch-up)"));
+    assert!(slash_alias.contains("### Skill: catch-up"));
+    let fin = expand_skills_in_prompt("arma el flujo de caja trimestral en excel", &root);
+    assert!(fin.contains("### Skill: finance-sheets"));
+
+    // 4) Pinned skills deduplican por epoch + muted_skills bloquea auto-activación.
+    let pins = vec!["catch-up".to_string()];
+    let muted = vec!["finance-sheets".to_string()];
+    let t1 = expand_skills_with_options(
+        "revisa el flujo de caja hoy",
+        &root,
+        SkillExpandOptions {
+            dedup_scope: Some("thread-1:2:0"),
+            pinned_skills: &pins,
+            muted_skills: &muted,
+        },
+    );
+    assert!(t1.prompt.contains("### Skill: catch-up (pinned"));
+    assert!(!t1.prompt.contains("### Skill: finance-sheets"), "muted skill must not auto-activate");
+    assert!(t1.activated.contains(&"catch-up".to_string()));
+
+    let t2 = expand_skills_with_options(
+        "sigue con lo siguiente",
+        &root,
+        SkillExpandOptions {
+            dedup_scope: Some("thread-1:2:0"),
+            pinned_skills: &pins,
+            muted_skills: &muted,
+        },
+    );
+    assert!(
+        !t2.prompt.contains("### Skill: catch-up"),
+        "pinned skill must deduplicate on Turn 2 of same epoch: {}",
+        t2.prompt
+    );
+
+    // 5) Progressive Disclosure Tier-1 catalog + Tier-3 resources hint.
+    let tier1 = skills_tier1_catalog(&root, &muted);
+    assert!(tier1.contains("Equipo:") && tier1.contains("catch-up"));
+    assert!(tier1.contains("Negocio:") && !tier1.contains("finance-sheets"));
+
+    let t3_dir = root.join(".cockpit").join("skills").join("t3-demo");
+    std::fs::create_dir_all(t3_dir.join("scripts")).unwrap();
+    std::fs::create_dir_all(t3_dir.join("references")).unwrap();
+    std::fs::write(
+        t3_dir.join("SKILL.md"),
+        "---\nname: t3-demo\ncategory: Negocio\ndescription: \"Skill con recursos\"\n---\nBody T3.",
+    )
+    .unwrap();
+    std::fs::write(t3_dir.join("scripts").join("run.py"), "print(1)\n").unwrap();
+    std::fs::write(t3_dir.join("references").join("spec.md"), "# Spec\n").unwrap();
+    let t3_body = expand_named_skill("t3-demo", &root).unwrap();
+    assert!(t3_body.contains("scripts/run.py") && t3_body.contains("references/spec.md"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

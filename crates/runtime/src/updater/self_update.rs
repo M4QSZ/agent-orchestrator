@@ -62,6 +62,16 @@ pub fn parse_self_update_args(args: &[String]) -> Result<SelfUpdateOpts, String>
 /// Lanza `--apply-update` en un proceso independiente (desacoplado) para que sobreviva
 /// al cierre de Cockpit o del servidor MCP. Multiplataforma (Windows, macOS y Linux).
 pub fn spawn_detached_self_update(repo_root: &Path, skip_tests: bool) -> Result<PathBuf, String> {
+    spawn_detached_self_update_with_launch(repo_root, skip_tests, true)
+}
+
+/// Igual que `spawn_detached_self_update`, permitiendo omitir el reinicio (`launch_after_build = false` -> `--no-launch`)
+/// para compilar y actualizar binarios en sitio sin interrumpir sesiones abiertas.
+pub fn spawn_detached_self_update_with_launch(
+    repo_root: &Path,
+    skip_tests: bool,
+    launch_after_build: bool,
+) -> Result<PathBuf, String> {
     let updater_exe = crate::bridges::stable_cockpit_mcp_exe_path()
         .filter(|p| p.is_file())
         .or_else(|| std::env::current_exe().ok())
@@ -73,6 +83,9 @@ pub fn spawn_detached_self_update(repo_root: &Path, skip_tests: bool) -> Result<
         .arg(repo_root);
     if skip_tests {
         cmd.arg("--skip-tests");
+    }
+    if !launch_after_build {
+        cmd.arg("--no-launch");
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -447,27 +460,38 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         "orchestrator-ui"
     };
     let exe_path = release_dir.join(bin_name);
+    let ts_suffix = chrono::Local::now().format("%Y%m%d%H%M%S");
     let old_exe_path = release_dir.join(if cfg!(windows) {
-        "orchestrator-ui.old.exe"
+        format!("orchestrator-ui.old.{ts_suffix}.exe")
     } else {
-        "orchestrator-ui.old"
+        format!("orchestrator-ui.old.{ts_suffix}")
     });
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut renamed_old = false;
 
     #[cfg(windows)]
     {
-        if old_exe_path.exists() {
-            let _ = fs::remove_file(&old_exe_path);
-        }
+        cleanup_old_release_binaries(&release_dir);
         if exe_path.exists() {
             match fs::rename(&exe_path, &old_exe_path) {
                 Ok(()) => {
                     renamed_old = true;
                     append_log(
                         &log_path,
-                        "Moved running exe to orchestrator-ui.old.exe for zero-downtime build.",
+                        &format!(
+                            "Moved running exe to {} for zero-downtime build.",
+                            old_exe_path.file_name().and_then(|n| n.to_str()).unwrap_or("orchestrator-ui.old.exe")
+                        ),
                     );
+                }
+                Err(e) if !opts.launch_after_build => {
+                    append_log(
+                        &log_path,
+                        &format!(
+                            "ABORTED (--no-launch): could not rename running exe ({e}); leaving open GUI untouched."
+                        ),
+                    );
+                    return 1;
                 }
                 Err(e) => {
                     append_log(

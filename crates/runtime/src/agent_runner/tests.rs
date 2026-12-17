@@ -517,8 +517,9 @@ fn remote_agy_checks_the_actual_persisted_browser_target() {
 
 #[test]
 fn every_chat_engine_requests_progress_without_pc_control() {
+    let dir = tempfile::tempdir().unwrap();
     for kind in [AgentKind::ClaudeCode, AgentKind::CodexCli, AgentKind::Antigravity, AgentKind::OpenCode] {
-        let mut spec = AgentLaunchSpec::new(kind, "example", std::env::temp_dir());
+        let mut spec = AgentLaunchSpec::new(kind, "example", dir.path().to_path_buf());
         spec.pc_control = false;
         spec.lean_mcp = true;
         spec.permission_profile = PermissionProfile::SafeReadOnly;
@@ -922,6 +923,7 @@ fn compact_resumed_prompts_deduplicate_static_blocks_and_emit_parallel_plan() {
 
 #[test]
 fn all_engines_use_the_selected_access_on_fresh_and_resumed_turns() {
+    let dir = tempfile::tempdir().unwrap();
     for (kind, flag) in [
         (AgentKind::CodexCli, "--dangerously-bypass-approvals-and-sandbox"),
         (AgentKind::ClaudeCode, "--dangerously-skip-permissions"),
@@ -929,7 +931,7 @@ fn all_engines_use_the_selected_access_on_fresh_and_resumed_turns() {
         (AgentKind::OpenCode, "--auto"),
     ] {
         for resume in [None, Some("fake-session".to_owned())] {
-            let mut spec = AgentLaunchSpec::new(kind, "test", std::env::temp_dir());
+            let mut spec = AgentLaunchSpec::new(kind, "test", dir.path().to_path_buf());
             spec.env.push(("COCKPIT_THREAD_ID".into(), "test-chat".into()));
             spec.env.push(("COCKPIT_INTERACTIVE_APPROVAL".into(), "high".into()));
             spec.resume_id = resume;

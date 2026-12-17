@@ -236,6 +236,13 @@ pub(super) fn handle_self_rebuild(args: &Value) -> Value {
         .get("apply_and_restart")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let stage_only = args
+        .get("stage_only")
+        .or_else(|| args.get("no_restart"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let do_release_build = apply_and_restart || stage_only;
+    let launch_after_build = apply_and_restart && !stage_only;
     let Some(repo_root) = detect_cockpit_repo_root() else {
         return err_text("No se encontró el repositorio `agent-orchestrator` para auto-recompilar.".into());
     };
@@ -279,19 +286,26 @@ pub(super) fn handle_self_rebuild(args: &Value) -> Value {
         }
     };
 
-    if !apply_and_restart {
+    if !do_release_build {
         return ok_text(format!(
             "Verificación OK sin cerrar Cockpit:\n• Repo: {}\n• `cargo test`: OK\n{test_out}\n• `cargo check -p orchestrator-ui`: OK\n{check_out}",
             repo_root.display()
         ));
     }
 
-    match crate::updater::spawn_detached_self_update(&repo_root, true) {
-        Ok(log_path) => ok_text(format!(
-            "Tests y `cargo check` pasaron. Actualización release + reinicio nativo de Cockpit lanzado en segundo plano (0 PowerShell).\nLog: {}\nRepo: {}",
-            log_path.display(),
-            repo_root.display()
-        )),
+    match crate::updater::spawn_detached_self_update_with_launch(&repo_root, true, launch_after_build) {
+        Ok(log_path) => {
+            let mode_note = if launch_after_build {
+                "Actualización release + reinicio nativo de Cockpit lanzado en segundo plano (0 PowerShell)."
+            } else {
+                "Compilación release en segundo plano (`--no-launch`) lanzada sin cerrar Cockpit ni interrumpir sesiones activas; solo cierra y vuelve a abrir cuando termine."
+            };
+            ok_text(format!(
+                "Tests y `cargo check` pasaron. {mode_note}\nLog: {}\nRepo: {}",
+                log_path.display(),
+                repo_root.display()
+            ))
+        }
         Err(e) => err_text(format!(
             "Tests/check OK, pero falló lanzar actualizador nativo `--apply-update`: {e}"
         )),

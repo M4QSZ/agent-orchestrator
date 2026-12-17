@@ -2,6 +2,81 @@
 
 use std::path::{Path, PathBuf};
 
+fn is_ignored_luau_scan_dir(low: &str) -> bool {
+    matches!(
+        low,
+        ".git"
+            | "node_modules"
+            | "packages"
+            | "devpackages"
+            | "target"
+            | ".cockpit"
+            | "artifacts"
+            | "artifact"
+            | "backups"
+            | "backup"
+            | "respaldos"
+            | "respaldo"
+            | "archive"
+            | "archives"
+            | "dist"
+            | "build"
+            | "out"
+            | "tmp"
+            | "temp"
+            | ".venv"
+            | "venv"
+            | "__pycache__"
+            | "canva_packs"
+    ) || low.starts_with("respaldo")
+        || low.starts_with("backup")
+        || low.starts_with("_backup")
+}
+
+/// Comprobación rápida y acotada para detectar si existe al menos un archivo `.luau`/`.lua`
+/// sin recorrer árboles masivos en proyectos no-Roblox.
+fn has_any_luau_file(dir: &Path, depth: usize, visited: &mut usize) -> bool {
+    const MAX_DEPTH: usize = 4;
+    const MAX_ENTRIES: usize = 400;
+    if depth > MAX_DEPTH || *visited >= MAX_ENTRIES {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut subdirs = Vec::new();
+    for entry in rd.flatten() {
+        if *visited >= MAX_ENTRIES {
+            break;
+        }
+        *visited += 1;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let low = name.to_ascii_lowercase();
+        if is_ignored_luau_scan_dir(&low) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_file() {
+            if low.ends_with(".luau") || low.ends_with(".lua") {
+                return true;
+            }
+        } else if ft.is_dir() && depth < MAX_DEPTH {
+            subdirs.push(entry.path());
+        }
+    }
+    for sub in subdirs {
+        if *visited >= MAX_ENTRIES {
+            break;
+        }
+        if has_any_luau_file(&sub, depth + 1, visited) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Recorre recursivamente el proyecto recopilando archivos `.luau` y `.lua`.
 pub(super) fn collect_luau_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > 8 || out.len() >= 2_500 {
@@ -16,35 +91,7 @@ pub(super) fn collect_luau_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let low = name.to_ascii_lowercase();
-        if matches!(
-            low.as_str(),
-            ".git"
-                | "node_modules"
-                | "packages"
-                | "devpackages"
-                | "target"
-                | ".cockpit"
-                | "artifacts"
-                | "artifact"
-                | "backups"
-                | "backup"
-                | "respaldos"
-                | "respaldo"
-                | "archive"
-                | "archives"
-                | "dist"
-                | "build"
-                | "out"
-                | "tmp"
-                | "temp"
-                | ".venv"
-                | "venv"
-                | "__pycache__"
-                | "canva_packs"
-        ) || low.starts_with("respaldo")
-            || low.starts_with("backup")
-            || low.starts_with("_backup")
-        {
+        if is_ignored_luau_scan_dir(&low) {
             continue;
         }
         let path = entry.path();
@@ -100,9 +147,8 @@ pub fn is_roblox_project(working_dir: &Path) -> bool {
             }
         }
     }
-    let mut probe = Vec::new();
-    collect_luau_files(working_dir, 0, &mut probe);
-    !probe.is_empty()
+    let mut visited = 0usize;
+    has_any_luau_file(working_dir, 0, &mut visited)
 }
 
 /// Genera una pista compacta de capacidades cuando una IA trabaja en un proyecto Roblox.

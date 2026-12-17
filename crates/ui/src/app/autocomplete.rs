@@ -278,7 +278,20 @@ impl AgentCockpitApp {
                                                             .child("Tab"),
                                                     )
                                                 })
-                                                .child(menu_pill_badge(s.source, is_sel, false, is_dark, fg, muted)),
+                                                .child(menu_pill_badge(
+                                                    if s.category == "Comando" {
+                                                        "Comando"
+                                                    } else if s.source == "Cockpit" {
+                                                        s.category
+                                                    } else {
+                                                        s.source
+                                                    },
+                                                    is_sel,
+                                                    false,
+                                                    is_dark,
+                                                    fg,
+                                                    muted,
+                                                )),
                                         ),
                                 )
                         }))

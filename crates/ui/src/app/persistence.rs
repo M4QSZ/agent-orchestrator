@@ -259,6 +259,8 @@ impl AgentCockpitApp {
                 is_assistant_bot: t.is_assistant_bot,
                 assistant_context: t.assistant_context.clone(),
                 pinned_rules: t.pinned_rules.clone(),
+                pinned_skills: t.pinned_skills.clone(),
+                muted_skills: t.muted_skills.clone(),
                 worktree: t.worktree.clone(),
                 action_plan: t.action_plan.clone(),
                 action_plan_collapsed: t.action_plan_collapsed,

@@ -25,7 +25,10 @@ pub use ota::{
     spawn_release_update_installer,
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
-pub use self_update::{SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update};
+pub use self_update::{
+    SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update,
+    spawn_detached_self_update_with_launch,
+};
 pub use whats_new::{
     RELEASE_NOTES, ReleaseHighlight, ReleaseNotesEntry, current_release_notes,
     last_seen_version_path_in, load_last_seen_version, load_last_seen_version_in,

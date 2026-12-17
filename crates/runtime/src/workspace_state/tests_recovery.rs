@@ -53,6 +53,8 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         is_assistant_bot: false,
         assistant_context: None,
         pinned_rules: Vec::new(),
+        pinned_skills: Vec::new(),
+        muted_skills: Vec::new(),
         worktree: None,
         action_plan: None,
         action_plan_collapsed: false,

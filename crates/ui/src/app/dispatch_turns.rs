@@ -577,6 +577,11 @@ impl AgentCockpitApp {
         };
 
         self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
+        if orchestrator_runtime::long_run::strip_auto_recovery_prefix(&user_prompt)
+            == user_prompt.trim()
+        {
+            self.long_run_retry_counts.remove(&thread_id);
+        }
         let now_inst = std::time::Instant::now();
         self.turn_started_at.insert(run_id, now_inst);
         self.last_event_at_by_run.insert(run_id, now_inst);
@@ -598,9 +603,24 @@ impl AgentCockpitApp {
         // thread so sending a message never stalls the UI (eliminates macOS beachball freezes).
         let is_fresh_turn = native_resume.is_none();
         let thread_id_str = thread_id.to_string();
+        let epoch_dedup_scope = format!(
+            "{thread_id_str}:{slot}:{}",
+            self.threads[t_ix].cli_epoch_start[slot]
+        );
+        let mut pinned_skills = self.threads[t_ix].pinned_skills.clone();
+        if let Some(pid) = self.active_preset_id.as_deref()
+            && let Some(preset) = orchestrator_runtime::presets::resolve_preset(pid, Some(&cwd))
+        {
+            for sk in preset.skills {
+                if !pinned_skills.iter().any(|p| p.eq_ignore_ascii_case(&sk)) {
+                    pinned_skills.push(sk);
+                }
+            }
+        }
+        let muted_skills = self.threads[t_ix].muted_skills.clone();
         let bg_cwd = cwd.clone();
         cx.spawn(async move |weak, cx| {
-            let (cli_base, requested_bridges, resumed_goal_plan) = cx
+            let (cli_base, requested_bridges, resumed_goal_plan, activated_skills) = cx
                 .background_executor()
                 .spawn(async move {
                     // If this thread has a `/goal` paused in `AwaitingAnswers`, answering in chat
@@ -623,7 +643,17 @@ impl AgentCockpitApp {
                             );
                         resumed_goal_plan = true;
                     }
-                    let request = skills::expand_skills_in_prompt(&effective_user_prompt, &bg_cwd);
+                    let skill_outcome = skills::expand_skills_with_options(
+                        &effective_user_prompt,
+                        &bg_cwd,
+                        skills::SkillExpandOptions {
+                            dedup_scope: Some(epoch_dedup_scope.as_str()),
+                            pinned_skills: &pinned_skills,
+                            muted_skills: &muted_skills,
+                        },
+                    );
+                    let request = skill_outcome.prompt;
+                    let activated_skills = skill_outcome.activated;
                     let requested_bridges =
                         orchestrator_runtime::agent_runner::requested_optional_bridges_for_turn(
                             if is_fresh_turn { &request } else { &effective_user_prompt },
@@ -695,6 +725,15 @@ impl AgentCockpitApp {
                         if !smart_mention_blocks.is_empty() {
                             push_block(&mut cli_base, &smart_mention_blocks.join("\n\n"));
                         }
+                        let tier1_skills = skills::skills_tier1_catalog(&bg_cwd, &muted_skills);
+                        if !tier1_skills.is_empty() {
+                            push_block(
+                                &mut cli_base,
+                                &format!(
+                                    "[Skills] Call `cockpit_use_skill(name)` on demand ({tier1_skills})"
+                                ),
+                            );
+                        }
                     } else {
                         // Resumed native session: static persona/coordinator/style already live in Turn 1.
                         if !capsule.text.is_empty() {
@@ -716,7 +755,7 @@ impl AgentCockpitApp {
                         cli_base.push_str("\n[Current request]\n");
                         cli_base.push_str(&request);
                     }
-                    (cli_base, requested_bridges, resumed_goal_plan)
+                    (cli_base, requested_bridges, resumed_goal_plan, activated_skills)
                 })
                 .await;
 
@@ -727,6 +766,11 @@ impl AgentCockpitApp {
                 if this.threads[t_ix].active_run_id != Some(run_id) || this.threads[t_ix].interrupting
                 {
                     return;
+                }
+                let skills_changed = this.threads[t_ix].last_active_skills != activated_skills;
+                this.threads[t_ix].last_active_skills = activated_skills;
+                if skills_changed && this.active_thread == Some(thread_id) {
+                    cx.notify();
                 }
                 if resumed_goal_plan {
                     this.threads[t_ix].needs_attention = None;

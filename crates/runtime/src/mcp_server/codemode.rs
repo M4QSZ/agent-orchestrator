@@ -573,15 +573,180 @@ pub(super) fn compress_agent_response(
     }
 }
 
+fn json_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+struct NormalizedExecuteOp {
+    tool: String,
+    step_id: String,
+    raw_args: Value,
+    max_chars: usize,
+}
+
+fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
+    match args.get("ops").or_else(|| args.get("steps")) {
+        Some(Value::Array(arr)) => Ok(arr.clone()),
+        Some(Value::Object(map)) => Ok(vec![Value::Object(map.clone())]),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("`ops` cannot be empty".into());
+            }
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(Value::Array(arr)) => Ok(arr),
+                Ok(Value::Object(map)) => Ok(vec![Value::Object(map)]),
+                Ok(other) => Err(format!(
+                    "`ops` JSON string must decode to an array of {{\"tool\":\"...\",\"args\":{{...}}}} objects, got {}.",
+                    json_type_name(&other)
+                )),
+                Err(e) => Err(format!(
+                    "`ops` string is not valid JSON ({e}). Pass ops:[{{\"tool\":\"...\",\"args\":{{...}}}}]."
+                )),
+            }
+        }
+        Some(Value::Null) => Err(
+            "`ops` was null (host CLI tool serializer dropped payload). Retry with explicit ops:[{\"tool\":\"...\",\"args\":{...}}] or pass `ops` as a JSON string."
+                .into(),
+        ),
+        Some(other) => Err(format!(
+            "`ops` must be an array of {{\"tool\":\"...\",\"args\":{{...}}}} objects, got {}.",
+            json_type_name(other)
+        )),
+        None => {
+            // Convenience fallback: allow flat single-op invocation `{tool, args, id?, max_chars?}`.
+            let has_top_tool = args
+                .get("tool")
+                .or_else(|| args.get("name"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if has_top_tool {
+                let mut single = serde_json::Map::new();
+                if let Some(t) = args.get("tool").or_else(|| args.get("name")) {
+                    single.insert("tool".into(), t.clone());
+                }
+                if let Some(a) = args
+                    .get("args")
+                    .or_else(|| args.get("arguments"))
+                    .or_else(|| args.get("params"))
+                {
+                    single.insert("args".into(), a.clone());
+                }
+                if let Some(id) = args.get("id") {
+                    single.insert("id".into(), id.clone());
+                }
+                if let Some(mc) = args.get("max_chars") {
+                    single.insert("max_chars".into(), mc.clone());
+                }
+                Ok(vec![Value::Object(single)])
+            } else {
+                Err("Missing `ops` array (expected ops:[{\"tool\":\"...\",\"args\":{...}}]).".into())
+            }
+        }
+    }
+}
+
+fn parse_execute_op(
+    idx: usize,
+    raw_op: &Value,
+    total_ops: usize,
+    null_count: usize,
+) -> Result<NormalizedExecuteOp, String> {
+    if raw_op.is_null() {
+        return Err(format!(
+            "Op #{idx} is null ({null_count}/{total_ops} items in `ops` were null — host CLI tool serializer likely dropped nested objects). Retry with explicit {{\"tool\":\"...\",\"args\":{{...}}}} objects, split large batches to 1-2 ops, or pass `ops` as a JSON string."
+        ));
+    }
+    let decoded_buf;
+    let op = match raw_op {
+        Value::Object(_) => raw_op,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(v @ Value::Object(_)) => {
+                    decoded_buf = v;
+                    &decoded_buf
+                }
+                _ => {
+                    return Err(format!(
+                        "Op #{idx} must be an object {{\"tool\":\"...\",\"args\":{{...}}}}, got non-object string."
+                    ));
+                }
+            }
+        }
+        other => {
+            return Err(format!(
+                "Op #{idx} must be an object {{\"tool\":\"...\",\"args\":{{...}}}}, got {}.",
+                json_type_name(other)
+            ));
+        }
+    };
+
+    let tool = op
+        .get("tool")
+        .or_else(|| op.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tool.is_empty() {
+        return Err(format!(
+            "Op #{idx} is missing `tool` (expected {{\"tool\":\"...\",\"args\":{{...}}}})."
+        ));
+    }
+    if matches!(tool.as_str(), "cockpit_execute" | "cockpit_batch") {
+        return Err(format!(
+            "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx})."
+        ));
+    }
+
+    let step_id = op
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let raw_args = match op
+        .get("args")
+        .or_else(|| op.get("arguments"))
+        .or_else(|| op.get("params"))
+    {
+        None | Some(Value::Null) => json!({}),
+        Some(Value::String(s)) if s.trim().starts_with('{') => {
+            match serde_json::from_str::<Value>(s.trim()) {
+                Ok(v @ Value::Object(_)) => v,
+                _ => Value::String(s.clone()),
+            }
+        }
+        Some(other) => other.clone(),
+    };
+    let max_chars = op
+        .get("max_chars")
+        .and_then(Value::as_u64)
+        .unwrap_or(2_400)
+        .clamp(80, 6_000) as usize;
+
+    Ok(NormalizedExecuteOp {
+        tool,
+        step_id,
+        raw_args,
+        max_chars,
+    })
+}
+
 /// Tool 2 (`cockpit_execute`): orquestación secuencial en 1 round-trip con referencias
 /// (`$prev`, `$0.result.id`, `$step_id.field`), bloqueo de recursión y salida TSV/Markdown.
 pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    let Some(ops) = args
-        .get("ops")
-        .or_else(|| args.get("steps"))
-        .and_then(Value::as_array)
-    else {
-        return err_text("Missing `ops` array".into());
+    let ops = match extract_execute_ops(args) {
+        Ok(list) => list,
+        Err(msg) => return err_text(msg),
     };
     if ops.is_empty() {
         return err_text("`ops` cannot be empty".into());
@@ -593,16 +758,13 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
         ));
     }
 
-    // Reject recursion & invalid tool names before running any op.
+    // Validate all ops (reject null items, malformed entries, missing tool & recursion) before running any op.
+    let null_count = ops.iter().filter(|v| v.is_null()).count();
+    let mut normalized: Vec<NormalizedExecuteOp> = Vec::with_capacity(ops.len());
     for (idx, op) in ops.iter().enumerate() {
-        let tool = op.get("tool").and_then(Value::as_str).unwrap_or("").trim();
-        if tool.is_empty() {
-            return err_text(format!("Op #{idx} is missing `tool`"));
-        }
-        if matches!(tool, "cockpit_execute" | "cockpit_batch") {
-            return err_text(format!(
-                "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx})."
-            ));
+        match parse_execute_op(idx, op, ops.len(), null_count) {
+            Ok(parsed) => normalized.push(parsed),
+            Err(msg) => return err_text(msg),
         }
     }
 
@@ -632,27 +794,17 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
     let page_offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
 
     let mut media = Vec::new();
-    let mut history: Vec<StepMemory> = Vec::with_capacity(ops.len());
+    let mut history: Vec<StepMemory> = Vec::with_capacity(normalized.len());
     let mut summary_rows: Vec<(usize, String, String, bool, usize, String)> =
-        Vec::with_capacity(ops.len());
+        Vec::with_capacity(normalized.len());
     let mut aborted = false;
     let mut last_max_chars = 2_400usize;
 
-    for (idx, op) in ops.iter().enumerate() {
-        let tool = op["tool"].as_str().unwrap_or("").trim().to_string();
-        let step_id = op
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let raw_args = op.get("args").cloned().unwrap_or_else(|| json!({}));
-        let resolved_args = resolve_args_refs(&raw_args, &history);
-        let max_chars = op
-            .get("max_chars")
-            .and_then(Value::as_u64)
-            .unwrap_or(2_400)
-            .clamp(80, 6_000) as usize;
+    for (idx, op) in normalized.into_iter().enumerate() {
+        let tool = op.tool;
+        let step_id = op.step_id;
+        let resolved_args = resolve_args_refs(&op.raw_args, &history);
+        let max_chars = op.max_chars;
         last_max_chars = max_chars;
 
         let res = call_tool_with_depth(&tool, &resolved_args, allow_pc_control, depth);
@@ -908,5 +1060,61 @@ mod codemode_tests {
         assert!(tsv.contains("id\tname\tstatus"));
         assert!(tsv.contains("1\talpha\tok"));
         assert!(tsv.len() < json_rows.len());
+    }
+
+    #[test]
+    fn codemode_execute_handles_null_ops_and_resilient_input_forms() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("untouched.txt");
+
+        // All-null ops (AGY call_mcp_tool truncation glitch) reports exact null count & recovery hint.
+        let all_null = call_tool(
+            "cockpit_execute",
+            &json!({ "continue_on_error": true, "ops": [null, null, null, null] }),
+            false,
+        );
+        assert_eq!(all_null["isError"], true);
+        let msg = all_null["content"][0]["text"].as_str().unwrap();
+        assert!(msg.contains("Op #0 is null (4/4 items"), "unexpected msg: {msg}");
+        assert!(msg.contains("JSON string"), "missing recovery hint: {msg}");
+
+        // Mixed [valid, null] must fail atomically before running op #0 (never silently drop work).
+        let mixed_null = call_tool(
+            "cockpit_execute",
+            &json!({
+                "ops": [
+                    { "tool": "fs_patch", "args": { "path": marker, "target": "", "replacement": "bad" } },
+                    null
+                ]
+            }),
+            false,
+        );
+        assert_eq!(mixed_null["isError"], true);
+        assert!(mixed_null["content"][0]["text"].as_str().unwrap().contains("Op #1 is null (1/2 items"));
+        assert!(!marker.exists(), "op #0 must not execute when a sibling op is null");
+
+        // JSON-stringified `ops` survives nested-array stripping by host CLIs.
+        let ops_str = serde_json::to_string(&json!([
+            { "id": "s1", "tool": "cockpit_search", "args": { "query": "fs_tree", "limit": 1 } }
+        ]))
+        .unwrap();
+        let str_res = call_tool("cockpit_execute", &json!({ "ops": ops_str }), false);
+        assert!(str_res["isError"].is_null(), "stringified ops failed: {str_res}");
+        assert!(str_res["content"][0]["text"].as_str().unwrap().contains("0\ts1\tcockpit_search\tok\t"));
+
+        // Single op object in `ops` + flat top-level `{tool, args}` + `name`/`arguments` aliases.
+        let obj_res = call_tool(
+            "cockpit_execute",
+            &json!({ "ops": { "name": "cockpit_search", "arguments": "{\"query\":\"fs_tree\",\"limit\":1}" } }),
+            false,
+        );
+        assert!(obj_res["isError"].is_null(), "single-object ops failed: {obj_res}");
+
+        let flat_res = call_tool(
+            "cockpit_execute",
+            &json!({ "tool": "cockpit_search", "args": { "query": "fs_tree", "limit": 1 } }),
+            false,
+        );
+        assert!(flat_res["isError"].is_null(), "flat top-level execute failed: {flat_res}");
     }
 }

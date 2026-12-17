@@ -1228,6 +1228,7 @@ impl AgentCockpitApp {
             model_specialty_filter: None,
             model_notice: None,
             skills: skills_list,
+            skill_filter_category: None,
             autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage::load(),
             skill_notice: None,
             show_new_skill_form: false,

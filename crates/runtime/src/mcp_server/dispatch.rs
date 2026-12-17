@@ -287,6 +287,11 @@ fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
                 .get("apply_and_restart")
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
+                || args
+                    .get("stage_only")
+                    .or_else(|| args.get("no_restart"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
             {
                 Some("cockpit_self_rebuild apply_and_restart".into())
             } else {

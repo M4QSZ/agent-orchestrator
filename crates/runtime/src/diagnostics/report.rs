@@ -181,6 +181,21 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             hint: "Un repositorio privado puede devolver 404 sin acceso. Comprueba la cuenta y el acceso al repositorio antes de volver a consultar las versiones.",
         };
     }
+    if matches!(tool.as_str(), "cockpit/cockpit_execute" | "cockpit/cockpit_batch")
+        && (msg_low.contains("is null")
+            || msg_low.contains("was null")
+            || (msg_low.contains("missing `tool`")
+                && entry
+                    .arguments
+                    .as_deref()
+                    .is_some_and(|a| a.contains("[null") || a.contains(",null"))))
+    {
+        return HumanSummary {
+            tag: "Code Mode · Payload",
+            title: "La CLI envió elementos vacíos (null) en cockpit_execute".into(),
+            hint: "Ocurre en lotes grandes vía call_mcp_tool (AGY). Reintenta con 1-2 ops o pasa `ops` como JSON string.",
+        };
+    }
     if matches!(tool.as_str(), "cockpit/pc_ui_tree" | "cockpit/pc_act")
         && msg_low.starts_with("macos denegó")
         && (msg_low.contains("(-25211)") || msg_low.contains("(-1743)"))

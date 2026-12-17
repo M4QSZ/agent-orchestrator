@@ -448,21 +448,21 @@ fn selective_optional_bridges_match_only_requested_enabled_servers() {
         env: std::collections::BTreeMap::new(),
         enabled: true,
     }];
-    let dir = std::env::temp_dir();
+    let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        select_enabled_optional_bridges("arregla la malla en blender", &dir, &state, &custom),
+        select_enabled_optional_bridges("arregla la malla en blender", dir.path(), &state, &custom),
         vec!["blender".to_string()]
     );
     assert_eq!(
-        select_enabled_optional_bridges("activa code mode y lean mcp", &dir, &state, &custom),
+        select_enabled_optional_bridges("activa code mode y lean mcp", dir.path(), &state, &custom),
         Vec::<String>::new()
     );
     assert_eq!(
-        select_enabled_optional_bridges("abre obliterate para testear", &dir, &state, &custom),
+        select_enabled_optional_bridges("abre obliterate para testear", dir.path(), &state, &custom),
         vec!["obliterate".to_string()]
     );
     assert_eq!(
-        select_enabled_optional_bridges("edita el diseño en figma", &dir, &state, &custom),
+        select_enabled_optional_bridges("edita el diseño en figma", dir.path(), &state, &custom),
         Vec::<String>::new()
     );
 }

@@ -289,6 +289,11 @@ pub(super) fn handle_preset(args: &Value) -> Value {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                     .unwrap_or_else(|| vec!["cockpit".into()]),
+                skills: args
+                    .get("skills")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default(),
                 system_instructions: args.get("system_instructions").and_then(Value::as_str).unwrap_or("").into(),
                 builtin: false,
             };

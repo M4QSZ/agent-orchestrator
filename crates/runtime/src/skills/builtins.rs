@@ -1,9 +1,14 @@
 //! Skills integradas de Cockpit disponibles en todos los motores sin ocupar disco
-//! (pueden sobrescribirse creando un `SKILL.md` con el mismo nombre en `%LOCALAPPDATA%/agent-orchestrator/skills/`).
+//! (pueden sobrescribirse creando un `SKILL.md` con el mismo nombre en la carpeta de skills del usuario).
 
 use std::path::PathBuf;
 
 use super::SkillInfo;
+
+#[path = "builtins_noncode.rs"]
+mod noncode;
+#[path = "builtins_team.rs"]
+mod team;
 
 const CLI_ANYTHING_BODY: &str = r#"# CLI-Anything (App GUI -> CLI JSON para agentes)
 
@@ -242,19 +247,6 @@ Usa este flujo al construir o ajustar mapas, plazas, estaciones, edificios, acce
 - **Bounds y choques:** corre `execute_luau` en `Edit` calculando `GetBoundingBox()` y `workspace:GetPartBoundsInBox()` alrededor de cada estructura nueva para confirmar **0 solapamientos no deseados** con vecinos (estaciones, muros, árboles, calles) y que las entradas/accesos lleguen completos hasta la acera/piso.
 - **Anclaje al suelo:** apoya la base (`minY`) sobre la superficie real del terreno/piso (`Raycast` o `topY` del suelo); nunca dejes props flotando ni enterrados a medias.
 - **3 vistas obligatorias:** al verificar visualmente, revisa vista aérea (`top`), vista peatón (`eye-level`, altura `5` studs) y vista directa de cada entrada/unión antes de darlo por listo.
-"#;
-
-const VIDEO_STUDIO_BODY: &str = r#"# Video Studio (Keyframes + Subtítulos + Edición No Destructiva · 10x–50x Menos Tokens)
-
-Usa este flujo al analizar, resumir, cortar, limpiar silencios o editar archivos de video locales (`.mp4`, `.mov`, `.mkv`, `.webm`).
-
-## 1. Análisis barato primero
-- Extrae keyframes espaciados con timestamps y subtítulos/audio vía **`cockpit_video_keyframes`** en lugar de cargar cientos de frames crudos.
-- Identifica rangos exactos `start`–`end` en segundos antes de cortar.
-
-## 2. Edición no destructiva (`cut_list.json`)
-- Construye y aplica cortes, trims, concatenación o ajustes con **`cockpit_video_edit`** sin sobrescribir el video original.
-- Verifica duración final, sync de audio y que el archivo de salida exista y sea reproducible.
 "#;
 
 const EVOLVE_LAB_BODY: &str = r#"# Evolve Lab (Matemáticas Formales, Optimización y Música · `cockpit_evolve`)
@@ -527,51 +519,60 @@ Usa este filtro de dirección de arte SIEMPRE que vayas a elegir, buscar, insert
 "#;
 
 pub(super) fn builtin_skills() -> Vec<SkillInfo> {
-    const SPECS: &[(&str, &str)] = &[
-        ("cli-anything", "Convertir apps de escritorio en CLIs JSON + SKILL.md (HKUDS/CLI-Anything, 0 tokens en reposo)."),
-        ("mcp-builder", "Crear, probar y registrar un servidor MCP (Python FastMCP o TS SDK) en Cockpit."),
-        ("canva-template", "Crear packs de plantillas editables para Canva (Free y Pro): clonar estilo, .pptx + stickers .svg, Magic Resize $0, rebrand, kit de venta y subida a Canva."),
-        ("whatsapp-studio", "WhatsApp Business Cloud API v23.0 + Coexistence + Relay 24/7 + memoria SQLite FTS5 + notas de voz .ogg + Flows + guard anti-prompt-injection y bridge opt-in personal."),
-        ("blender-3d", "Pipeline 3D en Blender 5.x + MCP :9876 + cockpit_blender_audit: decisión Image-to-3D vs hard-surface paramétrico, checkpoints, contact_sheet, PBR CC0, LODs, IK/R15 y QA .glb."),
-        ("roblox-studio", "Flujo Roblox Studio + Explorer en vivo + cockpit_roblox_audit ($0 deps_graph/ui_audit/perf_check) + firmas MCP exactas + bucle /verify-play y seguridad Luau."),
-        ("asset-art-director", "Dirección de arte y curación estética 3D (Roblox + Blender): consistencia PBR/art bible, rechazo de free-models genéricos, escala R15, contact_sheet >=8/10 y prohibición de mezclar estilos."),
-        ("systematic-debugging", "Depuración en 4 fases (causa raíz, cockpit_debug_probes/git_bisect, hipótesis + test rojo-verde y freno tras 3 intentos fallidos)."),
-        ("frontend-design", "Diseño UI/web de producción (WCAG, responsive móvil+desktop, estados loading/empty/error y verificación visual con chrome-devtools/playwright)."),
-        ("office-docs", "Lectura eficiente ($0 cockpit_doc) y creación/edición profesional de Word (.docx), Excel (.xlsx con fórmulas reales), PDF y PowerPoint (.pptx)."),
-        ("security-audit", "Auditoría de seguridad con cockpit_security_scan + cockpit_diff_radar: secretos, auth/RLS, SQLi/XSS/SSRF, path traversal y prompt-injection."),
-        ("find-skills", "Meta-skill para buscar, auditar (security_scan) e instalar nuevas skills SKILL.md (skills.sh / cockpit_save_skill) cuando falta una especialidad."),
-        ("verification-before-completion", "Prohíbe afirmar 'listo' sin evidencia: exige correr tests/build tras el último cambio y citar salida real + exit code."),
-        ("agent-browser", "Navegación web eficiente (~80% menos tokens): prioriza tu Chrome principal abierto (:9222 --autoConnect), snapshot a11y antes que screenshot y fallback Chrome Trabajo."),
-        ("humanizer", "Elimina estilo robótico/AI slop en correos, WhatsApp, posts y documentos manteniendo datos y tono natural."),
-        ("grill-me", "Entrevista breve (3-5 preguntas con recomendación) para cerrar huecos de diseño/requisitos antes de codear o lanzar /spec."),
-        ("skill-creator", "Crea skills SKILL.md concisas con progressive disclosure, triggers claros y registro vía cockpit_save_skill."),
-        ("qa", "QA web end-to-end en navegador real (Chrome principal :9222 primero): flujos críticos, consola/red, fix y test de regresión."),
-        ("ship", "Cierre limpio de entrega: sync rama base, tests verdes, cockpit_diff_radar, limpieza de probes y commit/PR con ship receipt."),
-        ("careful", "Guardia anti-comandos destructivos (rm -rf, force push, reset --hard, DROP TABLE): exige dry-run y confirmación explícita."),
-        ("using-git-worktrees", "Aísla features/subagentes en git worktrees con cockpit.json hooks, .gitignore seguro, baseline de tests y limpieza final."),
-        ("last30days", "Investigación reciente (últimos 30 días) de releases, bugs nuevos y tendencias contrastando fuentes oficiales y comunidad con fechas y URLs."),
-        ("roblox-ui", "HUDs, tiendas y menús en Roblox responsive (móvil/PC/consola): Scale + UIAspectRatioConstraint, safe-zone, botones >=44px, Selectable y ui_audit $0."),
-        ("roblox-backend", "Seguridad Roblox server-authoritative: validación/rate-limit de RemoteEvent, ProfileStore/UpdateAsync (cero SetAsync crudo) y ProcessReceipt idempotente."),
-        ("blender-pbr-export", "Bake PBR (Albedo/Normal/Roughness/Metallic para SurfaceAppearance), retopo/UV sin solapes, Geometry Nodes Realize Instances y escala 1 stud = 0.28m."),
-        ("roblox-level-design", "Escala en studs (avatar R15 = 5 studs), accesos/proporciones, chequeo Luau GetBoundingBox/GetPartBoundsInBox para 0 choques y verificación en 3 vistas."),
-        ("video-edit", "Análisis y edición de video con 10x-50x menos tokens usando cockpit_video_keyframes (timestamps + .srt) y cockpit_video_edit (cut_list.json no destructivo)."),
-        ("evolve-lab", "Laboratorio de matemáticas formales (Lean 4, Z3, SymPy, SAT, OEIS/arXiv) y audio/música (FluidSynth, Demucs, LUFS, Faust DSP) vía cockpit_evolve."),
-        ("nano-banana", "Generación y edición nativa de imágenes con Nano Banana 3 (`cockpit_generate_image`) en 1 paso sin abrir navegador ni Python."),
+    const CORE_SPECS: &[(&str, &str, &str)] = &[
+        ("cli-anything", "Código", "Convertir apps de escritorio en CLIs JSON + SKILL.md (HKUDS/CLI-Anything, 0 tokens en reposo)."),
+        ("mcp-builder", "Código", "Crear, probar y registrar un servidor MCP (Python FastMCP o TS SDK) en Cockpit."),
+        ("canva-template", "Creativo", "Crear packs de plantillas editables para Canva (Free y Pro): clonar estilo, .pptx + stickers .svg, Magic Resize $0, rebrand, kit de venta y subida a Canva."),
+        ("whatsapp-studio", "Negocio", "WhatsApp Business Cloud API v23.0 + Coexistence + Relay 24/7 + memoria SQLite FTS5 + notas de voz .ogg + Flows + guard anti-prompt-injection y bridge opt-in personal."),
+        ("blender-3d", "Creativo", "Pipeline 3D en Blender 5.x + MCP :9876 + cockpit_blender_audit: decisión Image-to-3D vs hard-surface paramétrico, checkpoints, contact_sheet, PBR CC0, LODs, IK/R15 y QA .glb."),
+        ("roblox-studio", "Creativo", "Flujo Roblox Studio + Explorer en vivo + cockpit_roblox_audit ($0 deps_graph/ui_audit/perf_check) + firmas MCP exactas + bucle /verify-play y seguridad Luau."),
+        ("asset-art-director", "Creativo", "Dirección de arte y curación estética 3D (Roblox + Blender): consistencia PBR/art bible, rechazo de free-models genéricos, escala R15, contact_sheet >=8/10 y prohibición de mezclar estilos."),
+        ("systematic-debugging", "Código", "Depuración en 4 fases (causa raíz, cockpit_debug_probes/git_bisect, hipótesis + test rojo-verde y freno tras 3 intentos fallidos)."),
+        ("frontend-design", "Creativo", "Diseño UI/web de producción (WCAG, responsive móvil+desktop, estados loading/empty/error y verificación visual con chrome-devtools/playwright)."),
+        ("office-docs", "Negocio", "Lectura eficiente ($0 cockpit_doc) y creación/edición profesional de Word (.docx), Excel (.xlsx con fórmulas reales), PDF y PowerPoint (.pptx)."),
+        ("security-audit", "Código", "Auditoría de seguridad con cockpit_security_scan + cockpit_diff_radar: secretos, auth/RLS, SQLi/XSS/SSRF, path traversal y prompt-injection."),
+        ("find-skills", "Código", "Meta-skill para buscar, auditar (security_scan) e instalar nuevas skills SKILL.md (skills.sh / cockpit_save_skill) cuando falta una especialidad."),
+        ("verification-before-completion", "Código", "Prohíbe afirmar 'listo' sin evidencia: exige correr tests/build tras el último cambio y citar salida real + exit code."),
+        ("agent-browser", "Personal", "Navegación web eficiente (~80% menos tokens): prioriza tu Chrome principal abierto (:9222 --autoConnect), snapshot a11y antes que screenshot y fallback Chrome Trabajo."),
+        ("humanizer", "Personal", "Elimina estilo robótico/AI slop en correos, WhatsApp, posts y documentos manteniendo datos y tono natural."),
+        ("grill-me", "Personal", "Entrevista breve (3-5 preguntas con recomendación) para cerrar huecos de diseño/requisitos antes de codear o lanzar /spec."),
+        ("skill-creator", "Código", "Crea skills SKILL.md concisas con progressive disclosure, triggers claros y registro vía cockpit_save_skill."),
+        ("qa", "Código", "QA web end-to-end en navegador real (Chrome principal :9222 primero): flujos críticos, consola/red, fix y test de regresión."),
+        ("ship", "Equipo", "Cierre limpio de entrega: sync rama base, tests verdes, cockpit_diff_radar, limpieza de probes y commit/PR con ship receipt."),
+        ("careful", "Código", "Guardia anti-comandos destructivos (rm -rf, force push, reset --hard, DROP TABLE): exige dry-run y confirmación explícita."),
+        ("using-git-worktrees", "Equipo", "Aísla features/subagentes en git worktrees con cockpit.json hooks, .gitignore seguro, baseline de tests y limpieza final."),
+        ("last30days", "Negocio", "Investigación reciente (últimos 30 días) de releases, bugs nuevos y tendencias contrastando fuentes oficiales y comunidad con fechas y URLs."),
+        ("roblox-ui", "Creativo", "HUDs, tiendas y menús en Roblox responsive (móvil/PC/consola): Scale + UIAspectRatioConstraint, safe-zone, botones >=44px, Selectable y ui_audit $0."),
+        ("roblox-backend", "Creativo", "Seguridad Roblox server-authoritative: validación/rate-limit de RemoteEvent, ProfileStore/UpdateAsync (cero SetAsync crudo) y ProcessReceipt idempotente."),
+        ("blender-pbr-export", "Creativo", "Bake PBR (Albedo/Normal/Roughness/Metallic para SurfaceAppearance), retopo/UV sin solapes, Geometry Nodes Realize Instances y escala 1 stud = 0.28m."),
+        ("roblox-level-design", "Creativo", "Escala en studs (avatar R15 = 5 studs), accesos/proporciones, chequeo Luau GetBoundingBox/GetPartBoundsInBox para 0 choques y verificación en 3 vistas."),
+        ("evolve-lab", "Código", "Laboratorio de matemáticas formales (Lean 4, Z3, SymPy, SAT, OEIS/arXiv) y audio/música (FluidSynth, Demucs, LUFS, Faust DSP) vía cockpit_evolve."),
+        ("nano-banana", "Creativo", "Generación y edición nativa de imágenes con Nano Banana 3 (`cockpit_generate_image`) en 1 paso sin abrir navegador ni Python."),
     ];
-    SPECS
+    CORE_SPECS
         .iter()
-        .map(|(name, description)| SkillInfo {
+        .chain(team::TEAM_SPECS.iter())
+        .chain(noncode::NONCODE_SPECS.iter())
+        .map(|(name, category, description)| SkillInfo {
             name: (*name).into(),
             description: (*description).into(),
             path: PathBuf::new(),
             source: "Cockpit",
+            category,
             triggers: Vec::new(),
         })
         .collect()
 }
 
 pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
-    match name.trim().to_ascii_lowercase().as_str() {
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(hit) = team::canonical_team_name(&lower) {
+        return Some(hit);
+    }
+    if let Some(hit) = noncode::canonical_noncode_name(&lower) {
+        return Some(hit);
+    }
+    match lower.as_str() {
         "cli-anything" => Some("cli-anything"),
         "mcp-builder" => Some("mcp-builder"),
         "canva-template" | "canva" => Some("canva-template"),
@@ -606,7 +607,6 @@ pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
             Some("blender-pbr-export")
         }
         "roblox-level-design" | "level-design" | "roblox-map" => Some("roblox-level-design"),
-        "video-edit" | "video-keyframes" => Some("video-edit"),
         "evolve-lab" | "math-lab" | "music-lab" => Some("evolve-lab"),
         "nano-banana" | "nanobanana" | "image-gen" | "generar-imagen" | "imagen" => {
             Some("nano-banana")
@@ -616,7 +616,14 @@ pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
 }
 
 pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
-    match canonical_builtin_name(name)? {
+    let canonical = canonical_builtin_name(name)?;
+    if let Some(body) = team::team_skill_body(canonical) {
+        return Some(body);
+    }
+    if let Some(body) = noncode::noncode_skill_body(canonical) {
+        return Some(body);
+    }
+    match canonical {
         "cli-anything" => Some(CLI_ANYTHING_BODY),
         "mcp-builder" => Some(MCP_BUILDER_BODY),
         "canva-template" => Some(CANVA_TEMPLATE_BODY),
@@ -643,7 +650,6 @@ pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
         "roblox-backend" => Some(ROBLOX_BACKEND_BODY),
         "blender-pbr-export" => Some(BLENDER_PBR_EXPORT_BODY),
         "roblox-level-design" => Some(ROBLOX_LEVEL_DESIGN_BODY),
-        "video-edit" => Some(VIDEO_STUDIO_BODY),
         "evolve-lab" => Some(EVOLVE_LAB_BODY),
         "nano-banana" => Some(NANO_BANANA_BODY),
         _ => None,
@@ -947,16 +953,12 @@ pub(super) fn auto_detect_builtin_skills(prompt: &str) -> Vec<&'static str> {
     }
     if contains_any(
         &lower,
-        &[".mp4", ".mov", ".mkv", "editar video", "cortar video", "keyframes", "cut_list", "subtítulos", "subtitulos", "ffmpeg"],
-    ) {
-        push("video-edit");
-    }
-    if contains_any(
-        &lower,
         &["lean 4", "lean4", "cockpit_evolve", "fluidsynth", "demucs", "faust dsp", "lufs", "mastering", "oeis", "z3", "sat_solve"],
     ) {
         push("evolve-lab");
     }
+    team::auto_detect_team_skills(&lower, &mut push);
+    noncode::auto_detect_noncode_skills(&lower, &mut push);
 
     matched
 }

@@ -450,6 +450,118 @@ impl AgentCockpitApp {
                         ),
                 )
             })
+            .when_some(
+                self.active_thread_ref().and_then(|th| {
+                    if th.pinned_skills.is_empty() && th.last_active_skills.is_empty() {
+                        None
+                    } else {
+                        Some((th.pinned_skills.clone(), th.last_active_skills.clone()))
+                    }
+                }),
+                |col, (pinned_sk, auto_sk)| {
+                    let extra_auto: Vec<String> = auto_sk
+                        .into_iter()
+                        .filter(|s| !pinned_sk.iter().any(|p| p.eq_ignore_ascii_case(s)))
+                        .collect();
+                    let pill_bg = if is_dark {
+                        rgba(0xffffff0e)
+                    } else {
+                        rgba(0x00000009)
+                    };
+                    let pin_bg = if is_dark {
+                        rgba(0x6366f126)
+                    } else {
+                        rgba(0x6366f118)
+                    };
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .px_1()
+                            .pb_0p5()
+                            .gap_1()
+                            .flex_wrap()
+                            .items_center()
+                            .children(pinned_sk.into_iter().enumerate().map(|(ix, name)| {
+                                let name_unpin = name.clone();
+                                h_flex()
+                                    .id(("chip-pin-skill", ix))
+                                    .px_2()
+                                    .py(ui_px(2.))
+                                    .gap_1()
+                                    .rounded_full()
+                                    .bg(pin_bg)
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .items_center()
+                                    .child(
+                                        Icon::new(LucideIconName::Sparkles)
+                                            .size(ui_px(10.5))
+                                            .text_color(cx.theme().primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(cx.theme().foreground)
+                                            .child(format!("/{name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("chip-unpin-x", ix))
+                                            .cursor_pointer()
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.toggle_pin_skill_in_active_thread(
+                                                    &name_unpin, false, cx,
+                                                );
+                                            }))
+                                            .child("×"),
+                                    )
+                            }))
+                            .children(extra_auto.into_iter().enumerate().map(|(ix, name)| {
+                                let name_pin = name.clone();
+                                let name_mute = name.clone();
+                                h_flex()
+                                    .id(("chip-auto-skill", ix))
+                                    .px_2()
+                                    .py(ui_px(2.))
+                                    .gap_1()
+                                    .rounded_full()
+                                    .bg(pill_bg)
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id(("chip-auto-pin", ix))
+                                            .cursor_pointer()
+                                            .text_size(ui_px(10.5))
+                                            .text_color(muted)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.toggle_pin_skill_in_active_thread(
+                                                    &name_pin, true, cx,
+                                                );
+                                            }))
+                                            .child(format!("auto: /{name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("chip-auto-mute", ix))
+                                            .cursor_pointer()
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.set_skill_muted_in_active_thread(
+                                                    &name_mute, true, cx,
+                                                );
+                                            }))
+                                            .child("×"),
+                                    )
+                            })),
+                    )
+                },
+            )
             .when(
                 preparing_attachments
                     || self.voice_error.is_some()

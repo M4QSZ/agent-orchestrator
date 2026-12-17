@@ -383,6 +383,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) model_specialty_filter: Option<&'static str>,
     pub(in crate::app) model_notice: Option<String>,
     pub(in crate::app) skills: Vec<SkillInfo>,
+    pub(in crate::app) skill_filter_category: Option<&'static str>,
     pub(in crate::app) autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage,
     pub(in crate::app) skill_notice: Option<String>,
     pub(in crate::app) show_new_skill_form: bool,

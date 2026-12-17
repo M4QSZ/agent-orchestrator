@@ -164,16 +164,19 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
             };
             let clean = raw_name.trim().trim_start_matches('/');
             let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            if matches!(clean.to_ascii_lowercase().as_str(), "list" | "catalog" | "?") {
+                let cat = skills::skills_tier1_catalog(&cwd, &[]);
+                return ok_text(format!(
+                    "Skills disponibles (llama `cockpit_use_skill(name)` para cargar cualquiera):\n{cat}"
+                ));
+            }
             if let Some(body) = skills::expand_named_skill(clean, &cwd) {
                 ok_text(body)
             } else {
-                let avail: Vec<String> = skills::discover_skills(&cwd)
-                    .into_iter()
-                    .map(|s| s.name)
-                    .collect();
+                let avail = skills::skills_tier1_catalog(&cwd, &[]);
                 err_text(format!(
-                    "Skill `{clean}` not found. Available skills: {}",
-                    if avail.is_empty() { "(none)".into() } else { avail.join(", ") }
+                    "Skill `{clean}` not found. Available skills:\n{}",
+                    if avail.is_empty() { "(none)".into() } else { avail }
                 ))
             }
         }
@@ -200,11 +203,40 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 .and_then(|v| v.as_str())
                 .unwrap_or("Saved by AI inside Orchestrator")
                 .replace('"', "'");
+            let category = args
+                .get("category")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let triggers: Vec<String> = args
+                .get("triggers")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(|s| s.trim().replace('"', "'"))
+                        .filter(|s| s.len() >= 2)
+                        .collect()
+                })
+                .unwrap_or_default();
             let dir = skills::skills_dir().join(&slug);
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 return err_text(e.to_string());
             }
-            let content = format!("---\nname: {slug}\ndescription: \"{desc}\"\n---\n\n{instructions}\n");
+            let mut fm = format!("---\nname: {slug}\ndescription: \"{desc}\"\n");
+            if let Some(cat) = category {
+                fm.push_str(&format!("category: \"{}\"\n", cat.replace('"', "'")));
+            }
+            if !triggers.is_empty() {
+                let joined = triggers
+                    .iter()
+                    .map(|t| format!("\"{t}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                fm.push_str(&format!("triggers: [{joined}]\n"));
+            }
+            fm.push_str("---\n\n");
+            let content = format!("{fm}{instructions}\n");
             match std::fs::write(dir.join("SKILL.md"), content) {
                 Ok(()) => ok_text(format!("Saved skill `/{slug}` cleanly.")),
                 Err(e) => err_text(e.to_string()),

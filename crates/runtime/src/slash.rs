@@ -24,6 +24,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("learn", "Guardar regla del proyecto en .cockpit/rules/learned.md: /learn <regla> | list | rm <#>"),
     ("pin", "Fijar regla permanente para este chat (activa en cada turno y subagentes): /pin <regla> | list | clear"),
     ("unpin", "Quitar regla fija de este chat: /unpin <#|texto|all>"),
+    ("skill", "Gestionar, fijar o silenciar skills en este chat: /skill [list | pin <nombre> | unpin <nombre|all> | mute <nombre> | unmute <nombre>]"),
     ("sync-skills", "Sincronizar /skills, reglas y flujos vía Git entre Windows y Linux"),
     ("run", "Terminal segura: /run <comando>"),
     ("remote", "Emparejar Android y gestionar dispositivos"),
@@ -72,6 +73,7 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "aprender" | "regla" => "learn",
         "fijar" | "reglas" | "pins" => "pin",
         "desfijar" | "quitar-regla" => "unpin",
+        "skills" | "habilidad" | "habilidades" => "skill",
         "sync" | "sincronizar" => "sync-skills",
         "recuperar" | "restaurar" => "recover",
         "largo" | "long" | "mision" | "misión" => "goal",
@@ -109,6 +111,7 @@ pub fn autocomplete() -> Vec<SkillInfo> {
             description: (*description).into(),
             path: Default::default(),
             source: "Cockpit",
+            category: "Comando",
             triggers: Vec::new(),
         })
         .collect()
