@@ -43,54 +43,12 @@ internal fun CockpitActivity.openChatsDrawer() {
         isFocusable = false
     }
 
-    val screenWidth = resources.displayMetrics.widthPixels
-    val compactWidth = (screenWidth * 0.76f).toInt().coerceAtMost(dp(320))
-    var expandedFull = false
     val panel = column().apply {
         setBackgroundColor(CockpitTheme.sidebarBg)
         setPadding(dp(16), dp(18), dp(16), dp(18))
         isClickable = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         isFocusable = false
-    }
-
-    lateinit var expandBtn: LinearLayout
-    lateinit var expandIcon: android.widget.ImageView
-    lateinit var closeFullBtn: View
-    var widthAnimation: android.animation.ValueAnimator? = null
-    fun setDrawerExpanded(full: Boolean, animate: Boolean = true) {
-        if (expandedFull == full) return
-        widthAnimation?.cancel()
-        expandedFull = full
-        val targetW = if (full) screenWidth else compactWidth
-        expandIcon.setImageDrawable(
-            CockpitIcons.drawable(
-                if (full) CockpitIcon.ARROW_LEFT else CockpitIcon.CHEVRON_RIGHT,
-                dp(15),
-                CockpitTheme.ink,
-            ),
-        )
-        expandBtn.contentDescription = if (full) uiText("Narrow sidebar", "Reducir barra lateral") else uiText("Expand sidebar", "Ampliar barra lateral")
-        closeFullBtn.visibility = if (full) View.VISIBLE else View.GONE
-        val lp = panel.layoutParams ?: return
-        if (!animate || !panel.isShown || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            lp.width = targetW
-            panel.layoutParams = lp
-            return
-        }
-        val startW = if (lp.width > 0) lp.width else compactWidth
-        widthAnimation = android.animation.ValueAnimator.ofInt(startW, targetW).apply {
-            duration = 180L
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { anim ->
-                val nextWidth = anim.animatedValue as Int
-                if (nextWidth != lp.width) {
-                    lp.width = nextWidth
-                    panel.layoutParams = lp
-                }
-            }
-            start()
-        }
     }
 
     val top = row().apply {
@@ -104,20 +62,11 @@ internal fun CockpitActivity.openChatsDrawer() {
                 }
                 android.view.MotionEvent.ACTION_UP -> {
                     val dx = ev.rawX - dragStartX
-                    when {
-                        dx > dp(36) && !expandedFull -> {
-                            setDrawerExpanded(true)
-                            true
-                        }
-                        dx < -dp(36) && expandedFull -> {
-                            setDrawerExpanded(false)
-                            true
-                        }
-                        dx < -dp(56) && !expandedFull -> {
-                            dialog.dismiss()
-                            true
-                        }
-                        else -> false
+                    if (dx < -dp(56)) {
+                        dialog.dismiss()
+                        true
+                    } else {
+                        false
                     }
                 }
                 else -> false
@@ -133,22 +82,11 @@ internal fun CockpitActivity.openChatsDrawer() {
         LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
     )
 
-    expandIcon = iconView(CockpitIcon.CHEVRON_RIGHT, 15, CockpitTheme.ink)
-    expandBtn = row().apply {
+    val closeFullBtn = row().apply {
         gravity = Gravity.CENTER
         background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 17)
         isFocusable = true
-        contentDescription = uiText("Expand sidebar", "Ampliar barra lateral")
-        addView(expandIcon, LinearLayout.LayoutParams(dp(15), dp(15)))
-        setOnClickListener { setDrawerExpanded(!expandedFull) }
-    }
-    top.addView(expandBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) })
-
-    closeFullBtn = row().apply {
-        gravity = Gravity.CENTER
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 17)
         contentDescription = uiText("Close sidebar", "Cerrar cajón")
-        visibility = View.GONE
         addView(iconView(CockpitIcon.CLOSE, 15, CockpitTheme.muted), LinearLayout.LayoutParams(dp(15), dp(15)))
         setOnClickListener { dialog.dismiss() }
     }
@@ -682,7 +620,7 @@ internal fun CockpitActivity.openChatsDrawer() {
     footer.addView(toggleTrack, LinearLayout.LayoutParams(dp(38), dp(22)))
     panel.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
-    outer.addView(panel, android.widget.FrameLayout.LayoutParams(compactWidth, -1, Gravity.START))
+    outer.addView(panel, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -1, Gravity.START))
     outer.setOnApplyWindowInsetsListener { _, insets ->
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val bars = insets.getInsets(
@@ -704,6 +642,6 @@ internal fun CockpitActivity.openChatsDrawer() {
     }
     dialog.setTitle(uiText("Chats and projects", "Chats y proyectos"))
     dialog.show()
-    expandBtn.requestFocus()
+    closeFullBtn.requestFocus()
     outer.requestApplyInsets()
 }

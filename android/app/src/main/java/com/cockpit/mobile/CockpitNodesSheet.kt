@@ -204,10 +204,92 @@ internal fun CockpitActivity.showNodes() {
             )
         }
 
-        body.addView(sectionHeader(uiText("Connect device", "Conectar equipo")).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (items.isNotEmpty()) dp(8) else 0; bottomMargin = dp(4) }
-        })
         val cloudEmail = cloudSessionEmail()
+        if (cloudEmail != null) {
+            body.addView(sectionHeader(uiText("PCs on your account", "PCs en tu cuenta")).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (items.isNotEmpty()) dp(8) else 0; bottomMargin = dp(4) }
+            })
+            val cloudBox = column()
+            val cloudStatus = text(uiText("Looking for PCs on $cloudEmail…", "Buscando PCs en $cloudEmail…"), 12, CockpitTheme.muted).apply {
+                setPadding(dp(4), dp(4), dp(4), dp(8))
+            }
+            cloudBox.addView(cloudStatus)
+            body.addView(cloudBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            worker.execute {
+                val res = runCatching { fetchCloudDevicesBlocking() }
+                ui.post {
+                    if (isDestroyed || !dialog.isShowing) return@post
+                    cloudBox.removeAllViews()
+                    res.onSuccess { devices ->
+                        if (devices.isEmpty()) {
+                            cloudBox.addView(text(
+                                uiText("No PCs announced on this account yet. Sign in on Cockpit Desktop.", "Aún no hay PCs anunciadas en esta cuenta. Inicia sesión en Cockpit Desktop."),
+                                12, CockpitTheme.muted,
+                            ).apply { setPadding(dp(4), dp(2), dp(4), dp(6)) })
+                        } else {
+                            val nowSec = System.currentTimeMillis() / 1000L
+                            for (dev in devices) {
+                                val canAutoPair = dev.autoOtp.length == 8 && dev.otpExpiresEpoch > nowSec + 5 &&
+                                    (dev.lanOrigin.isNotBlank() || dev.relayOrigin.isNotBlank())
+                                val targetUrl = dev.lanOrigin.ifBlank { dev.relayOrigin }
+                                val rowCard = row().apply {
+                                    gravity = Gravity.CENTER_VERTICAL
+                                    background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+                                    setPadding(dp(12), dp(10), dp(10), dp(10))
+                                }
+                                rowCard.addView(
+                                    View(this@showNodes).apply {
+                                        background = circle(if (dev.online) CockpitTheme.connectedGreen else CockpitTheme.dim)
+                                    },
+                                    LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(10) },
+                                )
+                                val info = column()
+                                info.addView(text(dev.deviceName, 14, CockpitTheme.ink).apply {
+                                    typeface = Typeface.DEFAULT_BOLD
+                                    maxLines = 1
+                                    ellipsize = TextUtils.TruncateAt.END
+                                })
+                                info.addView(text(
+                                    "${dev.platform} · ${if (dev.online) uiText("Online", "En línea") else uiText("Offline", "Sin conexión")}",
+                                    11, CockpitTheme.muted,
+                                ))
+                                rowCard.addView(info, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+                                if (canAutoPair) {
+                                    rowCard.addView(
+                                        pillButton(uiText("Connect", "Conectar"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12, bold = true) {
+                                            dialog.dismiss()
+                                            connectNode(
+                                                address = targetUrl,
+                                                otp = dev.autoOtp,
+                                                expectedHost = dev.deviceName,
+                                                relayUrl = dev.relayOrigin.ifBlank { null },
+                                            ) { pairRes ->
+                                                pairRes.onSuccess(::switchNode).onFailure { err ->
+                                                    showErrorDialog(uiText("Couldn’t connect", "No se pudo conectar"), friendlyPairError(err))
+                                                }
+                                            }
+                                        },
+                                        LinearLayout.LayoutParams(-2, dp(34)),
+                                    )
+                                } else {
+                                    rowCard.addView(badgePill(uiText("Offline", "Sin conexión"), CockpitTheme.muted, CockpitTheme.elevated))
+                                }
+                                cloudBox.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                            }
+                        }
+                    }.onFailure { e ->
+                        cloudBox.addView(text(
+                            e.message ?: uiText("Session expired. Tap My Cockpit account to sign in again.", "Sesión caducada. Toca Mi sesión Cockpit para entrar de nuevo."),
+                            12, CockpitTheme.dangerRed,
+                        ).apply { setPadding(dp(4), dp(2), dp(4), dp(6)) })
+                    }
+                }
+            }
+        }
+
+        body.addView(sectionHeader(uiText("Connect device", "Conectar equipo")).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (items.isNotEmpty() || cloudEmail != null) dp(8) else 0; bottomMargin = dp(4) }
+        })
         val addCard = column().apply {
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 14)
         }

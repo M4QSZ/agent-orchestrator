@@ -692,6 +692,20 @@ pub fn sign_up_password(email: &str, password: &str) -> Result<SignUpOutcome, St
     Ok(SignUpOutcome::NeedsEmailConfirmation(email))
 }
 
+/// Detecta errores de sesión caducada o refresh token revocado/ya usado en Supabase Auth.
+pub fn is_session_expired_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("invalid refresh token")
+        || low.contains("refresh token not found")
+        || low.contains("already used")
+        || low.contains("invalid_grant")
+        || low.contains("jwt expired")
+        || low.contains("session expired")
+        || low.contains("sesión cockpit expiró")
+        || low.contains("sesion cockpit expiro")
+        || low.contains("error supabase http 401")
+}
+
 /// Refresca el JWT automáticamente si está próximo a caducar.
 pub fn refresh_session_if_needed(session: &mut CloudSession) -> Result<bool, String> {
     let now = chrono::Utc::now().timestamp();
@@ -885,6 +899,17 @@ pub fn sign_out() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_expired_or_revoked_supabase_session_errors() {
+        assert!(is_session_expired_error("Invalid Refresh Token: Already Used"));
+        assert!(is_session_expired_error("Refresh Token Not Found"));
+        assert!(is_session_expired_error("invalid_grant"));
+        assert!(is_session_expired_error("JWT expired"));
+        assert!(is_session_expired_error("Tu sesión Cockpit expiró. Vuelve a iniciar sesión."));
+        assert!(is_session_expired_error("Error Supabase HTTP 401"));
+        assert!(!is_session_expired_error("Error de red: connection reset"));
+    }
 
     #[test]
     fn local_http_requires_real_port_and_exact_authority() {

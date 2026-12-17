@@ -4,6 +4,9 @@ import SwiftUI
 /// y enlace directo PC-a-PC (`/v1/peer-link/propose`), en paridad 1:1 con `CockpitNodesSheet.kt`.
 struct NodesSheetView: View {
     @State private var pendingRemoval: Node?
+    @State private var cloudDevices: [CloudDeviceItem] = []
+    @State private var cloudLoading = false
+    @State private var cloudError: String?
     @EnvironmentObject var store: CockpitStore
     @Environment(\.dismiss) private var dismiss
 
@@ -113,6 +116,85 @@ struct NodesSheetView: View {
                         }
                     }
 
+                    if let email = store.cloudEmail {
+                        sheetSectionTitle(uiText("PCS ON YOUR ACCOUNT", "PCS EN TU CUENTA"))
+                            .padding(.top, 6)
+                        if cloudLoading {
+                            Text(uiText("Looking for PCs on \(email)…", "Buscando PCs en \(email)…"))
+                                .font(.system(size: 12))
+                                .foregroundColor(CockpitTheme.muted)
+                                .padding(.vertical, 4)
+                        } else if let err = cloudError {
+                            Text(err)
+                                .font(.system(size: 12))
+                                .foregroundColor(CockpitTheme.dangerRed)
+                                .padding(.vertical, 4)
+                        } else if cloudDevices.isEmpty {
+                            Text(uiText("No PCs announced on this account yet. Sign in on Cockpit Desktop.", "Aún no hay PCs anunciadas en esta cuenta. Inicia sesión en Cockpit Desktop."))
+                                .font(.system(size: 12))
+                                .foregroundColor(CockpitTheme.muted)
+                                .padding(.vertical, 4)
+                        } else {
+                            let nowSec = Int64(Date().timeIntervalSince1970)
+                            ForEach(cloudDevices) { dev in
+                                let canAutoPair = dev.autoOtp.count == 8 && dev.otpExpiresEpoch > nowSec + 5 && (!dev.lanOrigin.isEmpty || !dev.relayOrigin.isEmpty)
+                                let targetUrl = dev.lanOrigin.isEmpty ? dev.relayOrigin : dev.lanOrigin
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(dev.online ? CockpitTheme.connectedGreen : CockpitTheme.dim)
+                                        .frame(width: 9, height: 9)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(dev.deviceName)
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundColor(CockpitTheme.ink)
+                                            .lineLimit(1)
+                                        Text("\(dev.platform) · \(dev.online ? uiText("Online", "En línea") : uiText("Offline", "Sin conexión"))")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(CockpitTheme.muted)
+                                    }
+                                    Spacer()
+                                    if canAutoPair {
+                                        Button {
+                                            dismiss()
+                                            Task {
+                                                let res = await store.pair(
+                                                    address: targetUrl,
+                                                    otp: dev.autoOtp,
+                                                    expectedHost: dev.deviceName,
+                                                    relayUrl: dev.relayOrigin.isEmpty ? nil : dev.relayOrigin
+                                                )
+                                                if case .failure(let err) = res {
+                                                    store.errorAlert = (uiText("Couldn’t connect", "No se pudo conectar"), CockpitTransport.friendlyPairError(err))
+                                                }
+                                            }
+                                        } label: {
+                                            Text(uiText("Connect", "Conectar"))
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundColor(CockpitTheme.primaryFg)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 7)
+                                                .background(CockpitTheme.primaryBg)
+                                                .cornerRadius(9)
+                                        }
+                                    } else {
+                                        Text(uiText("Offline", "Sin conexión"))
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(CockpitTheme.muted)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(CockpitTheme.elevated)
+                                            .cornerRadius(8)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(CockpitTheme.card)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                                .cornerRadius(12)
+                            }
+                        }
+                    }
+
                     sheetSectionTitle(uiText("CONNECT DEVICE", "CONECTAR EQUIPO"))
                         .padding(.top, 6)
 
@@ -157,6 +239,21 @@ struct NodesSheetView: View {
                 .padding(18)
             }
             .background(CockpitTheme.popoverBg.ignoresSafeArea())
+            .task(id: store.cloudEmail) {
+                guard store.cloudEmail != nil else {
+                    cloudDevices = []
+                    cloudError = nil
+                    return
+                }
+                cloudLoading = true
+                cloudError = nil
+                do {
+                    cloudDevices = try await CockpitCloudClient.fetchCloudDevices(store: store.store)
+                } catch {
+                    cloudError = error.localizedDescription
+                }
+                cloudLoading = false
+            }
             .alert(item: $pendingRemoval) { device in
                 Alert(
                     title: Text(uiText("Remove device?", "¿Quitar equipo?")),

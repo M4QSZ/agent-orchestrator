@@ -249,7 +249,19 @@ impl AgentCockpitApp {
                         );
                     }
                     Err(e) => {
-                        this.cloud_notice = Some(e);
+                        if cloud_session::is_session_expired_error(&e) {
+                            cloud_session::clear_session_local();
+                            this.cloud_session = None;
+                            this.cloud_notice = Some(
+                                crate::i18n::t(
+                                    "Your Cockpit session expired. Sign in again so your phone can detect this PC.",
+                                    "Tu sesión Cockpit caducó. Vuelve a iniciar sesión para que tu móvil detecte esta PC.",
+                                )
+                                .into(),
+                            );
+                        } else {
+                            this.cloud_notice = Some(e);
+                        }
                     }
                 }
                 cx.notify();
@@ -303,7 +315,19 @@ impl AgentCockpitApp {
                         this.sync_cloud_devices_now(cx);
                     }
                     Err(e) => {
-                        this.cloud_notice = Some(e);
+                        if cloud_session::is_session_expired_error(&e) {
+                            cloud_session::clear_session_local();
+                            this.cloud_session = None;
+                            this.cloud_notice = Some(
+                                crate::i18n::t(
+                                    "Your Cockpit session expired. Sign in again so your phone can detect this PC.",
+                                    "Tu sesión Cockpit caducó. Vuelve a iniciar sesión para que tu móvil detecte esta PC.",
+                                )
+                                .into(),
+                            );
+                        } else {
+                            this.cloud_notice = Some(e);
+                        }
                     }
                 }
                 cx.notify();
@@ -680,13 +704,30 @@ impl AgentCockpitApp {
                         )
                     })
                     .await;
-                if let Ok(devices) = res {
-                    let _ = weak.update(cx, |this, cx| {
-                        if let Some(ref mut sess) = this.cloud_session {
-                            sess.devices = devices;
+                match res {
+                    Ok(devices) => {
+                        let _ = weak.update(cx, |this, cx| {
+                            if let Some(ref mut sess) = this.cloud_session {
+                                sess.devices = devices;
+                                cx.notify();
+                            }
+                        });
+                    }
+                    Err(e) if cloud_session::is_session_expired_error(&e) => {
+                        cloud_session::clear_session_local();
+                        let _ = weak.update(cx, |this, cx| {
+                            this.cloud_session = None;
+                            this.cloud_notice = Some(
+                                crate::i18n::t(
+                                    "Your Cockpit session expired. Sign in again so your phone can detect this PC.",
+                                    "Tu sesión Cockpit caducó. Vuelve a iniciar sesión para que tu móvil detecte esta PC.",
+                                )
+                                .into(),
+                            );
                             cx.notify();
-                        }
-                    });
+                        });
+                    }
+                    Err(_) => {}
                 }
             })
             .detach();

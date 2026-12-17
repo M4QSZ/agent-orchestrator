@@ -17,7 +17,6 @@ struct SidebarDrawerView: View {
     @State private var draftsOpen = false
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
-    @State private var expandedFull = false
     @State private var editor: AssistantEditorTarget?
 
     private var filteredThreads: [ChatThread] {
@@ -56,7 +55,7 @@ struct SidebarDrawerView: View {
         let _ = store.themeRevision
         let largeText = textSize >= .xxLarge
         let scrollFooter = largeText || verticalSizeClass == .compact
-        let width = expandedFull ? availableWidth : min(availableWidth * (largeText ? 0.9 : 0.76), 360)
+        let width = availableWidth
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
@@ -72,13 +71,11 @@ struct SidebarDrawerView: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
-                        expandedFull.toggle()
-                    }
+                    store.showDrawer = false
                 } label: {
-                    Image(systemName: expandedFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(CockpitTheme.ink)
+                        .foregroundColor(CockpitTheme.muted)
                         .frame(width: 34, height: 34)
                         .background(CockpitTheme.elevated)
                         .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
@@ -86,25 +83,9 @@ struct SidebarDrawerView: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(expandedFull ? uiText("Narrow sidebar", "Reducir barra lateral") : uiText("Expand sidebar", "Ampliar barra lateral"))
+                .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
                 .accessibilityFocused($drawerFocused)
                 .onAppear { drawerFocused = true }
-                if expandedFull || voiceOver || textSize.isAccessibilitySize {
-                    Button {
-                        store.showDrawer = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(CockpitTheme.muted)
-                            .frame(width: 34, height: 34)
-                            .background(CockpitTheme.elevated)
-                            .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
-                            .clipShape(Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
-                }
                 Button {
                     if store.localAiMode {
                         store.startNewLocalChat()
@@ -216,20 +197,10 @@ struct SidebarDrawerView: View {
         .sheet(item: $editor) { target in
             MobilePetEditor(target: target).environmentObject(store)
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: expandedFull)
         .gesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
-                    let dx = value.translation.width
-                    if dx > 42 && !expandedFull {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
-                            expandedFull = true
-                        }
-                    } else if dx < -42 && expandedFull {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
-                            expandedFull = false
-                        }
-                    } else if dx < -64 && !expandedFull {
+                    if value.translation.width < -64 {
                         store.showDrawer = false
                     }
                 }

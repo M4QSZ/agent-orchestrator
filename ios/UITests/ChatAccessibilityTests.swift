@@ -26,11 +26,11 @@ final class ChatAccessibilityTests: XCTestCase {
             XCTAssertTrue(button("Dictate", "Dictar por voz").exists)
             try checkControls("Idle")
             menu.tap()
-            let expand = button("Expand sidebar", "Ampliar barra lateral")
-            XCTAssertTrue(expand.waitForExistence(timeout: 5), app.debugDescription)
+            let close = button("Close sidebar", "Cerrar cajón")
+            XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
             // XCTest can still enumerate the obscured subtree through automation.
             // Check that it is inert, including for keyboard and switch activation.
-            let drawer = app.alerts.containing(.button, identifier: label("Expand sidebar", "Ampliar barra lateral")).firstMatch
+            let drawer = app.alerts.containing(.button, identifier: label("Close sidebar", "Cerrar cajón")).firstMatch
             XCTAssertTrue(drawer.exists, app.debugDescription)
             XCTAssertFalse(app.buttons["Prueba QA"].exists, app.debugDescription)
             for behind in [menu, button("Dictate", "Dictar por voz"), button("Start Live Voice", "Iniciar Voz en Vivo")] {
@@ -38,8 +38,7 @@ final class ChatAccessibilityTests: XCTestCase {
             }
             XCTAssertTrue(button("New chat", "Nuevo chat").isHittable)
             try checkControls("Drawer")
-            expand.tap()
-            button("Close sidebar", "Cerrar cajón").tap()
+            close.tap()
             XCTAssertTrue(menu.waitForExistence(timeout: 5))
             XCTAssertTrue(menu.isEnabled && menu.isHittable)
             XCTAssertTrue(app.buttons["Prueba QA"].waitForExistence(timeout: 3))
@@ -56,10 +55,9 @@ final class ChatAccessibilityTests: XCTestCase {
             XCTAssertTrue(button("Queue message", "Poner mensaje en fila").exists)
             // The drawer must dismiss typing without losing the draft.
             menu.tap()
-            XCTAssertTrue(expand.waitForExistence(timeout: 5))
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
-            expand.tap()
-            button("Close sidebar", "Cerrar cajón").tap()
+            close.tap()
             let queue = button("Queue message", "Poner mensaje en fila")
             XCTAssertTrue(queue.waitForExistence(timeout: 5))
             XCTAssertTrue(queue.isEnabled && queue.isHittable)

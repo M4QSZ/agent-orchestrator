@@ -601,7 +601,7 @@ private fun CockpitActivity.ensureFreshCloudToken(baseUrl: String, pubKey: Strin
     return store.get("cloud_access_token").orEmpty()
 }
 
-private fun CockpitActivity.fetchCloudDevicesBlocking(): List<CloudDeviceItem> {
+internal fun CockpitActivity.fetchCloudDevicesBlocking(): List<CloudDeviceItem> {
     val cfg = cloudSupabaseConfig() ?: throw IOException(uiText("Supabase is not configured.", "Supabase no configurado."))
     val token = ensureFreshCloudToken(cfg.first, cfg.second)
     val raw = supabaseRaw(
