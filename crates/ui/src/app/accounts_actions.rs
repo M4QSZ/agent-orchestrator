@@ -429,6 +429,7 @@ impl AgentCockpitApp {
                 cx.spawn(async move |weak_self, cx| {
                     let res = task.await;
                     let _ = weak_self.update(cx, |this, cx| {
+                this.check_new_clis(cx);
                         this.account_notice = Some(match res {
                             Ok(msg) | Err(msg) => msg,
                         });
@@ -483,6 +484,7 @@ impl AgentCockpitApp {
         cx.spawn(async move |weak_self, cx| {
             let res = task.await;
             let _ = weak_self.update(cx, |this, cx| {
+                this.check_new_clis(cx);
                 if this.account_tab == kind {
                     this.account_notice = Some(match res {
                         Ok(msg) | Err(msg) => msg,

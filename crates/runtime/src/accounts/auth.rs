@@ -286,7 +286,7 @@ pub fn open_login_with_switch(
             clear_claude_managed_key(profile);
         }
         AgentKind::OpenCode => {
-            let _ = crate::updater::ensure_engine_installed(kind);
+            crate::updater::ensure_engine_installed(kind)?;
             return connect_github_copilot_oauth(proxy);
         }
         AgentKind::Antigravity => {

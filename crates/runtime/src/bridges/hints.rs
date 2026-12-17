@@ -348,6 +348,10 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "chrome",
         "worktree",
     ];
+    if ["pin this", "pin a rule", "pin rule", "pin to chat", "pin task", "fija esto", "fijar regla", "fija la regla", "ancla esta", "fija tarea"]
+        .iter().any(|phrase| lower.contains(phrase)) {
+        return Some("[Cockpit Self-Config] For requested rules use cockpit_settings(action=rule_add, scope=chat, rule=...) and verify with rule_list. Only use scope=project for explicitly shared rules. For tasks use cockpit_tasks(get), then add to this chat without replacing unfinished steps. Verify persistence before reporting success.".into());
+    }
     let is_rule_directive = crate::pinned_rules::detect_rule_candidate(prompt, &[]).is_some();
     let has_intent = INTENT_VERBS.iter().any(|v| lower.contains(v));
     let has_target = TARGETS.iter().any(|t| lower.contains(t));
@@ -358,4 +362,12 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "[Cockpit Self-Config] Use cockpit_settings to apply requested persistent preferences: get/set, project_get/project_set or rule_list/rule_add/rule_remove/rule_clear. Use scope=chat for this conversation, scope=project only for shared project rules."
             .to_string(),
     )
+}
+
+#[test]
+fn explicit_chat_pins_are_actionable() {
+    for prompt in ["pin this to chat", "fija esto en el chat"] {
+        let hint = cockpit_self_config_hint(prompt).unwrap();
+        assert!(hint.contains("rule_add") && hint.contains("scope=chat") && hint.contains("cockpit_tasks"));
+    }
 }

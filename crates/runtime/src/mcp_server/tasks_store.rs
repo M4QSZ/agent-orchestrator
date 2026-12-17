@@ -292,7 +292,7 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     #[cfg(test)]
     let thread = format!("{thread}:{:?}", std::thread::current().id());
     // Delegates inherit their parent's thread ID. Never let them replace its plan.
-    let persist_path = if read_only || depth > 0 {
+    let persist_path = if read_only || depth > 0 || thread.trim().is_empty() {
         None
     } else {
         match tasks_jsonl_path() {

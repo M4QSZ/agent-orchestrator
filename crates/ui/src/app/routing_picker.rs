@@ -38,6 +38,40 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn check_new_clis(&mut self, cx: &mut Context<Self>) {
+        if crate::showcase_mode() { return; }
+        let scan = cx.background_spawn(async {
+            let mut detected = [false; 4];
+            for kind in [AgentKind::ClaudeCode, AgentKind::CodexCli, AgentKind::Antigravity, AgentKind::OpenCode] {
+                detected[kind_slot(kind)] = orchestrator_runtime::updater::is_engine_cli_installed(kind);
+            }
+            let file = orchestrator_runtime::skills::app_data_dir().join("seen-clis.json");
+            let seen = std::fs::read(&file).ok()
+                .and_then(|data| serde_json::from_slice::<[bool; 4]>(&data).ok())
+                .unwrap_or_default();
+            (file, seen, detected)
+        });
+        cx.spawn(async move |weak, cx| {
+            let (file, seen, detected) = scan.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.detected_clis = Some(detected);
+                let new = detected.iter().enumerate().any(|(i, installed)| {
+                    *installed && !seen[i] && !this.account_telemetry[i].as_ref().is_some_and(|a| a.logged_in)
+                });
+                if new && matches!(this.active_modal, None | Some(ActiveModal::WhatsNew))
+                    && this.onboarding_connecting.is_none() && this.account_busy.is_none() {
+                    this.active_modal = Some(ActiveModal::Onboarding);
+                }
+                if !new || matches!(this.active_modal, Some(ActiveModal::Onboarding | ActiveModal::Accounts)) {
+                    if let Ok(data) = serde_json::to_vec(&detected) {
+                        let _ = std::fs::write(file, data);
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(in crate::app) fn start_onboarding_engine_connect(&mut self, kind: AgentKind, free_zero_config: bool, cx: &mut Context<Self>) {
         if self.onboarding_connecting.is_some() {
             return;
@@ -92,6 +126,7 @@ impl AgentCockpitApp {
             let res = task.await;
             let _ = weak_self.update(cx, |this, cx| {
                 this.onboarding_connecting = None;
+                this.check_new_clis(cx);
                 if res.is_ok() {
                     let _ = bridges::regenerate_mcp_file(
                         &this.bridge_state,

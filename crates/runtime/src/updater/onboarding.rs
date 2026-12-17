@@ -159,10 +159,10 @@ fn resolve_brew_bin() -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn run_brew_install(formula: &str) -> Result<(), String> {
-    let Some(brew) = resolve_brew_bin() else {
-        return Err(format!(
-            "No se encontró Homebrew (`brew`) para instalar `{formula}` automáticamente."
-        ));
+    let brew = match resolve_brew_bin() {
+        Some(bin) => bin,
+        None if formula == "node" => install_homebrew()?,
+        None => return Err("Homebrew is unavailable".into()),
     };
     let out = Command::new(brew)
         .args(["install", formula])
@@ -215,6 +215,55 @@ fn resolve_agy_bin() -> Option<PathBuf> {
     None
 }
 
+// Only start Installer for an explicit CLI setup. Never solicit or store an admin password.
+#[cfg(target_os = "macos")]
+fn install_homebrew() -> Result<PathBuf, String> {
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(180)).build();
+    let release = agent.get("https://api.github.com/repos/Homebrew/brew/releases/latest")
+        .set("User-Agent", "Cockpit-Setup").call().map_err(|e| e.to_string())?;
+    let json: serde_json::Value = serde_json::from_reader(release.into_reader()).map_err(|e| e.to_string())?;
+    let pkg = json["assets"].as_array().and_then(|a| a.iter().find(|v| v["name"] == "Homebrew.pkg"))
+        .ok_or("Homebrew.pkg unavailable")?;
+    let url = pkg["browser_download_url"].as_str()
+        .filter(|s| s.starts_with("https://github.com/Homebrew/brew/releases/download/"))
+        .ok_or("Invalid Homebrew release URL")?;
+    let digest = pkg["digest"].as_str().and_then(|v| v.strip_prefix("sha256:")).ok_or("Missing Homebrew checksum")?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("Homebrew.pkg");
+    let mut download = agent.get(url).call().map_err(|e| e.to_string())?.into_reader();
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    std::io::copy(&mut download, &mut file).map_err(|e| e.to_string())?;
+    drop(file);
+    super::ota::verify_archive_sha256(&path, Some(digest))?;
+    if !Command::new("/usr/sbin/spctl").args(["--assess", "--type", "install"]).arg(&path)
+        .status().map_err(|e| e.to_string())?.success() {
+        return Err("macOS could not verify Homebrew.pkg".into());
+    }
+    if !Command::new("/usr/bin/open").args(["-W", "-n"]).arg(path)
+        .status().map_err(|e| e.to_string())?.success() {
+        return Err("Unable to start macOS Installer".into());
+    }
+    resolve_brew_bin().ok_or_else(|| "Finish Homebrew installation and retry.".into())
+}
+
+#[cfg(target_os = "linux")]
+fn install_linux_node() -> Result<(), String> {
+    let manager = ["/usr/bin/apt-get", "/usr/bin/dnf", "/usr/bin/pacman"]
+        .into_iter().find(|p| std::path::Path::new(p).is_file())
+        .ok_or("Automatic setup requires apt, dnf or pacman.")?;
+    let args = if manager.ends_with("pacman") { ["-S", "--needed", "--noconfirm"] }
+        else { ["install", "-y", "--"] };
+    if !Command::new("/usr/bin/pkexec").arg(manager).args(args).args(["nodejs", "npm"])
+        .status().map_err(|e| format!("Node.js setup requires PolicyKit: {e}"))?.success() {
+        return Err("Node.js setup cancelled or failed.".into());
+    }
+    Ok(())
+}
+
+fn check_install_result(bin: &str, found: bool) -> Result<bool, String> {
+    if found { Ok(true) } else { Err(format!("Setup finished but {bin} was not detected. Retry setup.")) }
+}
+
 /// Garantiza que `npm` (Node.js LTS) esté disponible usando `winget` (Windows) o `brew` (macOS).
 fn ensure_npm_ready() -> Result<Command, String> {
     if let Some(npm) = npm_command() {
@@ -225,6 +274,8 @@ fn ensure_npm_ready() -> Result<Command, String> {
     }
     #[cfg(target_os = "macos")]
     run_brew_install("node")?;
+    #[cfg(target_os = "linux")]
+    install_linux_node()?;
     npm_command().ok_or_else(|| {
         "No se encontró `npm`. Instala Node.js LTS en tu sistema y vuelve a intentar.".into()
     })
@@ -257,19 +308,32 @@ pub fn ensure_engine_installed(kind: AgentKind) -> Result<bool, String> {
         if resolve_agy_bin().is_some() {
             return Ok(false);
         }
-        if cfg!(windows) {
-            run_winget_silent("Google.AntigravityCLI")?;
-            return Ok(true);
+        #[cfg(windows)]
+        run_winget_silent("Google.AntigravityCLI")?;
+        #[cfg(unix)]
+        {
+            let response = ureq::get("https://antigravity.google/cli/install.sh")
+                .timeout(std::time::Duration::from_secs(60)).call().map_err(|e| e.to_string())?;
+            if !response.get_url().starts_with("https://") { return Err("Insecure installer URL".into()); }
+            let script = response.into_string().map_err(|e| e.to_string())?;
+            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let path = dir.path().join("install.sh");
+            std::fs::write(&path, script).map_err(|e| e.to_string())?;
+            let status = Command::new("/bin/bash").arg(path).current_dir(dir.path())
+                .stdin(std::process::Stdio::null()).status().map_err(|e| e.to_string())?;
+            if !status.success() { return Err("Google CLI installation failed.".into()); }
         }
-        return Err(
-            "Instala Antigravity CLI (`agy`) siguiendo la guía de tu sistema (Linux/macOS) y reintenta."
-                .into(),
-        );
+        return check_install_result(bin, is_engine_cli_installed(kind));
     }
     if cli_exists(bin) {
         return Ok(false);
     }
     let mut npm = ensure_npm_ready()?;
+    #[cfg(unix)]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("Missing home directory")?);
+        npm.env("npm_config_prefix", home.join(".local")).current_dir(home);
+    }
     let pkg = match kind {
         AgentKind::ClaudeCode => "@anthropic-ai/claude-code",
         AgentKind::CodexCli => "@openai/codex",
@@ -289,7 +353,7 @@ pub fn ensure_engine_installed(kind: AgentKind) -> Result<bool, String> {
             .unwrap_or("falló la instalación");
         return Err(format!("No se pudo instalar `{bin}` automáticamente: {snippet}"));
     }
-    Ok(true)
+    check_install_result(bin, is_engine_cli_installed(kind))
 }
 
 #[cfg(test)]
@@ -367,4 +431,10 @@ mod tests {
 /// Instala `agy` y `uv` si faltan, registra el puente MCP de Cockpit y lanza el acceso con Google.
 pub fn launch_agy_google_login() -> Result<String, String> {
     crate::accounts::open_login(AgentKind::Antigravity, None, None)
+}
+
+#[test]
+fn failed_detection_after_install_is_not_success() {
+    assert!(check_install_result("codex", false).is_err());
+    assert_eq!(check_install_result("codex", true), Ok(true));
 }

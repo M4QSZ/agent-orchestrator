@@ -2,6 +2,36 @@ use super::*;
 use crate::readability::ui_px;
 use workspace_state::spaces::{Appearance, Spaces};
 
+const ICONS: &[(&str, LucideIconName)] = &[
+    ("hash", LucideIconName::Hash),
+    ("sparkles", LucideIconName::Sparkles),
+    ("flame", LucideIconName::Flame),
+    ("zap", LucideIconName::Zap),
+    ("folder", LucideIconName::FolderOpen),
+    ("calendar", LucideIconName::Calendar),
+    ("users", LucideIconName::Users),
+    ("bell", LucideIconName::Bell),
+    ("file", LucideIconName::FileText),
+    ("clock", LucideIconName::Clock),
+    ("dollar", LucideIconName::CircleDollarSign),
+    ("headphones", LucideIconName::Headphones),
+    ("list", LucideIconName::List),
+    ("message", LucideIconName::MessageSquare),
+    ("palette", LucideIconName::Palette),
+    ("image", LucideIconName::Image),
+];
+
+pub(super) fn project_glyph(key: &str) -> Option<LucideIconName> {
+    ICONS.iter().find(|(name, _)| *name == key).map(|(_, icon)| icon.clone())
+}
+
+fn space_mark(value: &str) -> gpui::AnyElement {
+    match value.strip_prefix(':').and_then(project_glyph) {
+        Some(icon) => Icon::new(icon).size(ui_px(15.)).into_any_element(),
+        None => div().max_w(ui_px(32.)).truncate().text_xs().child(value.to_owned()).into_any_element(),
+    }
+}
+
 impl AgentCockpitApp {
     pub(super) fn in_space(&self, path: &Path) -> bool {
         self.spaces.owner(path) == self.spaces.active
@@ -176,19 +206,18 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let label = crate::i18n::tr(lang, "Spaces", "Espacios");
         let current = self.spaces.current();
-        let title = if tight {
-            current.icon.clone()
-        } else if self.spaces.items.len() == 1 && current.name == "General" {
-            format!("{} {}", current.icon, label)
+        let title = if self.spaces.items.len() == 1 && current.name == "General" {
+            label.to_string()
         } else {
-            format!("{} {}", current.icon, current.name)
+            current.name.clone()
         };
         let tip = format!("{} · {}", label, current.name);
         style_menu_popover(Popover::new("spaces").anchor(Anchor::TopRight), cx.theme().is_dark())
             .trigger(Button::new("spaces-toggle").xsmall().ghost().rounded_full()
                 .accessibility_label(tip.clone()).tooltip(tip)
                 .child(h_flex().gap_1().items_center()
-                    .child(div().max_w(ui_px(if tight {24.} else {100.})).truncate().text_xs().child(title))
+                    .child(space_mark(&current.icon))
+                    .when(!tight, |r| r.child(div().max_w(ui_px(100.)).truncate().text_xs().child(title)))
                     .child(Icon::new(LucideIconName::ChevronDown).xsmall())))
             .content(move |_, window, pop_cx| {
                 let muted = pop_cx.theme().muted_foreground;
@@ -202,6 +231,43 @@ impl AgentCockpitApp {
                 let movable = !app.active_thread_ref().is_some_and(|t| t.is_assistant_bot)
                     && (!general || app.active_thread_ref().is_some_and(|t| !t.is_running()));
                 let (name,icon,rules) = (app.space_name.clone(), app.space_icon.clone(), app.space_rules.clone());
+                let project = app.working_dir.to_string_lossy().into_owned();
+                let picker = |for_project: bool| {
+                    let selected = if for_project {
+                        app.spaces.project_icons.get(&project).cloned().unwrap_or_default()
+                    } else {
+                        icon.read(pop_cx).value().trim_start_matches(':').to_owned()
+                    };
+                    h_flex().flex_wrap().gap_1p5().children(ICONS.iter().enumerate().map(|(i, (key, glyph))| {
+                        let key = *key;
+                        let update = view.clone();
+                        let path = project.clone();
+                        let field = icon.clone();
+                        let picked = selected == key;
+                        div().id(("icon-choice", i + if for_project { 16 } else { 0 }))
+                            .size(ui_px(30.)).rounded_full().flex().items_center().justify_center()
+                            .bg(hover).border_1().border_color(if picked { primary } else { muted.opacity(0.18) })
+                            .text_color(if picked { primary } else { muted }).cursor_pointer()
+                            .hover(move |s| s.border_color(primary).text_color(primary))
+                            .child(Icon::new(glyph.clone()).size(ui_px(15.)))
+                            .on_click(move |_, w, cx| {
+                                update.update(cx, |a, cx| {
+                                    if for_project {
+                                        if a.spaces.project_icons.get(&path).is_some_and(|value| value == key) { a.spaces.project_icons.remove(&path); }
+                                        else { a.spaces.project_icons.insert(path.clone(), key.into()); }
+                                    } else {
+                                        let value = format!(":{key}");
+                                        field.update(cx, |i,cx| i.set_value(value.clone(),w,cx));
+                                        a.spaces.current_mut().icon = value;
+                                    }
+                                    a.save_workspace_snapshot();
+                                    cx.notify();
+                                });
+                            })
+                    }))
+                };
+                let space_picker = picker(false);
+                let project_picker = picker(true);
                 let create = view.clone();
                 let save = view.clone();
                 let toggle = view.clone();
@@ -226,7 +292,7 @@ impl AgentCockpitApp {
                             .child(h_flex().id(("switch-space",ix)).flex_1().min_w_0().px_2().py_1p5()
                                 .gap_2().items_center().rounded(crate::theme::radius::control()).cursor_pointer()
                                 .hover(move |s|s.bg(hover)).text_xs()
-                                .child(div().max_w(ui_px(32.)).truncate().child(item.icon))
+                                .child(space_mark(&item.icon))
                                 .child(div().flex_1().truncate().child(item.name))
                                 .when(active==id,|r|r.child(Icon::new(LucideIconName::Check).xsmall().text_color(primary)))
                                 .on_click(pop_cx.listener(move |pop,_,w,cx| {
@@ -242,8 +308,12 @@ impl AgentCockpitApp {
                                 }))))
                     }))
                     .child(menu_section_header(crate::i18n::tr(lang,"Current space","Espacio actual"),muted))
-                    .child(h_flex().gap_2().child(div().w(ui_px(62.)).child(Input::new(&icon).small()))
+                    .child(space_picker)
+                    .child(h_flex().gap_2().child(div().w(ui_px(90.)).child(Input::new(&icon).small()))
                         .child(div().flex_1().child(Input::new(&name).small())))
+                    .when(!general && movable, |v| v
+                        .child(menu_section_header(crate::i18n::tr(lang,"Project icon · click again to reset","Icono del proyecto · repite para quitar"),muted))
+                        .child(project_picker))
                     .child(div().w_full().h(ui_px(82.)).child(Textarea::new(&rules).w_full().h_full()))
                     .child(div().text_xs().text_color(muted).whitespace_normal().child(crate::i18n::tr(lang,
                         "Use an emoji or initials. Theme changes apply here. Assistants are shared.",

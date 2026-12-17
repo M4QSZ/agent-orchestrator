@@ -963,6 +963,7 @@ impl AgentCockpitApp {
             })),
             ui_language,
             onboarding_notice: None,
+            detected_clis: None,
             onboarding_connecting: None,
             custom_models: models::load_custom_models(),
             discovered_models: models::load_discovered_models(),
@@ -1362,6 +1363,7 @@ impl AgentCockpitApp {
         app.load_space_fields(window, cx);
         app.restore_bot_threads();
         app.restore_companions(window, cx);
+        app.check_new_clis(cx);
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {
             if !has_saved_ws {
@@ -1370,25 +1372,7 @@ impl AgentCockpitApp {
                 app.simple_mode = true;
                 app.auto_mode = app.coordinator_mode;
                 app.sidebar_open = false;
-                cx.spawn(async move |weak_self, cx| {
-                    let status = cx
-                        .background_executor()
-                        .spawn(async { orchestrator_runtime::updater::inspect_onboarding_status() })
-                        .await;
-                    if status.agy_installed || status.claude_installed || status.codex_installed || status.opencode_installed {
-                        let _ = weak_self.update(cx, |this, cx| {
-                            if this.active_modal == Some(ActiveModal::Onboarding)
-                                && this.threads.is_empty()
-                                && this.simple_mode
-                            {
-                                this.simple_mode = false;
-                                this.sidebar_open = true;
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .detach();
+
             }
             app.active_modal = Some(ActiveModal::Onboarding);
             orchestrator_runtime::updater::mark_current_version_seen();

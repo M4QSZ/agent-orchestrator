@@ -417,52 +417,6 @@ impl Render for AgentCockpitApp {
             .then(|| self.render_right_window_controls(window, cx));
         let right_panel_top_pad = 8.0_f32;
         let header_top_inset = ui_px(8.);
-        let header_scrim_solid_h: f32 = 44.0;
-        // Two-stage eased top scrim (shoulder + feathered tail) so scrolled chat text
-        // dissolves softly beneath the floating project/chat breadcrumb without a hard seam.
-        let top_fade_mid = gpui::Hsla { alpha: 0.36, ..bg_opaque };
-        let top_fade_upper = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(bg_opaque, 0.0),
-            gpui::linear_color_stop(top_fade_mid, 1.0),
-        );
-        let top_fade_lower = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(top_fade_mid, 0.0),
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
-        );
-        // Dark frosted progressive top scrim (3-stage eased curve) so scrolled chat text
-        // dissolves cleanly beneath the borderless header breadcrumb & bare icons — no pills needed.
-        let split_active = self
-            .split_thread
-            .is_some_and(|sid| Some(sid) != self.active_thread);
-        let glass_top_total_h: f32 = if split_active { 45.0 } else { 72.0 };
-        let (glass_top_h1, glass_top_h2, glass_top_h3, glass_top_a1, glass_top_a2) = if split_active {
-            (25.0_f32, 11.0_f32, 9.0_f32, 0.80_f32, 0.36_f32)
-        } else {
-            (36.0_f32, 18.0_f32, 18.0_f32, 0.78_f32, 0.28_f32)
-        };
-        let (glass_top_c0, glass_top_c1, glass_top_c2) = (
-            gpui::Hsla { alpha: 0.90, ..bg_opaque },
-            gpui::Hsla { alpha: glass_top_a1, ..bg_opaque },
-            gpui::Hsla { alpha: glass_top_a2, ..bg_opaque },
-        );
-        let glass_top_c3 = gpui::Hsla { alpha: 0.0, ..bg_opaque };
-        let glass_top_fade_1 = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(glass_top_c0, 0.0),
-            gpui::linear_color_stop(glass_top_c1, 1.0),
-        );
-        let glass_top_fade_2 = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(glass_top_c1, 0.0),
-            gpui::linear_color_stop(glass_top_c2, 1.0),
-        );
-        let glass_top_fade_3 = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(glass_top_c2, 0.0),
-            gpui::linear_color_stop(glass_top_c3, 1.0),
-        );
         let has_chat_bottom_fade = self.project_hub_dir.is_none()
             && self
                 .active_thread_ref()
@@ -503,7 +457,7 @@ impl Render for AgentCockpitApp {
                 }),
                 left_gutter_w: if docked_sidebar_open { f64::from(sidebar_w) } else { 0.0 },
                 right_gutter_w: if self.right_panel_open { f64::from(right_panel_w) } else { 0.0 },
-                top_scrim_h: if chat_translucent { f64::from(glass_top_total_h) } else { 0.0 },
+                top_scrim_h: 0.0,
                 bottom_scrim_h: if has_chat_bottom_fade && chat_translucent {
                     f64::from(bottom_fade_h)
                 } else {
@@ -578,71 +532,6 @@ impl Render for AgentCockpitApp {
             .min_w_0()
             .min_h_0()
             .child(main_chat_el)
-            .when(!chat_translucent, |p| {
-                // Opaque / Fullscreen: solid titlebar safe band + 2-stage eased fade so
-                // scrolled chat prose dissolves seamlessly beneath the header.
-                p.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(ui_px(header_scrim_solid_h))
-                        .bg(bg_opaque),
-                )
-                .when(!split_active, |p| {
-                    p.child(
-                        div()
-                            .absolute()
-                            .top(ui_px(header_scrim_solid_h))
-                            .left_0()
-                            .right_0()
-                            .h(ui_px(8.))
-                            .bg(top_fade_upper),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(ui_px(header_scrim_solid_h + 8.))
-                            .left_0()
-                            .right_0()
-                            .h(ui_px(12.))
-                            .bg(top_fade_lower),
-                    )
-                })
-            })
-            .when(chat_translucent, |p| {
-                // Translucent Glass/Blur: dark frosted progressive top fade strictly scoped to
-                // the center chat column so scrolled text softens behind header controls without
-                // ever slicing across the floating right panel.
-                p.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(ui_px(glass_top_h1))
-                        .bg(glass_top_fade_1),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(ui_px(glass_top_h1))
-                        .left_0()
-                        .right_0()
-                        .h(ui_px(glass_top_h2))
-                        .bg(glass_top_fade_2),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(ui_px(glass_top_h1 + glass_top_h2))
-                        .left_0()
-                        .right_0()
-                        .h(ui_px(glass_top_h3))
-                        .bg(glass_top_fade_3),
-                )
-            })
             // Floating transparent titlebar overlay strictly scoped to the chat column.
             .child(
                 div()

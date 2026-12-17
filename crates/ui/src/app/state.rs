@@ -141,6 +141,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _window_activation_sub: Option<gpui::Subscription>,
     pub(in crate::app) ui_language: crate::i18n::UiLanguage,
     pub(in crate::app) onboarding_notice: Option<String>,
+    pub(in crate::app) detected_clis: Option<[bool; 4]>,
     pub(in crate::app) onboarding_connecting: Option<AgentKind>,
     pub(in crate::app) custom_models: Vec<CustomModel>,
     pub(in crate::app) discovered_models: Vec<DiscoveredModel>,

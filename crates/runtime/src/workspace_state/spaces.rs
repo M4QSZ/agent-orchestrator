@@ -8,6 +8,7 @@ pub struct Spaces {
     pub active: u64,
     pub items: Vec<Space>,
     pub projects: BTreeMap<String, u64>,
+    pub project_icons: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +107,15 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_icons_survive_workspace_reload_without_changing_space() {
+        let mut spaces = Spaces::default().restore();
+        spaces.project_icons.insert("demo".into(), "flame".into());
+        let restored: Spaces = serde_json::from_str(&serde_json::to_string(&spaces).unwrap()).unwrap();
+        assert_eq!(restored.project_icons["demo"], "flame");
+        assert_eq!(restored.owner(Path::new("demo")), 0);
+        assert!(!restored.project_icons.contains_key("other"));
+    }
     #[test]
     fn legacy_workspace_and_space_preferences_round_trip() {
         let legacy: super::super::SavedWorkspaceState = serde_json::from_str("{}").unwrap();

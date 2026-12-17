@@ -828,6 +828,8 @@ impl AgentCockpitApp {
         } else {
             count.saturating_sub(visible_limit)
         };
+        let project_icon = self.spaces.project_icons.get(folder.to_string_lossy().as_ref())
+            .and_then(|key| super::spaces::project_glyph(key));
         let f_more = folder.clone();
         let f_toggle = folder.clone();
         let f_dbl = folder.clone();
@@ -985,7 +987,10 @@ impl AgentCockpitApp {
                                         muted,
                                     )
                                 };
-                                gpui::svg()
+                                if let Some(icon) = project_icon {
+                                    Icon::new(icon).size(ui_px(NAV_ICON)).text_color(folder_col).into_any_element()
+                                } else {
+                                    gpui::svg()
                                     .data(if is_expanded || is_cur_folder {
                                         SIDEBAR_FOLDER_OPEN_SVG
                                     } else {
@@ -993,7 +998,8 @@ impl AgentCockpitApp {
                                     })
                                     .size(ui_px(NAV_ICON))
                                     .flex_shrink_0()
-                                    .text_color(folder_col)
+                                    .text_color(folder_col).into_any_element()
+                                }
                             })
                             .child(
                                 div()

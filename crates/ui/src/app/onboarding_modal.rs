@@ -236,6 +236,7 @@ impl AgentCockpitApp {
                                     .as_ref()
                                     .is_some_and(|t| t.logged_in);
                                 let is_busy = connecting_kind == Some(kind);
+                                let installed = self.detected_clis.map(|v| v[kind_slot(kind)]);
                                 let brand = crate::usage_ring::brand_accent_for_model(kind, "", is_dark);
                                 let dot_col = if ready { theme_pal.ok } else { rgba(0x71717a99) };
                                 let icon_el = match kind {
@@ -310,13 +311,21 @@ impl AgentCockpitApp {
                                                             .text_size(ui_px(11.))
                                                             .text_color(muted)
                                                             .truncate()
-                                                            .child(desc),
+                                                            .child(match (ready, installed) {
+                                                                (false, Some(true)) => crate::i18n::t("CLI detected. Activate to connect.", "CLI detectada. Actívala para conectar."),
+                                                                (false, Some(false)) if kind == AgentKind::Antigravity => crate::i18n::t("Install Google CLI, then sign in", "Instala la CLI de Google e inicia sesión"),
+                                                                (false, Some(false)) if cfg!(target_os = "macos") => crate::i18n::t("Installs Homebrew and Node if needed", "Instala Homebrew y Node si faltan"),
+                                                                (false, Some(false)) => crate::i18n::t("Installs Node and the CLI if needed", "Instala Node y la CLI si faltan"),
+                                                                _ => desc,
+                                                            }),
                                                     ),
                                             ),
                                     )
                                     .child(
                                         Button::new(("onboard-connect-engine", ix))
                                             .xsmall()
+                                            .rounded_full()
+                                            .disabled(connecting_kind.is_some())
                                             .loading(is_busy)
                                             .when(!ready && free_zero && !any_ready, |b| b.primary())
                                             .when(!ready && !(free_zero && !any_ready), |b| b.outline())
@@ -326,7 +335,11 @@ impl AgentCockpitApp {
                                             } else if ready {
                                                 crate::i18n::t("Reconnect", "Reconectar")
                                             } else {
-                                                btn_label
+                                                match installed {
+                                                    Some(true) => crate::i18n::t("Activate CLI", "Activar CLI"),
+                                                    Some(false) => crate::i18n::t("Install & connect", "Instalar y conectar"),
+                                                    None => btn_label,
+                                                }
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.start_onboarding_engine_connect(kind, free_zero, cx);

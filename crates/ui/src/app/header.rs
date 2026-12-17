@@ -231,9 +231,6 @@ impl AgentCockpitApp {
                         )
                     })
                     .when(!is_tight && !personal, |row| {
-                        // Top header has a full-width safe scrim + feathered fade, so the
-                        // breadcrumb can use available left header width cleanly without ever
-                        // colliding with scrolled chat prose or right controls.
                         let breadcrumb_cap = if is_compact {
                             (chat_area_w * 0.44).clamp(110.0, 200.0)
                         } else {

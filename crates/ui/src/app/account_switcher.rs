@@ -325,7 +325,11 @@ impl AgentCockpitApp {
                                     } else if telemetry.logged_in {
                                         crate::i18n::t("Switch", "Cambiar")
                                     } else {
-                                        crate::i18n::t("Sign in", "Entrar")
+                                        match self.detected_clis.map(|v| v[kind_slot(kind)]) {
+                                            Some(false) => crate::i18n::t("Install & connect", "Instalar y conectar"),
+                                            Some(true) => crate::i18n::t("Activate CLI", "Activar CLI"),
+                                            None => crate::i18n::t("Sign in", "Entrar"),
+                                        }
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.login_current_account(cx);
