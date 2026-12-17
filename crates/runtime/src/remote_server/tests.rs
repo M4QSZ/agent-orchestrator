@@ -806,3 +806,91 @@ async fn mcp_route_enforces_auth_blocks_tunneled_and_dns_rebinding() {
 
     let _ = srv_handle.await;
 }
+
+#[tokio::test]
+async fn mesh_e2ee_honors_if_none_match_and_returns_304_with_etag() {
+    use crate::mesh_crypto::{
+        MESH_VERSION, MeshRequestEnvelope, MeshResponseEnvelope, generate_mesh_key,
+        generate_nonce, open_json, req_aad, res_aad, seal_json_with_nonce, wrap_key_at_rest,
+    };
+    let host_secret = vec![7u8; 32];
+    let dev_id = AgentId::new();
+    let token = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let sig = URL_SAFE_NO_PAD.encode(mac(&host_secret, &token).finalize().into_bytes());
+    let (mesh_key, _) = generate_mesh_key();
+    let mesh_key_enc = wrap_key_at_rest(&host_secret, &dev_id.to_string(), &mesh_key).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let mut st = empty_state(host_secret);
+    st.rev = 7;
+    st.snapshot = Arc::new(Bytes::from_static(b"{\"rev\":7}"));
+    st.devices.push(Device {
+        id: dev_id,
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc,
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let node_id = crate::p2p_iroh::load_or_create_identity().node_id;
+    let lan_ip: IpAddr = "127.0.0.1".parse().unwrap();
+
+    // 1. First request without if_none_match -> 200 with ETag + trusted + pending_device_requests.
+    let (nonce_raw, nonce_b64) = generate_nonce();
+    let inner1 = json!({
+        "method": "GET",
+        "path": "/v1/state",
+        "token": token,
+    });
+    let aad1 = req_aad(&node_id, &dev_id.to_string(), now, &nonce_b64);
+    let (n1, ct1) = seal_json_with_nonce(&mesh_key, aad1.as_bytes(), &nonce_raw, &inner1).unwrap();
+    let env1 = serde_json::to_vec(&MeshRequestEnvelope {
+        v: MESH_VERSION,
+        dev: dev_id.to_string(),
+        ts: now,
+        nonce: n1,
+        ct: ct1,
+    })
+    .unwrap();
+    let resp1 = remote.handle_mesh_envelope(&env1, lan_ip).await;
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let env_res1: MeshResponseEnvelope =
+        serde_json::from_slice(&resp1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let r_aad1 = res_aad(&node_id, &dev_id.to_string(), env_res1.ts, &nonce_b64);
+    let dec1: Value = open_json(&mesh_key, r_aad1.as_bytes(), &env_res1.nonce, &env_res1.ct).unwrap();
+    assert_eq!(dec1["status"], 200);
+    let etag = dec1["etag"].as_str().expect("etag must be present").to_string();
+    assert_eq!(etag, "\"rev-7-t1-p0\"");
+    let state_json: Value = serde_json::from_str(dec1["body"].as_str().unwrap()).unwrap();
+    assert_eq!(state_json["trusted"], true);
+    assert_eq!(state_json["pending_device_requests"], 0);
+
+    // 2. Second request with matching if_none_match -> 304 Not Modified with same ETag.
+    let (nonce_raw2, nonce_b642) = generate_nonce();
+    let inner2 = json!({
+        "method": "GET",
+        "path": "/v1/state",
+        "token": token,
+        "if_none_match": etag,
+    });
+    let aad2 = req_aad(&node_id, &dev_id.to_string(), now, &nonce_b642);
+    let (n2, ct2) = seal_json_with_nonce(&mesh_key, aad2.as_bytes(), &nonce_raw2, &inner2).unwrap();
+    let env2 = serde_json::to_vec(&MeshRequestEnvelope {
+        v: MESH_VERSION,
+        dev: dev_id.to_string(),
+        ts: now,
+        nonce: n2,
+        ct: ct2,
+    })
+    .unwrap();
+    let resp2 = remote.handle_mesh_envelope(&env2, lan_ip).await;
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let env_res2: MeshResponseEnvelope =
+        serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let r_aad2 = res_aad(&node_id, &dev_id.to_string(), env_res2.ts, &nonce_b642);
+    let dec2: Value = open_json(&mesh_key, r_aad2.as_bytes(), &env_res2.nonce, &env_res2.ct).unwrap();
+    assert_eq!(dec2["status"], 304);
+    assert_eq!(dec2["etag"], "\"rev-7-t1-p0\"");
+}

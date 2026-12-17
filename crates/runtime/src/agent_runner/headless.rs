@@ -18,7 +18,7 @@ use super::invocation::build_headless_invocation;
 #[cfg(target_os = "windows")]
 use super::proxy::CREATE_NO_WINDOW;
 use super::proxy::{AgentInputCommand, RunningAgent, inherited_proxy_value, proxy_changes};
-use super::pty::emit_normalized_line;
+use super::pty::{emit_normalized_line, emit_normalized_line_with_cleaned};
 use super::resolve_cli::ensure_cli_installed;
 use super::stream_meta::terminal_headless_result_ok;
 
@@ -177,13 +177,18 @@ pub fn spawn_agent_headless(
             let mut parse_state = StreamParseState::default();
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let cleaned = AnsiParser::strip_ansi(&line);
+                let cleaned = if AnsiParser::contains_ansi_or_cr(&line) {
+                    std::borrow::Cow::Owned(AnsiParser::strip_ansi(&line))
+                } else {
+                    std::borrow::Cow::Borrowed(line.as_str())
+                };
                 let term_ok = terminal_headless_result_ok(kind, &cleaned);
-                emit_normalized_line(
+                emit_normalized_line_with_cleaned(
                     agent_id,
                     kind,
                     StreamChannel::Stdout,
                     &line,
+                    &cleaned,
                     &mut parse_state,
                     &tx,
                 );
@@ -234,8 +239,11 @@ pub fn spawn_agent_headless(
         // deterministically reaps the agent and all MCP children (-PGID).
         let _pgid_guard = pgid_guard;
         let mut hb_tick = tokio::time::interval(std::time::Duration::from_secs(2));
-        let mut hide_tick = tokio::time::interval(std::time::Duration::from_millis(40));
-        let hide_child_consoles = cfg!(target_os = "windows") && child_pid != 0;
+        const HIDE_BACKOFF_MS: [u64; 4] = [50, 150, 350, 600];
+        let mut hide_child_consoles = cfg!(target_os = "windows") && child_pid != 0;
+        let mut hide_step: usize = 0;
+        let mut hide_deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_millis(HIDE_BACKOFF_MS[0]);
         #[cfg(windows)]
         let reap_child_tree = move |root_handle_live: bool| {
             // Tokio releases its process handle on wait. A duplicate keeps the Windows
@@ -259,11 +267,18 @@ pub fn spawn_agent_headless(
         loop {
             tokio::select! {
                 _ = hb_tick.tick() => { crate::coordination::heartbeat(&agent_id.to_string()); }
-                _ = hide_tick.tick(), if hide_child_consoles => {
+                _ = tokio::time::sleep_until(hide_deadline), if hide_child_consoles => {
                     let _ = crate::pc_control::hide_new_console_windows_for_roots(
                         &[child_pid],
                         &mut ignored_consoles,
                     );
+                    hide_step += 1;
+                    if hide_step < HIDE_BACKOFF_MS.len() {
+                        hide_deadline = tokio::time::Instant::now()
+                            + std::time::Duration::from_millis(HIDE_BACKOFF_MS[hide_step]);
+                    } else {
+                        hide_child_consoles = false;
+                    }
                 }
                 res = &mut terminal_rx, if !terminal_rx_done => {
                     terminal_rx_done = true;

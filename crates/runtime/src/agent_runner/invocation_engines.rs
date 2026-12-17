@@ -62,6 +62,8 @@ pub(super) fn codex_bridge_args(
                 let mut nested_tools = vec![
                     "cockpit_tasks",
                     "cockpit_tool_search",
+                    "cockpit_search",
+                    "cockpit_execute",
                     "cockpit_batch",
                     "cockpit_docs_lookup",
                     "cockpit_diff_radar",
@@ -232,6 +234,40 @@ pub(super) fn codex_bridge_args(
     args
 }
 
+pub(super) fn claude_readonly_allowed_tools(has_cockpit: bool, coordinator: bool) -> Vec<String> {
+    let mut ro_allowed = Vec::new();
+    if has_cockpit {
+        if coordinator {
+            ro_allowed.push("mcp__cockpit__cockpit_delegate_agent".to_string());
+        }
+        ro_allowed.extend([
+            "mcp__cockpit__fs_tree".to_string(),
+            "mcp__cockpit__fs_search".to_string(),
+            "mcp__cockpit__fs_fast_context".to_string(),
+            "mcp__cockpit__fs_read_range".to_string(),
+            "mcp__cockpit__fs_skeleton".to_string(),
+            "mcp__cockpit__fs_blast_radius".to_string(),
+            "mcp__cockpit__cockpit_app_status".to_string(),
+            "mcp__cockpit__cockpit_tasks".to_string(),
+            "mcp__cockpit__cluster".to_string(),
+            "mcp__cockpit__cockpit_list_connections".to_string(),
+            "mcp__cockpit__cockpit_terminal_status".to_string(),
+            "mcp__cockpit__cockpit_tool_search".to_string(),
+            "mcp__cockpit__cockpit_search".to_string(),
+            "mcp__cockpit__cockpit_execute".to_string(),
+            "mcp__cockpit__cockpit_batch".to_string(),
+            "mcp__cockpit__cockpit_docs_lookup".to_string(),
+            "mcp__cockpit__cockpit_diff_radar".to_string(),
+            "mcp__cockpit__cockpit_security_scan".to_string(),
+            "mcp__cockpit__cockpit_lsp".to_string(),
+            "mcp__cockpit__cockpit_web_read".to_string(),
+            "mcp__cockpit__cockpit_doc".to_string(),
+            "mcp__cockpit__cockpit_use_skill".to_string(),
+        ]);
+    }
+    ro_allowed
+}
+
 /// Construye los argumentos headless para `Claude Code`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_claude_args(
@@ -320,35 +356,10 @@ pub(super) fn push_claude_args(
     }
     if !servers.is_empty() {
         let allowed: Vec<String> = if spec.permission_profile == PermissionProfile::SafeReadOnly {
-            let mut ro_allowed = Vec::new();
-            if servers.iter().any(|s| s.id == "cockpit") {
-                if super::coordinator_enabled(spec) {
-                    ro_allowed.push("mcp__cockpit__cockpit_delegate_agent".to_string());
-                }
-                ro_allowed.extend([
-                    "mcp__cockpit__fs_tree".to_string(),
-                    "mcp__cockpit__fs_search".to_string(),
-                    "mcp__cockpit__fs_fast_context".to_string(),
-                    "mcp__cockpit__fs_read_range".to_string(),
-                    "mcp__cockpit__fs_skeleton".to_string(),
-                    "mcp__cockpit__fs_blast_radius".to_string(),
-                    "mcp__cockpit__cockpit_app_status".to_string(),
-                    "mcp__cockpit__cockpit_tasks".to_string(),
-                    "mcp__cockpit__cluster".to_string(),
-                    "mcp__cockpit__cockpit_list_connections".to_string(),
-                    "mcp__cockpit__cockpit_terminal_status".to_string(),
-                    "mcp__cockpit__cockpit_tool_search".to_string(),
-                    "mcp__cockpit__cockpit_batch".to_string(),
-                    "mcp__cockpit__cockpit_docs_lookup".to_string(),
-                    "mcp__cockpit__cockpit_diff_radar".to_string(),
-                    "mcp__cockpit__cockpit_security_scan".to_string(),
-                    "mcp__cockpit__cockpit_lsp".to_string(),
-                    "mcp__cockpit__cockpit_web_read".to_string(),
-                    "mcp__cockpit__cockpit_doc".to_string(),
-                    "mcp__cockpit__cockpit_use_skill".to_string(),
-                ]);
-            }
-            ro_allowed
+            claude_readonly_allowed_tools(
+                servers.iter().any(|s| s.id == "cockpit"),
+                super::coordinator_enabled(spec),
+            )
         } else {
             servers.iter().filter(|s| s.id == "cockpit" || spec.permission_profile == PermissionProfile::FullAutoBypass)
                 .map(|s| format!("mcp__{}", s.id)).collect()
@@ -531,6 +542,7 @@ pub(super) fn push_antigravity_args(
         denies.extend(["chrome-devtools", "playwright"]);
     }
     let extra_denies = denies.as_slice();
+    let lean_deny_external = effective_lean && !spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     match spec.permission_profile {
         PermissionProfile::SafeReadOnly => {
             args.push("--mode".into());
@@ -540,6 +552,7 @@ pub(super) fn push_antigravity_args(
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
                 super::coordinator_enabled(spec),
+                lean_deny_external,
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());
@@ -551,6 +564,7 @@ pub(super) fn push_antigravity_args(
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
                 super::coordinator_enabled(spec),
+                lean_deny_external,
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());
@@ -563,6 +577,7 @@ pub(super) fn push_antigravity_args(
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
                 super::coordinator_enabled(spec),
+                lean_deny_external,
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());

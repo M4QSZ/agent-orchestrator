@@ -52,6 +52,7 @@ impl AgentCockpitApp {
         let active_bridges = self.bridge_state.values().filter(|b| b.enabled).count();
         let total_bridges = bridges::CATALOG.len();
         let lean_on = self.lean_mcp;
+        let codemode_on = self.is_codemode_enabled();
         let active_cat = self.bridge_category_filter;
         let query = self
             .bridge_search_input
@@ -234,6 +235,20 @@ impl AgentCockpitApp {
                                         this.lean_mcp = !this.lean_mcp;
                                         this.save_workspace_snapshot();
                                         cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("switchboard-codemode")
+                                    .xsmall()
+                                    .when(codemode_on, |b| b.secondary())
+                                    .when(!codemode_on, |b| b.ghost())
+                                    .label(if codemode_on { "Code Mode: ON" } else { "Code Mode" })
+                                    .tooltip(crate::i18n::t(
+                                        "Code Mode: compresses Cockpit MCP into 2 tools (cockpit_search + cockpit_execute) to cut ~90% of schema tokens (next chat)",
+                                        "Code Mode: comprime el MCP de Cockpit en 2 tools (cockpit_search + cockpit_execute) para ahorrar ~90% de tokens de esquema (próximo chat)",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_codemode(cx);
                                     })),
                             )
                             .child(

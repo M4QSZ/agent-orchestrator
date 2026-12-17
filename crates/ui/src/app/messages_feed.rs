@@ -76,6 +76,12 @@ impl AgentCockpitApp {
                 }
             }
         }
+        {
+            let mut copy_cache = self.copy_parts_cache.borrow_mut();
+            if copy_cache.len() > 64 {
+                copy_cache.clear();
+            }
+        }
         let thread = &self.threads[t_ix];
         let turn = &thread.turns[turn_ix];
         let is_dark = cx.theme().is_dark();

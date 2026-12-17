@@ -247,34 +247,74 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::*;
+    use std::sync::{Mutex, OnceLock};
     use x11rb::{
         connection::Connection,
         protocol::xproto::{AtomEnum, ConnectionExt, MapState},
+        rust_connection::RustConnection,
     };
+
+    struct CachedX11 {
+        conn: RustConnection,
+        root: u32,
+        stacking: u32,
+        extents: Option<u32>,
+    }
+
+    impl CachedX11 {
+        fn connect() -> Option<Self> {
+            let (conn, index) = x11rb::connect(None).ok()?;
+            let root = conn.setup().roots.get(index)?.root;
+            let atom = |name: &[u8]| {
+                conn.intern_atom(true, name)
+                    .ok()?
+                    .reply()
+                    .ok()
+                    .map(|r| r.atom)
+            };
+            let stacking = atom(b"_NET_CLIENT_LIST_STACKING").filter(|id| *id != 0)?;
+            let extents = atom(b"_NET_FRAME_EXTENTS").filter(|id| *id != 0);
+            Some(Self {
+                conn,
+                root,
+                stacking,
+                extents,
+            })
+        }
+    }
+
+    static X11_CACHE: OnceLock<Mutex<Option<CachedX11>>> = OnceLock::new();
+
     pub(super) fn sample(s: Screen) -> Vec<Surface> {
         // This path is only entered for an XCB window, never native Wayland.
-        let Ok((conn, index)) = x11rb::connect(None) else {
-            return vec![];
-        };
-        let root = conn.setup().roots[index].root;
-        let atom = |name: &[u8]| {
-            conn.intern_atom(true, name)
-                .ok()?
-                .reply()
+        let mut guard = X11_CACHE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = CachedX11::connect();
+        }
+        let reply_res = {
+            let Some(cached) = guard.as_ref() else {
+                return vec![];
+            };
+            cached
+                .conn
+                .get_property(false, cached.root, cached.stacking, AtomEnum::WINDOW, 0, 512)
                 .ok()
-                .map(|r| r.atom)
+                .and_then(|c| c.reply().ok())
         };
-        let Some(stacking) = atom(b"_NET_CLIENT_LIST_STACKING").filter(|id| *id != 0) else {
+        let Some(reply) = reply_res else {
+            // Reconnect on the next sample if the X11 server restarted or dropped the socket.
+            *guard = None;
             return vec![];
         };
-        let extents = atom(b"_NET_FRAME_EXTENTS").filter(|id| *id != 0);
-        let Some(reply) = conn
-            .get_property(false, root, stacking, AtomEnum::WINDOW, 0, 512)
-            .ok()
-            .and_then(|c| c.reply().ok())
-        else {
+        let Some(cached) = guard.as_ref() else {
             return vec![];
         };
+        let conn = &cached.conn;
+        let root = cached.root;
+        let extents = cached.extents;
         let ids = reply.value32().into_iter().flatten().collect::<Vec<_>>();
         // Pipeline requests so a busy desktop doesn't cost a round trip per property.
         let requests = ids

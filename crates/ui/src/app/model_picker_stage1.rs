@@ -56,6 +56,58 @@ pub(in crate::app) fn coordinator_toggle<V: 'static>(
         .into_any_element()
 }
 
+pub(in crate::app) fn codemode_toggle<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let enabled = view.read(cx).is_codemode_enabled();
+    let pal = crate::theme::current_palette();
+    let muted = cx.theme().muted_foreground;
+    let track = if enabled { cx.theme().primary } else { muted };
+    let detail = if enabled {
+        crate::i18n::t(
+            "2-tool Cockpit MCP (-90% tokens · next chat)",
+            "MCP Cockpit en 2 tools (-90% tokens · próx. chat)",
+        )
+    } else {
+        crate::i18n::t(
+            "Full Cockpit MCP tool catalog",
+            "Catálogo completo de tools Cockpit",
+        )
+    };
+    h_flex()
+        .id("effort-codemode-toggle")
+        .role(gpui::Role::Button)
+        .focusable().tab_stop(true)
+        .aria_label(format!("Code Mode · {detail}"))
+        .aria_toggled(if enabled { gpui::Toggled::True } else { gpui::Toggled::False })
+        .focus_visible(move |s| s.bg(pal.pill_active_bg))
+        .w_full().flex_shrink_0().items_center().justify_between()
+        .gap_2().px_2().py_1p5().rounded(crate::theme::radius::control())
+        .cursor_pointer().hover(move |s| s.bg(pal.row_hover))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |app, cx| {
+                app.toggle_codemode(cx);
+            });
+            cx.notify();
+        }))
+        .child(v_flex().flex_1().min_w_0()
+            .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
+                .child("Code Mode"))
+            .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
+        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
+            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
+                crate::i18n::t("On", "Sí")
+            } else {
+                crate::i18n::t("Off", "No")
+            }))
+            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+                .items_center().when(enabled, |row| row.justify_end())
+                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
     view: Entity<AgentCockpitApp>,
@@ -392,6 +444,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
-                        .child(coordinator_toggle(view, pop_cx))
+                        .child(coordinator_toggle(view.clone(), pop_cx))
+                        .child(codemode_toggle(view, pop_cx))
                         .into_any_element()
 }

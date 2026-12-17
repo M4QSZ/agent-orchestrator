@@ -33,6 +33,35 @@ struct SharedTermState {
     running: bool,
     rows: u16,
     cols: u16,
+    last_cursor_row: Option<u16>,
+}
+
+fn plain_char_len(segs: &[StyledSegment]) -> usize {
+    segs.iter().map(|s| s.text.chars().count()).sum()
+}
+
+fn push_spaces(line: &mut Vec<StyledSegment>, count: usize) {
+    for _ in 0..count.min(80) {
+        push_styled_char(line, ' ', AnsiStyle::default());
+    }
+}
+
+fn parse_csi_cup_coords(params: &str) -> (u16, u16) {
+    if params.is_empty() {
+        return (1, 1);
+    }
+    let mut parts = params.split(';');
+    let row = parts
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+    let col = parts
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+    (row, col)
 }
 
 fn segments_to_plain(segs: &[StyledSegment]) -> String {
@@ -115,6 +144,7 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
                             '\n' => {
                                 let finished = std::mem::take(&mut st.partial);
                                 push_clean_line(st, finished);
+                                st.last_cursor_row = None;
                             }
                             '\x08' => pop_styled_char(&mut st.partial),
                             other => push_styled_char(&mut st.partial, other, seg.style),
@@ -124,6 +154,7 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
                 if sb.get(cr_pos + 1) == Some(&b'\n') {
                     let finished = std::mem::take(&mut st.partial);
                     push_clean_line(st, finished);
+                    st.last_cursor_row = None;
                     cursor = cr_pos + 2;
                 } else {
                     st.partial.clear();
@@ -136,6 +167,7 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
                             '\n' => {
                                 let finished = std::mem::take(&mut st.partial);
                                 push_clean_line(st, finished);
+                                st.last_cursor_row = None;
                             }
                             '\x08' => pop_styled_char(&mut st.partial),
                             other => push_styled_char(&mut st.partial, other, seg.style),
@@ -181,6 +213,7 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
                         flush_span(st, parser, &chunk[seg_start..i]);
                         st.lines.clear();
                         st.partial.clear();
+                        st.last_cursor_row = None;
                         i = j + 1;
                         seg_start = i;
                         continue;
@@ -194,17 +227,81 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
                         seg_start = i;
                         continue;
                     }
-                    // Windows ConPTY moves between rows via CUP (`ESC[r;cH`/`f`) or CNL (`ESC[nE`)
-                    // instead of emitting `\n`; flush the current row cleanly on row jumps.
-                    if matches!(final_b, b'H' | b'f' | b'E') {
+                    // Cursor Forward (`ESC[nC`): Windows ConPTY encodes horizontal spacing this way.
+                    if final_b == b'C' {
                         flush_span(st, parser, &chunk[seg_start..i]);
-                        let jumping_to_col1 = final_b == b'E'
-                            || params.is_empty()
-                            || !params.contains(';')
-                            || params.ends_with(";1");
-                        if jumping_to_col1 && !segments_to_plain(&st.partial).trim().is_empty() {
+                        let count = params.parse::<usize>().unwrap_or(1).clamp(1, 80);
+                        push_spaces(&mut st.partial, count);
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    // Cursor Horizontal Absolute (`ESC[nG`): column 1 resets the current line
+                    // (progress bars / spinners), while >1 pads to the target column.
+                    if final_b == b'G' {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        let col = params.parse::<usize>().unwrap_or(1).max(1);
+                        if col <= 1 {
+                            st.partial.clear();
+                        } else {
+                            let cur_len = plain_char_len(&st.partial);
+                            if col - 1 > cur_len {
+                                push_spaces(&mut st.partial, col - 1 - cur_len);
+                            }
+                        }
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    // Vertical Position Absolute (`ESC[nd`): flush row when jumping to another row.
+                    if final_b == b'd' {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        let row = params.parse::<u16>().unwrap_or(1).max(1);
+                        if st.last_cursor_row != Some(row)
+                            && !segments_to_plain(&st.partial).trim().is_empty()
+                        {
                             let finished = std::mem::take(&mut st.partial);
                             push_clean_line(st, finished);
+                        }
+                        st.last_cursor_row = Some(row);
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    // Windows ConPTY and full-screen TUIs move between rows via CUP (`ESC[r;cH`/`f`)
+                    // or CNL (`ESC[nE`) instead of emitting `\n`; flush on any row change or col-1 jump
+                    // and preserve column indentation/spacing when `col > 1`.
+                    if matches!(final_b, b'H' | b'f' | b'E') {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        if final_b == b'E' {
+                            if !segments_to_plain(&st.partial).trim().is_empty() {
+                                let finished = std::mem::take(&mut st.partial);
+                                push_clean_line(st, finished);
+                            } else {
+                                st.partial.clear();
+                            }
+                            st.last_cursor_row = None;
+                        } else {
+                            let (row, col) = parse_csi_cup_coords(params);
+                            let row_changed = st.last_cursor_row.is_some_and(|prev| prev != row);
+                            if row_changed || col == 1 {
+                                if !segments_to_plain(&st.partial).trim().is_empty() {
+                                    let finished = std::mem::take(&mut st.partial);
+                                    push_clean_line(st, finished);
+                                } else {
+                                    st.partial.clear();
+                                }
+                                if col > 1 {
+                                    push_spaces(&mut st.partial, (col as usize).saturating_sub(1));
+                                }
+                            } else {
+                                let target_col = (col as usize).saturating_sub(1);
+                                let cur_len = plain_char_len(&st.partial);
+                                if target_col > cur_len {
+                                    push_spaces(&mut st.partial, target_col - cur_len);
+                                }
+                            }
+                            st.last_cursor_row = Some(row);
                         }
                         i = j + 1;
                         seg_start = i;
@@ -467,7 +564,7 @@ impl EmbeddedTerminal {
             cmd.arg("-Command");
             // A launcher may ignore Ctrl+C, a flag inherited even across ConPTY.
             // Reset it inside this shell only. Restricted PowerShell may forbid Add-Type.
-            cmd.arg(r#"Remove-Module PSReadLine -ErrorAction SilentlyContinue; try { Add-Type -Name ConsoleSignals -Namespace Cockpit -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool ignore);' -ErrorAction Stop; [void][Cockpit.ConsoleSignals]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {}"#);
+            cmd.arg(r#"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); try { [Console]::OutputEncoding = $OutputEncoding; [Console]::InputEncoding = $OutputEncoding } catch {}; Remove-Module PSReadLine -ErrorAction SilentlyContinue; try { Add-Type -Name ConsoleSignals -Namespace Cockpit -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool ignore);' -ErrorAction Stop; [void][Cockpit.ConsoleSignals]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {}"#);
             }
             cmd.cwd(working_dir);
             cmd.env("TERM", "xterm-256color");
@@ -483,6 +580,7 @@ impl EmbeddedTerminal {
                         running: true,
                         rows: 32,
                         cols: 110,
+                        last_cursor_row: None,
                     }));
                     let revision = Arc::new(TerminalRevision::new());
                     let writer_arc: Arc<Mutex<Option<Box<dyn Write + Send>>>> =
@@ -561,6 +659,7 @@ impl EmbeddedTerminal {
             running: true,
             rows: 32,
             cols: 110,
+            last_cursor_row: None,
         }));
         let revision = Arc::new(TerminalRevision::new());
 
@@ -644,6 +743,7 @@ impl EmbeddedTerminal {
             running: true,
             rows: 32,
             cols: 110,
+            last_cursor_row: None,
         }));
         let revision = Arc::new(TerminalRevision::new());
 
@@ -772,6 +872,7 @@ impl EmbeddedTerminal {
         if let Ok(mut st) = self.state.lock() {
             st.lines.clear();
             st.partial.clear();
+            st.last_cursor_row = None;
         }
         self.revision.bump();
     }
@@ -1055,6 +1156,7 @@ mod tests {
             running: true,
             rows: 32,
             cols: 110,
+            last_cursor_row: None,
         };
         let mut parser = AnsiParser::new();
 
@@ -1088,6 +1190,44 @@ mod tests {
         assert!(
             !plain.iter().any(|l| l.contains("Windows PowerShell")),
             "OSC leaked: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn conpty_cursor_forward_indented_cup_and_cha_progress_render_cleanly() {
+        let mut st = SharedTermState {
+            lines: VecDeque::new(),
+            partial: Vec::new(),
+            detected_urls: Vec::new(),
+            running: true,
+            rows: 32,
+            cols: 110,
+            last_cursor_row: None,
+        };
+        let mut parser = AnsiParser::new();
+
+        // ConPTY `ESC[4C` spacing + indented row jump `ESC[2;5H` must not glue rows together.
+        ingest_terminal_chunk(
+            &mut st,
+            &mut parser,
+            "\x1b[1;1HCompiling\x1b[3Cdemo\x1b[2;5HFinished\x1b[3;1H",
+        );
+        // `ESC[1G` overwrites current progress line instead of concatenating.
+        ingest_terminal_chunk(
+            &mut st,
+            &mut parser,
+            "Building 10%\x1b[1GBuilding 100%\x1b[4dDone\n",
+        );
+
+        let plain: Vec<String> = st.lines.iter().map(|l| segments_to_plain(l)).collect();
+        assert_eq!(
+            plain,
+            vec![
+                "Compiling   demo",
+                "    Finished",
+                "Building 100%",
+                "Done"
+            ]
         );
     }
 }

@@ -10,7 +10,7 @@ use hmac::Mac;
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use orchestrator_core::AgentId;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::lan::{
     ensure_lan_firewall_best_effort, lan_bind_enabled, spawn_lan_discovery_responder,
@@ -334,12 +334,17 @@ impl Remote {
         state.rev = state.rev.saturating_add(1);
         state.snapshot_hash = hash;
         let rev = state.rev;
-        if let Some(obj) = data.as_object_mut() {
-            obj.insert("rev".into(), json!(rev));
-        }
-        if let Ok(serialized) = serde_json::to_vec(&data) {
-            state.snapshot = Arc::new(Bytes::from(serialized));
-        }
+        let serialized = if raw_bytes == b"{}" {
+            format!("{{\"rev\":{rev}}}").into_bytes()
+        } else if raw_bytes.ends_with(b"}") && raw_bytes.len() >= 2 {
+            let mut out = Vec::with_capacity(raw_bytes.len() + 24);
+            out.extend_from_slice(&raw_bytes[..raw_bytes.len() - 1]);
+            out.extend_from_slice(format!(",\"rev\":{rev}}}").as_bytes());
+            out
+        } else {
+            raw_bytes
+        };
+        state.snapshot = Arc::new(Bytes::from(serialized));
     }
 
     /// Devuelve el número de revisión actual del snapshot publicado.

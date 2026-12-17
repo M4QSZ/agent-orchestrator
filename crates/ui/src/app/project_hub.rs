@@ -218,8 +218,10 @@ impl AgentCockpitApp {
         self.ensure_project_open(&dir);
         if self.working_dir != dir {
             self.working_dir = dir.clone();
-            self.collapsed_folders.remove(&dir);
+            self.reveal_project_in_sidebar(&dir);
             self.refresh_workspace_entries(cx);
+        } else {
+            self.reveal_project_in_sidebar(&dir);
         }
         let cfg = load_project_config(&dir);
         if cfg.pinned {

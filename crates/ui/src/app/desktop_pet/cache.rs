@@ -37,7 +37,8 @@ impl<K: Eq + Hash> Clips<K> {
             return;
         }
         if let Some(old) = self.entries.remove(&key) {
-            self.bytes -= old.size
+            self.bytes -= old.size;
+            crate::thumb_cache::queue_gpu_drop(old.image);
         }
         while self.bytes + size > self.limit || self.entries.len() >= 192 {
             let Some(old) = self.entries.values().map(|e| e.used).min() else {
@@ -46,6 +47,7 @@ impl<K: Eq + Hash> Clips<K> {
             self.entries.retain(|_, e| {
                 if e.used == old {
                     self.bytes -= e.size;
+                    crate::thumb_cache::queue_gpu_drop(Arc::clone(&e.image));
                     false
                 } else {
                     true

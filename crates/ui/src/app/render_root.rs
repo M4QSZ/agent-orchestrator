@@ -176,6 +176,11 @@ impl Render for AgentCockpitApp {
             }
         }
         if self.rendered_thread != self.active_thread {
+            if let Some(prev_tid) = self.rendered_thread
+                && Some(prev_tid) != self.split_thread
+            {
+                self.evict_thread_markdown_state(prev_tid);
+            }
             self.switch_terminal_owner(window, cx);
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
@@ -339,8 +344,25 @@ impl Render for AgentCockpitApp {
         let show_sidebar_inner = self.sidebar_open || sidebar_closing;
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
-        let (win_outer_radius, win_outer_ios_smooth) =
-            crate::macos_glass::sync_window_rounded_region(vp.width.as_f32(), vp.height.as_f32(), is_fullscreen);
+        let vp_w_px = vp.width.as_f32().round().max(0.0) as u32;
+        let vp_h_px = vp.height.as_f32().round().max(0.0) as u32;
+        let (win_outer_radius, win_outer_ios_smooth) = match self.applied_rounded_region {
+            Some((cw, ch, cfs, r, smooth))
+                if cw == vp_w_px && ch == vp_h_px && cfs == is_fullscreen =>
+            {
+                (r, smooth)
+            }
+            _ => {
+                let res = crate::macos_glass::sync_window_rounded_region(
+                    vp.width.as_f32(),
+                    vp.height.as_f32(),
+                    is_fullscreen,
+                );
+                self.applied_rounded_region =
+                    Some((vp_w_px, vp_h_px, is_fullscreen, res.0, res.1));
+                res
+            }
+        };
         if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
             crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);

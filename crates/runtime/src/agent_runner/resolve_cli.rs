@@ -1,10 +1,33 @@
 //! Resolución multiplataforma de ejecutables CLI (`Windows`, `Linux` y `macOS`),
 //! incluyendo wrappers `.cmd` de npm en Windows y rutas de usuario/Homebrew en Unix.
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use orchestrator_core::AgentKind;
+
+const CLI_CACHE_TTL: Duration = Duration::from_secs(60);
+const CLI_CACHE_MAX_ENTRIES: usize = 64;
+
+fn cli_env_cache_key(extra: Option<&std::ffi::OsStr>) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    extra.hash(&mut hasher);
+    std::env::var_os("PATH").hash(&mut hasher);
+    #[cfg(unix)]
+    std::env::var_os("HOME").hash(&mut hasher);
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").hash(&mut hasher);
+        std::env::var_os("LOCALAPPDATA").hash(&mut hasher);
+        std::env::var_os("USERPROFILE").hash(&mut hasher);
+        std::env::var_os("ProgramFiles").hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 /// Verifica la presencia del CLI solicitado antes de lanzar un proceso en Windows, macOS y Linux,
 /// devolviendo un mensaje claro con el comando de instalación cuando falta.
@@ -94,6 +117,39 @@ pub(super) fn parse_npm_cmd_target(cmd_path: &Path) -> Option<NpmCmdTarget> {
 
 /// Resuelve el programa y argumentos efectivos para ejecutar `exe_name` en Windows, Linux o macOS.
 pub(crate) fn resolve_executable_for_pty(exe_name: &str, args: &[String]) -> (String, Vec<String>) {
+    let (program, mut resolved_args) = if cfg!(test) {
+        resolve_executable_prefix_uncached(exe_name)
+    } else {
+        static CACHE: OnceLock<RwLock<HashMap<(String, u64), (Instant, (String, Vec<String>))>>> =
+            OnceLock::new();
+        let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+        let env_hash = cli_env_cache_key(None);
+        let key = (exe_name.to_string(), env_hash);
+        if let Ok(guard) = cache.read()
+            && let Some((ts, cached)) = guard.get(&key)
+            && ts.elapsed() < CLI_CACHE_TTL
+        {
+            let (p, mut a) = cached.clone();
+            a.extend(args.iter().cloned());
+            return (p, a);
+        }
+        let fresh = resolve_executable_prefix_uncached(exe_name);
+        if let Ok(mut guard) = cache.write() {
+            if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                guard.retain(|_, (ts, _)| ts.elapsed() < CLI_CACHE_TTL);
+                if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                    guard.clear();
+                }
+            }
+            guard.insert(key, (Instant::now(), fresh.clone()));
+        }
+        fresh
+    };
+    resolved_args.extend(args.iter().cloned());
+    (program, resolved_args)
+}
+
+fn resolve_executable_prefix_uncached(exe_name: &str) -> (String, Vec<String>) {
     #[cfg(target_os = "windows")]
     {
         if let Some(resolved) = find_windows_cli_path(exe_name) {
@@ -107,31 +163,26 @@ pub(crate) fn resolve_executable_for_pty(exe_name: &str, args: &[String]) -> (St
                 "cmd" | "bat" => {
                     match parse_npm_cmd_target(&resolved) {
                         Some(NpmCmdTarget::NativeExe(bin)) => {
-                            return (bin.to_string_lossy().to_string(), args.to_vec());
+                            return (bin.to_string_lossy().to_string(), Vec::new());
                         }
                         Some(NpmCmdTarget::NodeScript { node_bin, script }) => {
-                            let mut direct = vec![script.to_string_lossy().to_string()];
-                            direct.extend(args.iter().cloned());
-                            return (node_bin, direct);
+                            return (node_bin, vec![script.to_string_lossy().to_string()]);
                         }
                         None => {}
                     }
-                    let mut wrapped = vec!["/C".to_string(), resolved_str];
-                    wrapped.extend(args.iter().cloned());
-                    ("cmd.exe".to_string(), wrapped)
+                    ("cmd.exe".to_string(), vec!["/C".to_string(), resolved_str])
                 }
-                "ps1" => {
-                    let mut wrapped = vec![
+                "ps1" => (
+                    "powershell.exe".to_string(),
+                    vec![
                         "-NoProfile".to_string(),
                         "-ExecutionPolicy".to_string(),
                         "Bypass".to_string(),
                         "-File".to_string(),
                         resolved_str,
-                    ];
-                    wrapped.extend(args.iter().cloned());
-                    ("powershell.exe".to_string(), wrapped)
-                }
-                _ => (resolved_str, args.to_vec()),
+                    ],
+                ),
+                _ => (resolved_str, Vec::new()),
             };
         }
     }
@@ -141,11 +192,11 @@ pub(crate) fn resolve_executable_for_pty(exe_name: &str, args: &[String]) -> (St
         // Las apps lanzadas desde entornos gráficos en Linux y macOS suelen omitir rutas
         // de usuario (`~/.local/bin`, `~/.cargo/bin`) y Homebrew (`/opt/homebrew/bin`).
         if let Some(resolved) = find_unix_cli_path(exe_name) {
-            return (resolved.to_string_lossy().to_string(), args.to_vec());
+            return (resolved.to_string_lossy().to_string(), Vec::new());
         }
     }
 
-    (exe_name.to_string(), args.to_vec())
+    (exe_name.to_string(), Vec::new())
 }
 
 /// Devuelve la ruta completa solo cuando `exe_name` no está en `PATH` pero existe
@@ -204,6 +255,36 @@ pub(crate) fn find_unix_cli_path(exe_name: &str) -> Option<PathBuf> {
 /// instalados en la misma sesión vía onboarding 1-clic), añade rutas estándar de usuario y
 /// el directorio del binario resuelto para que los subprocesos encuentren `node` y herramientas vecinas.
 pub(crate) fn augment_child_path(
+    base_path: Option<&std::ffi::OsStr>,
+    program: &str,
+) -> Option<std::ffi::OsString> {
+    if cfg!(test) {
+        return augment_child_path_uncached(base_path, program);
+    }
+    static CACHE: OnceLock<RwLock<HashMap<(String, u64), (Instant, Option<std::ffi::OsString>)>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = (program.to_string(), cli_env_cache_key(base_path));
+    if let Ok(guard) = cache.read()
+        && let Some((ts, cached)) = guard.get(&key)
+        && ts.elapsed() < CLI_CACHE_TTL
+    {
+        return cached.clone();
+    }
+    let fresh = augment_child_path_uncached(base_path, program);
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+            guard.retain(|_, (ts, _)| ts.elapsed() < CLI_CACHE_TTL);
+            if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key, (Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+fn augment_child_path_uncached(
     base_path: Option<&std::ffi::OsStr>,
     program: &str,
 ) -> Option<std::ffi::OsString> {

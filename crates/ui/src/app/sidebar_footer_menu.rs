@@ -52,6 +52,7 @@ impl AgentCockpitApp {
             _pc_ctrl_now,
             caveman_now,
             lean_mcp_now,
+            codemode_now,
             wt_isolate_now,
             game_mode_now,
             browser_now,
@@ -94,6 +95,7 @@ impl AgentCockpitApp {
                 app.pc_control,
                 app.caveman_mode,
                 app.lean_mcp,
+                app.is_codemode_enabled(),
                 app.isolate_next_chat_worktree,
                 app.game_mode,
                 app.browser,
@@ -118,6 +120,7 @@ impl AgentCockpitApp {
             + usize::from(enter_newline_now)
             + usize::from(caveman_now)
             + usize::from(lean_mcp_now)
+            + usize::from(codemode_now)
             + usize::from(wt_isolate_now)
             + usize::from(game_mode_now)
             + usize::from(is_claude_now && browser_now);
@@ -400,6 +403,7 @@ impl AgentCockpitApp {
         let v_onboard = view.clone();
         let v_cav = view.clone();
         let v_lean = view.clone();
+        let v_codemode = view.clone();
         let v_wt = view.clone();
         let v_gm = view.clone();
         let v_browser = view.clone();
@@ -1155,6 +1159,19 @@ impl AgentCockpitApp {
                                                                 this.lean_mcp = !this.lean_mcp;
                                                                 this.save_workspace_snapshot();
                                                                 cx.notify();
+                                                            });
+                                                        }),
+                                                    ))
+                                                    .child(menu_item(
+                                                        "opt-code-mode",
+                                                        None,
+                                                        LucideIconName::Terminal,
+                                                        crate::i18n::tr(ui_language, "Code Mode", "Code Mode").into(),
+                                                        if codemode_now { "ON".into() } else { "OFF".into() },
+                                                        false,
+                                                        std::rc::Rc::new(move |_, cx| {
+                                                            v_codemode.update(cx, |this, cx| {
+                                                                this.toggle_codemode(cx);
                                                             });
                                                         }),
                                                     ))

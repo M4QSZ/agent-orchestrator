@@ -91,15 +91,42 @@ fn build_custom_agent(
     timeout_secs: u64,
     proxy: Option<&str>,
 ) -> Result<ureq::Agent, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    let norm_proxy = proxy
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let ct = connect_timeout_secs.max(1);
+    let rt = timeout_secs.max(1);
+    let key = (norm_proxy.clone(), ct, rt);
+
+    static CUSTOM_AGENTS: OnceLock<Mutex<HashMap<(Option<String>, u64, u64), ureq::Agent>>> =
+        OnceLock::new();
+    let cache = CUSTOM_AGENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(agent) = guard.get(&key)
+    {
+        return Ok(agent.clone());
+    }
+
     let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(connect_timeout_secs.max(1)))
-        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .timeout_connect(Duration::from_secs(ct))
+        .timeout(Duration::from_secs(rt))
         .user_agent(DEFAULT_USER_AGENT);
-    if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ref p) = norm_proxy {
         let parsed = ureq::Proxy::new(p).map_err(|e| format!("Proxy inválido `{p}`: {e}"))?;
         builder = builder.proxy(parsed);
     }
-    Ok(builder.build())
+    let agent = builder.build();
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 8 {
+            guard.clear();
+        }
+        guard.insert(key, agent.clone());
+    }
+    Ok(agent)
 }
 
 /// Construct the origin from the actual local service port.

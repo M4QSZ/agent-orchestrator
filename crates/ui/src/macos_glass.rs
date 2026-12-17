@@ -544,7 +544,6 @@ mod imp {
             let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
             let b = f64::from(bg_hex & 0xff) / 255.0;
             let is_light = (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5;
-            let _ = is_active;
             let solid_mode = is_fullscreen;
 
             if solid_mode {
@@ -573,7 +572,10 @@ mod imp {
                         };
                         send_set_frame(bg_blur_view, sel_registerName(c"setFrame:".as_ptr()), full);
                     }
-                    send_set_isize(bg_blur_view, sel_registerName(c"setState:".as_ptr()), 1);
+                    // NSVisualEffectStateFollowsWindowActiveState (0) when unfocused so macOS
+                    // releases behind-window blur wakeups; NSVisualEffectStateActive (1) when active.
+                    let blur_state: isize = if is_active { 1 } else { 0 };
+                    send_set_isize(bg_blur_view, sel_registerName(c"setState:".as_ptr()), blur_state);
                     send_set_bool(bg_blur_view, sel_registerName(c"setHidden:".as_ptr()), 0);
                 }
                 let chat_alpha = if is_light {

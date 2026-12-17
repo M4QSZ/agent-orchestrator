@@ -12,12 +12,12 @@ use crate::readability::ui_px;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, Styled, Transformation, Window, div, percentage, rgba, svg,
+    Render, Styled, Task, Transformation, Window, div, percentage, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
@@ -36,6 +36,7 @@ enum AnimKind {
 
 struct IsolatedAnimView {
     spec: Rc<Cell<AnimKind>>,
+    tick_task: Option<Task<()>>,
 }
 
 impl Render for IsolatedAnimView {
@@ -44,11 +45,26 @@ impl Render for IsolatedAnimView {
             || cx.reduce_motion()
             || crate::tray::is_hidden_in_tray();
         let elapsed_secs = if paused {
+            self.tick_task = None;
             0.0
         } else {
-            // Uncapped native display refresh rate (60/120/144/240Hz) on macOS, Windows & Linux;
-            // still pauses cleanly when window is unfocused, hidden in tray, or Reduce Motion is on.
-            window.request_animation_frame();
+            // Self-throttled spinner cadence (60 FPS orbital arc, 30 FPS ripple/EQ) so high-refresh
+            // 180/240Hz monitors stay native for interactive UI without full-window repaint storms.
+            let interval_ms = match self.spec.get() {
+                AnimKind::OrbitalArc { .. } => 16,
+                AnimKind::ThinkingRipple { .. } | AnimKind::SidebarEqBars { .. } => 33,
+            };
+            if self.tick_task.is_none() {
+                self.tick_task = Some(cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(interval_ms))
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.tick_task = None;
+                        cx.notify();
+                    });
+                }));
+            }
             anim_epoch().elapsed().as_secs_f64()
         };
 
@@ -192,7 +208,10 @@ impl Element for IsolatedAnimElement {
                     let shared_for_view = shared.clone();
                     let entity = cx.new(|cx| {
                         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
-                        IsolatedAnimView { spec: shared_for_view }
+                        IsolatedAnimView {
+                            spec: shared_for_view,
+                            tick_task: None,
+                        }
                     });
                     IsolatedAnimSlot {
                         entity,

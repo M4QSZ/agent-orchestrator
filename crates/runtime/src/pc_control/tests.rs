@@ -127,3 +127,33 @@ fn console_ownership_requires_a_cockpit_or_explicit_process_root() {
         |_, parent| parent != agent,
     ));
 }
+
+#[cfg(target_os = "windows")]
+#[test]
+fn external_console_allowlist_exempts_user_terminal_and_conhost_without_affecting_agents() {
+    let cockpit = std::process::id();
+    let parents: std::collections::HashMap<u32, u32> = [
+        (4001, cockpit), // user external powershell
+        (4002, 4001),    // conhost owned by external powershell
+        (5001, cockpit), // background agent child
+        (5002, 5001),    // agent conhost
+    ]
+    .into();
+    let allowed: std::collections::HashMap<u32, Option<u64>> = [(4001, Some(1000))].into();
+    let times = |pid| match pid {
+        4001 => Some(1000),
+        _ => Some(2000),
+    };
+    assert!(win_windows::is_pid_in_external_allowlist(4001, &allowed, &parents, times));
+    assert!(win_windows::is_pid_in_external_allowlist(4002, &allowed, &parents, times));
+    assert!(!win_windows::is_pid_in_external_allowlist(5001, &allowed, &parents, times));
+    assert!(!win_windows::is_pid_in_external_allowlist(5002, &allowed, &parents, times));
+    // Stale PID reuse (different creation time) must NOT stay exempted.
+    let reused_time = |_| Some(9999);
+    assert!(!win_windows::is_pid_in_external_allowlist(
+        4002,
+        &allowed,
+        &parents,
+        reused_time
+    ));
+}

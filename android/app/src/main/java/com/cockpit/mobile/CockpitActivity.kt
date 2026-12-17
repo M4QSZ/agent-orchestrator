@@ -159,6 +159,9 @@ class CockpitActivity : Activity() {
     private val refreshSession = RefreshSession()
     private val started get() = refreshSession.current != null
     private var loading = false
+    private var stateEtag: String? = null
+    private var helloDoneForNodeUrl: String? = null
+    private var lastPendingCheckMs: Long = 0L
     private val refreshTick = Runnable { refresh() }
 
     internal fun postLocalAlert(title: String, body: String, notifId: Int) {
@@ -758,14 +761,53 @@ class CockpitActivity : Activity() {
                 refreshSession.checkActive(ticket)
                 flush(target, ticket)
                 refreshSession.checkActive(ticket)
-                val hello = runCatching { callNode(target, "/v1/hello") }.getOrNull()
+                if (helloDoneForNodeUrl != target.url) {
+                    stateEtag = null
+                    lastPendingCheckMs = 0L
+                }
+                var trustedFromHello: Boolean? = null
+                if (helloDoneForNodeUrl != target.url) {
+                    val hello = runCatching { callNode(target, "/v1/hello") }.getOrNull()
+                    if (hello != null) {
+                        helloDoneForNodeUrl = target.url
+                        if (hello.has("trusted")) trustedFromHello = hello.optBoolean("trusted")
+                    }
+                    refreshSession.checkActive(ticket)
+                }
+                val stateRes = callNodeConditional(target, "/v1/state", stateEtag)
                 refreshSession.checkActive(ticket)
-                val state = callNode(target, "/v1/state")
-                refreshSession.checkActive(ticket)
-                val pendingReq = runCatching {
-                    callNode(target, "/v1/device/pending").optJSONArray("requests")?.optJSONObject(0)
-                }.getOrNull()
-                Triple(state, hello?.optBoolean("trusted"), pendingReq)
+                val stateOpt: JSONObject? = if (stateRes.notModified) {
+                    null
+                } else {
+                    stateEtag = stateRes.etag
+                    stateRes.json
+                }
+                val trusted = if (stateOpt != null && stateOpt.has("trusted")) {
+                    helloDoneForNodeUrl = target.url
+                    stateOpt.optBoolean("trusted")
+                } else {
+                    trustedFromHello
+                }
+                val pendingCount: Int? = if (stateOpt != null && stateOpt.has("pending_device_requests")) {
+                    stateOpt.optInt("pending_device_requests", 0)
+                } else {
+                    null
+                }
+                val nowMs = System.currentTimeMillis()
+                val shouldCheckPending = if (pendingCount != null) {
+                    pendingCount > 0
+                } else {
+                    (nowMs - lastPendingCheckMs) >= 30_000L
+                }
+                val pendingReq = if (shouldCheckPending) {
+                    lastPendingCheckMs = nowMs
+                    runCatching {
+                        callNode(target, "/v1/device/pending").optJSONArray("requests")?.optJSONObject(0)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                Triple(stateOpt, trusted, pendingReq)
             }
             ui.post {
                 loading = false
@@ -777,18 +819,22 @@ class CockpitActivity : Activity() {
                     result.onSuccess { (state, trusted, pendingReq) ->
                         isConnected = true
                         if (trusted != null) isTrustedDevice = trusted
-                        snapshot = state
-                        cacheCloudConfigFromDesktop(state)
-                        if (themeSyncWithDesktop) {
-                            val remoteTheme = state.optJSONObject("theme")
-                            val rid = remoteTheme?.optString("id")?.takeIf { it.isNotBlank() }
-                            val rmono = remoteTheme?.optBoolean("monochrome_accent", false) ?: false
-                            if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent)) {
-                                applyThemeAndRebuild(rid, rmono, persistManual = false)
+                        if (state != null) {
+                            snapshot = state
+                            cacheCloudConfigFromDesktop(state)
+                            if (themeSyncWithDesktop) {
+                                val remoteTheme = state.optJSONObject("theme")
+                                val rid = remoteTheme?.optString("id")?.takeIf { it.isNotBlank() }
+                                val rmono = remoteTheme?.optBoolean("monochrome_accent", false) ?: false
+                                if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent)) {
+                                    applyThemeAndRebuild(rid, rmono, persistManual = false)
+                                }
                             }
+                            renderState()
+                            updateChatProgress(target)
+                        } else {
+                            updateTransportIndicator()
                         }
-                        renderState()
-                        updateChatProgress(target)
                         if (pushRegisteredFor != target.url) {
                             pushRegisteredFor = target.url
                             worker.execute {
@@ -821,7 +867,8 @@ class CockpitActivity : Activity() {
                     }
                 }
                 ui.removeCallbacks(refreshTick)
-                if (started && !isDestroyed) ui.postDelayed(refreshTick, 2_500)
+                val delayMs = if (isRunning) 1_800L else 5_000L
+                if (started && !isDestroyed) ui.postDelayed(refreshTick, delayMs)
             }
         }
     }

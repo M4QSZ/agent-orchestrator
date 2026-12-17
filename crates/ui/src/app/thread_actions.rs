@@ -32,6 +32,28 @@ fn draft_quote_reload_requires_exact_unchanged_source() {
     assert!(!restore_quote_content(&mut restored));
 }
 
+fn should_redirect_missing_dir_to_general(
+    simple_mode: bool,
+    dir: &Path,
+    open_projects: &[PathBuf],
+) -> bool {
+    if !simple_mode || is_general_chat_dir(dir) || usable_working_dir(dir) {
+        return false;
+    }
+    // Never silently hijack an explicitly tracked project folder into general-chats when missing on disk.
+    !open_projects.iter().any(|p| p == dir)
+}
+
+#[test]
+fn simple_mode_never_hijacks_tracked_missing_project_to_general_chats() {
+    let missing = std::env::temp_dir().join(format!("cockpit-missing-{}", ThreadId::new()));
+    assert!(!missing.exists());
+    let tracked = vec![missing.clone()];
+    assert!(!should_redirect_missing_dir_to_general(true, &missing, &tracked));
+    assert!(should_redirect_missing_dir_to_general(true, &missing, &[]));
+    assert!(!should_redirect_missing_dir_to_general(false, &missing, &[]));
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn add_code_quote(&mut self, spec: &str, cx: &mut Context<Self>) {
         let Some((file, start, end)) = attachments::parse_quote_spec(spec) else {
@@ -325,6 +347,7 @@ impl AgentCockpitApp {
             th.needs_attention = None;
             let dir = th.working_dir.clone();
             self.ensure_project_open(&dir);
+            self.reveal_project_in_sidebar(&dir);
             if self.working_dir != dir {
                 self.working_dir = dir;
                 self.refresh_workspace_entries(cx);
@@ -390,8 +413,16 @@ impl AgentCockpitApp {
         self.active_modal = None;
         self.project_hub_dir = None;
         self.store_current_draft_before_switch(cx);
-        if !self.in_space(&self.working_dir) || (self.simple_mode && !usable_working_dir(&self.working_dir)) {
+        if !self.in_space(&self.working_dir)
+            || should_redirect_missing_dir_to_general(
+                self.simple_mode,
+                &self.working_dir,
+                &self.open_projects,
+            )
+        {
             self.working_dir = self.space_chat_dir();
+        } else if !is_general_chat_dir(&self.working_dir) && !usable_working_dir(&self.working_dir) {
+            self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
         }
         self.active_thread = None;
         self.composer_dock_anim_at = None;
@@ -412,7 +443,10 @@ impl AgentCockpitApp {
         self.store_current_draft_before_switch(cx);
         self.ensure_project_open(&dir);
         self.working_dir = dir.clone();
-        self.collapsed_folders.remove(&dir);
+        self.reveal_project_in_sidebar(&dir);
+        if !is_general_chat_dir(&dir) && !usable_working_dir(&dir) {
+            self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
+        }
         self.active_thread = None;
         self.composer_dock_anim_at = None;
         self.welcome_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -447,7 +481,7 @@ impl AgentCockpitApp {
                         return;
                     }
                     this.working_dir = dir.clone();
-                    this.collapsed_folders.remove(&dir);
+                    this.reveal_project_in_sidebar(&dir);
                     this.active_thread = None;
                     this.refresh_workspace_entries(cx);
                     this.save_workspace_snapshot();
@@ -641,8 +675,18 @@ impl AgentCockpitApp {
         }
         let Some(final_text) = self.with_draft_quotes(final_text, cx) else { return; };
         if self.active_thread.is_none() && !usable_working_dir(&self.working_dir) {
-            if self.simple_mode {
+            if should_redirect_missing_dir_to_general(
+                self.simple_mode,
+                &self.working_dir,
+                &self.open_projects,
+            ) {
                 self.working_dir = self.space_chat_dir();
+            } else if !is_general_chat_dir(&self.working_dir)
+                && self.open_projects.contains(&self.working_dir)
+            {
+                self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
+                cx.notify();
+                return;
             } else {
                 self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
                 cx.notify();

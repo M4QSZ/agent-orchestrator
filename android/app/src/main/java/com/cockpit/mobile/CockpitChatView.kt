@@ -71,34 +71,51 @@ internal fun CockpitActivity.renderState() {
 
     updateAiPillUi()
 
-    val content = "$selected:$isRunning:$proMode:${CockpitTheme.currentId}:${CockpitTheme.monochromeAccent}:$turns"
+    val lastTurn = if (turns.length() > 0) turns.optJSONObject(turns.length() - 1) else null
+    val lastTurnId = lastTurn?.optString("id").orEmpty()
+    val lastTurnStatus = lastTurn?.optString("status").orEmpty()
+    val lastTurnTextLen = lastTurn?.optString("text")?.length ?: 0
+    val lastTurnToolsLen = (lastTurn?.optJSONArray("modified_files")?.length() ?: 0) +
+        (lastTurn?.optJSONArray("subagents")?.length() ?: 0)
+    val prefix = "$selected|$proMode|${CockpitTheme.currentId}|${CockpitTheme.monochromeAccent}|${turns.length()}|$lastTurnId"
+    val content = "$prefix|$isRunning:$lastTurnStatus:$lastTurnTextLen:$lastTurnToolsLen"
     val switched = visibleThread != selected
     visibleThread = selected
     if (!switched && content == visibleTranscript) return
+    val canUpdateLastInPlace = !switched &&
+        turns.length() > 0 &&
+        messages.childCount == turns.length() &&
+        visibleTranscript.substringBeforeLast('|') == prefix
     visibleTranscript = content
     if (switched) expandedSubagentTurns.clear()
     val visibleSubagentTurns = mutableSetOf<String>()
 
     val nearBottom = chatScroll.scrollY + chatScroll.height >= messages.height - dp(120)
-    messages.removeAllViews()
-    if (turns.length() == 0) {
-        val empty = column().apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(64), dp(24), dp(24))
+    val startIndex = if (canUpdateLastInPlace) {
+        messages.removeViewAt(messages.childCount - 1)
+        turns.length() - 1
+    } else {
+        messages.removeAllViews()
+        if (turns.length() == 0) {
+            val empty = column().apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(24), dp(64), dp(24), dp(24))
+            }
+            empty.addView(
+                iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
+                LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
+            )
+            empty.addView(text(if (isPendingNewThread) uiText("How can I help?", "¿En qué te ayudo?") else uiText("Ready to start", "Listo para empezar"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+            empty.addView(text(uiText("Type below or open ☰ to see your chats.", "Escribe abajo o abre ☰ para ver tus chats."), 13, CockpitTheme.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            messages.addView(empty)
         }
-        empty.addView(
-            iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
-        )
-        empty.addView(text(if (isPendingNewThread) uiText("How can I help?", "¿En qué te ayudo?") else uiText("Ready to start", "Listo para empezar"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
-        empty.addView(text(uiText("Type below or open ☰ to see your chats.", "Escribe abajo o abre ☰ para ver tus chats."), 13, CockpitTheme.muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        })
-        messages.addView(empty)
+        0
     }
 
-    for (i in 0 until turns.length()) {
+    for (i in startIndex until turns.length()) {
         val turn = turns.getJSONObject(i)
         val mine = turn.optBoolean("user")
         val rawText = turn.optString("text").orEmpty()
@@ -133,7 +150,7 @@ internal fun CockpitActivity.renderState() {
             )
         }
     }
-    expandedSubagentTurns.retainAll(visibleSubagentTurns)
+    if (!canUpdateLastInPlace) expandedSubagentTurns.retainAll(visibleSubagentTurns)
     if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
 

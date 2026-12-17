@@ -6,6 +6,28 @@ use super::io::{compact_state_for_disk, fnv1a_64, hash_turns, save_composer_draf
 use super::split_store::save_split_with_edit;
 use super::types::SavedWorkspaceState;
 
+struct Fnv1aWriter(u64);
+
+impl std::io::Write for Fnv1aWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for &b in buf {
+            self.0 ^= b as u64;
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn hash_workspace_state(state: &SavedWorkspaceState) -> u64 {
+    let mut hasher = Fnv1aWriter(0xcbf29ce484222325);
+    let _ = serde_json::to_writer(&mut hasher, state);
+    hasher.0
+}
+
 enum BgPersistJob {
     Draft(String),
     AppSettings(Box<crate::app_settings::AppSettingsSnapshot>),
@@ -97,18 +119,28 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         let _ = crate::app_settings::save_snapshot(&s);
                     }
                     if let Some(w) = latest_ws {
-                        let _ = &mut last_durable_flush;
+                        let state_hash = hash_workspace_state(&w);
+                        if edit.is_none() && last_index_hash == Some(state_hash) {
+                            continue;
+                        }
+                        let durable = edit.is_some()
+                            || last_durable_flush.elapsed() >= std::time::Duration::from_secs(30);
                         let result = save_split_with_edit(
                             &app_data_dir(),
                             &w,
-                            true,
+                            durable,
                             Some(&mut thread_turn_cache),
                             edit.as_ref().map(|(id, _)| id.as_str()),
                         );
+                        if durable {
+                            last_durable_flush = std::time::Instant::now();
+                        }
+                        if result.is_ok() {
+                            last_index_hash = Some(state_hash);
+                        }
                         if let Some((_, tx)) = edit {
                             let _ = tx.send(result);
                         }
-                        let _ = &mut last_index_hash;
 
                         // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s).
                         let mirror_hash = w

@@ -21,6 +21,7 @@ enum MeshCrypto {
         let contentType: String
         let body: String?
         let bodyB64: String?
+        let etag: String?
     }
 
     enum CryptoError: LocalizedError {
@@ -85,7 +86,8 @@ enum MeshCrypto {
         token: String,
         method: String,
         path: String,
-        body: [String: Any]?
+        body: [String: Any]?,
+        ifNoneMatch: String? = nil
     ) throws -> (reqNonce: String, envelopeData: Data) {
         let key = try symmetricKey(from: meshKeyB64)
         let ts = Int64(Date().timeIntervalSince1970)
@@ -96,6 +98,9 @@ enum MeshCrypto {
         ]
         if let body {
             inner["body"] = body
+        }
+        if let ifNoneMatch, !ifNoneMatch.isEmpty {
+            inner["if_none_match"] = ifNoneMatch
         }
         let plaintext = try JSONSerialization.data(withJSONObject: inner, options: [])
         let nonceData = randomBytes(nonceSize)
@@ -162,6 +167,7 @@ enum MeshCrypto {
         let contentType = (obj["content_type"] as? String) ?? "application/json"
         let body = obj["body"] as? String
         let bodyB64 = obj["body_b64"] as? String
-        return MeshResponse(status: status, contentType: contentType, body: body, bodyB64: bodyB64)
+        let etag = obj["etag"] as? String
+        return MeshResponse(status: status, contentType: contentType, body: body, bodyB64: bodyB64, etag: etag)
     }
 }

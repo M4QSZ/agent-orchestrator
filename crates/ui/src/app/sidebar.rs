@@ -57,9 +57,7 @@ impl AgentCockpitApp {
             .filter(|t| self.visible_chat(t))
             .filter(|t| t.pinned && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
-        let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
-            && !self.collapsed_folders.contains(&self.working_dir);
-        // Avoid duplicating threads already shown under the currently expanded project folder
+        // Avoid duplicating threads already shown under any visible expanded project folder
         // and keep assistant chats exclusively in the top-left assistant card.
         let recent_threads: Vec<&ChatThread> = self
             .threads
@@ -70,7 +68,7 @@ impl AgentCockpitApp {
                     && !t.archived
                     && !t.is_trashed()
                     && !t.pinned
-                    && !(cur_folder_expanded && t.working_dir == self.working_dir)
+                    && !self.is_project_folder_visible_expanded(&t.working_dir)
             })
             .collect();
         let archived_threads: Vec<&ChatThread> = self

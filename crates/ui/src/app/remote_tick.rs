@@ -331,6 +331,14 @@ impl AgentCockpitApp {
             if patch.reload_rules.unwrap_or(false) {
                 rules_dirty = true;
             }
+            if let Some(ref prof) = patch.mcp_profile {
+                let clean = prof.trim();
+                self.mcp_profile = if clean.is_empty() {
+                    None
+                } else {
+                    Some(clean.to_string())
+                };
+            }
         }
         if theme_dirty {
             let eff_glass = self.effective_glass_active();
@@ -368,10 +376,112 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn tick_remote(&mut self, cx: &mut Context<Self>) {
+        // Enforce bounded memory caps on session-long caches.
+        if self.telemetry_events.len() > 500 {
+            let excess = self.telemetry_events.len() - 500;
+            self.telemetry_events.drain(..excess);
+        }
+        while self.cached_git_diff_stat.len() > 32 {
+            let Some(oldest) = self
+                .cached_git_diff_stat
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.cached_git_diff_stat.remove(&oldest);
+        }
+        {
+            let mut copy_cache = self.copy_parts_cache.borrow_mut();
+            if copy_cache.len() > 64 {
+                copy_cache.clear();
+            }
+        }
         self.tick_local_dispatch(cx);
         self.tick_settings_ipc(cx);
         self.tick_pending_approvals(cx);
         self.tick_remote_server(cx);
+    }
+
+    fn remote_snapshot_fingerprint(&self, pending: &HashMap<ThreadId, usize>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.active_thread.hash(&mut h);
+        self.simple_mode.hash(&mut h);
+        self.theme_preset.id().hash(&mut h);
+        self.theme_monochrome_accent.hash(&mut h);
+        self.theme_high_contrast.hash(&mut h);
+        self.theme_glass.hash(&mut h);
+        self.theme_glass_opacity_pct.hash(&mut h);
+        self.ui_language.code().hash(&mut h);
+        self.open_projects.len().hash(&mut h);
+        self.working_dir.hash(&mut h);
+        self.pending_approvals.len().hash(&mut h);
+        self.subagent_cache.len().hash(&mut h);
+        self.avatar_revision.hash(&mut h);
+        self.custom_models.len().hash(&mut h);
+        self.discovered_models.len().hash(&mut h);
+        self.usage_events.len().hash(&mut h);
+        let mut pending_total = 0usize;
+        let mut pending_xor = 0u64;
+        for (tid, cnt) in pending {
+            pending_total = pending_total.saturating_add(*cnt);
+            let mut th = std::collections::hash_map::DefaultHasher::new();
+            tid.hash(&mut th);
+            cnt.hash(&mut th);
+            pending_xor ^= th.finish();
+        }
+        pending_total.hash(&mut h);
+        pending_xor.hash(&mut h);
+        for (k, probe_id) in [
+            (AgentKind::ClaudeCode, "claude-sonnet-5-5"),
+            (AgentKind::CodexCli, "gpt-6.2-sol"),
+            (AgentKind::Antigravity, "gemini-4-neon"),
+        ] {
+            let logged_in = self.account_telemetry[kind_slot(k)]
+                .as_ref()
+                .is_some_and(|t| t.logged_in);
+            let rem = Self::model_remaining_pct(&self.account_telemetry, k, probe_id)
+                .map(|r| r.round() as i32);
+            (logged_in, rem).hash(&mut h);
+        }
+        let active = self.active_thread;
+        let mut running_count = 0usize;
+        for (i, t) in self
+            .threads
+            .iter()
+            .filter(|t| !t.archived && !t.is_trashed())
+            .enumerate()
+        {
+            if i >= 50 && !t.is_assistant_bot && Some(t.id) != active {
+                continue;
+            }
+            let running = t.is_running();
+            if running {
+                running_count += 1;
+            }
+            t.id.hash(&mut h);
+            t.title.len().hash(&mut h);
+            t.pinned.hash(&mut h);
+            running.hash(&mut h);
+            t.needs_attention.as_deref().hash(&mut h);
+            t.queued_prompts.len().hash(&mut h);
+            t.turns.len().hash(&mut h);
+            if let Some(last) = t.turns.last() {
+                last.id.hash(&mut h);
+                last.is_user.hash(&mut h);
+                last.user_text.len().hash(&mut h);
+                last.markdown_text.len().hash(&mut h);
+                last.status_reason.as_deref().hash(&mut h);
+                last.error_text.as_deref().hash(&mut h);
+                last.tools.len().hash(&mut h);
+                last.modified_files.len().hash(&mut h);
+                last.usage.total().hash(&mut h);
+            }
+        }
+        running_count.hash(&mut h);
+        h.finish()
     }
 
     /// Publica el snapshot remoto en hilo de fondo (sin bloquear el hilo UI) y procesa acciones entrantes.
@@ -380,13 +490,20 @@ impl AgentCockpitApp {
         use std::sync::atomic::{AtomicBool, Ordering};
         static PUBLISH_INFLIGHT: AtomicBool = AtomicBool::new(false);
         let Some(remote) = self.remote.clone() else { return; };
-        if remote.should_publish_snapshot()
-            && PUBLISH_INFLIGHT
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-        {
-            let active = self.active_thread;
+        if remote.should_publish_snapshot() {
             let pending = remote.pending_counts();
+            let now = std::time::Instant::now();
+            let fp = self.remote_snapshot_fingerprint(&pending);
+            let unchanged = self.remote_snapshot_fp.is_some_and(|(prev_fp, ts)| {
+                prev_fp == fp && now.saturating_duration_since(ts) < std::time::Duration::from_secs(60)
+            });
+            if !unchanged
+                && PUBLISH_INFLIGHT
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                self.remote_snapshot_fp = Some((fp, now));
+                let active = self.active_thread;
             // Preserve every dedicated assistant even after the 50-chat cutoff.
             let threads = self.threads.iter()
                 .filter(|t| !t.archived && !t.is_trashed())
@@ -556,6 +673,7 @@ impl AgentCockpitApp {
                     PUBLISH_INFLIGHT.store(false, Ordering::Release);
                 })
                 .detach();
+            }
         }
         let mut deferred: HashSet<_> = self.threads.iter().filter(|thread| thread.should_enqueue_message()).map(|thread| thread.id).collect();
         for _ in 0..8 {

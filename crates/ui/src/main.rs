@@ -6,15 +6,6 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-// Sugiere GPU dedicada en portátiles Windows híbridos (NVIDIA Optimus / AMD Switchable).
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static NvOptimusEnablement: u32 = 1;
-
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
-
 mod app;
 mod readability;
 mod assets;
@@ -327,7 +318,7 @@ fn main() {
                         WindowBackgroundAppearance::Blurred
                     });
                 }
-                let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
+                let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, saved_ws, window, cx));
                 let app_for_quit = app_entity.clone();
                 cx.on_app_quit(move |cx| {
                     if std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_none() {

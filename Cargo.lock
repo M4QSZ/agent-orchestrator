@@ -6344,6 +6344,7 @@ dependencies = [
  "calamine",
  "chrono",
  "cpal",
+ "flate2",
  "flume",
  "futures-util",
  "hmac",

@@ -35,6 +35,7 @@ hmac = "0.12"
 sha2 = "0.10"
 aes-gcm = "0.10.3"
 ring = "0.17"
+flate2 = "1.1"
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 calamine = "0.38"

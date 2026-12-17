@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use crate::skills::app_data_dir;
 
 use super::security::{
-    ct_eq, device, etag_matches, is_allowed_browser_origin, is_allowed_local_host, local_mcp_token,
-    percent_decode_simple, rate_limit_key, reply, sanitize_client_hash,
+    accepts_gzip, ct_eq, device, etag_matches, is_allowed_browser_origin, is_allowed_local_host,
+    local_mcp_token, maybe_gzip_response, percent_decode_simple, rate_limit_key, reply,
+    sanitize_client_hash,
 };
 use super::types::{DESKTOP_CLIENT, DeviceRequest, DeviceResponse, PORT, Remote};
 
@@ -27,6 +28,7 @@ impl Remote {
         let method = request.method().clone();
         let path = request.uri().path().to_string();
         let query = request.uri().query().unwrap_or("").to_string();
+        let accept_gzip = accepts_gzip(request.headers());
         let host = request.headers().get(hyper::header::HOST).and_then(|h| h.to_str().ok());
         let origin = request.headers().get(hyper::header::ORIGIN).and_then(|h| h.to_str().ok());
         let sfs = request.headers().get("sec-fetch-site").and_then(|h| h.to_str().ok());
@@ -141,7 +143,7 @@ impl Remote {
             return crate::mcp_server::into_hyper_response(rep);
         }
         if method == Method::GET && path == "/" {
-            return Response::builder()
+            let resp = Response::builder()
                 .status(StatusCode::OK)
                 .header("content-type", "text/html; charset=utf-8")
                 .header("cache-control", "no-store")
@@ -154,12 +156,14 @@ impl Remote {
                 )
                 .body(Full::new(Bytes::from_static(WEB_CLIENT_HTML.as_bytes())))
                 .expect("static headers");
+            return maybe_gzip_response(resp, accept_gzip).await;
         }
         if method == Method::POST && path == "/v1/mesh" {
             let Ok(collected) = Limited::new(request.into_body(), 4_200_000).collect().await else {
                 return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
             };
-            return self.handle_mesh_envelope(&collected.to_bytes(), rate_key).await;
+            let resp = self.handle_mesh_envelope(&collected.to_bytes(), rate_key).await;
+            return maybe_gzip_response(resp, accept_gzip).await;
         }
         let client_etag = request
             .headers()
@@ -178,16 +182,22 @@ impl Remote {
         } else {
             None
         };
-        self.dispatch_api(
-            method,
-            &path,
-            &query,
-            token.as_deref(),
-            body_value,
-            client_etag.as_deref(),
-            rate_key,
-        )
-        .await
+        let resp = self
+            .dispatch_api(
+                method.clone(),
+                &path,
+                &query,
+                token.as_deref(),
+                body_value,
+                client_etag.as_deref(),
+                rate_key,
+            )
+            .await;
+        if method == Method::GET && path == "/v1/state" {
+            maybe_gzip_response(resp, accept_gzip).await
+        } else {
+            resp
+        }
     }
 
     /// Atiende las rutas `GET /v1/*` autenticadas por token Bearer.
@@ -200,10 +210,17 @@ impl Remote {
     ) -> Option<Response<Full<Bytes>>> {
         if path == "/v1/state" {
             let state = self.lock_state();
-            if device(&state, token).is_none() {
+            let Some(dev) = device(&state, token) else {
                 return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
-            }
-            let etag = format!("\"rev-{}\"", state.rev);
+            };
+            let trusted = dev.trusted;
+            let pending_reqs = state.device_requests.len();
+            let etag = format!(
+                "\"rev-{}-t{}-p{}\"",
+                state.rev,
+                u8::from(trusted),
+                pending_reqs
+            );
             if etag_matches(client_etag, &etag, state.rev) {
                 return Some(
                     Response::builder()
@@ -215,6 +232,23 @@ impl Remote {
                         .expect("static headers"),
                 );
             }
+            let raw = state.snapshot.as_ref();
+            let trimmed = raw.strip_suffix(b"\n").unwrap_or(raw);
+            let body_bytes = if trimmed == b"{}" {
+                Bytes::from(format!(
+                    "{{\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}"
+                ))
+            } else if trimmed.ends_with(b"}") && trimmed.len() >= 2 {
+                let mut out = Vec::with_capacity(trimmed.len() + 48);
+                out.extend_from_slice(&trimmed[..trimmed.len() - 1]);
+                out.extend_from_slice(
+                    format!(",\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}")
+                        .as_bytes(),
+                );
+                Bytes::from(out)
+            } else {
+                (*state.snapshot).clone()
+            };
             return Some(
                 Response::builder()
                     .status(StatusCode::OK)
@@ -222,7 +256,7 @@ impl Remote {
                     .header("etag", &etag)
                     .header("cache-control", "no-cache")
                     .header("x-content-type-options", "nosniff")
-                    .body(Full::new((*state.snapshot).clone()))
+                    .body(Full::new(body_bytes))
                     .expect("static headers"),
             );
         }

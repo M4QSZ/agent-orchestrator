@@ -204,3 +204,43 @@ test("stream-limited body reader rejects oversized chunked upload without Conten
   const res = await room.fetch(req);
   assert.equal(res.status, 413);
 });
+
+test("tunnel forwards if-none-match and safe etag/content-encoding/vary headers on 304", async () => {
+  const state = makeMockState();
+  const room = new RelayRoom(state, {});
+  const secret = "g".repeat(48);
+  await room.fetch(
+    new Request("https://relay.example/relay-status/ckpt-testnode1234", {
+      method: "GET",
+      headers: { "x-cockpit-secret": secret },
+    }),
+  );
+  room.dispatchToDesktop = (envelope) => {
+    assert.equal(envelope.headers["if-none-match"], '"rev-9-t1-p0"');
+    assert.equal(envelope.headers["accept-encoding"], "gzip");
+    const cb = room.pending.get(envelope.req_id);
+    if (cb) {
+      room.pending.delete(envelope.req_id);
+      cb({
+        req_id: envelope.req_id,
+        status: 304,
+        headers: { etag: '"rev-9-t1-p0"', vary: "Accept-Encoding" },
+        body: "",
+      });
+    }
+    return true;
+  };
+  const res = await room.fetch(
+    new Request("https://relay.example/n/ckpt-testnode1234/v1/state", {
+      method: "GET",
+      headers: {
+        authorization: "Bearer test-token",
+        "if-none-match": '"rev-9-t1-p0"',
+        "accept-encoding": "gzip",
+      },
+    }),
+  );
+  assert.equal(res.status, 304);
+  assert.equal(res.headers.get("etag"), '"rev-9-t1-p0"');
+  assert.equal(res.headers.get("vary"), "Accept-Encoding");
+});

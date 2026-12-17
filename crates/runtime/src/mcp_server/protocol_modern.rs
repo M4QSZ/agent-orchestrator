@@ -368,7 +368,7 @@ pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
             "error": { "code": -32002, "message": format!("Resource not found: {uri}") }
         });
     };
-    let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+    let text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".into());
     json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -399,7 +399,8 @@ pub(super) fn attach_structured_content(result: &mut Value) {
         return;
     };
     let trimmed = text.trim();
-    if trimmed.starts_with('{')
+    if trimmed.len() <= 4_096
+        && trimmed.starts_with('{')
         && trimmed.ends_with('}')
         && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
         && parsed.is_object()

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Response, StatusCode};
 use orchestrator_core::AgentId;
@@ -362,6 +362,64 @@ pub(super) fn etag_matches(if_none_match: Option<&str>, etag: &str, rev: u64) ->
         let p = part.trim().trim_start_matches("W/");
         p == etag || p.trim_matches('"') == bare || p == "*"
     })
+}
+
+pub(super) fn accepts_gzip(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get(hyper::header::ACCEPT_ENCODING)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',').any(|enc| {
+                enc.split(';')
+                    .next()
+                    .is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip"))
+            })
+        })
+}
+
+pub(super) fn maybe_gzip_bytes(raw: Bytes, accept_gzip: bool) -> (Bytes, bool) {
+    if !accept_gzip || raw.len() <= 1024 {
+        return (raw, false);
+    }
+    use std::io::Write as _;
+    let mut encoder = flate2::write::GzEncoder::new(
+        Vec::with_capacity(raw.len() / 2),
+        flate2::Compression::fast(),
+    );
+    if encoder.write_all(&raw).is_ok()
+        && let Ok(compressed) = encoder.finish()
+        && compressed.len() < raw.len()
+    {
+        return (Bytes::from(compressed), true);
+    }
+    (raw, false)
+}
+
+pub(super) async fn maybe_gzip_response(
+    resp: Response<Full<Bytes>>,
+    accept_gzip: bool,
+) -> Response<Full<Bytes>> {
+    if !accept_gzip
+        || resp.status() != StatusCode::OK
+        || resp.headers().contains_key(hyper::header::CONTENT_ENCODING)
+    {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let raw = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
+    let (final_bytes, compressed) = maybe_gzip_bytes(raw, true);
+    if compressed {
+        parts.headers.insert(
+            hyper::header::CONTENT_ENCODING,
+            hyper::header::HeaderValue::from_static("gzip"),
+        );
+        parts.headers.insert(
+            hyper::header::VARY,
+            hyper::header::HeaderValue::from_static("Accept-Encoding"),
+        );
+        parts.headers.remove(hyper::header::CONTENT_LENGTH);
+    }
+    Response::from_parts(parts, Full::new(final_bytes))
 }
 
 pub(super) fn reply(status: StatusCode, data: Value) -> Response<Full<Bytes>> {

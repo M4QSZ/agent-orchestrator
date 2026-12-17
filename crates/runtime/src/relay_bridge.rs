@@ -467,7 +467,10 @@ fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
     hdr_owned.push(("x-cockpit-tunneled".into(), "1".into()));
     for (k, v) in &req.headers {
         let low = k.to_ascii_lowercase();
-        if matches!(low.as_str(), "authorization" | "content-type" | "if-none-match") {
+        if matches!(
+            low.as_str(),
+            "authorization" | "content-type" | "if-none-match" | "accept-encoding"
+        ) {
             hdr_owned.push((low, v.clone()));
         } else if low == "x-cockpit-client-hash" {
             let clean = v.trim();
@@ -480,58 +483,85 @@ fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
             }
         }
     }
-    let hdr_refs: Vec<(&str, &str)> = hdr_owned
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
+    static LOCAL_TUNNEL_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = LOCAL_TUNNEL_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(3))
+            .timeout(Duration::from_secs(14))
+            .build()
+    });
+    let mut ureq_req = agent.request(method, &url);
+    for (k, v) in &hdr_owned {
+        ureq_req = ureq_req.set(k, v);
+    }
     let body_bytes = (method == "POST" && !req.body.is_empty()).then_some(req.body.as_bytes());
-    let http_req = crate::http_client::HttpRequest {
-        method,
-        url: &url,
-        headers: &hdr_refs,
-        body: body_bytes,
-        content_type: None,
-        timeout_secs: 14,
-        connect_timeout_secs: 3,
-        max_bytes: 8 * 1024 * 1024,
-        allow_http: true,
-        proxy: None,
+    let ureq_res = match body_bytes {
+        Some(b) => ureq_req.send_bytes(b),
+        None => ureq_req.call(),
     };
-
-    match crate::http_client::send(&http_req) {
-        Ok(resp) => {
-            let status = resp.status;
-            let bytes = resp.body;
-            let is_binary = safe_path.starts_with("/v1/attachment");
-            let content_type = if is_binary {
-                "application/octet-stream"
-            } else if safe_path == "/" {
-                "text/html; charset=utf-8"
-            } else {
-                "application/json; charset=utf-8"
-            };
-            if is_binary {
-                json!({
-                    "req_id": req.req_id,
-                    "status": status,
-                    "headers": { "content-type": content_type },
-                    "body_b64": B64.encode(&bytes),
-                })
-            } else {
-                json!({
-                    "req_id": req.req_id,
-                    "status": status,
-                    "headers": { "content-type": content_type },
-                    "body": String::from_utf8_lossy(&bytes),
-                })
-            }
+    let resp = match ureq_res {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(err) => {
+            return json!({
+                "req_id": req.req_id,
+                "status": 502,
+                "headers": { "content-type": "application/json" },
+                "body": json!({"error": format!("Error HTTP local: {err}")}).to_string(),
+            });
         }
-        Err(err) => json!({
+    };
+    let status = resp.status();
+    let etag = resp.header("etag").map(str::to_string);
+    let content_encoding = resp.header("content-encoding").map(str::to_string);
+    let is_binary = safe_path.starts_with("/v1/attachment");
+    let content_type = if is_binary {
+        "application/octet-stream"
+    } else if safe_path == "/" {
+        "text/html; charset=utf-8"
+    } else {
+        "application/json; charset=utf-8"
+    };
+    use std::io::Read as _;
+    let cap: usize = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    if let Err(err) = resp
+        .into_reader()
+        .take(cap as u64)
+        .read_to_end(&mut bytes)
+    {
+        return json!({
             "req_id": req.req_id,
             "status": 502,
             "headers": { "content-type": "application/json" },
-            "body": json!({"error": err}).to_string(),
-        }),
+            "body": json!({"error": format!("Error leyendo respuesta local: {err}")}).to_string(),
+        });
+    }
+    let mut resp_headers = serde_json::Map::new();
+    resp_headers.insert("content-type".into(), json!(content_type));
+    if let Some(et) = etag {
+        resp_headers.insert("etag".into(), json!(et));
+    }
+    // Only forward content-encoding if bytes are actually compressed (ureq auto-decompresses gzip).
+    if let Some(ce) = content_encoding
+        && !(ce.eq_ignore_ascii_case("gzip") && !bytes.starts_with(&[0x1f, 0x8b]))
+    {
+        resp_headers.insert("content-encoding".into(), json!(ce));
+    }
+    if is_binary {
+        json!({
+            "req_id": req.req_id,
+            "status": status,
+            "headers": Value::Object(resp_headers),
+            "body_b64": B64.encode(&bytes),
+        })
+    } else {
+        json!({
+            "req_id": req.req_id,
+            "status": status,
+            "headers": Value::Object(resp_headers),
+            "body": String::from_utf8_lossy(&bytes),
+        })
     }
 }
 

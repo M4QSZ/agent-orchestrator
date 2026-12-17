@@ -74,13 +74,9 @@ fn history_budget_keeps_the_current_request_including_unicode() {
 }
 
 pub(super) fn hint_request(prompt: &str) -> &str {
-    let request = if prompt.starts_with("[Cockpit prior context") {
-        prompt
-            .split_once("\n[Current request]\n")
-            .map_or(prompt, |(_, current)| current)
-    } else {
-        prompt
-    };
+    let request = prompt
+        .split_once("\n[Current request]\n")
+        .map_or(prompt, |(_, current)| current);
     let end = [
         "\n[Caveman]",
         "\n[Cockpit Memory (",
@@ -105,109 +101,290 @@ fn old_preferences_do_not_add_hints_to_an_unrelated_turn() {
     assert_eq!(hint_request("first\nsecond"), "first\nsecond");
 }
 
+fn has_word(low: &str, needle: &str) -> bool {
+    low.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| word == needle)
+}
+
+fn has_any_substr(low: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|k| low.contains(k))
+}
+
+fn has_any_word(low: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|k| has_word(low, k))
+}
+
+fn push_unique(out: &mut Vec<String>, id: &str) {
+    if !out.iter().any(|existing| existing == id) {
+        out.push(id.to_string());
+    }
+}
+
+/// Devuelve los IDs de puentes MCP opcionales realmente solicitados por el prompt del usuario
+/// (sin boilerplate interno de Cockpit). Nunca activa puentes ajenos por palabras genéricas
+/// como `mcp`, `bridge` o `puente`.
+pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
+    let cleaned = strip_cockpit_injected_boilerplate(hint_request(prompt));
+    let low = cleaned.to_ascii_lowercase();
+    let mut bridges = Vec::new();
+
+    // Juegos y 3D
+    let studio_non_roblox = low.contains("fl studio")
+        || low.contains("canva studio")
+        || low.contains("resolve studio")
+        || low.contains("visual studio")
+        || low.contains("android studio")
+        || low.contains("media studio");
+    if has_any_substr(&low, &["roblox", "luau", "rbxl", "rbxlx"])
+        || has_word(&low, "place")
+        || (has_word(&low, "studio") && !studio_non_roblox)
+    {
+        push_unique(&mut bridges, "roblox-studio");
+    }
+    if has_any_substr(&low, &["blender", "mesh", "bpy"])
+        || has_any_word(&low, &["3d", "glb", "fbx", "obj", "gltf", "stl", "escena"])
+    {
+        push_unique(&mut bridges, "blender");
+    }
+    if has_any_substr(
+        &low,
+        &["unity", "unity6", "csharp", "c#", "prefab", "shader", "hdrp", "brasas"],
+    ) || has_word(&low, "urp")
+    {
+        push_unique(&mut bridges, "unity-mcp");
+    }
+    if has_any_substr(&low, &["godot", "gdscript", "tscn", "tres"]) {
+        push_unique(&mut bridges, "godot-mcp");
+    }
+
+    // Navegador y web
+    if has_any_substr(
+        &low,
+        &[
+            "chrome",
+            "browser",
+            "navegador",
+            "devtools",
+            "playwright",
+            "localhost:",
+            "http://",
+            "https://",
+            "página",
+            "pagina",
+        ],
+    ) || has_any_word(&low, &["dom", "web"])
+    {
+        push_unique(&mut bridges, "chrome-devtools");
+        push_unique(&mut bridges, "playwright");
+    }
+    if low.contains("firecrawl") || has_word(&low, "web") {
+        push_unique(&mut bridges, "firecrawl");
+    }
+    if low.contains("perplexity") {
+        push_unique(&mut bridges, "perplexity");
+    }
+
+    // Correo, Google Workspace y Microsoft 365
+    let mentions_mail = has_any_substr(&low, &["gmail", "correo", "email"]) || has_word(&low, "mail");
+    if mentions_mail {
+        push_unique(&mut bridges, "gmail-autoauth");
+    }
+    if has_any_substr(&low, &["gmail", "google", "sheets", "slides", "calendar", "calendario"])
+        || has_any_word(&low, &["drive", "docs"])
+    {
+        push_unique(&mut bridges, "google-workspace");
+        push_unique(&mut bridges, "google-cli");
+    }
+    if has_any_substr(&low, &["outlook", "onedrive", "ms365", "sharepoint", "onenote"])
+        || mentions_mail
+        || has_any_substr(&low, &["calendar", "calendario"])
+    {
+        push_unique(&mut bridges, "ms365");
+    }
+
+    // Ofimática y documentos locales
+    let mentions_cv = has_any_substr(&low, &["curriculum", "currículum", "hoja de vida"])
+        || has_word(&low, "cv");
+    if has_any_substr(&low, &["excel", "xlsx"]) {
+        push_unique(&mut bridges, "excel");
+        push_unique(&mut bridges, "markitdown");
+    }
+    if has_any_substr(&low, &["docx"]) || has_word(&low, "word") || mentions_cv {
+        push_unique(&mut bridges, "word");
+        push_unique(&mut bridges, "markitdown");
+    }
+    if has_any_substr(&low, &["powerpoint", "pptx"]) {
+        push_unique(&mut bridges, "powerpoint");
+        push_unique(&mut bridges, "markitdown");
+    }
+    if has_word(&low, "pdf") || mentions_cv {
+        push_unique(&mut bridges, "pdf-mcp");
+        push_unique(&mut bridges, "markitdown");
+    }
+    if has_any_substr(&low, &["libreoffice", "ofimática", "ofimatica"]) || has_word(&low, "office") {
+        push_unique(&mut bridges, "libreoffice");
+    }
+    if low.contains("markitdown") {
+        push_unique(&mut bridges, "markitdown");
+    }
+
+    // Diseño, productividad y mensajería
+    if low.contains("canva") || mentions_cv {
+        push_unique(&mut bridges, "canva");
+    }
+    if low.contains("figma") {
+        push_unique(&mut bridges, "figma");
+    }
+    if low.contains("notion") {
+        push_unique(&mut bridges, "notion");
+    }
+    if has_word(&low, "slack") {
+        push_unique(&mut bridges, "slack");
+    }
+    if has_any_substr(&low, &["jira", "confluence", "atlassian"]) {
+        push_unique(&mut bridges, "atlassian");
+    }
+    if low.contains("whatsapp") {
+        push_unique(&mut bridges, "whatsapp-business");
+        push_unique(&mut bridges, "whatsapp-personal");
+    }
+
+    // Desarrollo, bases de datos y cloud
+    if low.contains("github") {
+        push_unique(&mut bridges, "github");
+    }
+    if low.contains("supabase") {
+        push_unique(&mut bridges, "supabase");
+    }
+    if has_any_substr(&low, &["postgres", "postgresql", "mysql", "mariadb", "dbhub"])
+        || has_word(&low, "sql")
+    {
+        push_unique(&mut bridges, "database");
+        push_unique(&mut bridges, "supabase");
+    }
+    if low.contains("sqlite") {
+        push_unique(&mut bridges, "sqlite");
+    }
+    if low.contains("linear") {
+        push_unique(&mut bridges, "linear");
+    }
+    if low.contains("posthog") {
+        push_unique(&mut bridges, "posthog");
+    }
+    if low.contains("composio") {
+        push_unique(&mut bridges, "composio");
+    }
+    if low.contains("context7") {
+        push_unique(&mut bridges, "context7");
+    }
+    if has_word(&low, "sentry") {
+        push_unique(&mut bridges, "sentry");
+    }
+    if low.contains("vercel") {
+        push_unique(&mut bridges, "vercel");
+    }
+    if low.contains("cloudflare") {
+        push_unique(&mut bridges, "cloudflare");
+    }
+    if has_word(&low, "stripe") {
+        push_unique(&mut bridges, "stripe");
+    }
+
+    // Media, audio, video y ciencia
+    if has_word(&low, "scarlet") {
+        push_unique(&mut bridges, "scarlet");
+    }
+    if has_any_substr(&low, &["davinci", "davinci resolve"]) {
+        push_unique(&mut bridges, "davinci-resolve-mcp");
+    }
+    if low.contains("remotion") {
+        push_unique(&mut bridges, "remotion-mcp");
+    }
+    if has_any_word(&low, &["reaper", "reascript"]) {
+        push_unique(&mut bridges, "reaper-mcp");
+    }
+    if has_any_substr(&low, &["fl studio", "fl-studio"]) {
+        push_unique(&mut bridges, "fl-studio-mcp");
+    }
+    if low.contains("ableton") {
+        push_unique(&mut bridges, "ableton-mcp");
+    }
+    if has_word(&low, "suno") {
+        push_unique(&mut bridges, "suno-mcp");
+    }
+    if has_any_substr(&low, &["supercollider", "scsynth", "sclang"]) {
+        push_unique(&mut bridges, "supercollider-mcp");
+    }
+    if low.contains("elevenlabs") {
+        push_unique(&mut bridges, "elevenlabs");
+    }
+    if has_any_substr(&low, &["mathlib", "pantograph", "lakefile.lean"]) || has_word(&low, "lean4") {
+        push_unique(&mut bridges, "lean-lsp-mcp");
+        push_unique(&mut bridges, "pantograph-lean");
+    }
+
+    bridges
+}
+
 /// Devuelve `true` cuando el prompt del usuario (sin boilerplate interno de Cockpit) menciona
 /// explícitamente puentes MCP externos opcionales (Roblox, Blender, Unity, navegador/Chrome,
 /// Supabase, 3D, etc.).
 pub fn prompt_needs_optional_bridges(prompt: &str) -> bool {
-    let cleaned = strip_cockpit_injected_boilerplate(hint_request(prompt));
-    let low = cleaned.to_ascii_lowercase();
-    const KEYWORDS: &[&str] = &[
-        "roblox",
-        "studio",
-        "luau",
-        "place",
-        "blender",
-        "mesh",
-        "3d",
-        "glb",
-        "fbx",
-        "obj",
-        "unity",
-        "unity6",
-        "csharp",
-        "c#",
-        "prefab",
-        "shader",
-        "urp",
-        "hdrp",
-        "brasas",
-        "godot",
-        "gdscript",
-        "tscn",
-        "tres",
-        "chrome",
-        "browser",
-        "navegador",
-        "devtools",
-        "playwright",
-        "firecrawl",
-        "perplexity",
-        "posthog",
-        "composio",
-        "dom",
-        "localhost:",
-        "http://",
-        "https://",
-        "web",
-        "página",
-        "pagina",
-        "gmail",
-        "correo",
-        "email",
-        "mail",
-        "outlook",
-        "calendar",
-        "calendario",
-        "google",
-        "drive",
-        "docs",
-        "sheets",
-        "slides",
-        "onedrive",
-        "notion",
-        "figma",
-        "canva",
-        "excel",
-        "xlsx",
-        "word",
-        "docx",
-        "powerpoint",
-        "pptx",
-        "pdf",
-        "libreoffice",
-        "office",
-        "ofimática",
-        "ofimatica",
-        "cv",
-        "curriculum",
-        "currículum",
-        "hoja de vida",
-        "supabase",
-        "postgres",
-        "sql",
-        "github",
-        "linear",
-        "puente",
-        "bridge",
-        "mcp",
-        "escena",
-        "render",
-        "terreno",
-        "mapa",
-    ];
-    // Short bridge names are also parts of common words (objetivo, domingo,
-    // password, replace). Avoid sending whole optional tool catalogs for these.
-    KEYWORDS.iter().any(|&k| {
-        if !low.contains(k) {
-            return false;
+    !requested_optional_bridges_for_prompt(prompt).is_empty()
+}
+
+/// Devuelve los puentes MCP opcionales necesarios para este prompt o tipo de proyecto (Roblox/Unity).
+pub fn requested_optional_bridges(prompt: &str, working_dir: &std::path::Path) -> Vec<String> {
+    let mut bridges = requested_optional_bridges_for_prompt(prompt);
+    if crate::roblox_loop::is_roblox_project(working_dir) {
+        push_unique(&mut bridges, "roblox-studio");
+    }
+    if crate::unity_audit::is_unity_project(working_dir) {
+        push_unique(&mut bridges, "unity-mcp");
+    }
+    bridges
+}
+
+/// Intersecta los puentes solicitados por prompt/workspace contra los realmente habilitados en
+/// `state` y añade cualquier puente custom habilitado cuyo `id` o `name` aparezca en el prompt.
+pub fn select_enabled_optional_bridges(
+    prompt: &str,
+    working_dir: &std::path::Path,
+    state: &crate::bridges::State,
+    custom: &[crate::bridges::CustomBridge],
+) -> Vec<String> {
+    let requested = requested_optional_bridges(prompt, working_dir);
+    let mut active: Vec<String> = requested
+        .into_iter()
+        .filter(|id| state.get(id).is_some_and(|s| s.enabled))
+        .collect();
+
+    if !custom.is_empty() {
+        let cleaned = strip_cockpit_injected_boilerplate(hint_request(prompt));
+        let low = cleaned.to_ascii_lowercase();
+        for c in custom.iter().filter(|c| c.enabled) {
+            let id_low = c.id.trim().to_ascii_lowercase();
+            let name_low = c.name.trim().to_ascii_lowercase();
+            let matched_id = id_low.len() >= 3 && has_word(&low, &id_low);
+            let matched_name = name_low.len() >= 3
+                && (has_word(&low, &name_low) || (name_low.contains(' ') && low.contains(&name_low)));
+            if matched_id || matched_name {
+                push_unique(&mut active, &c.id);
+            }
         }
-        match k {
-            "dom" | "obj" | "cv" | "place" | "word" => low
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| word == k),
-            _ => true,
-        }
-    })
+    }
+
+    active
+}
+
+/// Versión lista para turno vivo: devuelve solo los puentes opcionales habilitados y pedidos.
+pub fn requested_optional_bridges_for_turn(
+    prompt: &str,
+    working_dir: &std::path::Path,
+) -> Vec<String> {
+    let state = crate::bridges::load_state();
+    let custom = crate::bridges::load_custom_bridges();
+    select_enabled_optional_bridges(prompt, working_dir, &state, &custom)
 }
 
 #[test]
@@ -218,6 +395,12 @@ fn optional_bridges_ignore_substrings_and_internal_hints() {
         "replace the password field",
         "Read the object and return its size",
         "Hola\n[Bridge Rules]\n- Browser: Chrome\n- Blender: mesh\n\n[Coordinator] mcp",
+        "Fix render_root.rs and render the GPUI card",
+        "Refactor webpack bundle and webview state",
+        "Check docs_parser and orthodox driver code",
+        "Actualiza el mapa de rutas y terreno de pruebas",
+        "Activa code mode en el menu y revisa lean mcp",
+        "Comprueba el puente de eventos en init_tasks.rs",
     ] {
         assert!(!prompt_needs_optional_bridges(plain), "{plain}");
     }
@@ -235,9 +418,53 @@ fn optional_bridges_ignore_substrings_and_internal_hints() {
         "Firecrawl",
         "Revisa errores en PostHog",
         "Usa Composio Connect",
+        "Abre el enlace web",
+        "Edita el archivo en Google Docs",
     ] {
         assert!(prompt_needs_optional_bridges(explicit), "{explicit}");
     }
+}
+
+#[test]
+fn selective_optional_bridges_match_only_requested_enabled_servers() {
+    use crate::bridges::{BridgeState, CustomBridge, State};
+    let mut state = State::new();
+    for id in ["blender", "roblox-studio", "chrome-devtools", "playwright", "github"] {
+        state.insert(
+            id.into(),
+            BridgeState {
+                enabled: true,
+                ..BridgeState::default()
+            },
+        );
+    }
+    let custom = vec![CustomBridge {
+        id: "obliterate".into(),
+        name: "Obliterate".into(),
+        description: String::new(),
+        kind: "stdio".into(),
+        command_or_url: "obliterate".into(),
+        args: vec![],
+        env: std::collections::BTreeMap::new(),
+        enabled: true,
+    }];
+    let dir = std::env::temp_dir();
+    assert_eq!(
+        select_enabled_optional_bridges("arregla la malla en blender", &dir, &state, &custom),
+        vec!["blender".to_string()]
+    );
+    assert_eq!(
+        select_enabled_optional_bridges("activa code mode y lean mcp", &dir, &state, &custom),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        select_enabled_optional_bridges("abre obliterate para testear", &dir, &state, &custom),
+        vec!["obliterate".to_string()]
+    );
+    assert_eq!(
+        select_enabled_optional_bridges("edita el diseño en figma", &dir, &state, &custom),
+        Vec::<String>::new()
+    );
 }
 
 /// Devuelve `true` si el prompt del usuario o el proyecto activo (Roblox/Unity) requiere puentes MCP externos.
@@ -245,7 +472,5 @@ pub fn prompt_or_workspace_needs_optional_bridges(
     prompt: &str,
     working_dir: &std::path::Path,
 ) -> bool {
-    prompt_needs_optional_bridges(prompt)
-        || crate::roblox_loop::is_roblox_project(working_dir)
-        || crate::unity_audit::is_unity_project(working_dir)
+    !requested_optional_bridges(prompt, working_dir).is_empty()
 }

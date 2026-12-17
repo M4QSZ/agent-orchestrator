@@ -5,22 +5,15 @@
 
 mod legacy_frame;
 
-/// Registra el AppUserModelID explícito del proceso y limpia cachés antiguos de íconos en Explorer.
+/// Registra el AppUserModelID explícito del proceso para agrupar ícono y notificaciones en la barra de tareas.
 pub(crate) fn set_windows_app_user_model_id() {
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
-        fn SHChangeNotify(
-            wEventId: i32,
-            uFlags: u32,
-            dwItem1: *const std::ffi::c_void,
-            dwItem2: *const std::ffi::c_void,
-        );
     }
     let app_id: Vec<u16> = "Cockpit.AgentOrchestrator\0".encode_utf16().collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
-        SHChangeNotify(0x0800_0000, 0x0000, std::ptr::null(), std::ptr::null());
     }
 }
 

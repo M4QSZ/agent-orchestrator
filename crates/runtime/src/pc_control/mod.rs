@@ -240,6 +240,18 @@ pub fn start_windows_console_suppressor() {
     }
 }
 
+/// Exime del supresor de consolas en Windows a una terminal externa abierta explícitamente por el usuario.
+pub fn allow_external_console_pid(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        win_windows::allow_external_console_pid(pid);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
+    }
+}
+
 /// Abre una aplicación, archivo o URL usando el lanzador nativo del sistema operativo.
 pub fn launch_app(target: &str) -> Result<(), String> {
     let clean = target.trim();

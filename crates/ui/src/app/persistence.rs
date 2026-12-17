@@ -74,8 +74,25 @@ impl AgentCockpitApp {
             model_id: model.id.to_string(),
             model_label: model.label.to_string(),
             active_preset_id: self.active_preset_id.clone(),
-            mcp_profile: orchestrator_runtime::app_settings::load_snapshot().mcp_profile,
+            mcp_profile: self.mcp_profile.clone(),
         }
+    }
+
+    pub(in crate::app) fn is_codemode_enabled(&self) -> bool {
+        self.mcp_profile
+            .as_deref()
+            .and_then(orchestrator_runtime::app_settings::normalize_mcp_profile)
+            == Some("codemode")
+    }
+
+    pub(in crate::app) fn toggle_codemode(&mut self, cx: &mut Context<Self>) {
+        self.mcp_profile = if self.is_codemode_enabled() {
+            None
+        } else {
+            Some("codemode".into())
+        };
+        self.save_workspace_snapshot();
+        cx.notify();
     }
 
     pub(in crate::app) fn save_workspace_snapshot(&self) {

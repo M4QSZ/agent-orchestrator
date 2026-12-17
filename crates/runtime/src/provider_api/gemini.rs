@@ -80,6 +80,7 @@ pub struct GeminiChatResponse {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
 }
 
 /// Solicita a Gemini un plan compacto de programación (máximo 4 pasos en español).
@@ -165,8 +166,10 @@ pub(super) fn build_gemini_chat_payload(
             })
         })
         .collect();
-    if contents.len() > 24 {
-        contents.drain(..contents.len() - 24);
+    if contents.len() > 30 {
+        let drop_n = ((contents.len() - 24 + 5) / 6) * 6;
+        let drop_n = drop_n.min(contents.len().saturating_sub(2));
+        contents.drain(..drop_n);
     }
     if contents.is_empty() {
         return Err("El historial de chat está vacío.".into());
@@ -207,6 +210,7 @@ pub(super) fn parse_gemini_chat_response(
         input_tokens: usage["promptTokenCount"].as_u64(),
         output_tokens: usage["candidatesTokenCount"].as_u64(),
         total_tokens: usage["totalTokenCount"].as_u64(),
+        cached_input_tokens: usage["cachedContentTokenCount"].as_u64(),
     })
 }
 

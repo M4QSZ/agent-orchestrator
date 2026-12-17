@@ -49,6 +49,20 @@ fn quarantine_corrupt_session(base_dir: &Path, thread_id: &str, src: &Path) {
     }
 }
 
+fn count_jsonl_turn_lines(raw: &str) -> usize {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.starts_with('{') && l.ends_with('}'))
+        .count()
+}
+
+fn count_jsonl_turn_lines_in_file(path: &Path) -> usize {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    count_jsonl_turn_lines(&raw)
+}
+
 /// Respalda el `sessions/<id>.jsonl` previo válido en `sessions/<id>.jsonl.bak` antes de
 /// reescribir y veta sobreescrituras destructivas (`new_turns_len == 0` sobre un hilo con turnos).
 /// Devuelve `true` si se permite escribir el nuevo contenido; `false` si se vetó un borrado vacío.
@@ -62,38 +76,38 @@ pub(super) fn rotate_session_jsonl_backup(
     let spath = session_jsonl_path_in(base_dir, thread_id);
     let bak_path = session_jsonl_bak_path_in(base_dir, thread_id);
     let Ok(prev_bytes) = std::fs::read(&spath) else {
-        if new_turns_len == 0 && bak_path.is_file() && !read_session_jsonl(&bak_path).is_empty() {
+        if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
             return false;
         }
         return true;
     };
     if prev_bytes.is_empty() {
-        if new_turns_len == 0 && bak_path.is_file() && !read_session_jsonl(&bak_path).is_empty() {
+        if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
             return false;
         }
         return true;
     }
-    let prev_turns = std::str::from_utf8(&prev_bytes)
-        .map(parse_session_jsonl_str)
-        .unwrap_or_default();
-    if prev_turns.is_empty() {
+    let prev_turns_len = std::str::from_utf8(&prev_bytes)
+        .map(count_jsonl_turn_lines)
+        .unwrap_or(0);
+    if prev_turns_len == 0 {
         // El archivo en disco estaba corrupto (p. ej. ceros tras apagón): poner en cuarentena
         // sin pisar un `.jsonl.bak` bueno.
         quarantine_corrupt_session(base_dir, thread_id, &spath);
-        if new_turns_len == 0 && bak_path.is_file() && !read_session_jsonl(&bak_path).is_empty() {
+        if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
             return false;
         }
         return true;
     }
     // Guardia anti-borrado: nunca pisar una transcripción válida con 0 turnos.
     if new_turns_len == 0 {
-        if !bak_path.is_file() || read_session_jsonl(&bak_path).len() < prev_turns.len() {
+        if !bak_path.is_file() || count_jsonl_turn_lines_in_file(&bak_path) < prev_turns_len {
             let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, true);
         }
         return false;
     }
     // Si el tamaño cayó drásticamente, guardar copia fechada en `backups/sessions-shrink/`.
-    if prev_turns.len() >= 4 && new_turns_len < prev_turns.len() / 2 {
+    if prev_turns_len >= 4 && new_turns_len < prev_turns_len / 2 {
         let sdir = backups_dir_in(base_dir).join("sessions-shrink");
         if std::fs::create_dir_all(&sdir).is_ok() {
             let safe: String = thread_id
@@ -109,7 +123,10 @@ pub(super) fn rotate_session_jsonl_backup(
         }
     }
     if prev_bytes != new_bytes {
-        let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
+        let same_bak = std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
+        if !same_bak {
+            let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
+        }
     }
     true
 }

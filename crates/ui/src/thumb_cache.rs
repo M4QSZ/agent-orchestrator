@@ -22,7 +22,7 @@ const MAX_CACHE_BYTES: usize = 24 * 1024 * 1024;
 // doesn't protect against opening a whole gallery of large files at once.
 const MAX_DECODES: usize = 2;
 const MAX_FAILED: usize = 256;
-const RECHECK: Duration = Duration::from_secs(10);
+const RECHECK: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ThumbKey {

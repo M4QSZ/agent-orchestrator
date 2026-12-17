@@ -21,7 +21,14 @@ pub fn build_or_load_repomap(workspace_root: &Path) -> String {
     }
 
     let mut entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    collect_source_symbols(workspace_root, workspace_root, 0, &mut entries);
+    let mut import_headers: HashMap<String, String> = HashMap::new();
+    collect_source_symbols_with_headers(
+        workspace_root,
+        workspace_root,
+        0,
+        &mut entries,
+        Some(&mut import_headers),
+    );
 
     // Impulso ligero a módulos muy importados sin ruido de PageRank por identificador.
     let mut import_refs: HashMap<String, i32> = HashMap::new();
@@ -38,27 +45,13 @@ pub fn build_or_load_repomap(workspace_root: &Path) -> String {
             }
         })
         .collect();
-    for rel in entries.keys() {
-        if let Ok(content) = std::fs::read_to_string(workspace_root.join(rel)) {
-            let import_header: String = content
-                .lines()
-                .take(80)
-                .filter(|l| {
-                    let t = l.trim_start();
-                    t.starts_with("use ")
-                        || t.starts_with("mod ")
-                        || t.starts_with("import ")
-                        || t.starts_with("from ")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            if import_header.is_empty() {
-                continue;
-            }
-            for (target_rel, stem) in &stems {
-                if target_rel != rel && contains_symbol_word(&import_header, stem) {
-                    *import_refs.entry(target_rel.clone()).or_insert(0) += 1;
-                }
+    for (rel, import_header) in &import_headers {
+        if import_header.is_empty() {
+            continue;
+        }
+        for (target_rel, stem) in &stems {
+            if target_rel != rel && contains_symbol_word(import_header, stem) {
+                *import_refs.entry(target_rel.clone()).or_insert(0) += 1;
             }
         }
     }
@@ -108,11 +101,22 @@ pub fn build_or_load_repomap(workspace_root: &Path) -> String {
     out
 }
 
+#[cfg(test)]
 pub(super) fn collect_source_symbols(
     root: &Path,
     dir: &Path,
     depth: usize,
     out: &mut BTreeMap<String, Vec<String>>,
+) {
+    collect_source_symbols_with_headers(root, dir, depth, out, None);
+}
+
+fn collect_source_symbols_with_headers(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut BTreeMap<String, Vec<String>>,
+    mut import_headers: Option<&mut HashMap<String, String>>,
 ) {
     if depth > 5 || out.len() >= 240 {
         return;
@@ -134,7 +138,13 @@ pub(super) fn collect_source_symbols(
             continue;
         }
         if path.is_dir() {
-            collect_source_symbols(root, &path, depth + 1, out);
+            collect_source_symbols_with_headers(
+                root,
+                &path,
+                depth + 1,
+                out,
+                import_headers.as_deref_mut(),
+            );
         } else if matches!(
             path.extension().and_then(|e| e.to_str()),
             Some("rs" | "ts" | "tsx" | "py" | "kt")
@@ -153,6 +163,23 @@ pub(super) fn collect_source_symbols(
                 .take(12)
                 .collect();
             if !syms.is_empty() {
+                if let Some(headers) = import_headers.as_deref_mut() {
+                    let header: String = content
+                        .lines()
+                        .take(80)
+                        .filter(|l| {
+                            let t = l.trim_start();
+                            t.starts_with("use ")
+                                || t.starts_with("mod ")
+                                || t.starts_with("import ")
+                                || t.starts_with("from ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if !header.is_empty() {
+                        headers.insert(rel.clone(), header);
+                    }
+                }
                 out.insert(rel, syms);
             }
         }

@@ -97,6 +97,8 @@ pub fn spawn_detached_self_update(repo_root: &Path, skip_tests: bool) -> Result<
 
     #[cfg(not(windows))]
     {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
         cmd.spawn()
             .map_err(|e| format!("Falló lanzar `{}` --apply-update: {e}", updater_exe.display()))?;
     }

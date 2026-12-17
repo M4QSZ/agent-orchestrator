@@ -55,6 +55,9 @@ fn open_db(path: &Path) -> Result<Connection, String> {
     let conn =
         Connection::open(path).map_err(|e| format!("No se pudo abrir SQLite `{}`: {e}", path.display()))?;
     let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
+    let _ = conn.execute_batch(
+        "PRAGMA synchronous = NORMAL;\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -16000;",
+    );
     static INITIALIZED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
         std::sync::OnceLock::new();
     let set = INITIALIZED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
@@ -76,8 +79,6 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         r#"
         PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
-        PRAGMA temp_store = MEMORY;
 
         CREATE TABLE IF NOT EXISTS memories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

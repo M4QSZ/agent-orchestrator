@@ -74,11 +74,19 @@ struct TimelineBarsSpec {
 
 struct TimelineAudioBarsView {
     spec: Rc<RefCell<TimelineBarsSpec>>,
+    pulse_epoch: std::time::Instant,
+    pulse_task: Option<Task<()>>,
 }
 
 impl TimelineAudioBarsView {
-    fn new(spec: Rc<RefCell<TimelineBarsSpec>>, _cx: &mut Context<Self>) -> Self {
-        Self { spec }
+    fn new(spec: Rc<RefCell<TimelineBarsSpec>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
+        Self {
+            spec,
+            pulse_epoch: std::time::Instant::now(),
+            pulse_task: None,
+        }
     }
 }
 
@@ -89,6 +97,26 @@ impl Render for TimelineAudioBarsView {
         let window_active = window.is_window_active()
             && !cx.reduce_motion()
             && !crate::tray::is_hidden_in_tray();
+        let any_running = window_active && spec.bars.iter().any(|b| b.is_running);
+        let pulse_op = if any_running {
+            if self.pulse_task.is_none() {
+                self.pulse_task = Some(cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.pulse_task = None;
+                        cx.notify();
+                    });
+                }));
+            }
+            let phase = (self.pulse_epoch.elapsed().as_secs_f32() / 1.6).fract();
+            let wave = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
+            0.48 + (1.0 - 0.48) * wave
+        } else {
+            self.pulse_task = None;
+            1.0
+        };
         let (audio_bands, _audio_energy, audio_active) =
             if !window_active || spec.game_mode {
                 (
@@ -158,14 +186,8 @@ impl Render for TimelineAudioBarsView {
                         div()
                             .flex()
                             .items_center()
+                            .opacity(pulse_op)
                             .child(bar_div)
-                            .with_animation(
-                                ("chat-timeline-pulse", bar.slot_key),
-                                Animation::new(Duration::from_millis(1600))
-                                    .repeat_synced()
-                                    .with_easing(gpui::pulsating_between(0.48, 1.0)),
-                                |el, op| el.opacity(op),
-                            )
                             .into_any_element()
                     } else {
                         bar_div.into_any_element()
@@ -236,7 +258,7 @@ impl gpui::Element for TimelineAudioBarsElement {
                     None => {
                         let shared = Rc::new(RefCell::new(next_spec));
                         let shared_for_view = shared.clone();
-                        let entity = cx.new(|cx| TimelineAudioBarsView::new(shared_for_view, cx));
+                        let entity = cx.new(|cx| TimelineAudioBarsView::new(shared_for_view, window, cx));
                         TimelineAudioBarsSlot {
                             entity,
                             spec: shared,

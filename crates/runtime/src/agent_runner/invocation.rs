@@ -15,7 +15,11 @@ use super::worktree_diff::{clamp_prompt, spill_oversized_prompt};
 
 mod prompt;
 use prompt::{budget_history, hint_request};
-pub use prompt::{prompt_needs_optional_bridges, prompt_or_workspace_needs_optional_bridges};
+pub use prompt::{
+    prompt_needs_optional_bridges, prompt_or_workspace_needs_optional_bridges,
+    requested_optional_bridges, requested_optional_bridges_for_turn,
+    select_enabled_optional_bridges,
+};
 
 /// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
 /// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
@@ -26,6 +30,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
     {
         anyhow::bail!("Antigravity Orchestrator requires Coordinator. Select a single model.");
     }
+    let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
     let effective_spec_owned;
@@ -34,10 +39,26 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
         cloned.allowed_bridges = Some(proj_cfg.enabled_bridges.clone());
         effective_spec_owned = cloned;
         &effective_spec_owned
+    } else if !explicit_bridge_filter
+        && !spec.lean_mcp
+        && proj_cfg.lean_mcp != Some(true)
+        && is_fresh_session
+    {
+        let matched = requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir);
+        if !matched.is_empty() {
+            let mut list = Vec::with_capacity(1 + matched.len());
+            list.push("cockpit".to_string());
+            list.extend(matched);
+            let mut cloned = spec.clone();
+            cloned.allowed_bridges = Some(list);
+            effective_spec_owned = cloned;
+            &effective_spec_owned
+        } else {
+            spec
+        }
     } else {
         spec
     };
-    let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let has_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let bridge_allows = |id: &str| -> bool {
         if id == "cockpit" && super::local_chat(spec) { return true; }
@@ -57,7 +78,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
     } else {
         proj_cfg.lean_mcp.unwrap_or(false)
             || (is_fresh_session
-                && !prompt_or_workspace_needs_optional_bridges(&spec.prompt, &spec.working_dir))
+                && requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir).is_empty())
     };
     let bridge_state = if effective_lean {
         crate::bridges::State::new()
@@ -138,6 +159,22 @@ fn request_mentions_suite(request: &str) -> bool {
     .any(|k| low.contains(k))
 }
 
+fn host_state_tier(res: &crate::resource_guard::Resources, fresh_sample: bool) -> &'static str {
+    if !fresh_sample || res.sampled_at == 0 {
+        return "measuring";
+    }
+    if res.disk_free_gb.is_some_and(|free| free < 2.0) {
+        return "low_disk";
+    }
+    if res.ram_used_pct >= 88.0 || (res.ram_free_gb.is_finite() && res.ram_free_gb < 1.0) {
+        return "low_ram";
+    }
+    if res.cpu_pct >= 88.0 {
+        return "high_cpu";
+    }
+    "normal"
+}
+
 fn should_inject_host_state(dedup_scope: Option<&str>, state_label: &str) -> bool {
     let Some(scope) = dedup_scope else {
         return true;
@@ -198,7 +235,7 @@ fn prepare_expanded_prompt(
     if bridge_allows("cockpit") && !(is_subagent && effective_lean)
         && !spec.env.iter().any(|(k, v)| k == "COCKPIT_REMOTE_RUN" && v == "1")
     {
-        if !is_subagent {
+        if !is_subagent && is_fresh {
             let guide = crate::mcp_server::launch_inventory(
                 spec.pc_control, spec.permission_profile == orchestrator_core::PermissionProfile::SafeReadOnly,
                 super::coordinator_enabled(spec), is_fresh,
@@ -215,11 +252,13 @@ fn prepare_expanded_prompt(
         }
         let res = crate::resource_guard::snapshot();
         let res = if res.sampled_at == 0 { crate::resource_guard::persisted_snapshot() } else { res };
-        let state = if res.sampled_at > 0 && chrono::Utc::now().timestamp() - res.sampled_at <= 25 {
+        let fresh_sample = res.sampled_at > 0 && chrono::Utc::now().timestamp() - res.sampled_at <= 25;
+        let state = if fresh_sample {
             res.label()
         } else {
             "measuring".to_string()
         };
+        let host_tier = host_state_tier(&res, fresh_sample);
         if spec.pc_control {
             if !is_subagent {
                 if is_fresh || request_mentions_suite(request) {
@@ -244,7 +283,7 @@ fn prepare_expanded_prompt(
                     "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. Use one input per call. After input_required, read state before continuing. If a helper is undefined, check typeof and recreate missing bindings from current state. Never retry a failed native pipe via node_repl. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Never send Shift alone or use key:'Shift'. Use documented modifiers. Verify effects before retrying clicks or writes.",
                 );
             }
-            if is_fresh || should_inject_host_state(dedup_scope.as_deref(), &state) {
+            if is_fresh || should_inject_host_state(dedup_scope.as_deref(), host_tier) {
                 append_once(
                     &mut expanded_prompt,
                     "[Host]",
@@ -254,7 +293,7 @@ fn prepare_expanded_prompt(
                 );
             }
         } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID")
-            && (is_fresh || should_inject_host_state(dedup_scope.as_deref(), &state))
+            && (is_fresh || should_inject_host_state(dedup_scope.as_deref(), host_tier))
         {
             append_once(
                 &mut expanded_prompt,
@@ -462,7 +501,7 @@ fn prepare_expanded_prompt(
                 "\n\n[Single agent] Use only the selected model and effort. Work directly. No Auto routing, subagents, delegation, teams, peer dispatch, orchestration or other model calls, even if earlier turns suggested them.",
             );
         } else {
-            if !expanded_prompt.contains("[Coordinator]") {
+            if is_fresh && !expanded_prompt.contains("[Coordinator]") {
                 expanded_prompt.push_str("\n\n");
                 expanded_prompt.push_str(crate::router::coordinator_context());
             }

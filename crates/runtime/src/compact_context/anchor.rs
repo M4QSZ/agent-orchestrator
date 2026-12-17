@@ -101,7 +101,7 @@ pub fn should_refresh_anchor(
     if prev.is_none() {
         delta >= 4
     } else {
-        delta >= 2
+        delta >= 4
     }
 }
 

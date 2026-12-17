@@ -1286,6 +1286,8 @@ pub fn spawn_release_update_installer(staged: &StagedRelease) -> Result<PathBuf,
     }
     #[cfg(not(windows))]
     {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
         cmd.spawn()
             .map_err(|e| format!("Falló lanzar actualizador: {e}"))?;
     }

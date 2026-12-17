@@ -18,7 +18,7 @@ fn delegate_blocker_is_an_explicit_status_not_a_keyword_search() {
 pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutcome {
     let mut cascade_note: Option<String> = None;
     if p.cascade_enabled {
-        let tel = collect_live_telemetry_array(p.spec.proxy_url.as_deref());
+        let tel = collect_live_telemetry_array_cached(p.spec.proxy_url.as_deref());
         let bench = router::load_benchmarks();
         let disc = models::load_discovered_models();
         if let Some(plan) = router::build_rlm_cascade_plan(

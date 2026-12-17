@@ -245,22 +245,13 @@ fn is_maskable_observation(msg: &UniversalChatMessage) -> bool {
         || msg.content.len() >= 1_800
 }
 
-/// Enmascara observaciones/salidas largas antiguas intra-sesión (`idx > 0` fuera de los
-/// `keep_recent` más recientes), volcando el texto completo a `@spill:<id>` en disco.
-///
-/// Preserva siempre:
-/// - Turno 0 (objetivo original del usuario)
-/// - Los últimos `keep_recent` mensajes íntegros
-/// - El último mensaje con error (evita el "Bypass / Re-turn Tax")
-pub fn mask_old_observations(
+fn mask_old_observations_with_cutoff(
     messages: &[UniversalChatMessage],
-    keep_recent: usize,
+    cutoff: usize,
 ) -> (Vec<UniversalChatMessage>, usize) {
-    let keep = keep_recent.max(2);
-    if messages.len() <= keep + 1 {
+    if cutoff <= 1 {
         return (messages.to_vec(), 0);
     }
-    let cutoff = messages.len().saturating_sub(keep);
     let last_error_idx = messages[..cutoff]
         .iter()
         .rposition(|m| looks_like_error_text(&m.content));
@@ -311,6 +302,43 @@ pub fn mask_old_observations(
     (out, saved_bytes)
 }
 
+/// Enmascara observaciones/salidas largas antiguas intra-sesión (`idx > 0` fuera de los
+/// `keep_recent` más recientes), volcando el texto completo a `@spill:<id>` en disco.
+///
+/// Preserva siempre:
+/// - Turno 0 (objetivo original del usuario)
+/// - Los últimos `keep_recent` mensajes íntegros
+/// - El último mensaje con error (evita el "Bypass / Re-turn Tax")
+pub fn mask_old_observations(
+    messages: &[UniversalChatMessage],
+    keep_recent: usize,
+) -> (Vec<UniversalChatMessage>, usize) {
+    let keep = keep_recent.max(2);
+    if messages.len() <= keep + 1 {
+        return (messages.to_vec(), 0);
+    }
+    let cutoff = messages.len().saturating_sub(keep);
+    mask_old_observations_with_cutoff(messages, cutoff)
+}
+
+/// Variante KV-cache safe de `mask_old_observations`: alinea `cutoff` a múltiplos de
+/// `epoch_stride` (`cutoff = (raw_cutoff / stride) * stride`) para que el prefijo cacheado
+/// solo se re-enmascare una vez cada `epoch_stride` turnos en vez de mutar en cada turno.
+pub fn mask_old_observations_kv_safe(
+    messages: &[UniversalChatMessage],
+    keep_recent: usize,
+    epoch_stride: usize,
+) -> (Vec<UniversalChatMessage>, usize) {
+    let keep = keep_recent.max(2);
+    if messages.len() <= keep + 1 {
+        return (messages.to_vec(), 0);
+    }
+    let stride = epoch_stride.max(1);
+    let raw_cutoff = messages.len().saturating_sub(keep);
+    let cutoff = (raw_cutoff / stride) * stride;
+    mask_old_observations_with_cutoff(messages, cutoff)
+}
+
 /// Construye el payload OpenAI-compatible o Anthropic nativo (con Prompt Caching y
 /// Observation Masking intra-sesión automático para reducir tokens en sesiones largas).
 pub fn build_chat_payload(
@@ -319,7 +347,11 @@ pub fn build_chat_payload(
     system_prompt: Option<&str>,
     messages: &[UniversalChatMessage],
 ) -> Value {
-    let (masked_msgs, saved_bytes) = mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES);
+    let (masked_msgs, saved_bytes) = if cfg.prompt_caching {
+        mask_old_observations_kv_safe(messages, DEFAULT_KEEP_RECENT_MESSAGES, 6)
+    } else {
+        mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES)
+    };
     if saved_bytes > 0 {
         let orig_bytes: usize = messages.iter().map(|m| m.content.len()).sum();
         let new_bytes = orig_bytes.saturating_sub(saved_bytes);
@@ -327,9 +359,28 @@ pub fn build_chat_payload(
     }
     match cfg.protocol {
         UniversalProtocol::AnthropicNative => {
+            let cache_history_idx = if cfg.prompt_caching && masked_msgs.len() >= 3 {
+                Some(masked_msgs.len() - 2)
+            } else {
+                None
+            };
             let msgs: Vec<Value> = masked_msgs
                 .iter()
-                .map(|m| json!({"role": m.role, "content": m.content}))
+                .enumerate()
+                .map(|(idx, m)| {
+                    if Some(idx) == cache_history_idx {
+                        json!({
+                            "role": m.role,
+                            "content": [{
+                                "type": "text",
+                                "text": m.content,
+                                "cache_control": {"type": "ephemeral"}
+                            }]
+                        })
+                    } else {
+                        json!({"role": m.role, "content": m.content})
+                    }
+                })
                 .collect();
             let mut body = json!({
                 "model": model,
@@ -375,8 +426,11 @@ pub fn universal_chat(
         .unwrap_or(&cfg.default_model);
 
     if cfg.protocol == UniversalProtocol::GeminiNative {
-        let (masked_msgs, saved_bytes) =
-            mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES);
+        let (masked_msgs, saved_bytes) = if cfg.prompt_caching {
+            mask_old_observations_kv_safe(messages, DEFAULT_KEEP_RECENT_MESSAGES, 6)
+        } else {
+            mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES)
+        };
         if saved_bytes > 0 {
             let orig_bytes: usize = messages.iter().map(|m| m.content.len()).sum();
             crate::telemetry::record_token_saving(
@@ -400,7 +454,7 @@ pub fn universal_chat(
             text: res.text,
             input_tokens: res.input_tokens.unwrap_or(0),
             output_tokens: res.output_tokens.unwrap_or(0),
-            cached_input_tokens: 0,
+            cached_input_tokens: res.cached_input_tokens.unwrap_or(0),
         });
     }
 

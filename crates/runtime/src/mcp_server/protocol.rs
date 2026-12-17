@@ -12,6 +12,24 @@ pub fn run_stdio(allow_pc_control: bool) {
     let allow_pc_control = allow_pc_control && !is_remote_run_session();
     let stdin = std::io::stdin();
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    const MAX_MCP_TOOL_WORKERS: usize = 8;
+    let worker_sem = std::sync::Arc::new((
+        std::sync::Mutex::new(0usize),
+        std::sync::Condvar::new(),
+    ));
+
+    struct WorkerPermit {
+        sem: std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    }
+    impl Drop for WorkerPermit {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.sem;
+            if let Ok(mut active) = lock.lock() {
+                *active = active.saturating_sub(1);
+                cvar.notify_one();
+            }
+        }
+    }
 
     let write_resp = |out: &std::sync::Arc<std::sync::Mutex<std::io::Stdout>>, resp: &Value| {
         if let Ok(line) = serde_json::to_string(resp)
@@ -35,25 +53,23 @@ pub fn run_stdio(allow_pc_control: bool) {
         let params = req.get("params").cloned().unwrap_or(Value::Null);
 
         if let Some(req_id) = id {
-            let tool_name = params.get("name").and_then(|v| v.as_str());
-            let tasks_blocking_wait = tool_name == Some("cockpit_tasks")
-                && params
-                    .get("arguments")
-                    .and_then(|a| a.get("wait_secs"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    > 0;
-            let is_long_running = method == "tools/call"
-                && (tasks_blocking_wait
-                    || matches!(
-                        tool_name,
-                        Some("cockpit_delegate_agent" | "cockpit_batch" | "cockpit_execute" | "cockpit_benchmark_models" | "cockpit_self_rebuild" | "cockpit_media_studio" | "cockpit_generate_image" | "cockpit_git_bisect" | "cockpit_evolve" | "cockpit_colab")
-                    ));
-            if is_long_running {
-                // Run slow/delegated MCP calls concurrently so parallel subagents run in parallel
-                // and fast tools like `fs_patch` / `fs_read_range` are never starved behind them.
+            if method == "tools/call" {
+                // Execute all `tools/call` requests on a bounded background pool so parallel
+                // MCP calls never stall behind slow probes like `cockpit_app_status`.
+                let permit = {
+                    let (lock, cvar) = &*worker_sem;
+                    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while *active >= MAX_MCP_TOOL_WORKERS {
+                        active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+                    }
+                    *active += 1;
+                    WorkerPermit {
+                        sem: std::sync::Arc::clone(&worker_sem),
+                    }
+                };
                 let out_bg = std::sync::Arc::clone(&out);
                 std::thread::spawn(move || {
+                    let _permit = permit;
                     let resp = handle_request(req_id, &method, &params, allow_pc_control);
                     if let Ok(line) = serde_json::to_string(&resp)
                         && let Ok(mut guard) = out_bg.lock()
@@ -477,8 +493,13 @@ pub(super) fn handle_request_with_depth(
             | "resources/templates/list" | "resources/read")
             && params["_meta"]["io.modelcontextprotocol/protocolVersion"] == "2026-07-28"
         {
+            let ttl_ms = if matches!(method, "tools/list" | "resources/templates/list") {
+                300_000
+            } else {
+                0
+            };
             result["resultType"] = json!("complete");
-            result["ttlMs"] = json!(0);
+            result["ttlMs"] = json!(ttl_ms);
             result["cacheScope"] = json!("private");
         }
     }
@@ -486,9 +507,10 @@ pub(super) fn handle_request_with_depth(
 }
 
 const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 16_000;
+const MAX_JSON_TOOL_OUTPUT_BYTES: usize = 48_000;
 
-/// Caps oversized plain-text MCP tool responses so giant logs/outputs never bloat
-/// model context windows or process RAM (preserves valid JSON payloads untouched).
+/// Caps oversized MCP tool responses so giant logs/JSON outputs never bloat
+/// model context windows or process RAM, spilling full output to `@spill:<id>`.
 pub(super) fn cap_oversized_tool_output(result: &mut Value) {
     let Some(arr) = result.get_mut("content").and_then(Value::as_array_mut) else {
         return;
@@ -499,11 +521,30 @@ pub(super) fn cap_oversized_tool_output(result: &mut Value) {
     let Some(txt) = first.get("text").and_then(Value::as_str) else {
         return;
     };
-    if txt.len() <= MAX_PLAIN_TOOL_OUTPUT_CHARS {
-        return;
-    }
     let trimmed = txt.trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        if txt.len() <= MAX_JSON_TOOL_OUTPUT_BYTES {
+            return;
+        }
+        let preview: String = txt.chars().take(1_200).collect();
+        let spill = crate::cli_filter::save_spill_ticket(txt).map(|id| format!("@spill:{id}"));
+        let compact = match spill {
+            Some(ticket) => json!({
+                "truncated": true,
+                "bytes": txt.len(),
+                "spill": ticket,
+                "preview": preview,
+            }),
+            None => json!({
+                "truncated": true,
+                "bytes": txt.len(),
+                "preview": preview,
+            }),
+        };
+        first["text"] = Value::String(compact.to_string());
+        return;
+    }
+    if txt.len() <= MAX_PLAIN_TOOL_OUTPUT_CHARS {
         return;
     }
     let total_chars = txt.chars().count();
@@ -518,8 +559,14 @@ pub(super) fn cap_oversized_tool_output(result: &mut Value) {
         .skip(total_chars.saturating_sub(tail_chars))
         .collect();
     let omitted = total_chars.saturating_sub(head_chars + tail_chars);
+    let spill_hint = match crate::cli_filter::save_spill_ticket(txt) {
+        Some(id) => format!(
+            "; full output saved to @spill:{id} (use fs_read_range(path=\"@spill:{id}\"))"
+        ),
+        None => "; use targeted range/query".to_string(),
+    };
     first["text"] = Value::String(format!(
-        "{head}\n\n[... output truncated ({omitted} chars omitted for RAM/token savings; use targeted range/query) ...]\n\n{tail}"
+        "{head}\n\n[... output truncated ({omitted} chars omitted for RAM/token savings{spill_hint}) ...]\n\n{tail}"
     ));
 }
 

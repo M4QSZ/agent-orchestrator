@@ -5,12 +5,12 @@ use super::*;
 impl AgentCockpitApp {
     pub fn new(
         orchestrator: OrchestratorHandle,
+        saved_ws: Option<workspace_state::SavedWorkspaceState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Load persisted workspace state early so `crate::i18n::t(...)` reflects the saved
-        // UI language when constructing input/textarea placeholders below.
-        let saved_ws = workspace_state::load_workspace_state();
+        // Apply persisted UI language early so `crate::i18n::t(...)` reflects the saved
+        // language when constructing input/textarea placeholders below.
         if let Some(ref ws) = saved_ws {
             if !ws.ui_language.trim().is_empty() {
                 crate::i18n::set_current(crate::i18n::UiLanguage::from_code(&ws.ui_language));
@@ -689,6 +689,10 @@ impl AgentCockpitApp {
                 )
             })
             .collect();
+        let mut saved_ws = saved_ws;
+        let consumed_pending_relinks = saved_ws
+            .as_mut()
+            .is_some_and(|ws| apply_pending_relinks_in(ws, &skills::app_data_dir()));
         let spaces = saved_ws.as_ref().map(|ws| ws.spaces.clone()).unwrap_or_default().restore();
         let space_name = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("Space name","Nombre del espacio")));
         let space_icon = cx.new(|cx| InputState::new(window, cx).placeholder("◈"));
@@ -953,6 +957,7 @@ impl AgentCockpitApp {
             applied_glass_fullscreen: None,
             applied_glass_active: None,
             applied_glass_layout: None,
+            applied_rounded_region: None,
             window_active: window.is_window_active(),
             _window_activation_sub: Some(cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
@@ -1034,6 +1039,7 @@ impl AgentCockpitApp {
             git_publish_notice: None,
             active_preset_id: None,
             active_preset_instructions: None,
+            mcp_profile: saved_settings.mcp_profile,
             blind_compare: None,
             blind_compare_prompt: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(crate::i18n::t(
@@ -1052,6 +1058,7 @@ impl AgentCockpitApp {
             pending_attachments: 0,
             attach_notice: None,
             remote: if skills::app_data_dir().join("remote_enabled").exists() { orchestrator_runtime::remote_server::Remote::start().ok() } else { None },
+            remote_snapshot_fp: None,
             remote_address,
             remote_pairing: None,
             remote_notice: None,
@@ -1269,7 +1276,14 @@ impl AgentCockpitApp {
             usage_period: accounts::UsagePeriod::Day,
             usage_tab: UsageModalTab::Quotas,
             peer_stats: Vec::new(),
-            telemetry_events: orchestrator_runtime::telemetry::load_events(),
+            telemetry_events: {
+                let mut evs = orchestrator_runtime::telemetry::load_events();
+                if evs.len() > 500 {
+                    let excess = evs.len() - 500;
+                    evs.drain(..excess);
+                }
+                evs
+            },
             eval_cases: orchestrator_runtime::telemetry::load_eval_cases(),
             split_thread: None,
             vpn_info: VpnTunnelInfo::default(),
@@ -1281,6 +1295,7 @@ impl AgentCockpitApp {
             draft_save_task: None,
             draft_was_empty: restored_input_text.trim().is_empty(),
             copy_parts_cache: std::cell::RefCell::new(HashMap::new()),
+            folder_usable_cache: std::cell::RefCell::new(HashMap::new()),
             steps_scroll_handles: std::cell::RefCell::new(HashMap::new()),
             _input_sub,
             _keystroke_sub,
@@ -1363,6 +1378,9 @@ impl AgentCockpitApp {
         app.load_space_fields(window, cx);
         app.restore_bot_threads();
         app.restore_companions(window, cx);
+        if consumed_pending_relinks {
+            app.save_workspace_snapshot();
+        }
         app.check_new_clis(cx);
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {

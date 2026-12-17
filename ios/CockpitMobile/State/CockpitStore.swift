@@ -42,7 +42,12 @@ final class CockpitStore: ObservableObject {
     @Published var savedNodes: [Node] = []
     @Published var node: Node? {
         didSet {
-            if oldValue != node { previousProgress = nil }
+            if oldValue != node {
+                previousProgress = nil
+                stateEtag = nil
+                helloDoneForNodeUrl = nil
+                lastPendingCheckAt = .distantPast
+            }
             bindDraft()
         }
     }
@@ -207,6 +212,9 @@ final class CockpitStore: ObservableObject {
     private var pushRegisteredFor: String?
     private var pollingTask: Task<Void, Never>?
     private var isRefreshing = false
+    private var stateEtag: String?
+    private var helloDoneForNodeUrl: String?
+    private var lastPendingCheckAt: Date = .distantPast
 
     init() {
         proMode = store.get("mobile_pro_mode") == "1"
@@ -541,9 +549,11 @@ final class CockpitStore: ObservableObject {
         }
         #endif
         pollingTask = Task { [weak self] in
-            while !Task.isCancelled, self != nil {
-                await self?.refreshNow()
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
+            while !Task.isCancelled, let self {
+                await self.refreshNow()
+                let hasRunning = self.snapshot.threads.contains(where: { $0.running })
+                let delayNs: UInt64 = hasRunning ? 1_800_000_000 : 5_000_000_000
+                try? await Task.sleep(nanoseconds: delayNs)
             }
         }
     }
@@ -689,35 +699,75 @@ final class CockpitStore: ObservableObject {
         do {
             try await flushOutbox(target: target)
             guard !Task.isCancelled, node == target else { return }
-            let hello = try? await transport.callNode(target: target, path: "/v1/hello")
+            if helloDoneForNodeUrl != target.url {
+                if let hello = try? await transport.callNode(target: target, path: "/v1/hello") {
+                    helloDoneForNodeUrl = target.url
+                    if let trusted = hello["trusted"] as? Bool { isTrustedDevice = trusted }
+                }
+                guard !Task.isCancelled, node == target else { return }
+            }
+            let stateRes = try await transport.callNodeConditional(
+                target: target,
+                path: "/v1/state",
+                ifNoneMatch: stateEtag
+            )
             guard !Task.isCancelled, node == target else { return }
-            let rawState = try await transport.callNode(target: target, path: "/v1/state")
-            guard !Task.isCancelled, node == target else { return }
-            let rawPending = try? await transport.callNode(target: target, path: "/v1/device/pending")
 
-            guard !Task.isCancelled, node == target else { return }
+            var pendingReqs: Int? = nil
+            if !stateRes.notModified {
+                stateEtag = stateRes.etag
+                let rawState = stateRes.json
+                if let trusted = rawState["trusted"] as? Bool {
+                    isTrustedDevice = trusted
+                    helloDoneForNodeUrl = target.url
+                }
+                pendingReqs = rawState["pending_device_requests"] as? Int
+                let parsed = await Task.detached(priority: .userInitiated) {
+                    SnapshotParser.parse(rawState)
+                }.value
+                guard !Task.isCancelled, node == target else { return }
+                if snapshot != parsed {
+                    snapshot = parsed
+                }
+                if let ca = parsed.cloudAuth {
+                    saveCloudSupabaseConfig(url: ca.supabaseUrl, key: ca.supabaseKey)
+                }
+                if themeSyncWithDesktop, let remoteTheme = parsed.theme {
+                    if remoteTheme.id != themeId || remoteTheme.monochromeAccent != monochromeAccent {
+                        applyTheme(id: remoteTheme.id, mono: remoteTheme.monochromeAccent, persistManual: false)
+                    }
+                }
+                if !isPendingNewThread, let resolved = activeThread?.id {
+                    selectedThreadId = resolved
+                    store.put("last_thread:\(target.url)", value: resolved)
+                }
+                updateChatProgress(for: target)
+            }
+
             isConnected = true
             activeTransportTag = transport.activeTransportTag
             activeEndpoint = transport.activeEndpoint
             statusBanner = nil
-            if let trusted = hello?["trusted"] as? Bool { isTrustedDevice = trusted }
-            let parsed = SnapshotParser.parse(rawState)
-            snapshot = parsed
 
-            if let ca = parsed.cloudAuth {
-                saveCloudSupabaseConfig(url: ca.supabaseUrl, key: ca.supabaseKey)
+            let shouldCheckPending: Bool
+            if let count = pendingReqs {
+                shouldCheckPending = count > 0
+            } else {
+                shouldCheckPending = Date().timeIntervalSince(lastPendingCheckAt) >= 30.0
             }
-            if themeSyncWithDesktop, let remoteTheme = parsed.theme {
-                if remoteTheme.id != themeId || remoteTheme.monochromeAccent != monochromeAccent {
-                    applyTheme(id: remoteTheme.id, mono: remoteTheme.monochromeAccent, persistManual: false)
+            if shouldCheckPending {
+                lastPendingCheckAt = Date()
+                if let rawPending = try? await transport.callNode(target: target, path: "/v1/device/pending"),
+                   let req = SnapshotParser.parseDeviceRequest(rawPending),
+                   shownDeviceReqId != req.id {
+                    shownDeviceReqId = req.id
+                    pendingDeviceRequest = req
+                    postLocalNotification(
+                        title: req.title,
+                        body: req.body.isEmpty ? uiText("An agent on your PC needs confirmation.", "Un agente en tu PC espera confirmación.") : req.body
+                    )
                 }
             }
-
-            if !isPendingNewThread, let resolved = activeThread?.id {
-                selectedThreadId = resolved
-                store.put("last_thread:\(target.url)", value: resolved)
-            }
-            updateChatProgress(for: target)
             if pushRegisteredFor != target.url {
                 pushRegisteredFor = target.url
                 requestNotificationPermissionIfNeeded()
@@ -728,14 +778,6 @@ final class CockpitStore: ObservableObject {
                         body: ["platform": "ios"]
                     )
                 }
-            }
-            if let rawPending, let req = SnapshotParser.parseDeviceRequest(rawPending), shownDeviceReqId != req.id {
-                shownDeviceReqId = req.id
-                pendingDeviceRequest = req
-                postLocalNotification(
-                    title: req.title,
-                    body: req.body.isEmpty ? uiText("An agent on your PC needs confirmation.", "Un agente en tu PC espera confirmación.") : req.body
-                )
             }
         } catch {
             // Suspending the app cancels polling without changing connectivity.

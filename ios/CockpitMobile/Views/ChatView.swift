@@ -1,6 +1,22 @@
 import SwiftUI
 import UIKit
 
+private enum AssistantIconCache {
+    static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 16
+        return c
+    }()
+
+    static func image(for encoded: String) -> UIImage? {
+        let key = encoded as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let data = Data(base64Encoded: encoded), let img = UIImage(data: data) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
+    }
+}
+
 /// Vista de conversación en vivo: burbujas del usuario, respuestas Markdown + bloques de código
 /// copiables, imágenes adjuntas autenticadas, pensamiento plegable, subagentes y archivos modificados.
 struct ChatView: View {
@@ -34,7 +50,7 @@ struct ChatView: View {
         .overlay {
             if !reduceMotion, !store.localAiMode, let thread = store.activeThread,
                playingThread == thread.id, let encoded = thread.assistantIcon,
-               let data = Data(base64Encoded: encoded), let image = UIImage(data: data) {
+               let image = AssistantIconCache.image(for: encoded) {
                 ChatPet(image: image, strideSheet: thread.assistantStride)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

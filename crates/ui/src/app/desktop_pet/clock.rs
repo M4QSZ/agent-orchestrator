@@ -452,8 +452,23 @@ impl DesktopPet {
                     }
                     // Stationary reactions still tick Playback. Only physical
                     // movement, smooth card expansion, or a pointer gesture needs the fast timer.
+                    // When resting/stationary with no active interaction, back off to 250ms to cut idle CPU wakeups.
                     let animating_card = expanding || s.is_expanding();
-                    cadence(s.tick_delay(moving || animating_card, greeting, reduced), || w.refresh_interval(cx))
+                    let base_ms = s.tick_delay(moving || animating_card, greeting, reduced);
+                    let hint_ms = if !moving
+                        && !animating_card
+                        && !greeting
+                        && !s.dragging
+                        && s.pressed.is_none()
+                        && s.reaction.is_none()
+                        && matches!(s.play.motion, Motion::Rest)
+                        && base_ms < 250
+                    {
+                        250
+                    } else {
+                        base_ms
+                    };
+                    cadence(hint_ms, || w.refresh_interval(cx))
                 }) else {
                     break;
                 };

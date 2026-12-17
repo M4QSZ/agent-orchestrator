@@ -767,6 +767,7 @@ fn permission_profiles_produce_distinct_flags_across_agy_claude_and_codex() {
         PermissionProfile::AcceptEdits,
         None,
         &[],
+        false,
     )
     .unwrap();
     let edit_deny = edit_payload["permissions"]["deny"].as_array().unwrap();
@@ -971,4 +972,59 @@ fn optional_bridge_filter_keeps_local_tools_with_chat_profile() {
         assert!(!pc);
         assert_eq!(allowed.unwrap(), ["test-only-filter"]);
     }
+}
+
+#[test]
+fn codemode_whitelists_agy_lean_deny_and_resumed_coordinator_dedup() {
+    use crate::bridges::{ServerSpec, ServerTransport};
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Claude SafeReadOnly allows cockpit_search + cockpit_execute.
+    let claude_ro_tools = super::invocation_engines::claude_readonly_allowed_tools(true, false);
+    assert!(claude_ro_tools.iter().any(|t| t == "mcp__cockpit__cockpit_search"));
+    assert!(claude_ro_tools.iter().any(|t| t == "mcp__cockpit__cockpit_execute"));
+
+    // 2. Codex nested subagent approves cockpit_search + cockpit_execute and forwards COCKPIT_MCP_PROFILE.
+    let mut codex_sub = AgentLaunchSpec::new(AgentKind::CodexCli, "inspect", dir.path().to_path_buf());
+    codex_sub.lean_mcp = true;
+    codex_sub.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
+    codex_sub.env.push(("COCKPIT_MCP_PROFILE".into(), "codemode".into()));
+    let mut servers = [ServerSpec {
+        id: "cockpit".into(),
+        transport: ServerTransport::Stdio {
+            command: "orchestrator-ui".into(),
+            args: vec!["--mcp-bridge".into()],
+            env: Vec::new(),
+        },
+    }];
+    let codex_args = codex_bridge_args(&codex_sub, &mut servers).join(" ");
+    assert!(codex_args.contains("mcp_servers.cockpit.tools.cockpit_search.approval_mode=\"approve\""));
+    assert!(codex_args.contains("mcp_servers.cockpit.tools.cockpit_execute.approval_mode=\"approve\""));
+    assert!(codex_args.contains("COCKPIT_MCP_PROFILE=\"codemode\""));
+
+    // 3. AGY lean turn passes --settings denying external bridges while keeping cockpit,
+    // and AGY SafeReadOnly scoped bridges allow cockpit_search/cockpit_execute.
+    let mut agy_lean = AgentLaunchSpec::new(AgentKind::Antigravity, "fix code", dir.path().to_path_buf());
+    agy_lean.lean_mcp = true;
+    agy_lean.permission_profile = PermissionProfile::FullAutoBypass;
+    let agy_args = build_headless_invocation(&agy_lean).unwrap().1;
+    let settings_ix = agy_args.iter().position(|a| a == "--settings").expect("agy lean --settings");
+    let settings_json = std::fs::read_to_string(&agy_args[settings_ix + 1]).unwrap();
+    assert!(settings_json.contains("mcp(blender/*)"));
+    assert!(settings_json.contains("mcp(roblox-studio/*)"));
+    assert!(!settings_json.contains("mcp(cockpit/*)"));
+
+    let ro_scoped = antigravity_session_settings_payload(None, true, Some(&["blender".into()])).unwrap();
+    let allow = ro_scoped["permissions"]["allow"].to_string();
+    assert!(allow.contains("mcp(cockpit/cockpit_search)"));
+    assert!(allow.contains("mcp(cockpit/cockpit_execute)"));
+
+    // 4. Resumed coordinator turn does NOT re-inject [Coordinator] boilerplate.
+    let mut resumed_coord = AgentLaunchSpec::new(AgentKind::ClaudeCode, "sigue", dir.path().to_path_buf());
+    resumed_coord.lean_mcp = true;
+    resumed_coord.resume_id = Some("ses-coord-resume".into());
+    resumed_coord.env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
+    resumed_coord.env.push(("COCKPIT_THREAD_ID".into(), "t-coord-resume".into()));
+    let resumed_prompt = build_headless_invocation(&resumed_coord).unwrap().1[1].clone();
+    assert!(!resumed_prompt.contains("[Coordinator]"));
 }

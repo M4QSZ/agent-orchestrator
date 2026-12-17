@@ -242,6 +242,7 @@ impl ChatThread {
         self.cli_synced_turns = [0; 4];
         self.cli_epoch_start = [0; 4];
         self.cli_epoch_lean = [false; 4];
+        self.cli_epoch_bridges = Default::default();
         self.active_turn_ix = None;
         self.epoch_base_sha = None;
         // Its cursor counts surviving rows in the original synchronized prefix.

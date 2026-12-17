@@ -629,10 +629,35 @@ drawerClose.addEventListener("click",closeDrawer);
 drawer.addEventListener("click",e=>{ if(!sheet.contains(e.target)) closeDrawer(); });
 drawer.addEventListener("cancel",e=>{ if(e.cancelable){ e.preventDefault(); closeDrawer(); } });
 
-let pollTimer;
+let pollTimer = null;
+let pollErrors = 0;
+let isPaired = false;
+function nextPollMs(){
+  if(document.hidden) return 15000;
+  const hasRunning = (state.threads||[]).some(t=>t.running);
+  const base = hasRunning ? 1800 : 5000;
+  return pollErrors > 0 ? Math.min(15000, base * Math.pow(2, Math.min(pollErrors, 3))) : base;
+}
+function schedulePoll(){
+  clearTimeout(pollTimer);
+  if(!isPaired || !token || document.hidden) return;
+  pollTimer = setTimeout(async()=>{
+    await poll(false);
+    schedulePoll();
+  }, nextPollMs());
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){
+    clearTimeout(pollTimer);
+  } else if(isPaired && token){
+    clearTimeout(pollTimer);
+    poll(false).then(schedulePoll);
+  }
+});
 function show(paired){
-  clearInterval(pollTimer);
-  if(paired) pollTimer=setInterval(()=>poll(false),2200);
+  isPaired = Boolean(paired);
+  clearTimeout(pollTimer);
+  if(paired) schedulePoll();
   $("pairView").classList.toggle("hide", paired);
   $("topbar").classList.toggle("hide", !paired);
   $("feed").classList.toggle("hide", !paired);
@@ -1342,6 +1367,7 @@ async function poll(force){
     const r=await api("/v1/state", null, true);
     if(!r) return;
     if(!r.ok && !r.notModified) throw new Error("state");
+    pollErrors = 0;
     const restored=$("transportBtn").classList.contains("off");
     if(restored){
       $("transportBtn").classList.remove("off");
@@ -1351,6 +1377,7 @@ async function poll(force){
     if(r.data||restored) render();
   }catch{
     if(!token) return;
+    pollErrors = Math.min(pollErrors + 1, 6);
     if(!$("transportBtn").classList.contains("off")) announce(tr("Sin conexión.","Offline."));
     updateText("sub",tr("Sin conexión","Offline"));
     $("sub").classList.remove("hide");

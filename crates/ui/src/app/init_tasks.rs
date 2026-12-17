@@ -8,13 +8,41 @@ pub(in crate::app) fn spawn_app_background_tasks(
 ) -> (Task<()>, Task<()>) {
         let rx = orchestrator.event_rx.clone();
         let _event_bridge_task = cx.spawn(async move |weak_self, cx| {
+            let is_streaming_delta = |ev: &RuntimeEvent| {
+                matches!(
+                    ev,
+                    RuntimeEvent::Agent(
+                        AgentEvent::MarkdownDelta { .. }
+                            | AgentEvent::ThinkingDelta { .. }
+                            | AgentEvent::AnsiOutput { .. }
+                    )
+                )
+            };
             while let Ok(first) = rx.recv_async().await {
                 let mut batch = Vec::with_capacity(128);
+                let mut all_deltas = is_streaming_delta(&first);
                 batch.push(first);
                 while batch.len() < 512 {
                     match rx.try_recv() {
-                        Ok(next) => batch.push(next),
+                        Ok(next) => {
+                            all_deltas &= is_streaming_delta(&next);
+                            batch.push(next);
+                        }
                         Err(_) => break,
+                    }
+                }
+                // Coalesce high-frequency streaming deltas into a ~30 FPS (~33ms) redraw window,
+                // while flushing immediately on any non-delta lifecycle event (Completed, Error,
+                // ToolActivity, SessionInitialized, etc.) or when >64 events are already queued.
+                if all_deltas && batch.len() <= 64 {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(33))
+                        .await;
+                    while batch.len() < 512 {
+                        match rx.try_recv() {
+                            Ok(next) => batch.push(next),
+                            Err(_) => break,
+                        }
                     }
                 }
                 if weak_self

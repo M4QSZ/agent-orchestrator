@@ -120,9 +120,6 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
     };
     let requested = args.get("working_dir").and_then(Value::as_str).filter(|path| !path.trim().is_empty());
     let scoped = std::env::var_os("COCKPIT_COORD_PROJECT").map(std::path::PathBuf::from);
-    let cwd = if let Some(scope) = &scoped {
-        match delegate_project(scope, requested) { Ok(cwd) => cwd, Err(error) => return err_text(error) }
-    } else { resolve_fs_path(requested) };
     let parent_profile = std::env::var("COCKPIT_PERMISSION_PROFILE").ok();
     let requested_profile = args.get("permission_profile").and_then(Value::as_str);
     let mut subagent_profile = resolve_subagent_permission_profile(
@@ -134,6 +131,19 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
         subagent_profile = orchestrator_core::PermissionProfile::SafeReadOnly;
     }
     let read_only = subagent_profile == orchestrator_core::PermissionProfile::SafeReadOnly;
+    let cwd = if let Some(scope) = &scoped {
+        let open_projects = if read_only || is_general_chats_scope(scope) {
+            load_open_projects_from_index()
+        } else {
+            Vec::new()
+        };
+        match delegate_project_in_scope(scope, requested, read_only, &open_projects) {
+            Ok(cwd) => cwd,
+            Err(error) => return err_text(error),
+        }
+    } else {
+        resolve_fs_path(requested)
+    };
 
     let verify_cmd = args
         .get("verify_cmd")
@@ -365,7 +375,9 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
     } else if allowed_bridges.is_some() {
         false
     } else {
-        args.get("lean").and_then(Value::as_bool).unwrap_or(read_only)
+        args.get("lean").and_then(Value::as_bool).unwrap_or_else(|| {
+            !agent_runner::prompt_or_workspace_needs_optional_bridges(task, &spec.working_dir)
+        })
     };
     spec.allowed_bridges = allowed_bridges;
     spec.model = Some(model.clone());
@@ -495,7 +507,7 @@ pub(super) fn handle_benchmark_models(args: &Value, depth: u32) -> Value {
     if action == "traces" {
         let traces = crate::telemetry::load_trajectory_traces();
         let report = crate::telemetry::analyze_behavioral_fingerprints(&traces);
-        return ok_text(serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
+        return ok_text(serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()));
     }
     if action == "run" {
         if depth > 0 {

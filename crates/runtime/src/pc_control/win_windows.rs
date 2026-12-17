@@ -23,6 +23,67 @@ const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const CONSOLE_LOG_MAX_BYTES: u64 = 256 * 1024;
 static LOGGED_CONSOLES: LazyLock<Mutex<HashSet<(usize, u32)>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+static ALLOWED_EXTERNAL_CONSOLES: LazyLock<Mutex<HashMap<u32, Option<u64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn allow_external_console_pid(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let created = process_creation_time(pid);
+    if let Ok(mut map) = ALLOWED_EXTERNAL_CONSOLES.lock() {
+        if map.len() >= 64 {
+            map.retain(|&p, c| process_creation_time(p) == *c && c.is_some());
+        }
+        map.insert(pid, created);
+    }
+}
+
+pub(super) fn is_pid_in_external_allowlist(
+    target_pid: u32,
+    allowed: &HashMap<u32, Option<u64>>,
+    parent_of: &HashMap<u32, u32>,
+    creation_of: impl Fn(u32) -> Option<u64>,
+) -> bool {
+    if allowed.is_empty() || target_pid == 0 {
+        return false;
+    }
+    let mut cur = target_pid;
+    let mut visited = HashSet::new();
+    for _ in 0..16 {
+        if cur == 0 || !visited.insert(cur) {
+            break;
+        }
+        if let Some(expected_created) = allowed.get(&cur) {
+            let matches_instance = match (expected_created, creation_of(cur)) {
+                (Some(exp), Some(actual)) => *exp == actual,
+                (None, _) => true,
+                _ => false,
+            };
+            if matches_instance {
+                return true;
+            }
+        }
+        let Some(&parent) = parent_of.get(&cur) else {
+            break;
+        };
+        cur = parent;
+    }
+    false
+}
+
+fn has_allowed_external_consoles() -> bool {
+    ALLOWED_EXTERNAL_CONSOLES
+        .lock()
+        .is_ok_and(|m| !m.is_empty())
+}
+
+fn is_allowed_external_console(target_pid: u32, parent_of: &HashMap<u32, u32>) -> bool {
+    let Ok(allowed) = ALLOWED_EXTERNAL_CONSOLES.lock() else {
+        return false;
+    };
+    is_pid_in_external_allowlist(target_pid, &allowed, parent_of, process_creation_time)
+}
 
 pub(super) fn is_console_window_class(class_name: &str) -> bool {
     matches!(class_name, "ConsoleWindowClass" | "PseudoConsoleWindow")
@@ -305,6 +366,13 @@ pub(super) fn hide_new_console_windows_for_roots(
         if ignored_hwnds.contains(&(hwnd as usize)) {
             continue;
         }
+        if has_allowed_external_consoles() {
+            let (parent_of, _) = snap.get_or_init(process_snapshot);
+            if is_allowed_external_console(pid, parent_of) {
+                ignored_hwnds.insert(hwnd as usize);
+                continue;
+            }
+        }
         // Fast path (~10 µs): kernel Job Object membership without CreateToolhelp32Snapshot.
         if is_pid_in_any_cockpit_job(pid) {
             banish_console_window(hwnd);
@@ -353,6 +421,25 @@ unsafe extern "system" fn win_event_console_cb(
         EVENT_SYSTEM_FOREGROUND => "FOREGROUND",
         _ => "EVENT",
     };
+
+    if has_allowed_external_consoles() {
+        let (parent_of, name_of) = process_snapshot();
+        if is_allowed_external_console(pid, &parent_of) {
+            if event == EVENT_OBJECT_SHOW {
+                log_caught_console_window(
+                    src,
+                    hwnd,
+                    pid,
+                    is_pid_in_any_cockpit_job(pid),
+                    false,
+                    "EXTERNAL_ALLOWED",
+                    &parent_of,
+                    &name_of,
+                );
+            }
+            return;
+        }
+    }
 
     // Fast path (~10 µs): pertenencia directa al Job Object del kernel antes de cualquier snapshot o disco.
     if is_pid_in_any_cockpit_job(pid) {

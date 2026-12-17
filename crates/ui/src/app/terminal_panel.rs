@@ -450,22 +450,43 @@ impl AgentCockpitApp {
         #[cfg(target_os = "windows")]
         let res = {
             use std::os::windows::process::CommandExt;
+            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
             let dir_s = dir.to_string_lossy().to_string();
-            let wt = std::process::Command::new("wt.exe")
-                .args(["-d", &dir_s])
-                .creation_flags(0x0800_0000)
-                .spawn();
-            if wt.is_ok() {
-                Ok(())
-            } else {
-                // Explicit "External" action requests a visible PowerShell console.
-                std::process::Command::new("powershell.exe")
-                    .current_dir(&dir)
-                    .args(["-NoProfile", "-Command", "Start-Process powershell.exe -ArgumentList '-NoExit' -WorkingDirectory $PWD.Path"])
-                    .creation_flags(0x0800_0000)
-                    .spawn()
-                    .map(|_| ())
-                    .map_err(|e| format!("{}: {e}", crate::i18n::t("Could not open native terminal", "No se pudo abrir terminal nativa")))
+            let spawn_detached = |mut cmd: std::process::Command, flags: u32| {
+                cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
+                match cmd.spawn() {
+                    Ok(child) => Ok(child),
+                    Err(_) => {
+                        cmd.creation_flags(flags);
+                        cmd.spawn()
+                    }
+                }
+            };
+            let mut wt_cmd = std::process::Command::new("wt.exe");
+            wt_cmd.args(["-d", &dir_s]);
+            match spawn_detached(wt_cmd, CREATE_NEW_PROCESS_GROUP) {
+                Ok(child) => {
+                    orchestrator_runtime::pc_control::allow_external_console_pid(child.id());
+                    Ok(())
+                }
+                Err(_) => {
+                    // Explicit "External" action requests a visible PowerShell console that breaks
+                    // out of Cockpit's Job Object and is exempted from the console suppressor.
+                    let mut ps_cmd = std::process::Command::new("powershell.exe");
+                    ps_cmd.current_dir(&dir).args(["-NoLogo", "-NoExit"]);
+                    match spawn_detached(ps_cmd, CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP) {
+                        Ok(child) => {
+                            orchestrator_runtime::pc_control::allow_external_console_pid(child.id());
+                            Ok(())
+                        }
+                        Err(e) => Err(format!(
+                            "{}: {e}",
+                            crate::i18n::t("Could not open native terminal", "No se pudo abrir terminal nativa")
+                        )),
+                    }
+                }
             }
         };
         #[cfg(target_os = "macos")]
@@ -654,6 +675,25 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(ref t) = this.embedded_terminal {
                                             this.terminal_notice = t.send_ctrl_c().err();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("term-copy-buf").rounded_full().tab_stop(true)
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Copy)
+                                    .tooltip(crate::i18n::t(
+                                        "Copy terminal output",
+                                        "Copiar salida de terminal",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(ref t) = this.embedded_terminal {
+                                            let text = t.snapshot(220).lines.join("\n");
+                                            if !text.trim().is_empty() {
+                                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                            }
                                         }
                                         cx.notify();
                                     })),
@@ -1020,10 +1060,14 @@ impl AgentCockpitApp {
                             }
                             cx.notify();
                         } else if ctrl && k.eq_ignore_ascii_case("c") {
-                            if let Some(ref t) = this.embedded_terminal {
+                            // Keep Ctrl+C available to copy text while typing in the input box;
+                            // when empty, forward SIGINT to the live PTY.
+                            if this.terminal_input.read(cx).value().is_empty()
+                                && let Some(ref t) = this.embedded_terminal
+                            {
                                 this.terminal_notice = t.send_ctrl_c().err();
+                                cx.notify();
                             }
-                            cx.notify();
                         } else if k == "up" {
                             this.step_terminal_history(true, window, cx);
                         } else if k == "down" {

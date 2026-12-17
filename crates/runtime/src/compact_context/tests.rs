@@ -708,7 +708,7 @@ fn compaction_anchor_json_parser_and_refresh_policy() {
     assert_eq!(anchor.decisions, vec!["Usar background anchor"]);
     assert_eq!(anchor.dead_ends, vec!["Sync LLM bloquea UI"]);
     assert_eq!(anchor.open_tasks, vec!["Correr release build"]);
-    assert!(!should_refresh_anchor(Some(&anchor), 7, 5_000));
-    assert!(should_refresh_anchor(Some(&anchor), 8, 5_000));
+    assert!(!should_refresh_anchor(Some(&anchor), 9, 5_000));
+    assert!(should_refresh_anchor(Some(&anchor), 10, 5_000));
     assert!(parse_anchor_json("not json at all", 1, None).is_none());
 }

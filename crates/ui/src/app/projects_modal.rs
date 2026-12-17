@@ -549,7 +549,7 @@ impl AgentCockpitApp {
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.ensure_project_open(&dir_act);
                                                     this.working_dir = dir_act.clone();
-                                                    this.collapsed_folders.remove(&dir_act);
+                                                    this.reveal_project_in_sidebar(&dir_act);
                                                     this.refresh_workspace_entries(cx);
                                                     this.save_workspace_snapshot();
                                                     cx.notify();

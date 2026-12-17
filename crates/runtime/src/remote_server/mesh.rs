@@ -12,6 +12,29 @@ use serde_json::{Value, json};
 use super::security::{mac, reply};
 use super::types::Remote;
 
+#[derive(serde::Deserialize)]
+struct MeshEnvelopeInnerRequest {
+    method: String,
+    path: String,
+    token: String,
+    #[serde(default)]
+    body: Option<Value>,
+    #[serde(default)]
+    if_none_match: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct MeshEnvelopeInnerResponse {
+    status: u16,
+    content_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
+}
+
 impl Remote {
     /// Abre un sobre E2EE AES-GCM, valida el HMAC Bearer interno y la caché anti-replay,
     /// despacha la ruta interna `/v1/*` y sella la respuesta cifrada ligada al nonce de entrada.
@@ -21,8 +44,8 @@ impl Remote {
         peer_ip: IpAddr,
     ) -> Response<Full<Bytes>> {
         use crate::mesh_crypto::{
-            MESH_VERSION, MeshInnerRequest, MeshInnerResponse, MeshRequestEnvelope,
-            MeshResponseEnvelope, open_json, req_aad, res_aad, seal_json, unwrap_key_at_rest,
+            MESH_VERSION, MeshRequestEnvelope, MeshResponseEnvelope, open_json, req_aad, res_aad,
+            seal_json, unwrap_key_at_rest,
         };
         let Ok(env) = serde_json::from_slice::<MeshRequestEnvelope>(raw_body) else {
             return reply(StatusCode::BAD_REQUEST, json!({"error":"sobre E2EE inválido"}));
@@ -52,7 +75,8 @@ impl Remote {
         };
 
         let aad = req_aad(&node_id, &env.dev, env.ts, &env.nonce);
-        let Ok(inner) = open_json::<MeshInnerRequest>(&mesh_key, aad.as_bytes(), &env.nonce, &env.ct)
+        let Ok(inner) =
+            open_json::<MeshEnvelopeInnerRequest>(&mesh_key, aad.as_bytes(), &env.nonce, &env.ct)
         else {
             return reply(StatusCode::UNAUTHORIZED, json!({"error":"autenticación E2EE falló"}));
         };
@@ -97,12 +121,17 @@ impl Remote {
                 inner_query,
                 Some(inner.token.as_str()),
                 inner_body,
-                None,
+                inner.if_none_match.as_deref(),
                 peer_ip,
             )
             .await;
 
         let status = resp.status().as_u16();
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_string);
         let content_type = resp
             .headers()
             .get("content-type")
@@ -117,18 +146,20 @@ impl Remote {
             .unwrap_or_default();
         let is_binary = content_type.starts_with("image/") || content_type == "application/octet-stream";
         let inner_resp = if is_binary {
-            MeshInnerResponse {
+            MeshEnvelopeInnerResponse {
                 status,
                 content_type,
                 body: None,
                 body_b64: Some(URL_SAFE_NO_PAD.encode(&resp_bytes)),
+                etag,
             }
         } else {
-            MeshInnerResponse {
+            MeshEnvelopeInnerResponse {
                 status,
                 content_type,
                 body: Some(String::from_utf8_lossy(&resp_bytes).into_owned()),
                 body_b64: None,
+                etag,
             }
         };
         let resp_ts = chrono::Utc::now().timestamp();

@@ -22,6 +22,7 @@ object MeshCrypto {
         val contentType: String,
         val body: String?,
         val bodyB64: String?,
+        val etag: String? = null,
     )
 
     fun decodeB64Url(encoded: String): ByteArray = Base64.decode(encoded.trim(), B64_FLAGS)
@@ -40,6 +41,7 @@ object MeshCrypto {
         method: String,
         path: String,
         body: JSONObject? = null,
+        ifNoneMatch: String? = null,
     ): Pair<String, JSONObject> {
         val keyBytes = decodeB64Url(meshKeyB64)
         if (keyBytes.size != 32) throw IOException(uiText("Invalid Cockpit Mesh key", "Clave Cockpit Mesh inválida"))
@@ -53,6 +55,7 @@ object MeshCrypto {
             .put("path", path)
             .put("token", token)
         if (body != null) inner.put("body", body)
+        if (!ifNoneMatch.isNullOrBlank()) inner.put("if_none_match", ifNoneMatch)
 
         val aad = "cockpit-mesh-v1:req:$nodeId:$deviceId:$ts".toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -108,6 +111,7 @@ object MeshCrypto {
             contentType = inner.optString("content_type", "application/json"),
             body = inner.optString("body").takeIf { inner.has("body") && !inner.isNull("body") },
             bodyB64 = inner.optString("body_b64").takeIf { inner.has("body_b64") && !inner.isNull("body_b64") },
+            etag = inner.optString("etag").takeIf { inner.has("etag") && !inner.isNull("etag") && it.isNotBlank() },
         )
     }
 }

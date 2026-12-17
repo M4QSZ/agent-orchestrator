@@ -304,15 +304,16 @@ pub fn observe(event: &AgentEvent) {
 
 /// Normaliza rutas para comparación consistente entre Windows, macOS y Linux.
 pub(super) fn normalized(path: &Path) -> String {
-    let value = path
+    let raw = path
         .canonicalize()
         .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
         .replace('\\', "/");
+    let value = raw.strip_prefix("//?/").unwrap_or(&raw);
     if cfg!(windows) {
         value.to_lowercase()
     } else {
-        value
+        value.to_string()
     }
 }
 
@@ -330,13 +331,33 @@ pub fn context(own_thread: &str) -> String {
         .into_iter()
         .filter(|s| s.thread_id != own_thread)
         .map(|s| {
+            let mut seen = std::collections::HashSet::new();
+            let mut unique_files: Vec<String> = Vec::new();
+            for f in &s.modified_files {
+                let slash = f.replace('\\', "/");
+                let clean = slash.strip_prefix("//?/").unwrap_or(&slash).to_string();
+                let key = if cfg!(windows) {
+                    clean.to_lowercase()
+                } else {
+                    clean.clone()
+                };
+                if seen.insert(key) {
+                    unique_files.push(clean);
+                }
+            }
+            let files_str = if unique_files.len() > 8 {
+                let extra = unique_files.len() - 8;
+                format!("{} (+{extra} more)", unique_files[..8].join(", "))
+            } else {
+                unique_files.join(", ")
+            };
             format!(
                 "{} | {}/{} | {} | files: {}",
                 s.thread_id,
                 s.engine,
                 s.model,
                 s.working_dir.display(),
-                s.modified_files.join(", ")
+                files_str
             )
         })
         .collect::<Vec<_>>();

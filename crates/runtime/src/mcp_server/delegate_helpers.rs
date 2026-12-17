@@ -417,12 +417,77 @@ pub(super) fn coordinator_root(scope: &std::path::Path) -> Result<std::path::Pat
         .ok_or_else(|| format!("La carpeta {} ya no está disponible. Selecciona la carpeta de este chat en Cockpit para continuar.", scope.display()))
 }
 
+pub(super) fn is_general_chats_scope(path: &std::path::Path) -> bool {
+    let base = crate::skills::app_data_dir().join("general-chats");
+    let case_insensitive = cfg!(windows);
+    if path_within_scope(path, &base, case_insensitive) {
+        return true;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let parent_name = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if name.eq_ignore_ascii_case("general-chats")
+        && parent_name.to_ascii_lowercase().starts_with("agent-orchestrator")
+    {
+        return true;
+    }
+    if name.to_ascii_lowercase().starts_with("space-")
+        && parent_name.eq_ignore_ascii_case("general-chats")
+    {
+        let grandparent_name = path
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if grandparent_name.to_ascii_lowercase().starts_with("agent-orchestrator") {
+            return true;
+        }
+    }
+    false
+}
+
+fn open_projects_from_index(index: &Value) -> Vec<std::path::PathBuf> {
+    index["open_projects"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn load_open_projects_from_index() -> Vec<std::path::PathBuf> {
+    std::fs::read(crate::workspace_state::workspace_index_path())
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .map(|index| open_projects_from_index(&index))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
 pub(super) fn delegate_project(scope: &std::path::Path, requested: Option<&str>) -> Result<std::path::PathBuf, String> {
+    delegate_project_in_scope(scope, requested, false, &[])
+}
+
+pub(super) fn delegate_project_in_scope(
+    scope: &std::path::Path,
+    requested: Option<&str>,
+    read_only: bool,
+    open_projects: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
     let original = scope;
     let scope = coordinator_root(scope)?;
     let project = scope.canonicalize().map_err(|e| format!("{}: {e}", scope.display()))?;
     if !project.is_dir() { return Err("La carpeta activa del Coordinador no es un directorio.".into()); }
     let allowed_display = strip_windows_verbatim_prefix(project.clone());
+    let is_general_scope = is_general_chats_scope(&scope) || is_general_chats_scope(&allowed_display);
     if let Some(raw_path) = requested.map(str::trim).filter(|s| !s.is_empty()) {
         if raw_path == "." {
             return Ok(scope.to_path_buf());
@@ -440,14 +505,39 @@ pub(super) fn delegate_project(scope: &std::path::Path, requested: Option<&str>)
                 scope.join(relative)
             }
         };
-        let candidate = candidate_raw.canonicalize().map_err(|_| {
-            format!(
-                "La carpeta solicitada para el subagente (`{raw_path}`) no existe. Carpeta permitida del Coordinador: `{}`.",
-                allowed_display.display()
-            )
-        })?;
-        if !candidate.is_dir() { return Err("La carpeta solicitada para el subagente no es un directorio.".into()); }
+        let candidate = match candidate_raw.canonicalize() {
+            Ok(c) => c,
+            Err(_) => {
+                if read_only && is_general_scope {
+                    return Ok(scope.to_path_buf());
+                }
+                return Err(format!(
+                    "La carpeta solicitada para el subagente (`{raw_path}`) no existe. Carpeta permitida del Coordinador: `{}`.",
+                    allowed_display.display()
+                ));
+            }
+        };
+        if !candidate.is_dir() {
+            if read_only && is_general_scope {
+                return Ok(scope.to_path_buf());
+            }
+            return Err("La carpeta solicitada para el subagente no es un directorio.".into());
+        }
         if !path_within_scope(&candidate, &project, case_insensitive) {
+            if read_only || is_general_scope {
+                let in_open_project = open_projects.iter().any(|proj| {
+                    proj.canonicalize()
+                        .ok()
+                        .filter(|p| p.is_dir())
+                        .is_some_and(|p| path_within_scope(&candidate, &p, case_insensitive))
+                });
+                if in_open_project {
+                    return Ok(strip_windows_verbatim_prefix(candidate));
+                }
+            }
+            if read_only && is_general_scope {
+                return Ok(scope.to_path_buf());
+            }
             return Err(format!(
                 "El subagente solo puede trabajar en la carpeta activa del Coordinador (`{}`). Omite `working_dir` o usa una subcarpeta dentro de `{}`.",
                 allowed_display.display(),
@@ -631,5 +721,60 @@ mod relocation_tests {
         let err = delegate_project(&root, Some("..")).unwrap_err();
         assert!(err.contains("El subagente solo puede trabajar en la carpeta activa del Coordinador"));
         assert!(err.contains("Caribe Jewels"), "err={err}");
+    }
+
+    #[test]
+    fn general_chats_scope_and_read_only_allow_open_projects_without_write_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let general = dir.path().join("agent-orchestrator").join("general-chats");
+        let general_space = general.join("space-2");
+        let open_proj = dir.path().join("Agenda-Equipo");
+        let open_sub = open_proj.join("inertia");
+        let other_proj = dir.path().join("Juego");
+        let unlisted = dir.path().join("unlisted");
+        std::fs::create_dir_all(&general_space).unwrap();
+        std::fs::create_dir_all(&open_sub).unwrap();
+        std::fs::create_dir_all(&other_proj).unwrap();
+        std::fs::create_dir_all(&unlisted).unwrap();
+
+        assert!(is_general_chats_scope(&general));
+        assert!(is_general_chats_scope(&general_space));
+        assert!(!is_general_chats_scope(&open_proj));
+
+        let open_projects = vec![open_proj.clone()];
+        let open_sub_str = open_sub.to_string_lossy().to_string();
+        let unlisted_str = unlisted.to_string_lossy().to_string();
+        let missing_str = dir.path().join("does-not-exist").to_string_lossy().to_string();
+
+        // From general-chats: open projects (and subfolders) are allowed for both read-only and write.
+        assert_eq!(
+            delegate_project_in_scope(&general, Some(&open_sub_str), true, &open_projects).unwrap(),
+            strip_windows_verbatim_prefix(open_sub.canonicalize().unwrap())
+        );
+        assert_eq!(
+            delegate_project_in_scope(&general, Some(&open_sub_str), false, &open_projects).unwrap(),
+            strip_windows_verbatim_prefix(open_sub.canonicalize().unwrap())
+        );
+
+        // From general-chats in read_only mode: unlisted or missing requested dir falls back to general-chats.
+        assert_eq!(
+            delegate_project_in_scope(&general, Some(&unlisted_str), true, &open_projects).unwrap(),
+            general
+        );
+        assert_eq!(
+            delegate_project_in_scope(&general, Some(&missing_str), true, &open_projects).unwrap(),
+            general
+        );
+        // From general-chats in write mode: unlisted dir is still blocked.
+        assert!(delegate_project_in_scope(&general, Some(&unlisted_str), false, &open_projects).is_err());
+
+        // From a real project: read_only can inspect another open project, write stays strictly scoped.
+        assert_eq!(
+            delegate_project_in_scope(&other_proj, Some(&open_sub_str), true, &open_projects).unwrap(),
+            strip_windows_verbatim_prefix(open_sub.canonicalize().unwrap())
+        );
+        assert!(delegate_project_in_scope(&other_proj, Some(&open_sub_str), false, &open_projects).is_err());
+        // From a real project: read_only still blocks arbitrary non-open dirs.
+        assert!(delegate_project_in_scope(&other_proj, Some(&unlisted_str), true, &open_projects).is_err());
     }
 }

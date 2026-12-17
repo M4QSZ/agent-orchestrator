@@ -39,6 +39,12 @@ pub struct StyledSegment {
     pub style: AnsiStyle,
 }
 
+/// Returns `true` if `s` contains an ANSI escape (`0x1B`) or carriage return (`\r`).
+#[inline]
+pub fn contains_ansi_or_cr(s: &str) -> bool {
+    s.as_bytes().iter().any(|&b| b == 0x1B || b == b'\r')
+}
+
 /// Stateful ANSI SGR parser that tracks styling across streamed chunks and strips
 /// non-SGR terminal control sequences (CSI cursor moves, OSC titles, etc.).
 #[derive(Debug, Default, Clone)]
@@ -134,7 +140,16 @@ impl AnsiParser {
         segments
     }
 
+    /// Returns `true` if `s` contains an ANSI escape (`0x1B`) or carriage return (`\r`).
+    #[inline]
+    pub fn contains_ansi_or_cr(s: &str) -> bool {
+        contains_ansi_or_cr(s)
+    }
+
     pub fn strip_ansi(input: &str) -> String {
+        if !contains_ansi_or_cr(input) {
+            return input.to_string();
+        }
         let mut parser = Self::new();
         parser
             .parse_chunk(input)
@@ -225,5 +240,26 @@ mod tests {
         assert_eq!(AnsiParser::strip_ansi("A\x1bÁB\x1b🔥C"), "ABC");
         assert_eq!(AnsiParser::strip_ansi("fin\x1b"), "fin");
         assert_eq!(AnsiParser::strip_ansi("\x1b[32mOK\x1b[0m · ÁÉÍÓÚÑ"), "OK · ÁÉÍÓÚÑ");
+    }
+
+    #[test]
+    fn strip_ansi_fast_path_and_parity() {
+        let plain = "plain text line with utf8: café 🚀 and tabs\t!";
+        assert!(!contains_ansi_or_cr(plain));
+        assert!(!AnsiParser::contains_ansi_or_cr(plain));
+        assert_eq!(AnsiParser::strip_ansi(plain), plain);
+
+        let with_cr = "hello\r\nworld";
+        assert!(contains_ansi_or_cr(with_cr));
+        assert_eq!(AnsiParser::strip_ansi(with_cr), "hello\nworld");
+
+        let with_ansi = "\x1b[1;34mhello\x1b[0m \x1b]0;title\x07world\r";
+        assert!(contains_ansi_or_cr(with_ansi));
+        let parsed: String = AnsiParser::new()
+            .parse_chunk(with_ansi)
+            .into_iter()
+            .map(|seg| seg.text)
+            .collect();
+        assert_eq!(AnsiParser::strip_ansi(with_ansi), parsed);
     }
 }

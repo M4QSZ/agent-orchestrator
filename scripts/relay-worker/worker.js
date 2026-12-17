@@ -229,6 +229,14 @@ function buildSafeTunnelHeaders(rawHeaders, cleanSubPath, isBlindMesh) {
   if (etag && etag.length <= 128 && !/[\r\n]/.test(etag)) {
     outHeaders.set("etag", etag);
   }
+  const ce = (lowerMap.get("content-encoding") || "").trim().toLowerCase();
+  if (ce === "gzip" || ce === "br" || ce === "deflate") {
+    outHeaders.set("content-encoding", ce);
+  }
+  const vary = lowerMap.get("vary");
+  if (vary && vary.length <= 128 && !/[\r\n]/.test(vary)) {
+    outHeaders.set("vary", vary);
+  }
   const retryAfter = lowerMap.get("retry-after");
   if (retryAfter && /^[0-9]{1,8}$/.test(retryAfter.trim())) {
     outHeaders.set("retry-after", retryAfter.trim());
@@ -1055,8 +1063,13 @@ export class RelayRoom {
     for (const [k, v] of request.headers.entries()) {
       const low = k.toLowerCase();
       if (isBlindMesh) {
-        if (low === "content-type") headers[low] = v;
-      } else if (low === "authorization" || low === "content-type" || low === "if-none-match") {
+        if (low === "content-type" || low === "accept-encoding") headers[low] = v;
+      } else if (
+        low === "authorization" ||
+        low === "content-type" ||
+        low === "if-none-match" ||
+        low === "accept-encoding"
+      ) {
         headers[low] = v;
       }
     }

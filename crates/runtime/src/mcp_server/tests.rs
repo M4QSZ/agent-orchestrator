@@ -197,6 +197,25 @@ fn mcp_2025_capabilities_prompts_resources_annotations_and_structured_content() 
     let mut sample = ok_text(r#"{"ok":true,"count":3}"#.into());
     attach_structured_content(&mut sample);
     assert_eq!(sample["structuredContent"]["count"], 3);
+
+    // Large JSON objects (>4096 bytes) must skip structuredContent duplication to save tokens.
+    let big_json = format!(r#"{{"ok":true,"blob":"{}"}}"#, "a".repeat(4_200));
+    let mut big_sample = ok_text(big_json);
+    attach_structured_content(&mut big_sample);
+    assert!(big_sample.get("structuredContent").is_none());
+
+    // Oversized plain text (>16KB) and JSON (>48KB) spill to @spill:<id> cleanly.
+    let mut big_plain = ok_text("line of log output\n".repeat(1_200));
+    cap_oversized_tool_output(&mut big_plain);
+    let plain_txt = big_plain["content"][0]["text"].as_str().unwrap();
+    assert!(plain_txt.contains("@spill:"));
+
+    let mut huge_json = ok_text(format!(r#"{{"items":"{}"}}"#, "x".repeat(50_000)));
+    cap_oversized_tool_output(&mut huge_json);
+    let compact_json: Value =
+        serde_json::from_str(huge_json["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(compact_json["truncated"], true);
+    assert!(compact_json["spill"].as_str().unwrap().starts_with("@spill:"));
 }
 
 #[test]
@@ -260,7 +279,7 @@ fn mcp_http_discover_and_tasks_work() {
     let params = json!({"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}});
     let list = handle_request_with_depth(json!("list"), "tools/list", &params, false, 1);
     assert_eq!(list["id"], "list");
-    assert_eq!(list["result"]["ttlMs"], 0);
+    assert_eq!(list["result"]["ttlMs"], 300_000);
     assert_eq!(list["result"]["cacheScope"], "private");
     let tools = list["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "fs_read_range"));

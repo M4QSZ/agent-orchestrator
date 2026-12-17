@@ -313,7 +313,222 @@ pub(in crate::app) fn drop_project_onto_project(
     true
 }
 
+pub(in crate::app) fn expand_project_and_section(
+    dir: &Path,
+    collapsed_folders: &mut HashSet<PathBuf>,
+    project_sections: &mut [ProjectSection],
+) {
+    if is_general_chat_dir(dir) {
+        return;
+    }
+    collapsed_folders.remove(dir);
+    let dir_key = dir.display().to_string();
+    for sec in project_sections.iter_mut() {
+        let contains = if cfg!(windows) {
+            sec.projects.iter().any(|p| p.eq_ignore_ascii_case(&dir_key))
+        } else {
+            sec.projects.iter().any(|p| p == &dir_key)
+        };
+        if contains {
+            sec.collapsed = false;
+        }
+    }
+}
+
+pub(in crate::app) fn is_folder_visible_expanded(
+    dir: &Path,
+    open_projects: &[PathBuf],
+    collapsed_folders: &HashSet<PathBuf>,
+    project_sections: &[ProjectSection],
+) -> bool {
+    if is_general_chat_dir(dir)
+        || !open_projects.iter().any(|p| p == dir)
+        || collapsed_folders.contains(dir)
+    {
+        return false;
+    }
+    let dir_key = dir.display().to_string();
+    !project_sections.iter().any(|sec| {
+        sec.collapsed
+            && if cfg!(windows) {
+                sec.projects.iter().any(|p| p.eq_ignore_ascii_case(&dir_key))
+            } else {
+                sec.projects.iter().any(|p| p == &dir_key)
+            }
+    })
+}
+
+pub(in crate::app) fn relink_project_in_collections(
+    old_dir: &Path,
+    new_dir: &Path,
+    open_projects: &mut Vec<PathBuf>,
+    project_sections: &mut [ProjectSection],
+    pinned_projects: &mut HashSet<PathBuf>,
+    collapsed_folders: &mut HashSet<PathBuf>,
+    expanded_folder_all: &mut HashSet<PathBuf>,
+) {
+    let already_open = open_projects.iter().any(|p| p == new_dir);
+    if already_open {
+        open_projects.retain(|p| p != old_dir);
+    } else if let Some(slot) = open_projects.iter_mut().find(|p| p.as_path() == old_dir) {
+        *slot = new_dir.to_path_buf();
+    } else {
+        open_projects.push(new_dir.to_path_buf());
+    }
+
+    let old_key = old_dir.display().to_string();
+    let new_key = new_dir.display().to_string();
+    for sec in project_sections.iter_mut() {
+        let mut touched = false;
+        let has_new = if cfg!(windows) {
+            sec.projects.iter().any(|p| p.eq_ignore_ascii_case(&new_key))
+        } else {
+            sec.projects.iter().any(|p| p == &new_key)
+        };
+        if has_new {
+            let before = sec.projects.len();
+            if cfg!(windows) {
+                sec.projects.retain(|p| !p.eq_ignore_ascii_case(&old_key));
+            } else {
+                sec.projects.retain(|p| p != &old_key);
+            }
+            if sec.projects.len() != before {
+                touched = true;
+            }
+        } else {
+            for item in &mut sec.projects {
+                let matches = if cfg!(windows) {
+                    item.eq_ignore_ascii_case(&old_key)
+                } else {
+                    *item == old_key
+                };
+                if matches {
+                    *item = new_key.clone();
+                    touched = true;
+                }
+            }
+        }
+        if touched {
+            sec.collapsed = false;
+        }
+    }
+
+    if pinned_projects.remove(old_dir) {
+        pinned_projects.insert(new_dir.to_path_buf());
+    }
+    collapsed_folders.remove(old_dir);
+    collapsed_folders.remove(new_dir);
+    if expanded_folder_all.remove(old_dir) {
+        expanded_folder_all.insert(new_dir.to_path_buf());
+    }
+}
+
 impl AgentCockpitApp {
+    pub(in crate::app) fn reveal_project_in_sidebar(&mut self, dir: &Path) {
+        expand_project_and_section(dir, &mut self.collapsed_folders, &mut self.project_sections);
+    }
+
+    pub(in crate::app) fn is_project_folder_visible_expanded(&self, dir: &Path) -> bool {
+        self.in_space(dir)
+            && is_folder_visible_expanded(
+                dir,
+                &self.open_projects,
+                &self.collapsed_folders,
+                &self.project_sections,
+            )
+    }
+
+    pub(in crate::app) fn relink_project_folder(
+        &mut self,
+        old_dir: &Path,
+        new_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        if old_dir == new_dir || is_general_chat_dir(&new_dir) || !usable_working_dir(&new_dir) {
+            return 0;
+        }
+        let unavail_es = unavailable_project(crate::i18n::UiLanguage::Es);
+        let unavail_en = unavailable_project(crate::i18n::UiLanguage::En);
+        let mut moved = 0usize;
+        for th in &mut self.threads {
+            if th.is_assistant_bot || th.is_trashed() || th.working_dir != old_dir {
+                continue;
+            }
+            let tid_s = th.id.to_string();
+            let _ = orchestrator_runtime::long_run::move_run(old_dir, &new_dir, &tid_s);
+            th.working_dir = new_dir.clone();
+            th.cli_sessions = [None, None, None, None];
+            th.compact_pending = !th.turns.is_empty();
+            if matches!(th.needs_attention.as_deref(), Some(s) if s == unavail_es || s == unavail_en) {
+                th.needs_attention = None;
+            }
+            moved += 1;
+        }
+        relink_project_in_collections(
+            old_dir,
+            &new_dir,
+            &mut self.open_projects,
+            &mut self.project_sections,
+            &mut self.pinned_projects,
+            &mut self.collapsed_folders,
+            &mut self.expanded_folder_all,
+        );
+        let old_key = old_dir.to_string_lossy().to_string();
+        let new_key = new_dir.to_string_lossy().to_string();
+        if let Some(space_id) = self.spaces.projects.remove(&old_key) {
+            self.spaces.projects.entry(new_key.clone()).or_insert(space_id);
+        }
+        if let Some(icon) = self.spaces.project_icons.remove(&old_key) {
+            self.spaces.project_icons.entry(new_key).or_insert(icon);
+        }
+        if self.working_dir == old_dir {
+            self.working_dir = new_dir.clone();
+            self.refresh_workspace_entries(cx);
+        }
+        self.reveal_project_in_sidebar(&new_dir);
+        self.sync_tray_attention_badge();
+        let label = new_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| new_dir.display().to_string());
+        self.attach_notice = Some(crate::i18n::format_text!(
+            "Project relinked to {label} ({moved} chats updated).",
+            "Proyecto re-vinculado a {label} ({moved} chats actualizados)."
+        ));
+        self.save_workspace_snapshot();
+        cx.notify();
+        moved
+    }
+
+    pub(in crate::app) fn relink_project_folder_dialog(
+        &mut self,
+        old_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                crate::i18n::t(
+                    "Select the real folder on disk for this project",
+                    "Selecciona la carpeta real en disco para este proyecto",
+                )
+                .into(),
+            ),
+        });
+        cx.spawn(async move |weak_self, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(new_dir) = paths.into_iter().next()
+            {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.relink_project_folder(&old_dir, new_dir, cx);
+                });
+            }
+        })
+        .detach();
+    }
     pub(in crate::app) fn start_new_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.adding_section = true;
         self.new_section_input.update(cx, |input, cx| {
@@ -773,6 +988,26 @@ impl AgentCockpitApp {
             .into_any_element()
     }
 
+    fn is_folder_usable_cached(&self, folder: &PathBuf) -> bool {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(10);
+        let now = std::time::Instant::now();
+        let mut cache = self.folder_usable_cache.borrow_mut();
+        if let Some(&(usable, checked_at)) = cache.get(folder)
+            && now.saturating_duration_since(checked_at) < TTL
+        {
+            return usable;
+        }
+        if cache.len() >= 128 {
+            cache.retain(|_, &mut (_, ts)| now.saturating_duration_since(ts) < TTL);
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+        }
+        let usable = usable_working_dir(folder);
+        cache.insert(folder.clone(), (usable, now));
+        usable
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn render_sidebar_project_folder(
         &self,
@@ -794,9 +1029,10 @@ impl AgentCockpitApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| folder.display().to_string());
         let folder_path_tip = folder.display().to_string();
+        let folder_missing = !self.is_folder_usable_cached(&folder);
         let collapsed = self.collapsed_folders.contains(&folder);
         let is_cur_folder = self.working_dir == folder;
-        let is_expanded = !collapsed && is_cur_folder;
+        let is_expanded = !collapsed;
 
         let mut folder_threads: Vec<&ChatThread> = Vec::new();
         let mut total_in_folder = 0usize;
@@ -823,11 +1059,6 @@ impl AgentCockpitApp {
         let count = folder_threads.len();
         let show_all_in_folder = self.expanded_folder_all.contains(&folder);
         let visible_limit = 7usize;
-        let hidden_count = if show_all_in_folder {
-            0
-        } else {
-            count.saturating_sub(visible_limit)
-        };
         let project_icon = self.spaces.project_icons.get(folder.to_string_lossy().as_ref())
             .and_then(|key| super::spaces::project_glyph(key));
         let f_more = folder.clone();
@@ -836,6 +1067,8 @@ impl AgentCockpitApp {
         let f_pin = folder.clone();
         let f_hub = folder.clone();
         let f_new = folder.clone();
+        let f_relink = folder.clone();
+        let f_relink_badge = folder.clone();
         let f_close = folder.clone();
         let f_drop = folder.clone();
         let f_drop_proj = folder.clone();
@@ -891,11 +1124,19 @@ impl AgentCockpitApp {
                         }
                     }))
                     .tooltip(move |w, cx| {
-                        let hint = crate::i18n::tr(
-                            lang,
-                            "Double-click to open Project Hub",
-                            "Doble clic para abrir Project Hub",
-                        );
+                        let hint = if folder_missing {
+                            crate::i18n::tr(
+                                lang,
+                                "Folder not found on disk · Click Re-link to point chats to the real path",
+                                "Carpeta no encontrada en disco · Pulsa Re-vincular para apuntar los chats a la ruta real",
+                            )
+                        } else {
+                            crate::i18n::tr(
+                                lang,
+                                "Double-click to open Project Hub",
+                                "Doble clic para abrir Project Hub",
+                            )
+                        };
                         make_wrapped_tooltip(
                             format!("{folder_path_tip} · {total_in_folder} chats\n{hint}"),
                             w,
@@ -933,11 +1174,19 @@ impl AgentCockpitApp {
                         if ev.click_count() >= 2 {
                             return;
                         }
-                        if this.working_dir != f_toggle {
-                            this.working_dir = f_toggle.clone();
+                        if count == 0 {
+                            if this.working_dir != f_toggle {
+                                this.working_dir = f_toggle.clone();
+                                this.refresh_workspace_entries(cx);
+                            }
                             this.collapsed_folders.remove(&f_toggle);
-                            this.refresh_workspace_entries(cx);
-                        } else if !this.collapsed_folders.remove(&f_toggle) {
+                        } else if this.collapsed_folders.contains(&f_toggle) {
+                            this.collapsed_folders.remove(&f_toggle);
+                            if this.working_dir != f_toggle {
+                                this.working_dir = f_toggle.clone();
+                                this.refresh_workspace_entries(cx);
+                            }
+                        } else {
                             this.collapsed_folders.insert(f_toggle.clone());
                         }
                         this.save_workspace_snapshot();
@@ -1019,6 +1268,25 @@ impl AgentCockpitApp {
                                     .truncate()
                                     .child(folder_name),
                             )
+                            .when(folder_missing && !is_folder_hovered, |r| {
+                                r.child(
+                                    sidebar_action(("folder-missing-relink", f_ix))
+                                        .ghost()
+                                        .icon(LucideIconName::TriangleAlert)
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Folder missing on disk · Click to relink",
+                                            "Carpeta faltante en disco · Clic para re-vincular",
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.relink_project_folder_dialog(
+                                                f_relink_badge.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
                             .when(is_pinned_folder && !is_folder_hovered, |r| {
                                 r.child(
                                     Icon::new(LucideIconName::Pin)
@@ -1070,6 +1338,25 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_0p5()
+                            .when(folder_missing, |r| {
+                                r.child(
+                                    sidebar_action(("folder-relink-proj", f_ix))
+                                        .ghost()
+                                        .icon(LucideIconName::FolderOpen)
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Relink missing folder",
+                                            "Re-vincular carpeta faltante",
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.relink_project_folder_dialog(
+                                                f_relink.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
                             .child(
                                 sidebar_action(("folder-pin-proj", f_ix))
                                     .when(is_pinned_folder, |b| b.primary())
@@ -1147,10 +1434,24 @@ impl AgentCockpitApp {
             )
             // Hijos de la carpeta indentados limpiamente sin línea vertical.
             .when(is_expanded && count > 0, |grp| {
-                let visible_iter = if show_all_in_folder {
-                    folder_threads.into_iter().collect::<Vec<_>>()
+                let visible_iter: Vec<&ChatThread> = if show_all_in_folder {
+                    folder_threads
                 } else {
-                    folder_threads.into_iter().take(visible_limit).collect::<Vec<_>>()
+                    let mut shown: Vec<&ChatThread> =
+                        folder_threads.iter().copied().take(visible_limit).collect();
+                    if let Some(active_id) = self.active_thread
+                        && !shown.iter().any(|t| t.id == active_id)
+                        && let Some(active_th) =
+                            folder_threads.iter().copied().find(|t| t.id == active_id)
+                    {
+                        shown.push(active_th);
+                    }
+                    shown
+                };
+                let hidden_count = if show_all_in_folder {
+                    0
+                } else {
+                    count.saturating_sub(visible_iter.len())
                 };
                 grp.child(
                     v_flex()
@@ -1311,5 +1612,64 @@ mod tests {
         let pos_a = open_projects.iter().position(|p| p == Path::new("/repo/a")).unwrap();
         let pos_y = open_projects.iter().position(|p| p == Path::new("/repo/y")).unwrap();
         assert!(pos_a <= pos_y);
+    }
+
+    #[test]
+    fn multi_expand_auto_reveal_and_relink_collections() {
+        let mut open_projects = vec![PathBuf::from("/repo/a"), PathBuf::from("/repo/b")];
+        let mut collapsed = HashSet::from([PathBuf::from("/repo/a")]);
+        let mut pinned = HashSet::from([PathBuf::from("/repo/a")]);
+        let mut expanded_all = HashSet::from([PathBuf::from("/repo/a")]);
+        let mut sections = vec![ProjectSection {
+            id: "s1".into(),
+            name: "Suite".into(),
+            projects: vec!["/repo/a".into()],
+            collapsed: true,
+        }];
+
+        // Collapsed folder and collapsed section both hide /repo/a, while /repo/b stays visible-expanded.
+        assert!(!is_folder_visible_expanded(
+            Path::new("/repo/a"),
+            &open_projects,
+            &collapsed,
+            &sections
+        ));
+        assert!(is_folder_visible_expanded(
+            Path::new("/repo/b"),
+            &open_projects,
+            &collapsed,
+            &sections
+        ));
+
+        // Auto-reveal expands both the folder and its parent section without collapsing /repo/b.
+        expand_project_and_section(Path::new("/repo/a"), &mut collapsed, &mut sections);
+        assert!(!sections[0].collapsed);
+        assert!(is_folder_visible_expanded(
+            Path::new("/repo/a"),
+            &open_projects,
+            &collapsed,
+            &sections
+        ));
+        assert!(is_folder_visible_expanded(
+            Path::new("/repo/b"),
+            &open_projects,
+            &collapsed,
+            &sections
+        ));
+
+        // Relinking /repo/a -> /repo/a-real preserves section, pin, expanded_all, and order.
+        relink_project_in_collections(
+            Path::new("/repo/a"),
+            Path::new("/repo/a-real"),
+            &mut open_projects,
+            &mut sections,
+            &mut pinned,
+            &mut collapsed,
+            &mut expanded_all,
+        );
+        assert_eq!(open_projects, vec![PathBuf::from("/repo/a-real"), PathBuf::from("/repo/b")]);
+        assert_eq!(sections[0].projects, vec!["/repo/a-real"]);
+        assert!(pinned.contains(Path::new("/repo/a-real")));
+        assert!(expanded_all.contains(Path::new("/repo/a-real")));
     }
 }

@@ -86,7 +86,7 @@ impl CompactionProfile {
                 active_token_cap: 40_000,
                 window_ratio_pct: 50,
                 min_token_floor: 24_000,
-                cache_read_ratio: 0.25,
+                cache_read_ratio: 0.10,
                 handoff_bytes: 3_600,
                 rich_handoff: true,
                 fallback_step_limit: 160,
@@ -97,7 +97,7 @@ impl CompactionProfile {
                 active_token_cap: 36_000,
                 window_ratio_pct: 50,
                 min_token_floor: 24_000,
-                cache_read_ratio: 0.45,
+                cache_read_ratio: 0.15,
                 handoff_bytes: 4_800,
                 rich_handoff: true,
                 fallback_step_limit: 140,
@@ -130,6 +130,7 @@ impl CompactionProfile {
             ModelFamily::Claude
         } else if combined.contains("gemini")
             || has_token("neon")
+            || has_token("carbon")
             || has_token("argon")
             || has_token("hydrogen")
         {
@@ -219,6 +220,27 @@ impl CompactionProfile {
             (self.fallback_step_limit, self.fallback_turn_limit)
         }
     }
+
+    /// Umbral mínimo de tokens de prefijo para activar caché de prompt según la familia.
+    pub const fn cache_min_tokens(&self) -> u64 {
+        match self.family {
+            ModelFamily::Claude => 1_024,
+            ModelFamily::GptCodex => 1_024,
+            ModelFamily::Gemini => 4_096,
+            ModelFamily::FrontierOpenWeight => 1_024,
+            ModelFamily::OpenWeightLocal => 256,
+        }
+    }
+
+    /// Costo relativo de escritura de caché frente a input fresco (`1.25` Claude/Gemini, `1.0` resto).
+    pub const fn cache_write_ratio(&self) -> f64 {
+        match self.family {
+            ModelFamily::Claude | ModelFamily::Gemini => 1.25,
+            ModelFamily::GptCodex
+            | ModelFamily::FrontierOpenWeight
+            | ModelFamily::OpenWeightLocal => 1.0,
+        }
+    }
 }
 
 #[test]
@@ -227,4 +249,30 @@ fn astra_respects_window_and_other_gpt_profiles() {
     assert_eq!(p.near_window_threshold(Some(272_000)),120_000);
     assert_eq!(p.near_window_threshold(Some(64_000)),35_200);
     assert_eq!(CompactionProfile::for_model(AgentKind::CodexCli,"gpt-6.2-sol","Sol").active_token_cap,72_000);
+}
+
+#[test]
+fn carbon_family_and_cache_ratios_match_2026_specs() {
+    let carbon = CompactionProfile::for_model(AgentKind::Antigravity, "gemini-4-carbon", "Carbon");
+    assert_eq!(carbon.family, ModelFamily::Gemini);
+    assert_eq!(carbon.cache_min_tokens(), 4_096);
+    assert!((carbon.cache_write_ratio() - 1.25).abs() < f64::EPSILON);
+
+    let claude = CompactionProfile::for_family(ModelFamily::Claude);
+    assert_eq!(claude.cache_min_tokens(), 1_024);
+    assert!((claude.cache_write_ratio() - 1.25).abs() < f64::EPSILON);
+
+    let codex = CompactionProfile::for_family(ModelFamily::GptCodex);
+    assert_eq!(codex.cache_min_tokens(), 1_024);
+    assert!((codex.cache_write_ratio() - 1.0).abs() < f64::EPSILON);
+
+    let deepseek = CompactionProfile::for_family(ModelFamily::FrontierOpenWeight);
+    assert!((deepseek.cache_read_ratio - 0.10).abs() < f64::EPSILON);
+    assert_eq!(deepseek.cache_min_tokens(), 1_024);
+    assert!((deepseek.cache_write_ratio() - 1.0).abs() < f64::EPSILON);
+
+    let local = CompactionProfile::for_family(ModelFamily::OpenWeightLocal);
+    assert!((local.cache_read_ratio - 0.15).abs() < f64::EPSILON);
+    assert_eq!(local.cache_min_tokens(), 256);
+    assert!((local.cache_write_ratio() - 1.0).abs() < f64::EPSILON);
 }

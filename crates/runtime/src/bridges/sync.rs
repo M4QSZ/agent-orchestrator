@@ -972,10 +972,11 @@ pub mod run_exec_hidden {
     static SELF_TRACKING_JOB: LazyLock<Mutex<Option<WinJobGuard>>> =
         LazyLock::new(|| Mutex::new(None));
 
-    /// Asigna el proceso actual (`Cockpit.exe`) a un Job Object de seguimiento sin límites
-    /// (`limit_flags = 0`). En Windows 8/10/11 los Jobs anidados se heredan automáticamente en
-    /// el kernel por todos los hijos, nietos y bisnietos (`agy -> agy -> agy -> cmd`), permitiendo
-    /// verificar pertenencia en ~10 µs con `IsProcessInJob` sin tocar terminales externos del usuario.
+    /// Asigna el proceso actual (`Cockpit.exe`) a un Job Object de seguimiento con
+    /// `JOB_OBJECT_LIMIT_BREAKAWAY_OK` (sin kill-on-close). En Windows 8/10/11 los Jobs anidados
+    /// se heredan automáticamente en el kernel por todos los hijos, nietos y bisnietos (`agy -> cmd`),
+    /// permitiendo verificar pertenencia en ~10 µs con `IsProcessInJob` sin bloquear
+    /// `CREATE_BREAKAWAY_FROM_JOB` para `--apply-update`, OTA ni terminales externas del usuario.
     pub(crate) fn ensure_self_tracking_job() -> bool {
         if let Ok(slot) = SELF_TRACKING_JOB.lock()
             && slot.is_some()
@@ -984,18 +985,12 @@ pub mod run_exec_hidden {
         }
         unsafe extern "system" {
             fn GetCurrentProcess() -> *mut c_void;
-            fn CreateJobObjectW(
-                lp_job_attributes: *mut c_void,
-                lp_name: *const u16,
-            ) -> *mut c_void;
             fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
         }
         unsafe {
-            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
-            if job.is_null() {
+            let Some(job) = create_configured_job(JOB_OBJECT_LIMIT_BREAKAWAY_OK) else {
                 return false;
-            }
-            let job = OwnedHandle::from_raw_handle(job);
+            };
             if AssignProcessToJobObject(job.as_raw_handle(), GetCurrentProcess()) == 0 {
                 return false;
             }
@@ -1125,50 +1120,47 @@ pub mod run_exec_hidden {
         }
     }
 
-    pub(crate) fn attach_kill_on_close_job(child: &std::process::Child) -> Option<WinJobGuard> {
-        attach_kill_on_close_job_raw_handle(child.as_raw_handle())
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
     }
 
-    pub(crate) fn attach_kill_on_close_job_raw_handle(handle: *mut c_void) -> Option<WinJobGuard> {
-        #[repr(C)]
-        #[derive(Default)]
-        struct JobObjectBasicLimitInformation {
-            per_process_user_time_limit: i64,
-            per_job_user_time_limit: i64,
-            limit_flags: u32,
-            minimum_working_set_size: usize,
-            maximum_working_set_size: usize,
-            active_process_limit: u32,
-            affinity: usize,
-            priority_class: u32,
-            scheduling_class: u32,
-        }
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
 
-        #[repr(C)]
-        #[derive(Default)]
-        struct IoCounters {
-            read_operation_count: u64,
-            write_operation_count: u64,
-            other_operation_count: u64,
-            read_transfer_count: u64,
-            write_transfer_count: u64,
-            other_transfer_count: u64,
-        }
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
 
-        #[repr(C)]
-        #[derive(Default)]
-        struct JobObjectExtendedLimitInformation {
-            basic_limit_information: JobObjectBasicLimitInformation,
-            io_info: IoCounters,
-            process_memory_limit: usize,
-            job_memory_limit: usize,
-            peak_process_memory_used: usize,
-            peak_job_memory_used: usize,
-        }
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0000_0800;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 
-        const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
-        const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-
+    fn create_configured_job(limit_flags: u32) -> Option<OwnedHandle> {
         unsafe extern "system" {
             fn CreateJobObjectW(
                 lp_job_attributes: *mut c_void,
@@ -1180,9 +1172,7 @@ pub mod run_exec_hidden {
                 lp_job_object_information: *const c_void,
                 cb_job_object_information_length: u32,
             ) -> i32;
-            fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
         }
-
         unsafe {
             let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
             if job.is_null() {
@@ -1191,21 +1181,74 @@ pub mod run_exec_hidden {
             // SAFETY: CreateJobObjectW returned a new, non-inheritable handle.
             let job = OwnedHandle::from_raw_handle(job);
             let mut info = JobObjectExtendedLimitInformation::default();
-            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            info.basic_limit_information.limit_flags = limit_flags;
             let ok_info = SetInformationJobObject(
                 job.as_raw_handle(),
                 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
                 (&info as *const JobObjectExtendedLimitInformation) as *const c_void,
                 std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
             );
-            if ok_info == 0 {
-                return None;
-            }
+            (ok_info != 0).then_some(job)
+        }
+    }
+
+    pub(crate) fn attach_kill_on_close_job(child: &std::process::Child) -> Option<WinJobGuard> {
+        attach_kill_on_close_job_raw_handle(child.as_raw_handle())
+    }
+
+    pub(crate) fn attach_kill_on_close_job_raw_handle(handle: *mut c_void) -> Option<WinJobGuard> {
+        unsafe extern "system" {
+            fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+        }
+        unsafe {
+            // Allow explicitly detached processes (`--apply-update`, OTA, external user terminals)
+            // to opt out via `CREATE_BREAKAWAY_FROM_JOB`, while keeping normal MCP/CLI trees bound
+            // to `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+            let job = create_configured_job(
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            )?;
             let ok_assign = AssignProcessToJobObject(job.as_raw_handle(), handle);
             if ok_assign == 0 {
                 return None;
             }
             Some(WinJobGuard::register(job))
+        }
+    }
+
+    #[cfg(test)]
+    mod job_tests {
+        use super::*;
+
+        #[test]
+        fn cockpit_job_objects_allow_explicit_breakaway() {
+            unsafe extern "system" {
+                fn QueryInformationJobObject(
+                    h_job: *mut c_void,
+                    job_object_information_class: u32,
+                    lp_job_object_information: *mut c_void,
+                    cb_job_object_information_length: u32,
+                    lp_return_length: *mut u32,
+                ) -> i32;
+            }
+            let job = create_configured_job(
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            )
+            .expect("create job");
+            let mut out = JobObjectExtendedLimitInformation::default();
+            let mut ret_len: u32 = 0;
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    job.as_raw_handle(),
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&mut out as *mut JobObjectExtendedLimitInformation) as *mut c_void,
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                    &mut ret_len,
+                )
+            };
+            assert_ne!(ok, 0);
+            let flags = out.basic_limit_information.limit_flags;
+            assert_ne!(flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0);
+            assert_ne!(flags & JOB_OBJECT_LIMIT_BREAKAWAY_OK, 0);
         }
     }
 

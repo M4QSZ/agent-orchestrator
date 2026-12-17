@@ -238,7 +238,18 @@ pub(super) fn handle_self_rebuild(args: &Value) -> Value {
 
     let test_out = match run_hidden_cargo(
         &repo_root,
-        &["test", "-p", "orchestrator-core", "-p", "orchestrator-runtime", "-j", "4"],
+        &[
+            "test",
+            "-p",
+            "orchestrator-core",
+            "-p",
+            "orchestrator-runtime",
+            "--lib",
+            "-j",
+            "4",
+            "--",
+            "--test-threads=2",
+        ],
     ) {
         Ok(o) => {
             crate::cli_filter::record_compiler_outcome(&repo_root, &o, true);

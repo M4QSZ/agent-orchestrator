@@ -147,6 +147,7 @@ impl AgentCockpitApp {
                         cli_synced_turns: st.cli_synced_turns,
                         cli_epoch_start: st.cli_epoch_start,
                         cli_epoch_lean: st.cli_epoch_lean,
+                        cli_epoch_bridges: Default::default(),
                         compact_pending: false,
                         draft_text: String::new(),
                         draft_attachments: Vec::new(),

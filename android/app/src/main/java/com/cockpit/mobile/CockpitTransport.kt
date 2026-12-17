@@ -5,11 +5,13 @@ import android.content.Context
 import android.view.Gravity
 import android.widget.LinearLayout
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
+import java.util.zip.GZIPInputStream
 import org.json.JSONObject
 
 /**
@@ -66,13 +68,24 @@ internal fun transportLabel(endpoint: String, target: Node): String {
     return if (target.hasMeshE2ee) "Mesh · $net" else net
 }
 
+internal data class ConditionalResult(
+    val notModified: Boolean,
+    val etag: String?,
+    val json: JSONObject,
+)
+
+private fun readStreamText(stream: InputStream, contentEncoding: String?): String {
+    val decoded = if ("gzip".equals(contentEncoding, ignoreCase = true)) GZIPInputStream(stream) else stream
+    return decoded.bufferedReader().use { it.readText() }
+}
+
 /**
  * Invoca un nodo con conmutación invisible entre Wi-Fi LAN y Relay 4G,
  * usando cifrado AES-256-GCM (`/v1/mesh`) automáticamente si hay clave compartida.
  */
 internal fun CockpitActivity.callNode(target: Node, path: String, body: JSONObject? = null): JSONObject {
     return try {
-        callWithFailover(target, path, body)
+        callWithFailover(target, path, body, ifNoneMatch = null).json
     } catch (error: Exception) {
         if (error !is InterruptedException && error !is java.util.concurrent.CancellationException) {
             IncidentReports.record(IncidentReports.Code.transport)
@@ -81,16 +94,36 @@ internal fun CockpitActivity.callNode(target: Node, path: String, body: JSONObje
     }
 }
 
-private fun CockpitActivity.callWithFailover(target: Node, path: String, body: JSONObject?): JSONObject {
+internal fun CockpitActivity.callNodeConditional(
+    target: Node,
+    path: String,
+    ifNoneMatch: String?,
+): ConditionalResult {
+    return try {
+        callWithFailover(target, path, body = null, ifNoneMatch = ifNoneMatch)
+    } catch (error: Exception) {
+        if (error !is InterruptedException && error !is java.util.concurrent.CancellationException) {
+            IncidentReports.record(IncidentReports.Code.transport)
+        }
+        throw error
+    }
+}
+
+private fun CockpitActivity.callWithFailover(
+    target: Node,
+    path: String,
+    body: JSONObject?,
+    ifNoneMatch: String?,
+): ConditionalResult {
     val hasRelay = target.remoteUrl.isNotBlank() && !target.remoteUrl.equals(target.url, ignoreCase = true)
     val now = System.currentTimeMillis()
     val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (now - lastLanProbeMs) < 20_000L
 
-    fun sendToEndpoint(endpoint: String, connectMs: Int): JSONObject {
+    fun sendToEndpoint(endpoint: String, connectMs: Int): ConditionalResult {
         if (target.hasMeshE2ee) {
-            return callMeshJson(endpoint, target, path, body, connectMs)
+            return callMeshConditional(endpoint, target, path, body, ifNoneMatch, connectMs)
         }
-        return call(endpoint, path, target.token, body, connectMs = connectMs)
+        return callConditional(endpoint, path, target.token, body, ifNoneMatch, connectMs = connectMs)
     }
 
     if (preferRelay) {
@@ -140,6 +173,7 @@ internal fun callMeshRaw(
     path: String,
     body: JSONObject? = null,
     connectMs: Int = 4_500,
+    ifNoneMatch: String? = null,
 ): MeshCrypto.MeshResponse {
     val (reqNonce, envelope) = MeshCrypto.sealRequest(
         meshKeyB64 = target.meshKey,
@@ -149,33 +183,38 @@ internal fun callMeshRaw(
         method = method,
         path = path,
         body = body,
+        ifNoneMatch = ifNoneMatch,
     )
     val connection = URI("${endpoint.trimEnd('/')}/v1/mesh").toURL().openConnection() as HttpURLConnection
-    try {
+    return try {
         connection.connectTimeout = connectMs
         connection.readTimeout = 18_000
         connection.instanceFollowRedirects = false
         connection.requestMethod = "POST"
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept-Encoding", "gzip")
         connection.outputStream.use { it.write(envelope.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         if (code == 404) throw MeshNotSupportedException()
         if (code !in 200..299) {
-            val errBody = runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            val errBody = runCatching {
+                connection.errorStream?.let { readStreamText(it, connection.contentEncoding) }
+            }.getOrNull().orEmpty()
             val serverMsg = runCatching { JSONObject(errBody).optString("error") }.getOrNull().orEmpty()
             throw IOException(serverMsg.ifBlank { if (code == 401) uiText("Cockpit Mesh session revoked or expired.", "Sesión Cockpit Mesh revocada o expirada.") else (if (MobileLanguage.english) "Mesh HTTP error $code" else "Error Mesh HTTP $code") })
         }
-        val rawResp = connection.inputStream.bufferedReader().use { it.readText() }
-        return MeshCrypto.openResponse(
+        val rawResp = readStreamText(connection.inputStream, connection.contentEncoding)
+        MeshCrypto.openResponse(
             meshKeyB64 = target.meshKey,
             nodeId = target.nodeId,
             deviceId = target.deviceId,
             reqNonce = reqNonce,
             envelope = JSONObject(rawResp),
         )
-    } finally {
-        connection.disconnect()
+    } catch (err: Exception) {
+        runCatching { connection.disconnect() }
+        throw err
     }
 }
 
@@ -185,15 +224,28 @@ internal fun callMeshJson(
     path: String,
     body: JSONObject? = null,
     connectMs: Int = 4_500,
-): JSONObject {
+): JSONObject = callMeshConditional(endpoint, target, path, body, null, connectMs).json
+
+internal fun callMeshConditional(
+    endpoint: String,
+    target: Node,
+    path: String,
+    body: JSONObject? = null,
+    ifNoneMatch: String? = null,
+    connectMs: Int = 4_500,
+): ConditionalResult {
     val method = if (body != null) "POST" else "GET"
-    val res = callMeshRaw(endpoint, target, method, path, body, connectMs)
+    val res = callMeshRaw(endpoint, target, method, path, body, connectMs, ifNoneMatch)
+    if (res.status == 304) {
+        return ConditionalResult(notModified = true, etag = res.etag ?: ifNoneMatch, json = JSONObject())
+    }
     if (res.status !in 200..299) {
         val serverMsg = res.body?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }.orEmpty()
         throw IOException(serverMsg.ifBlank { (if (MobileLanguage.english) "Internal HTTP error ${res.status}" else "Error interno HTTP ${res.status}") })
     }
     val txt = res.body.orEmpty().trim()
-    return if (txt.isEmpty() || txt == "null") JSONObject() else JSONObject(txt)
+    val json = if (txt.isEmpty() || txt == "null") JSONObject() else JSONObject(txt)
+    return ConditionalResult(notModified = false, etag = res.etag, json = json)
 }
 
 /** Atiende solicitudes interactivas enviadas por un agente desde la PC (`/v1/device/pending`). */
@@ -255,13 +307,24 @@ internal fun call(
     token: String?,
     body: JSONObject? = null,
     connectMs: Int = 4_500,
-): JSONObject {
+): JSONObject = callConditional(url, path, token, body, null, connectMs).json
+
+internal fun callConditional(
+    url: String,
+    path: String,
+    token: String?,
+    body: JSONObject? = null,
+    ifNoneMatch: String? = null,
+    connectMs: Int = 4_500,
+): ConditionalResult {
     val connection = URI(url + path).toURL().openConnection() as HttpURLConnection
-    try {
+    return try {
         connection.connectTimeout = connectMs
         connection.readTimeout = 18_000
         connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Accept-Encoding", "gzip")
         if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+        if (!ifNoneMatch.isNullOrBlank()) connection.setRequestProperty("If-None-Match", ifNoneMatch)
         if (body != null) {
             connection.requestMethod = "POST"
             connection.doOutput = true
@@ -269,8 +332,15 @@ internal fun call(
             connection.outputStream.use { it.write(body.toString().toByteArray()) }
         }
         val code = connection.responseCode
+        val respEtag = connection.getHeaderField("ETag")
+        if (code == 304) {
+            runCatching { connection.inputStream?.close() }
+            return ConditionalResult(notModified = true, etag = respEtag ?: ifNoneMatch, json = JSONObject())
+        }
         if (code !in 200..299) {
-            val errBody = runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            val errBody = runCatching {
+                connection.errorStream?.let { readStreamText(it, connection.contentEncoding) }
+            }.getOrNull().orEmpty()
             val serverMsg = runCatching { JSONObject(errBody).optString("error") }.getOrNull().orEmpty()
             val detail = serverMsg.ifBlank {
                 when (code) {
@@ -282,10 +352,12 @@ internal fun call(
             }
             throw IOException(detail)
         }
-        val result = connection.inputStream.bufferedReader().use { it.readText() }
-        return if (result == "null" || result.isBlank()) JSONObject() else JSONObject(result)
-    } finally {
-        connection.disconnect()
+        val result = readStreamText(connection.inputStream, connection.contentEncoding)
+        val json = if (result == "null" || result.isBlank()) JSONObject() else JSONObject(result)
+        ConditionalResult(notModified = false, etag = respEtag, json = json)
+    } catch (err: Exception) {
+        runCatching { connection.disconnect() }
+        throw err
     }
 }
 

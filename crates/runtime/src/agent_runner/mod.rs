@@ -61,7 +61,7 @@ fn access_env(spec: &AgentLaunchSpec) -> [(&'static str, &'static str); 2] {
 fn bridge_env(spec: &AgentLaunchSpec) -> Vec<(String,String)> {
     let mut env = coordinator_env(spec);
     env.extend(access_env(spec).map(|(k,v)| (k.into(), v.into())));
-    for key in ["COCKPIT_THREAD_ID", "COCKPIT_REMOTE_RUN"] {
+    for key in ["COCKPIT_THREAD_ID", "COCKPIT_REMOTE_RUN", "COCKPIT_MCP_PROFILE"] {
         if let Some(pair) = spec.env.iter().rev().find(|(k,_)| k == key) {
             env.push(pair.clone());
         }
@@ -128,7 +128,8 @@ pub use delegated::run_delegated_subagent;
 pub use headless::spawn_agent_headless;
 pub use invocation::{
     build_headless_invocation, prompt_needs_optional_bridges,
-    prompt_or_workspace_needs_optional_bridges,
+    prompt_or_workspace_needs_optional_bridges, requested_optional_bridges,
+    requested_optional_bridges_for_turn, select_enabled_optional_bridges,
 };
 #[allow(unused_imports)]
 pub(crate) use proxy::cockpit_proxy_keys;

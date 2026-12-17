@@ -125,9 +125,15 @@ final class CockpitTransport {
         return msg.isEmpty ? uiText("retrying…", "reintentando…") : String(msg.prefix(36))
     }
 
+    struct ConditionalResult {
+        let notModified: Bool
+        let etag: String?
+        let json: [String: Any]
+    }
+
     func callNode(target: Node, path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
         do {
-            return try await callWithFailover(target: target, path: path, body: body)
+            return try await callWithFailover(target: target, path: path, body: body, ifNoneMatch: nil).json
         } catch {
             if !Task.isCancelled && (error as? URLError)?.code != .cancelled {
                 IncidentReports.shared.record(.transport)
@@ -136,24 +142,61 @@ final class CockpitTransport {
         }
     }
 
-    private func callWithFailover(target: Node, path: String, body: [String: Any]?) async throws -> [String: Any] {
+    func callNodeConditional(target: Node, path: String, ifNoneMatch: String?) async throws -> ConditionalResult {
+        do {
+            return try await callWithFailover(target: target, path: path, body: nil, ifNoneMatch: ifNoneMatch)
+        } catch {
+            if !Task.isCancelled && (error as? URLError)?.code != .cancelled {
+                IncidentReports.shared.record(.transport)
+            }
+            throw error
+        }
+    }
+
+    private func callWithFailover(
+        target: Node,
+        path: String,
+        body: [String: Any]?,
+        ifNoneMatch: String?
+    ) async throws -> ConditionalResult {
         let hasRelay = !target.remoteUrl.isEmpty && target.remoteUrl.lowercased() != target.url.lowercased()
         let now = Date()
         let preferRelay = hasRelay
             && activeEndpoint == target.remoteUrl
             && now.timeIntervalSince(lastLanProbeDate) < 20.0
 
-        func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> [String: Any] {
+        func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> ConditionalResult {
             try Task.checkCancellation()
             if target.hasMeshE2ee {
                 do {
-                    return try await callMeshJSON(endpoint: endpoint, target: target, path: path, body: body, timeout: timeoutSec)
+                    return try await callMeshConditional(
+                        endpoint: endpoint,
+                        target: target,
+                        path: path,
+                        body: body,
+                        ifNoneMatch: ifNoneMatch,
+                        timeout: timeoutSec
+                    )
                 } catch TransportError.meshNotSupported {
                     try Task.checkCancellation()
-                    return try await callPlain(url: endpoint, path: path, token: target.token, body: body, timeout: timeoutSec)
+                    return try await callPlainConditional(
+                        url: endpoint,
+                        path: path,
+                        token: target.token,
+                        body: body,
+                        ifNoneMatch: ifNoneMatch,
+                        timeout: timeoutSec
+                    )
                 }
             }
-            return try await callPlain(url: endpoint, path: path, token: target.token, body: body, timeout: timeoutSec)
+            return try await callPlainConditional(
+                url: endpoint,
+                path: path,
+                token: target.token,
+                body: body,
+                ifNoneMatch: ifNoneMatch,
+                timeout: timeoutSec
+            )
         }
 
         if forceRelayNodeUrls.contains(target.url) && hasRelay {
@@ -206,11 +249,32 @@ final class CockpitTransport {
         body: [String: Any]? = nil,
         timeout: TimeInterval = 5.5
     ) async throws -> [String: Any] {
+        try await callPlainConditional(
+            url: url,
+            path: path,
+            token: token,
+            body: body,
+            ifNoneMatch: nil,
+            timeout: timeout
+        ).json
+    }
+
+    func callPlainConditional(
+        url: String,
+        path: String,
+        token: String?,
+        body: [String: Any]? = nil,
+        ifNoneMatch: String? = nil,
+        timeout: TimeInterval = 5.5
+    ) async throws -> ConditionalResult {
         guard let fullUrl = URL(string: url.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
             throw TransportError.invalidURL
         }
         var req = URLRequest(url: fullUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let ifNoneMatch, !ifNoneMatch.isEmpty {
+            req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
         if let body {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -219,7 +283,12 @@ final class CockpitTransport {
             req.httpMethod = "GET"
         }
         let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let httpResp = resp as? HTTPURLResponse
+        let code = httpResp?.statusCode ?? 0
+        let respEtag = httpResp?.value(forHTTPHeaderField: "ETag")
+        if code == 304 {
+            return ConditionalResult(notModified: true, etag: respEtag ?? ifNoneMatch, json: [:])
+        }
         guard (200...299).contains(code) else {
             let serverMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
             let detail: String
@@ -236,8 +305,11 @@ final class CockpitTransport {
             throw TransportError.httpError(code: code, message: detail)
         }
         let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if text.isEmpty || text == "null" { return [:] }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if text.isEmpty || text == "null" {
+            return ConditionalResult(notModified: false, etag: respEtag, json: [:])
+        }
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return ConditionalResult(notModified: false, etag: respEtag, json: obj)
     }
 
     func callMeshRaw(
@@ -246,6 +318,7 @@ final class CockpitTransport {
         method: String,
         path: String,
         body: [String: Any]? = nil,
+        ifNoneMatch: String? = nil,
         timeout: TimeInterval = 6.0
     ) async throws -> MeshCrypto.MeshResponse {
         let (reqNonce, envelopeData) = try MeshCrypto.sealRequest(
@@ -255,7 +328,8 @@ final class CockpitTransport {
             token: target.token,
             method: method,
             path: path,
-            body: body
+            body: body,
+            ifNoneMatch: ifNoneMatch
         )
         let base = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(base)/v1/mesh") else { throw TransportError.invalidURL }
@@ -291,8 +365,37 @@ final class CockpitTransport {
         body: [String: Any]? = nil,
         timeout: TimeInterval = 6.0
     ) async throws -> [String: Any] {
+        try await callMeshConditional(
+            endpoint: endpoint,
+            target: target,
+            path: path,
+            body: body,
+            ifNoneMatch: nil,
+            timeout: timeout
+        ).json
+    }
+
+    func callMeshConditional(
+        endpoint: String,
+        target: Node,
+        path: String,
+        body: [String: Any]? = nil,
+        ifNoneMatch: String? = nil,
+        timeout: TimeInterval = 6.0
+    ) async throws -> ConditionalResult {
         let method = body != nil ? "POST" : "GET"
-        let res = try await callMeshRaw(endpoint: endpoint, target: target, method: method, path: path, body: body, timeout: timeout)
+        let res = try await callMeshRaw(
+            endpoint: endpoint,
+            target: target,
+            method: method,
+            path: path,
+            body: body,
+            ifNoneMatch: ifNoneMatch,
+            timeout: timeout
+        )
+        if res.status == 304 {
+            return ConditionalResult(notModified: true, etag: res.etag ?? ifNoneMatch, json: [:])
+        }
         guard (200...299).contains(res.status) else {
             var serverMsg = ""
             if let b = res.body, let d = b.data(using: .utf8),
@@ -303,12 +406,14 @@ final class CockpitTransport {
             throw TransportError.httpError(code: res.status, message: serverMsg.isEmpty ? uiText("Internal HTTP error \(res.status)", "Error interno HTTP \(res.status)") : serverMsg)
         }
         let txt = (res.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if txt.isEmpty || txt == "null" { return [:] }
+        if txt.isEmpty || txt == "null" {
+            return ConditionalResult(notModified: false, etag: res.etag, json: [:])
+        }
         guard let data = txt.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return [:]
+            return ConditionalResult(notModified: false, etag: res.etag, json: [:])
         }
-        return obj
+        return ConditionalResult(notModified: false, etag: res.etag, json: obj)
     }
 
     func fetchAttachmentImage(target: Node, rawPath: String) async -> UIImage? {

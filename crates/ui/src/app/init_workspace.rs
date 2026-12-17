@@ -54,6 +54,197 @@ pub(super) fn unavailable_project(lang: crate::i18n::UiLanguage) -> &'static str
     )
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct PendingRelinks {
+    relink_folders: Vec<PendingFolderRelink>,
+    move_threads: Vec<PendingThreadMove>,
+}
+
+#[derive(serde::Deserialize)]
+struct PendingFolderRelink {
+    from: String,
+    to: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PendingThreadMove {
+    thread_id: String,
+    to: String,
+}
+
+fn same_workspace_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let slashed = s.trim().replace('\\', "/");
+        let trimmed = if slashed.len() > 1 && !(slashed.len() == 3 && slashed.as_bytes()[1] == b':') {
+            slashed.trim_end_matches('/')
+        } else {
+            slashed.as_str()
+        };
+        if cfg!(windows) {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    !a.trim().is_empty() && norm(a) == norm(b)
+}
+
+/// Applies one-shot folder relinks and thread moves persisted in `<data_dir>/pending_relinks.json`
+/// before workspace restoration, then removes the file so it only runs once.
+pub(in crate::app) fn apply_pending_relinks_in(ws: &mut SavedWorkspaceState, data_dir: &Path) -> bool {
+    let path = data_dir.join("pending_relinks.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(plan) = serde_json::from_str::<PendingRelinks>(&raw) else {
+        let _ = std::fs::remove_file(&path);
+        return false;
+    };
+    let mut changed = false;
+
+    for relink in plan.relink_folders {
+        let to_path = Path::new(&relink.to);
+        if relink.from.trim().is_empty()
+            || same_workspace_path(&relink.from, &relink.to)
+            || is_general_chat_dir(to_path)
+            || !usable_working_dir(to_path)
+        {
+            continue;
+        }
+        let had_to = ws.open_projects.iter().any(|p| same_workspace_path(p, &relink.to));
+        let before_open = ws.open_projects.clone();
+        if had_to {
+            ws.open_projects.retain(|p| !same_workspace_path(p, &relink.from));
+        } else {
+            for p in &mut ws.open_projects {
+                if same_workspace_path(p, &relink.from) {
+                    *p = relink.to.clone();
+                }
+            }
+        }
+        if ws.open_projects != before_open {
+            changed = true;
+        }
+        for sec in &mut ws.project_sections {
+            let sec_has_to = sec.projects.iter().any(|p| same_workspace_path(p, &relink.to));
+            let mut sec_touched = false;
+            if sec_has_to {
+                let before_len = sec.projects.len();
+                sec.projects.retain(|p| !same_workspace_path(p, &relink.from));
+                sec_touched = sec.projects.len() != before_len;
+            } else {
+                for p in &mut sec.projects {
+                    if same_workspace_path(p, &relink.from) {
+                        *p = relink.to.clone();
+                        sec_touched = true;
+                    }
+                }
+            }
+            if sec_touched {
+                sec.collapsed = false;
+                changed = true;
+            }
+        }
+        if same_workspace_path(&ws.active_working_dir, &relink.from) {
+            ws.active_working_dir = relink.to.clone();
+            changed = true;
+        }
+        for sp in &mut ws.spaces.items {
+            if sp
+                .last_dir
+                .as_deref()
+                .is_some_and(|d| same_workspace_path(d, &relink.from))
+            {
+                sp.last_dir = Some(relink.to.clone());
+                changed = true;
+            }
+        }
+        let before_col = ws.collapsed_folders.len();
+        ws.collapsed_folders
+            .retain(|p| !same_workspace_path(p, &relink.from) && !same_workspace_path(p, &relink.to));
+        if ws.collapsed_folders.len() != before_col {
+            changed = true;
+        }
+        let space_keys: Vec<String> = ws
+            .spaces
+            .projects
+            .keys()
+            .filter(|k| same_workspace_path(k, &relink.from))
+            .cloned()
+            .collect();
+        for key in space_keys {
+            if let Some(owner) = ws.spaces.projects.remove(&key) {
+                ws.spaces.projects.entry(relink.to.clone()).or_insert(owner);
+                changed = true;
+            }
+        }
+        let icon_keys: Vec<String> = ws
+            .spaces
+            .project_icons
+            .keys()
+            .filter(|k| same_workspace_path(k, &relink.from))
+            .cloned()
+            .collect();
+        for key in icon_keys {
+            if let Some(icon) = ws.spaces.project_icons.remove(&key) {
+                ws.spaces.project_icons.entry(relink.to.clone()).or_insert(icon);
+                changed = true;
+            }
+        }
+        for st in &mut ws.threads {
+            if st.is_assistant_bot || st.trashed_at.is_some() {
+                continue;
+            }
+            if same_workspace_path(&st.working_dir, &relink.from) {
+                st.working_dir = relink.to.clone();
+                st.cli_sessions = [None, None, None, None];
+                st.compact_pending = !st.turns.is_empty();
+                changed = true;
+            }
+        }
+    }
+
+    for mv in plan.move_threads {
+        let to_path = Path::new(&mv.to);
+        if mv.thread_id.trim().is_empty()
+            || is_general_chat_dir(to_path)
+            || !usable_working_dir(to_path)
+        {
+            continue;
+        }
+        let mut moved_any = false;
+        for st in &mut ws.threads {
+            if st.is_assistant_bot || st.trashed_at.is_some() {
+                continue;
+            }
+            if st.id.eq_ignore_ascii_case(mv.thread_id.trim())
+                && !same_workspace_path(&st.working_dir, &mv.to)
+            {
+                st.working_dir = mv.to.clone();
+                st.cli_sessions = [None, None, None, None];
+                st.compact_pending = !st.turns.is_empty();
+                moved_any = true;
+            }
+        }
+        if moved_any {
+            if !ws.open_projects.iter().any(|p| same_workspace_path(p, &mv.to)) {
+                ws.open_projects.push(mv.to.clone());
+            }
+            ws.collapsed_folders.retain(|p| !same_workspace_path(p, &mv.to));
+            for sec in &mut ws.project_sections {
+                if sec.projects.iter().any(|p| same_workspace_path(p, &mv.to)) {
+                    sec.collapsed = false;
+                }
+            }
+            changed = true;
+        }
+    }
+
+    let _ = std::fs::remove_file(&path);
+    changed
+}
+
 fn restore_workspace_in(
     saved_ws: Option<SavedWorkspaceState>,
     default_dir: PathBuf,
@@ -91,6 +282,7 @@ fn restore_workspace_in(
             right_panel_open,
             right_panel_width,
         ) = if let Some(mut ws) = saved_ws {
+            let _ = apply_pending_relinks_in(&mut ws, data_dir);
             let now_unix = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
@@ -293,6 +485,7 @@ fn restore_workspace_in(
                     cli_synced_turns: st.cli_synced_turns,
                     cli_epoch_start: st.cli_epoch_start,
                     cli_epoch_lean: st.cli_epoch_lean,
+                    cli_epoch_bridges: Default::default(),
                     compact_pending: st.compact_pending,
                     draft_text: st.draft_text,
                     draft_attachments: Vec::new(),
@@ -564,6 +757,71 @@ fn session_restore_persists_layout_and_suppresses_dismissed_attention() {
         th.needs_attention.is_none(),
         "dismissed attention must not resurrect as unsolicited Ready/Paused on restart"
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pending_relinks_migrates_missing_folder_and_threads_once_on_startup() {
+    let tid_old = ThreadId::new();
+    let tid_general = ThreadId::new();
+    let root = std::env::temp_dir().join(format!("cockpit-relink-{tid_old}"));
+    let missing = root.join("old-inertia");
+    let real = root.join("real-inertia");
+    let general = root.join("agent-orchestrator").join("general-chats");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::create_dir_all(&general).unwrap();
+
+    let relink_file = root.join("pending_relinks.json");
+    std::fs::write(
+        &relink_file,
+        serde_json::json!({
+            "relink_folders": [{ "from": missing, "to": real }],
+            "move_threads": [{ "thread_id": tid_general.to_string(), "to": real }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let saved: SavedWorkspaceState = serde_json::from_value(serde_json::json!({
+        "active_working_dir": missing,
+        "open_projects": [missing],
+        "collapsed_folders": [missing],
+        "project_sections": [{
+            "id": "sec-1",
+            "name": "Suite",
+            "projects": [missing],
+            "collapsed": true
+        }],
+        "threads": [
+            {
+                "id": tid_old.to_string(),
+                "title": "Old folder chat",
+                "working_dir": missing,
+                "last_kind": AgentKind::Antigravity,
+                "last_model_label": "Neon"
+            },
+            {
+                "id": tid_general.to_string(),
+                "title": "Hijacked chat",
+                "working_dir": general,
+                "last_kind": AgentKind::Antigravity,
+                "last_model_label": "Neon"
+            }
+        ]
+    }))
+    .unwrap();
+
+    let restored = restore_workspace_in(Some(saved), real.clone(), &root);
+    assert!(!relink_file.exists(), "pending_relinks.json must be deleted after running once");
+    assert_eq!(restored.working_dir, real);
+    assert_eq!(restored.open_projects, vec![real.clone()]);
+    assert!(!restored.project_sections[0].collapsed);
+    assert_eq!(restored.project_sections[0].projects, vec![real.display().to_string()]);
+    assert!(!restored.collapsed_folders.contains(&real));
+    assert_eq!(restored.restored_threads.len(), 2);
+    assert!(restored.restored_threads.iter().all(|t| t.working_dir == real));
+    assert!(restored.restored_threads.iter().all(|t| t.needs_attention.is_none()));
 
     let _ = std::fs::remove_dir_all(&root);
 }

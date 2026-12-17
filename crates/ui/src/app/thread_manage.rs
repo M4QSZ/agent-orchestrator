@@ -133,6 +133,16 @@ impl AgentCockpitApp {
         }
     }
 
+    /// Drops cached GPUI `TextViewState` (`markdown_state`) on all turns of an inactive thread
+    /// so background/previously viewed threads don't retain hundreds of MB of text layout trees.
+    pub(in crate::app) fn evict_thread_markdown_state(&mut self, tid: ThreadId) {
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
+            for turn in &mut th.turns {
+                turn.evict_heavy_ui_state();
+            }
+        }
+    }
+
     pub(in crate::app) fn toggle_archive_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -161,6 +171,7 @@ impl AgentCockpitApp {
             }
         }
         if archived {
+            self.evict_thread_markdown_state(thread_id);
             self.sync_tray_attention_badge();
             if self.active_thread == Some(thread_id) {
                 self.active_thread = self
@@ -215,7 +226,7 @@ impl AgentCockpitApp {
 
         if !is_general_chat_dir(&target_dir) {
             self.ensure_project_open(&target_dir);
-            self.collapsed_folders.remove(&target_dir);
+            self.reveal_project_in_sidebar(&target_dir);
         }
         if self.active_thread == Some(thread_id) {
             self.working_dir = target_dir;
@@ -292,9 +303,7 @@ impl AgentCockpitApp {
                     self.threads[from_idx].pinned = false;
                     changed = true;
                 }
-                let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
-                    && !self.collapsed_folders.contains(&self.working_dir);
-                if cur_folder_expanded && self.threads[from_idx].working_dir == self.working_dir {
+                if self.is_project_folder_visible_expanded(&self.threads[from_idx].working_dir) {
                     let dir = self.space_chat_dir();
                     self.move_thread_to_dir(dragged_id, dir, cx);
                     changed = true;
@@ -1059,6 +1068,16 @@ impl AgentCockpitApp {
                             .await;
                         let _ = weak.update(cx, |this, _| {
                             let d = this.working_dir.clone();
+                            if this.cached_git_diff_stat.len() >= 32
+                                && !this.cached_git_diff_stat.contains_key(&d)
+                                && let Some(oldest) = this
+                                    .cached_git_diff_stat
+                                    .iter()
+                                    .min_by_key(|(_, (ts, _))| *ts)
+                                    .map(|(k, _)| k.clone())
+                            {
+                                this.cached_git_diff_stat.remove(&oldest);
+                            }
                             this.cached_git_diff_stat
                                 .insert(d, (std::time::Instant::now(), stat_out));
                         });
@@ -1686,6 +1705,7 @@ impl AgentCockpitApp {
                 cli_synced_turns,
                 cli_epoch_start: [0, 0, 0, 0],
                 cli_epoch_lean: [false; 4],
+                cli_epoch_bridges: Default::default(),
                 compact_pending: false,
                 draft_text: String::new(),
                 draft_attachments: Vec::new(),

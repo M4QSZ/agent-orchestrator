@@ -328,6 +328,23 @@ pub(super) fn emit_normalized_line(
     parse_state: &mut StreamParseState,
     tx: &Sender<RuntimeEvent>,
 ) {
+    let cleaned = if AnsiParser::contains_ansi_or_cr(raw_line) {
+        std::borrow::Cow::Owned(AnsiParser::strip_ansi(raw_line))
+    } else {
+        std::borrow::Cow::Borrowed(raw_line)
+    };
+    emit_normalized_line_with_cleaned(agent_id, kind, channel, raw_line, &cleaned, parse_state, tx);
+}
+
+pub(super) fn emit_normalized_line_with_cleaned(
+    agent_id: AgentId,
+    kind: AgentKind,
+    channel: StreamChannel,
+    raw_line: &str,
+    cleaned: &str,
+    parse_state: &mut StreamParseState,
+    tx: &Sender<RuntimeEvent>,
+) {
     let now = Utc::now();
     let _ = tx.send(RuntimeEvent::Agent(AgentEvent::AnsiOutput {
         agent_id,
@@ -336,9 +353,8 @@ pub(super) fn emit_normalized_line(
         timestamp: now,
     }));
 
-    let cleaned = AnsiParser::strip_ansi(raw_line);
     if let Some(parsed_events) =
-        parse_stream_json_line_with_state(agent_id, kind, &cleaned, now, parse_state)
+        parse_stream_json_line_with_state(agent_id, kind, cleaned, now, parse_state)
     {
         for ev in parsed_events {
             crate::coordination::observe(&ev);

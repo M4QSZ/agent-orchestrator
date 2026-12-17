@@ -84,6 +84,7 @@ pub(super) fn antigravity_session_settings_payload_with_denies(
         profile,
         allowed_bridges,
         extra_denied_bridges,
+        false,
     )
 }
 
@@ -92,6 +93,7 @@ pub(super) fn antigravity_session_settings_payload_for_profile(
     profile: PermissionProfile,
     allowed_bridges: Option<&[String]>,
     extra_denied_bridges: &[&str],
+    lean_deny_external: bool,
 ) -> Option<serde_json::Value> {
     let read_only = profile == PermissionProfile::SafeReadOnly;
     let edit_mode = profile == PermissionProfile::AcceptEdits;
@@ -101,7 +103,12 @@ pub(super) fn antigravity_session_settings_payload_for_profile(
         .map(|s| crate::bridges::normalize_bridge_id(s))
         .filter(|s| !s.is_empty())
         .collect();
-    if !read_only && !edit_mode && normalized_bridges.is_empty() && extra_denied_bridges.is_empty() {
+    if !read_only
+        && !edit_mode
+        && normalized_bridges.is_empty()
+        && extra_denied_bridges.is_empty()
+        && !lean_deny_external
+    {
         return None;
     }
 
@@ -115,7 +122,7 @@ pub(super) fn antigravity_session_settings_payload_for_profile(
         allow.push("mcp(cockpit/*)".into());
     }
 
-    if !normalized_bridges.is_empty() {
+    if !normalized_bridges.is_empty() || lean_deny_external {
         for srv in configured_antigravity_mcp_servers(home_dir) {
             let norm = crate::bridges::normalize_bridge_id(&srv);
             // En `SafeReadOnly`, mantener `cockpit` disponible para `fs_tree`/`fs_search`/`fs_read_range`.
@@ -176,6 +183,8 @@ fn append_readonly_rules(
             "mcp(cockpit/fs_skeleton)",
             "mcp(cockpit/cockpit_tasks)",
             "mcp(cockpit/cluster)",
+            "mcp(cockpit/cockpit_search)",
+            "mcp(cockpit/cockpit_execute)",
         ] {
             if !allow.iter().any(|a| a == fs_tool) {
                 allow.push(fs_tool.to_string());
@@ -377,15 +386,18 @@ pub(super) fn ensure_antigravity_session_settings_for_profile(
     allowed_bridges: Option<&[String]>,
     extra_denied_bridges: &[&str],
     coordinator: bool,
+    lean_deny_external: bool,
 ) -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from);
+    let effective_lean_deny = lean_deny_external && !allowed_bridges.is_some_and(|b| !b.is_empty());
     let mut payload = antigravity_session_settings_payload_for_profile(
         home.as_deref(),
         profile,
         allowed_bridges,
         extra_denied_bridges,
+        effective_lean_deny,
     )?;
     let dir = crate::skills::app_data_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -406,12 +418,13 @@ pub(super) fn ensure_antigravity_session_settings_for_profile(
         d.dedup();
         format!("-no-{}", d.join("_"))
     };
+    let lean_prefix = if effective_lean_deny { "lean-" } else { "" };
     let filename = match (profile, allowed_bridges.filter(|b| !b.is_empty())) {
         (PermissionProfile::SafeReadOnly, None) => {
-            format!("agy-readonly{deny_suffix}-settings.json")
+            format!("{lean_prefix}agy-readonly{deny_suffix}-settings.json")
         }
         (PermissionProfile::AcceptEdits, None) => {
-            format!("agy-edit{deny_suffix}-settings.json")
+            format!("{lean_prefix}agy-edit{deny_suffix}-settings.json")
         }
         (prof, Some(bridges)) => {
             let mut slugs: Vec<String> = bridges
@@ -433,8 +446,8 @@ pub(super) fn ensure_antigravity_session_settings_for_profile(
             };
             format!("{prefix}-{}{deny_suffix}.json", slugs.join("_"))
         }
-        (PermissionProfile::FullAutoBypass, None) if !deny_suffix.is_empty() => {
-            format!("agy-turbo{deny_suffix}.json")
+        (PermissionProfile::FullAutoBypass, None) if !deny_suffix.is_empty() || effective_lean_deny => {
+            format!("{lean_prefix}agy-turbo{deny_suffix}.json")
         }
         (PermissionProfile::FullAutoBypass, None) => return None,
     };

@@ -44,17 +44,28 @@ pub(super) fn wait_delegated_child(
     let mut result_seen_at: Option<std::time::Instant> = None;
     let mut beat = std::time::Instant::now();
     let child_pid = child.id();
+    const HIDE_BACKOFF_MS: [u64; 4] = [50, 150, 350, 600];
     let mut ignored_consoles = if cfg!(target_os = "windows") && hide_child_consoles {
         crate::pc_control::snapshot_visible_console_hwnds()
     } else {
         std::collections::HashSet::new()
     };
+    let mut hide_active = cfg!(target_os = "windows") && hide_child_consoles && child_pid != 0;
+    let mut hide_step: usize = 0;
+    let mut next_hide_at = started_at + std::time::Duration::from_millis(HIDE_BACKOFF_MS[0]);
     let exit_code = loop {
-        if cfg!(target_os = "windows") && hide_child_consoles && child_pid != 0 {
+        if hide_active && std::time::Instant::now() >= next_hide_at {
             let _ = crate::pc_control::hide_new_console_windows_for_roots(
                 &[child_pid],
                 &mut ignored_consoles,
             );
+            hide_step += 1;
+            if hide_step < HIDE_BACKOFF_MS.len() {
+                next_hide_at = std::time::Instant::now()
+                    + std::time::Duration::from_millis(HIDE_BACKOFF_MS[hide_step]);
+            } else {
+                hide_active = false;
+            }
         }
         if beat.elapsed().as_secs() >= 2 {
             crate::coordination::heartbeat(run_id);
