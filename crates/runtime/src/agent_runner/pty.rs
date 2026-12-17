@@ -55,6 +55,12 @@ pub fn spawn_agent_pty(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    for &key in crate::bridges::mcp_gate::GATE_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    for (key, value) in super::invocation::mcp_gate_env(&spec) {
+        cmd.env(key, value);
+    }
     for &key in super::COORD_KEYS {
         cmd.env_remove(key);
     }

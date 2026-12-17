@@ -5,6 +5,7 @@
 mod catalog;
 mod hidden_console;
 mod hints;
+pub mod mcp_gate;
 mod oauth;
 mod servers;
 mod storage;
@@ -40,6 +41,7 @@ pub use storage::{
 #[cfg(windows)]
 pub(crate) use hidden_console::agent_hidden_exec_shim;
 pub(crate) use hidden_console::hidden_console_command;
+pub use mcp_gate::wrap_stdio_bridge_gated;
 pub use sync::{
     run_exec_hidden, sanitize_antigravity_mcp_config, sync_to_antigravity,
     wrap_windows_stdio_hidden,

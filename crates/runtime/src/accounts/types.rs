@@ -25,7 +25,7 @@ pub fn normalize_expired_quota_windows(windows: &mut [PlanQuotaWindow], now_utc:
 }
 
 /// Estadísticas agregadas de tokens y costo para un modelo concreto.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ModelTokenStat {
     pub model: String,
     pub input_tokens: u64,
@@ -201,7 +201,7 @@ pub struct EnginePreflight {
 }
 
 /// Estado de sesión, plan, cuotas y uso reciente de una cuenta CLI.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct AccountTelemetry {
     pub logged_in: bool,
     pub account_label: String,

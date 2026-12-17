@@ -1028,3 +1028,38 @@ fn codemode_whitelists_agy_lean_deny_and_resumed_coordinator_dedup() {
     let resumed_prompt = build_headless_invocation(&resumed_coord).unwrap().1[1].clone();
     assert!(!resumed_prompt.contains("[Coordinator]"));
 }
+
+#[test]
+fn mcp_gate_env_emits_lean_selective_and_deny_vars() {
+    use crate::bridges::mcp_gate::{ENV_ALLOWED, ENV_DENY, ENV_GATE, ENV_LEAN};
+
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Lean turn -> COCKPIT_MCP_GATE=1, COCKPIT_LEAN_MCP=1, no COCKPIT_ALLOWED_BRIDGES.
+    let mut lean = AgentLaunchSpec::new(AgentKind::Antigravity, "fix rust bug", dir.path().to_path_buf());
+    lean.lean_mcp = true;
+    let env_lean = super::invocation::mcp_gate_env(&lean);
+    assert!(env_lean.iter().any(|(k, v)| *k == ENV_GATE && v == "1"));
+    assert!(env_lean.iter().any(|(k, v)| *k == ENV_LEAN && v == "1"));
+    assert!(!env_lean.iter().any(|(k, _)| *k == ENV_ALLOWED));
+
+    // 2. Selective allowed_bridges -> COCKPIT_MCP_GATE=1, COCKPIT_ALLOWED_BRIDGES=cockpit,blender.
+    let mut sel = AgentLaunchSpec::new(AgentKind::Antigravity, "edit mesh in blender", dir.path().to_path_buf());
+    sel.env.push(("COCKPIT_THREAD_ID".into(), "t-gate-sel".into()));
+    sel.allowed_bridges = Some(vec!["blender".into()]);
+    let env_sel = super::invocation::mcp_gate_env(&sel);
+    assert!(env_sel.iter().any(|(k, v)| *k == ENV_GATE && v == "1"));
+    assert!(!env_sel.iter().any(|(k, _)| *k == ENV_LEAN));
+    assert!(env_sel.iter().any(|(k, v)| *k == ENV_ALLOWED && v == "cockpit,blender"));
+
+    // 3. Project config with enabled_bridges=["blender"] emits COCKPIT_ALLOWED_BRIDGES without COCKPIT_LEAN_MCP.
+    let mut proj_cfg = crate::project_config::ProjectConfig::default();
+    proj_cfg.enabled_bridges = vec!["blender".into()];
+    crate::project_config::save_project_config(dir.path(), &proj_cfg).unwrap();
+    let proj_spec = AgentLaunchSpec::new(AgentKind::Antigravity, "abre escena", dir.path().to_path_buf());
+    let env_proj = super::invocation::mcp_gate_env(&proj_spec);
+    assert!(env_proj.iter().any(|(k, v)| *k == ENV_GATE && v == "1"));
+    assert!(!env_proj.iter().any(|(k, _)| *k == ENV_LEAN));
+    assert!(env_proj.iter().any(|(k, v)| *k == ENV_ALLOWED && v.contains("blender")));
+    assert!(!env_proj.iter().any(|(k, _)| *k == ENV_DENY));
+}

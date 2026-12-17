@@ -204,6 +204,63 @@ pub(super) fn clear_claude_managed_key(profile: Option<&str>) {
     }
 }
 
+/// Ejecuta un comando con timeout acotado drenando stdout/stderr en paralelo (multiplataforma).
+pub(super) fn run_command_output_timeout(
+    cmd: &mut Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Read as _;
+
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Ok(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    crate::resource_guard::kill_process_tree(&mut child);
+                    let _ = child.wait();
+                    break Err(format!("Status probe timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => {
+                crate::resource_guard::kill_process_tree(&mut child);
+                break Err(e.to_string());
+            }
+        }
+    };
+
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    match status {
+        Ok(st) => Ok(std::process::Output {
+            status: st,
+            stdout,
+            stderr,
+        }),
+        Err(e) => Err(e),
+    }
+}
+
 pub(super) fn run_hidden_status(
     kind: AgentKind,
     profile: Option<&str>,
@@ -223,7 +280,7 @@ pub(super) fn run_hidden_status(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let out = run_command_output_timeout(&mut cmd, std::time::Duration::from_secs(8))?;
     Ok(format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),

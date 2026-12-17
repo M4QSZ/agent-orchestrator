@@ -488,6 +488,12 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
     let build_args = vec![
         "build".into(),
         "-p".into(),
+        "orchestrator-runtime".into(),
+        "--bin".into(),
+        "cockpit-mcp".into(),
+        "-p".into(),
+        "orchestrator-ui".into(),
+        "--bin".into(),
         "orchestrator-ui".into(),
         "--release".into(),
         "-j".into(),
@@ -541,14 +547,24 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
     #[cfg(not(target_os = "macos"))]
     let stable_mcp_exe = {
         let stable_mcp_target = crate::bridges::stable_cockpit_mcp_target();
-        match atomic_swap_binary(&exe_path, &stable_mcp_target, "cockpit-mcp", &log_path) {
+        let slim_mcp_src = release_dir.join(if cfg!(windows) {
+            "cockpit-mcp.exe"
+        } else {
+            "cockpit-mcp"
+        });
+        let mcp_src = if slim_mcp_src.is_file() {
+            &slim_mcp_src
+        } else {
+            &exe_path
+        };
+        match atomic_swap_binary(mcp_src, &stable_mcp_target, "cockpit-mcp", &log_path) {
             Ok(()) => stable_mcp_target,
             Err(e) => {
                 append_log(
                     &log_path,
                     &format!("Stable MCP deploy fallback to release exe ({e})"),
                 );
-                exe_path.clone()
+                mcp_src.clone()
             }
         }
     };

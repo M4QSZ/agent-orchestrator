@@ -186,7 +186,10 @@ pub(super) fn read_opencode_stats_7d(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let Ok(out) = cmd.output() else {
+    let Ok(out) = super::profiles::run_command_output_timeout(
+        &mut cmd,
+        std::time::Duration::from_secs(8),
+    ) else {
         return Vec::new();
     };
     let raw = String::from_utf8_lossy(&out.stdout);

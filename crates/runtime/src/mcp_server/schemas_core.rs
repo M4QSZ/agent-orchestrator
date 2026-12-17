@@ -79,11 +79,13 @@ pub(super) fn effective_mcp_mode(depth: u32) -> String {
     if let Some(ov) = TEST_MCP_PROFILE_OVERRIDE.with(|c| c.borrow().clone()) {
         return ov;
     }
+    #[cfg(not(test))]
     if let Ok(profile) = std::env::var("COCKPIT_MCP_PROFILE")
         && !profile.trim().is_empty()
     {
         return profile;
     }
+    #[cfg(not(test))]
     if let Ok(mode) = std::env::var("COCKPIT_MCP_MODE")
         && !mode.trim().is_empty()
     {

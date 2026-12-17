@@ -48,11 +48,12 @@ impl Render for IsolatedAnimView {
             self.tick_task = None;
             0.0
         } else {
-            // Self-throttled spinner cadence (60 FPS orbital arc, 30 FPS ripple/EQ) so high-refresh
+            // Self-throttled spinner cadence (30 FPS across orbital/ripple/EQ) so high-refresh
             // 180/240Hz monitors stay native for interactive UI without full-window repaint storms.
             let interval_ms = match self.spec.get() {
-                AnimKind::OrbitalArc { .. } => 16,
-                AnimKind::ThinkingRipple { .. } | AnimKind::SidebarEqBars { .. } => 33,
+                AnimKind::OrbitalArc { .. }
+                | AnimKind::ThinkingRipple { .. }
+                | AnimKind::SidebarEqBars { .. } => 33,
             };
             if self.tick_task.is_none() {
                 self.tick_task = Some(cx.spawn(async move |weak, cx| {

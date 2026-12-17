@@ -97,9 +97,13 @@ pub(super) fn handle_app_status(args: &Value) -> Value {
         .filter(|p| p.is_file());
     let data_dir = crate::skills::app_data_dir();
 
+    let force_refresh = args
+        .get("refresh")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let proxy = router::detect_live_proxy_url();
     let telemetry_arr: [Option<accounts::AccountTelemetry>; 4] = if include_live {
-        collect_live_telemetry_array(proxy.as_deref())
+        collect_live_telemetry_array_cached_opt(proxy.as_deref(), force_refresh)
     } else {
         [None, None, None, None]
     };

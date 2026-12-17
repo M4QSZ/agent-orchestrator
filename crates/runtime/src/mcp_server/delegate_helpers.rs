@@ -2,34 +2,159 @@
 
 use super::*;
 
-pub(super) fn collect_live_telemetry_array(proxy: Option<&str>) -> [Option<accounts::AccountTelemetry>; 4] {
-    [
-        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::ClaudeCode, None, proxy)),
-        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::CodexCli, None, None)),
-        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::Antigravity, None, None)),
-        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::OpenCode, None, proxy)),
-    ]
+const LIVE_TELEMETRY_TTL_SECS: u64 = 45;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistedLiveTelemetry {
+    captured_at_utc: i64,
+    proxy: Option<String>,
+    telemetry: [Option<accounts::AccountTelemetry>; 4],
 }
 
-/// Short-TTL (15s) telemetry cache for parallel coordinator waves so launching 2-3 background
-/// subagents in the same turn avoids redundant synchronous CLI quota probes.
+fn live_telemetry_cache_path() -> std::path::PathBuf {
+    crate::skills::app_data_dir().join("live_telemetry_cache.json")
+}
+
+fn read_disk_telemetry_cache(proxy: Option<&str>) -> Option<[Option<accounts::AccountTelemetry>; 4]> {
+    if cfg!(test) {
+        return None;
+    }
+    let raw = std::fs::read_to_string(live_telemetry_cache_path()).ok()?;
+    let cached: PersistedLiveTelemetry = serde_json::from_str(&raw).ok()?;
+    let now = chrono::Utc::now().timestamp();
+    if now.saturating_sub(cached.captured_at_utc) >= LIVE_TELEMETRY_TTL_SECS as i64 {
+        return None;
+    }
+    if cached.proxy.as_deref() != proxy {
+        return None;
+    }
+    Some(cached.telemetry)
+}
+
+fn write_disk_telemetry_cache(
+    proxy: Option<&str>,
+    telemetry: &[Option<accounts::AccountTelemetry>; 4],
+) {
+    if cfg!(test) {
+        return;
+    }
+    let path = live_telemetry_cache_path();
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
+    let payload = PersistedLiveTelemetry {
+        captured_at_utc: chrono::Utc::now().timestamp(),
+        proxy: proxy.map(str::to_string),
+        telemetry: telemetry.clone(),
+    };
+    let Ok(encoded) = serde_json::to_string(&payload) else {
+        return;
+    };
+    let tmp = parent.join(format!("live_telemetry_cache.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, encoded).is_ok() {
+        let _ = std::fs::rename(&tmp, &path).or_else(|_| {
+            let _ = std::fs::remove_file(&path);
+            std::fs::rename(&tmp, &path)
+        });
+    }
+}
+
+/// Consulta los 4 motores en paralelo (`std::thread::scope`) en vez de en serie (~4× más rápido).
+pub(super) fn collect_live_telemetry_array(proxy: Option<&str>) -> [Option<accounts::AccountTelemetry>; 4] {
+    std::thread::scope(|s| {
+        let h_claude = s.spawn(|| {
+            Some(accounts::inspect_account_and_plan(
+                orchestrator_core::AgentKind::ClaudeCode,
+                None,
+                proxy,
+            ))
+        });
+        let h_codex = s.spawn(|| {
+            Some(accounts::inspect_account_and_plan(
+                orchestrator_core::AgentKind::CodexCli,
+                None,
+                None,
+            ))
+        });
+        let h_agy = s.spawn(|| {
+            Some(accounts::inspect_account_and_plan(
+                orchestrator_core::AgentKind::Antigravity,
+                None,
+                None,
+            ))
+        });
+        let h_oc = s.spawn(|| {
+            Some(accounts::inspect_account_and_plan(
+                orchestrator_core::AgentKind::OpenCode,
+                None,
+                proxy,
+            ))
+        });
+        [
+            h_claude.join().ok().flatten(),
+            h_codex.join().ok().flatten(),
+            h_agy.join().ok().flatten(),
+            h_oc.join().ok().flatten(),
+        ]
+    })
+}
+
+/// Singleflight TTL (45s) in-memory + cross-process disk telemetry cache so `cockpit_app_status`,
+/// parallel subagents, and oracle calls avoid redundant multi-second CLI quota probes.
 pub(super) fn collect_live_telemetry_array_cached(
     proxy: Option<&str>,
 ) -> [Option<accounts::AccountTelemetry>; 4] {
+    collect_live_telemetry_array_cached_opt(proxy, false)
+}
+
+pub(super) fn collect_live_telemetry_array_cached_opt(
+    proxy: Option<&str>,
+    force_refresh: bool,
+) -> [Option<accounts::AccountTelemetry>; 4] {
     type Cache = Option<(std::time::Instant, Option<String>, [Option<accounts::AccountTelemetry>; 4])>;
     static CACHE: std::sync::Mutex<Cache> = std::sync::Mutex::new(None);
+    static FETCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     let proxy_key = proxy.map(str::to_string);
-    if let Ok(guard) = CACHE.lock()
-        && let Some((at, cached_proxy, tel)) = guard.as_ref()
-        && at.elapsed() < std::time::Duration::from_secs(15)
-        && *cached_proxy == proxy_key
-    {
-        return tel.clone();
+    if !force_refresh {
+        if let Ok(guard) = CACHE.lock()
+            && let Some((at, cached_proxy, tel)) = guard.as_ref()
+            && at.elapsed() < std::time::Duration::from_secs(LIVE_TELEMETRY_TTL_SECS)
+            && *cached_proxy == proxy_key
+        {
+            return tel.clone();
+        }
+        if let Some(disk) = read_disk_telemetry_cache(proxy) {
+            if let Ok(mut guard) = CACHE.lock() {
+                *guard = Some((std::time::Instant::now(), proxy_key, disk.clone()));
+            }
+            return disk;
+        }
     }
+
+    let _singleflight = FETCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !force_refresh {
+        if let Ok(guard) = CACHE.lock()
+            && let Some((at, cached_proxy, tel)) = guard.as_ref()
+            && at.elapsed() < std::time::Duration::from_secs(LIVE_TELEMETRY_TTL_SECS)
+            && *cached_proxy == proxy_key
+        {
+            return tel.clone();
+        }
+        if let Some(disk) = read_disk_telemetry_cache(proxy) {
+            if let Ok(mut guard) = CACHE.lock() {
+                *guard = Some((std::time::Instant::now(), proxy_key, disk.clone()));
+            }
+            return disk;
+        }
+    }
+
     let fresh = collect_live_telemetry_array(proxy);
     if let Ok(mut guard) = CACHE.lock() {
         *guard = Some((std::time::Instant::now(), proxy_key, fresh.clone()));
     }
+    write_disk_telemetry_cache(proxy, &fresh);
     fresh
 }
 

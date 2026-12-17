@@ -128,7 +128,7 @@ pub(super) fn handle_ask_oracle(args: &Value) -> Value {
     }
 
     let proxy = router::detect_live_proxy_url();
-    let tel = collect_live_telemetry_array(proxy.as_deref());
+    let tel = collect_live_telemetry_array_cached(proxy.as_deref());
     let bench = router::load_benchmarks();
     let disc = models::load_discovered_models();
     let budgets = router::compute_engine_budgets(&tel, [None, None, None, None]);
@@ -242,7 +242,7 @@ pub(super) fn handle_gemini_plan(args: &Value, depth: u32) -> Value {
             }
             let cwd = resolve_fs_path(args.get("working_dir").and_then(Value::as_str));
             let proxy = router::detect_live_proxy_url();
-            let tel = collect_live_telemetry_array(proxy.as_deref());
+            let tel = collect_live_telemetry_array_cached(proxy.as_deref());
             let bench = router::load_benchmarks();
             let disc = models::load_discovered_models();
             let budgets = router::compute_engine_budgets(&tel, [None, None, None, None]);

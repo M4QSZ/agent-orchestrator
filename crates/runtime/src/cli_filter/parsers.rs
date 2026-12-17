@@ -217,3 +217,114 @@ pub(super) fn filter_js_py_tests(input: &str) -> String {
     }
     out.join("\n")
 }
+
+/// Compacta salidas de `go test` omitiendo líneas `=== RUN`, `--- PASS:` y paquetes `ok` sin fallos.
+/// Conserva al 100% cualquier `--- FAIL:`, `FAIL`, panic y trazas de error.
+pub(super) fn filter_go_test(input: &str) -> String {
+    let mut out = Vec::new();
+    let mut passed_tests = 0usize;
+    let mut passed_pkgs = 0usize;
+    for line in input.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("=== RUN")
+            || trimmed.starts_with("=== PAUSE")
+            || trimmed.starts_with("=== CONT")
+        {
+            continue;
+        }
+        if trimmed.starts_with("--- PASS:") || trimmed.starts_with("--- SKIP:") {
+            passed_tests += 1;
+            continue;
+        }
+        if trimmed.starts_with("ok\t") || trimmed.starts_with("ok  ") {
+            passed_pkgs += 1;
+            continue;
+        }
+        if trimmed == "PASS" {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if passed_tests > 0 || passed_pkgs > 0 {
+        out.push(format!(
+            "[go test: {passed_pkgs} paquetes / {passed_tests} tests ok omitidos]"
+        ));
+    }
+    out.join("\n")
+}
+
+/// Compacta salidas de `tsc`, `eslint`, `ruff`, `mypy` y `pyright` conservando al 100%
+/// cada error (`file:line:col`, código de regla/TS y resumen) y eliminando ruido decorativo.
+pub(super) fn filter_typecheck_lint(input: &str) -> String {
+    let mut out = Vec::new();
+    let mut seen_help = 0usize;
+    let mut suppressed_warnings: HashMap<String, usize> = HashMap::new();
+    for line in input.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.len() >= 3
+            && trimmed
+                .chars()
+                .all(|c| matches!(c, '^' | '~' | '-' | '|' | ' '))
+        {
+            continue;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if (low.contains(" warning ") || low.starts_with("warning:")) && !low.contains("error") {
+            let key = low
+                .split_once(" warning ")
+                .map(|(_, rest)| rest.trim())
+                .or_else(|| low.strip_prefix("warning:").map(str::trim))
+                .unwrap_or(low.as_str())
+                .to_string();
+            let count = suppressed_warnings.entry(key).or_insert(0);
+            *count += 1;
+            if *count > 4 {
+                continue;
+            }
+            if *count == 4 {
+                out.push(format!("{trimmed} (más avisos repetidos omitidos)"));
+                continue;
+            }
+        }
+        if trimmed.starts_with("= help:") || trimmed.starts_with("help:") {
+            seen_help += 1;
+            if seen_help > 4 {
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod extra_parser_tests {
+    use super::*;
+
+    #[test]
+    fn filter_go_test_hides_passes_and_preserves_failures() {
+        let raw = "=== RUN   TestAlpha\n--- PASS: TestAlpha (0.00s)\n=== RUN   TestBeta\n    beta_test.go:19: expected 4, got 5\n--- FAIL: TestBeta (0.01s)\nFAIL\tgithub.com/demo/pkg\t0.02s\nok  \tgithub.com/demo/other\t0.01s\n";
+        let out = filter_go_test(raw);
+        assert!(out.contains("beta_test.go:19: expected 4, got 5"));
+        assert!(out.contains("--- FAIL: TestBeta"));
+        assert!(out.contains("FAIL\tgithub.com/demo/pkg"));
+        assert!(!out.contains("--- PASS: TestAlpha"));
+        assert!(out.contains("[go test: 1 paquetes / 1 tests ok omitidos]"));
+    }
+
+    #[test]
+    fn filter_typecheck_lint_keeps_all_errors_and_strips_caret_noise() {
+        let raw = "src/app.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.\n    ^^^^^^^\nsrc/a.ts:1:1 warning unused-var\nsrc/b.ts:2:1 warning unused-var\nsrc/c.ts:3:1 warning unused-var\nsrc/d.ts:4:1 warning unused-var\nsrc/e.ts:5:1 warning unused-var\nsrc/app.ts(44,9): error TS2304: Cannot find name 'foo'.\n";
+        let out = filter_typecheck_lint(raw);
+        assert!(out.contains("error TS2322"));
+        assert!(out.contains("error TS2304"));
+        assert!(!out.contains("^^^^^^^"));
+        assert!(!out.contains("src/e.ts:5:1"));
+    }
+}

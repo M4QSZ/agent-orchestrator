@@ -7,6 +7,10 @@ authors.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[[bin]]
+name = "cockpit-mcp"
+path = "src/bin/cockpit_mcp.rs"
+
 [features]
 default = []
 p2p-iroh = ["dep:iroh"]

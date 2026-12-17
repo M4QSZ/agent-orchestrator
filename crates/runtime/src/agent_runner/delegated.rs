@@ -299,6 +299,12 @@ pub fn run_delegated_subagent(
         cmd.env(k, v);
     }
     cmd.envs(super::access_env(&spec));
+    for &key in crate::bridges::mcp_gate::GATE_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    for (key, value) in super::invocation::mcp_gate_env(&spec) {
+        cmd.env(key, value);
+    }
     for &key in super::COORD_KEYS {
         cmd.env_remove(key);
     }

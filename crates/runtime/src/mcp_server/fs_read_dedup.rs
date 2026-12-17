@@ -155,16 +155,57 @@ pub(super) fn lookup_persisted_dedup(
     end: usize,
     mtime: u64,
     len: u64,
-) -> bool {
-    load_persisted_dedup().iter().any(|e| {
-        e.thread_id == thread_id
+) -> Option<(usize, usize)> {
+    load_persisted_dedup().into_iter().find_map(|e| {
+        if e.thread_id == thread_id
             && e.scope == scope
             && e.canon == canon
-            && e.start == start
-            && e.end == end
+            && e.start <= start
+            && end <= e.end
             && e.mtime == mtime
             && e.len == len
+        {
+            Some((e.start, e.end))
+        } else {
+            None
+        }
     })
+}
+
+/// Busca una lectura en memoria sin cambios que cubra exactamente o contenga `[start..=end]`.
+pub(super) fn find_covering_cached_range(
+    map: &mut std::collections::HashMap<DedupKey, ReadCacheEntry>,
+    thread_id: &str,
+    scope: &str,
+    canon: &str,
+    start: usize,
+    end: usize,
+    mtime: u64,
+    len: u64,
+) -> Option<(usize, usize, usize)> {
+    let found_key = map
+        .iter()
+        .find_map(|(k, e)| {
+            if k.0 == thread_id
+                && k.1 == scope
+                && k.2 == canon
+                && k.3 <= start
+                && end <= k.4
+                && e.mtime == mtime
+                && e.len == len
+            {
+                Some((k.clone(), e.slice.len()))
+            } else {
+                None
+            }
+        });
+    if let Some((key, slice_len)) = found_key {
+        if let Some(entry) = map.get_mut(&key) {
+            entry.seq = next_read_cache_seq();
+        }
+        return Some((key.3, key.4, slice_len));
+    }
+    None
 }
 
 pub(super) fn record_persisted_dedup(
@@ -201,12 +242,18 @@ pub(super) fn invalidate_read_dedup_for(path: &str) {
     let canon = std::fs::canonicalize(path)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| path.to_string());
+    let matches_canon = |entry_canon: &str| {
+        entry_canon == canon
+            || entry_canon
+                .strip_prefix(&canon)
+                .is_some_and(|rest| rest.starts_with('#'))
+    };
     if let Ok(mut map) = read_dedup_cache().lock() {
-        map.retain(|(_, _, p, _, _), _| p != &canon);
+        map.retain(|(_, _, p, _, _), _| !matches_canon(p));
     }
     let mut persisted = load_persisted_dedup();
     let before = persisted.len();
-    persisted.retain(|e| e.canon != canon);
+    persisted.retain(|e| !matches_canon(&e.canon));
     if persisted.len() != before {
         save_persisted_dedup(persisted);
     }
@@ -225,7 +272,12 @@ pub(super) fn file_stamp(path: &str) -> (u64, u64) {
     (mtime, meta.len())
 }
 
-/// Computes a compact line-level delta between two numbered slices (`123| code`).
+fn strip_line_prefix(line: &str) -> &str {
+    line.split_once("| ").map_or(line, |(_, body)| body)
+}
+
+/// Computes a compact line-level delta between two numbered slices (`123| code`) using
+/// common prefix/suffix alignment so inserting/removing lines never shifts the whole file.
 /// Returns `Some(delta)` when the diff is smaller than 60% of `new_slice`.
 pub(super) fn compact_slice_delta(prev_slice: &str, new_slice: &str) -> Option<String> {
     if prev_slice.is_empty() || new_slice.is_empty() || prev_slice == new_slice {
@@ -233,19 +285,43 @@ pub(super) fn compact_slice_delta(prev_slice: &str, new_slice: &str) -> Option<S
     }
     let old_lines: Vec<&str> = prev_slice.lines().collect();
     let new_lines: Vec<&str> = new_slice.lines().collect();
-    let max_len = old_lines.len().max(new_lines.len());
+
+    let mut prefix = 0usize;
+    while prefix < old_lines.len()
+        && prefix < new_lines.len()
+        && strip_line_prefix(old_lines[prefix]) == strip_line_prefix(new_lines[prefix])
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix + prefix < old_lines.len()
+        && suffix + prefix < new_lines.len()
+        && strip_line_prefix(old_lines[old_lines.len() - 1 - suffix])
+            == strip_line_prefix(new_lines[new_lines.len() - 1 - suffix])
+    {
+        suffix += 1;
+    }
+
+    let old_mid_end = old_lines.len() - suffix;
+    let new_mid_end = new_lines.len() - suffix;
+    if prefix == old_mid_end && prefix == new_mid_end {
+        return None;
+    }
+
     let mut delta = Vec::new();
-    for i in 0..max_len {
-        let o = old_lines.get(i).copied();
-        let n = new_lines.get(i).copied();
-        if o != n {
-            if let Some(ol) = o {
-                delta.push(format!("- {ol}"));
-            }
-            if let Some(nl) = n {
-                delta.push(format!("+ {nl}"));
-            }
-        }
+    let ctx_before = prefix.saturating_sub(2);
+    for l in &new_lines[ctx_before..prefix] {
+        delta.push(format!("  {l}"));
+    }
+    for ol in &old_lines[prefix..old_mid_end] {
+        delta.push(format!("- {ol}"));
+    }
+    for nl in &new_lines[prefix..new_mid_end] {
+        delta.push(format!("+ {nl}"));
+    }
+    let ctx_after_end = (new_mid_end + 2).min(new_lines.len());
+    for l in &new_lines[new_mid_end..ctx_after_end] {
+        delta.push(format!("  {l}"));
     }
     if delta.is_empty() {
         return None;
@@ -255,6 +331,50 @@ pub(super) fn compact_slice_delta(prev_slice: &str, new_slice: &str) -> Option<S
         Some(joined)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod dedup_upgrade_tests {
+    use super::*;
+
+    #[test]
+    fn compact_slice_delta_aligns_after_line_insertion() {
+        let mut old_lines = Vec::new();
+        let mut new_lines = Vec::new();
+        for i in 1..=30 {
+            old_lines.push(format!("{i}| let value_{i} = compute_step({i});"));
+        }
+        new_lines.push("1| let value_1 = compute_step(1);".to_string());
+        new_lines.push("2| // newly inserted line".to_string());
+        for i in 2..=30 {
+            new_lines.push(format!("{}| let value_{i} = compute_step({i});", i + 1));
+        }
+        let delta = compact_slice_delta(&old_lines.join("\n"), &new_lines.join("\n"))
+            .expect("prefix/suffix alignment should produce a compact delta");
+        assert!(delta.contains("+ 2| // newly inserted line"));
+        assert!(!delta.contains("value_25"));
+    }
+
+    #[test]
+    fn find_covering_cached_range_matches_contained_slices() {
+        let mut map = std::collections::HashMap::new();
+        let key = ("t1".into(), "s1".into(), "/repo/a.rs".into(), 10, 120);
+        insert_read_dedup_entry(&mut map, key, 1000, 4096, "10| fn demo() {}".into());
+        assert_eq!(
+            find_covering_cached_range(&mut map, "t1", "s1", "/repo/a.rs", 25, 60, 1000, 4096),
+            Some((10, 120, 16))
+        );
+        // Modified file (different mtime) must NEVER dedup.
+        assert_eq!(
+            find_covering_cached_range(&mut map, "t1", "s1", "/repo/a.rs", 25, 60, 1001, 4096),
+            None
+        );
+        // Out-of-range slice must NOT dedup.
+        assert_eq!(
+            find_covering_cached_range(&mut map, "t1", "s1", "/repo/a.rs", 25, 130, 1000, 4096),
+            None
+        );
     }
 }
 

@@ -576,7 +576,7 @@ pub(super) fn handle_benchmark_models(args: &Value, depth: u32) -> Value {
     }
 
     let tel = if args.get("include_live_usage").and_then(Value::as_bool).unwrap_or(true) {
-        collect_live_telemetry_array(proxy.as_deref())
+        collect_live_telemetry_array_cached(proxy.as_deref())
     } else {
         [None, None, None, None]
     };

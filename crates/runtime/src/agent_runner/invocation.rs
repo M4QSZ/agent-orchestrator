@@ -8,7 +8,8 @@ use orchestrator_core::{AgentKind, AgentLaunchSpec};
 
 use super::context_expand::expand_at_context_in_prompt;
 use super::invocation_engines::{
-    push_antigravity_args, push_claude_args, push_codex_args, push_opencode_args,
+    agy_personal_browser_config, push_antigravity_args, push_claude_args, push_codex_args,
+    push_opencode_args,
 };
 use super::resolve_cli::resolve_executable_for_pty;
 use super::worktree_diff::{clamp_prompt, spill_oversized_prompt};
@@ -21,24 +22,20 @@ pub use prompt::{
     select_enabled_optional_bridges,
 };
 
-/// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
-/// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
-pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<String>, String)> {
-    if super::scoped_turn(spec) && !super::coordinator_enabled(spec)
-        && spec.kind == AgentKind::Antigravity
-        && spec.model.as_deref().is_some_and(|id| id.to_ascii_lowercase().contains("orchestrator"))
-    {
-        anyhow::bail!("Antigravity Orchestrator requires Coordinator. Select a single model.");
-    }
+struct ResolvedBridgePolicy {
+    allowed_bridges: Option<Vec<String>>,
+    effective_lean: bool,
+    is_subagent: bool,
+    is_remote: bool,
+    strip_offline_roblox: bool,
+}
+
+fn resolve_bridge_policy(spec: &AgentLaunchSpec) -> ResolvedBridgePolicy {
     let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
-    let effective_spec_owned;
-    let spec = if spec.allowed_bridges.is_none() && !proj_cfg.enabled_bridges.is_empty() {
-        let mut cloned = spec.clone();
-        cloned.allowed_bridges = Some(proj_cfg.enabled_bridges.clone());
-        effective_spec_owned = cloned;
-        &effective_spec_owned
+    let allowed_bridges = if spec.allowed_bridges.is_none() && !proj_cfg.enabled_bridges.is_empty() {
+        Some(proj_cfg.enabled_bridges.clone())
     } else if !explicit_bridge_filter
         && !spec.lean_mcp
         && proj_cfg.lean_mcp != Some(true)
@@ -49,13 +46,98 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
             let mut list = Vec::with_capacity(1 + matched.len());
             list.push("cockpit".to_string());
             list.extend(matched);
-            let mut cloned = spec.clone();
-            cloned.allowed_bridges = Some(list);
-            effective_spec_owned = cloned;
-            &effective_spec_owned
+            Some(list)
         } else {
-            spec
+            spec.allowed_bridges.clone()
         }
+    } else {
+        spec.allowed_bridges.clone()
+    };
+    let has_bridge_filter = allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
+    let effective_lean = if explicit_bridge_filter {
+        false
+    } else if spec.lean_mcp {
+        true
+    } else if has_bridge_filter {
+        false
+    } else {
+        proj_cfg.lean_mcp.unwrap_or(false)
+            || (is_fresh_session
+                && requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir).is_empty())
+    };
+    let is_subagent = super::nested(spec);
+    let is_remote = spec
+        .env
+        .iter()
+        .any(|(key, value)| key == "COCKPIT_REMOTE_RUN" && value == "1");
+    let strip_offline_roblox =
+        is_subagent && !cfg!(test) && !crate::bridges::is_roblox_studio_running();
+    ResolvedBridgePolicy {
+        allowed_bridges,
+        effective_lean,
+        is_subagent,
+        is_remote,
+        strip_offline_roblox,
+    }
+}
+
+/// Variables de entorno por turno para el gating sin spawn (`cockpit-mcp --exec-hidden`)
+/// de servidores MCP externos en `mcp_config.json` (Win / macOS / Linux).
+pub(super) fn mcp_gate_env(spec: &AgentLaunchSpec) -> Vec<(&'static str, String)> {
+    use crate::bridges::mcp_gate::{ENV_ALLOWED, ENV_DENY, ENV_GATE, ENV_LEAN};
+
+    let policy = resolve_bridge_policy(spec);
+    let mut env = vec![(ENV_GATE, "1".to_string())];
+    if let Some(list) = policy.allowed_bridges.as_deref().filter(|b| !b.is_empty()) {
+        let mut normalized: Vec<String> = list
+            .iter()
+            .map(|b| crate::bridges::normalize_bridge_id(b))
+            .filter(|b| !b.is_empty())
+            .collect();
+        if super::local_chat(spec) && !normalized.iter().any(|b| b == "cockpit") {
+            normalized.insert(0, "cockpit".to_string());
+        }
+        if !normalized.is_empty() {
+            env.push((ENV_ALLOWED, normalized.join(",")));
+        }
+    } else if policy.effective_lean {
+        env.push((ENV_LEAN, "1".to_string()));
+    }
+
+    let mut denies: Vec<&'static str> = Vec::new();
+    if policy.strip_offline_roblox {
+        denies.push("roblox-studio");
+    }
+    if policy.is_remote
+        && std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .is_none_or(|home| agy_personal_browser_config(std::path::Path::new(&home)))
+    {
+        denies.push("chrome-devtools");
+        denies.push("playwright");
+    }
+    if !denies.is_empty() {
+        env.push((ENV_DENY, denies.join(",")));
+    }
+    env
+}
+
+/// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
+/// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
+pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<String>, String)> {
+    if super::scoped_turn(spec) && !super::coordinator_enabled(spec)
+        && spec.kind == AgentKind::Antigravity
+        && spec.model.as_deref().is_some_and(|id| id.to_ascii_lowercase().contains("orchestrator"))
+    {
+        anyhow::bail!("Antigravity Orchestrator requires Coordinator. Select a single model.");
+    }
+    let policy = resolve_bridge_policy(spec);
+    let effective_spec_owned;
+    let spec = if policy.allowed_bridges != spec.allowed_bridges {
+        let mut cloned = spec.clone();
+        cloned.allowed_bridges = policy.allowed_bridges;
+        effective_spec_owned = cloned;
+        &effective_spec_owned
     } else {
         spec
     };
@@ -69,29 +151,15 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
             _ => true,
         }
     };
-    let effective_lean = if explicit_bridge_filter {
-        false
-    } else if spec.lean_mcp {
-        true
-    } else if has_bridge_filter {
-        false
-    } else {
-        proj_cfg.lean_mcp.unwrap_or(false)
-            || (is_fresh_session
-                && requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir).is_empty())
-    };
+    let effective_lean = policy.effective_lean;
     let bridge_state = if effective_lean {
         crate::bridges::State::new()
     } else {
         crate::bridges::load_state()
     };
-    let is_subagent = super::nested(spec);
-    let is_remote = spec
-        .env
-        .iter()
-        .any(|(key, value)| key == "COCKPIT_REMOTE_RUN" && value == "1");
-    let strip_offline_roblox =
-        is_subagent && !cfg!(test) && !crate::bridges::is_roblox_studio_running();
+    let is_subagent = policy.is_subagent;
+    let is_remote = policy.is_remote;
+    let strip_offline_roblox = policy.strip_offline_roblox;
 
     let (expanded_prompt, spilled_prompt_dir) = prepare_expanded_prompt(
         spec,
@@ -398,7 +466,14 @@ fn prepare_expanded_prompt(
             expanded_prompt.push_str(" Before sending, check the live schema and use cockpit_canva_studio(action:'validate_edit',edit:{...}) or validate_merge with merge:{...} when available. Fix rejected fields locally.");
         }
     }
-    if bridge_allows("chrome-devtools") && active("chrome-devtools") {
+    if bridge_allows("chrome-devtools")
+        && active("chrome-devtools")
+        && (is_fresh
+            || has_bridge_filter
+            || prompt::requested_optional_bridges_for_prompt(request)
+                .iter()
+                .any(|b| b == "chrome-devtools"))
+    {
         expanded_prompt.push_str(
             "\n\n[Chrome DevTools] On Target.setDiscoverTargets closed, restore the browser connection before listing pages again. If a tab closed or none is selected, list_pages, select_page with the verified pageId, then take_snapshot. For upload_file use a fresh uid of the file input or chooser trigger. Check selection and uploaded files before retrying. Never bypass Cloudflare/CAPTCHA; ask the user to complete verification in the visible Chrome window.",
         );

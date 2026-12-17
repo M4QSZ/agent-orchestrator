@@ -54,19 +54,18 @@ pub(super) fn sync_antigravity_config_mcp(state: &State, servers: &[ServerSpec])
         let val = match &s.transport {
             ServerTransport::Stdio { command, args, env } => {
                 #[cfg(windows)]
-                let (eff_cmd, eff_args) = {
-                    let shim = stable_cockpit_mcp_target();
-                    if !s.id.eq_ignore_ascii_case("cockpit")
-                        && let Some((wrapped_cmd, wrapped_args)) =
-                            wrap_windows_stdio_hidden(command, args, &shim)
-                    {
-                        (wrapped_cmd, wrapped_args)
-                    } else {
-                        (command.clone(), args.clone())
-                    }
-                };
+                let shim_opt = Some(stable_cockpit_mcp_target());
                 #[cfg(not(windows))]
-                let (eff_cmd, eff_args) = (command.clone(), args.clone());
+                let shim_opt = super::tools::stable_cockpit_mcp_exe_path();
+                let (eff_cmd, eff_args) = if !s.id.eq_ignore_ascii_case("cockpit")
+                    && let Some(shim) = shim_opt.as_deref()
+                    && let Some((wrapped_cmd, wrapped_args)) =
+                        super::mcp_gate::wrap_stdio_bridge_gated(&s.id, command, args, shim)
+                {
+                    (wrapped_cmd, wrapped_args)
+                } else {
+                    (command.clone(), args.clone())
+                };
 
                 let mut obj = serde_json::Map::new();
                 obj.insert("command".into(), serde_json::json!(eff_cmd));
@@ -691,35 +690,66 @@ pub fn sanitize_antigravity_mcp_config() {
                 .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                 .unwrap_or_default();
 
+            let is_wrapped_hidden = (cmd.to_ascii_lowercase().contains("cockpit-mcp")
+                || cmd.to_ascii_lowercase().contains("orchestrator-ui"))
+                && args.first().map(String::as_str) == Some("--exec-hidden")
+                && args.len() >= 2;
+            let (wrapped_bridge_id, inner_after_hidden) = if is_wrapped_hidden {
+                super::mcp_gate::parse_exec_hidden_args(&args[1..])
+            } else {
+                (None, &[][..])
+            };
+            let was_exec_hidden = is_wrapped_hidden && !inner_after_hidden.is_empty();
+
             #[cfg(not(windows))]
             {
-                if let Some((node_cmd, new_args)) = resolve_unix_npx_command(&cmd, &args)
-                    && (node_cmd != cmd || new_args != args)
-                {
-                    obj.insert("command".into(), serde_json::json!(node_cmd));
-                    args = new_args;
-                    obj.insert("args".into(), serde_json::json!(&args));
-                    changed = true;
+                let (eff_cmd, eff_args) = if was_exec_hidden {
+                    (inner_after_hidden[0].clone(), inner_after_hidden[1..].to_vec())
+                } else {
+                    (cmd.clone(), args.clone())
+                };
+                if let Some((node_cmd, new_args)) = resolve_unix_npx_command(&eff_cmd, &eff_args) {
+                    if was_exec_hidden {
+                        let mut rewrapped = Vec::with_capacity(new_args.len() + 4);
+                        rewrapped.push("--exec-hidden".to_string());
+                        if let Some(bid) = wrapped_bridge_id {
+                            rewrapped.push("--bridge-id".to_string());
+                            rewrapped.push(bid.to_string());
+                        }
+                        rewrapped.push(node_cmd);
+                        rewrapped.extend(new_args);
+                        if rewrapped != args {
+                            args = rewrapped;
+                            obj.insert("args".into(), serde_json::json!(&args));
+                            changed = true;
+                        }
+                    } else if node_cmd != cmd || new_args != args {
+                        obj.insert("command".into(), serde_json::json!(node_cmd));
+                        args = new_args;
+                        obj.insert("args".into(), serde_json::json!(&args));
+                        changed = true;
+                    }
                 }
             }
 
             #[cfg(windows)]
             {
-                // Si ya estaba envuelto con `cockpit-mcp.exe --exec-hidden <inner_cmd> <inner_args...>`,
+                // Si ya estaba envuelto con `cockpit-mcp.exe --exec-hidden [--bridge-id <id>] <inner_cmd> <inner_args...>`,
                 // desempaquetar para que la resolución de `npx-cli.js` / caché JS también actualice entradas previas.
-                let was_exec_hidden = cmd.to_ascii_lowercase().contains("cockpit-mcp")
-                    && args.first().map(String::as_str) == Some("--exec-hidden")
-                    && args.len() >= 2;
                 let (eff_cmd, eff_args) = if was_exec_hidden {
-                    (args[1].clone(), args[2..].to_vec())
+                    (inner_after_hidden[0].clone(), inner_after_hidden[1..].to_vec())
                 } else {
                     (cmd.clone(), args.clone())
                 };
 
                 if let Some((node_cmd, new_args)) = resolve_windows_npx_command(&eff_cmd, &eff_args) {
                     if was_exec_hidden {
-                        let mut rewrapped = Vec::with_capacity(new_args.len() + 2);
+                        let mut rewrapped = Vec::with_capacity(new_args.len() + 4);
                         rewrapped.push("--exec-hidden".to_string());
+                        if let Some(bid) = wrapped_bridge_id {
+                            rewrapped.push("--bridge-id".to_string());
+                            rewrapped.push(bid.to_string());
+                        }
                         rewrapped.push(node_cmd);
                         rewrapped.extend(new_args);
                         if rewrapped != args {
@@ -815,10 +845,23 @@ pub fn sanitize_antigravity_mcp_config() {
                     .unwrap_or("")
                     .to_string();
                 if let Some((wrapped_cmd, wrapped_args)) =
-                    wrap_windows_stdio_hidden(&cur_cmd, &args, &stable)
+                    super::mcp_gate::wrap_stdio_bridge_gated(name, &cur_cmd, &args, &stable)
                 {
                     obj.insert("command".into(), serde_json::json!(wrapped_cmd));
                     obj.insert("args".into(), serde_json::json!(&wrapped_args));
+                    changed = true;
+                } else if cur_cmd.to_ascii_lowercase().contains("cockpit-mcp")
+                    && args.first().map(String::as_str) == Some("--exec-hidden")
+                    && args.get(1).map(String::as_str) != Some("--bridge-id")
+                    && args.len() >= 2
+                {
+                    // Upgrade legacy `--exec-hidden <cmd> ...` to include `--bridge-id <name>`.
+                    let mut upgraded = Vec::with_capacity(args.len() + 2);
+                    upgraded.push("--exec-hidden".to_string());
+                    upgraded.push("--bridge-id".to_string());
+                    upgraded.push(name.to_string());
+                    upgraded.extend(args[1..].iter().cloned());
+                    obj.insert("args".into(), serde_json::json!(&upgraded));
                     changed = true;
                 }
             }
@@ -835,6 +878,19 @@ pub fn sanitize_antigravity_mcp_config() {
                 let current_timeout = obj.get("timeoutSeconds").and_then(|v| v.as_i64()).unwrap_or(0);
                 if (current_timeout > 0 && current_timeout < 600) || current_timeout == 0 {
                     obj.insert("timeoutSeconds".into(), serde_json::json!(600));
+                    changed = true;
+                }
+            } else if let Some(direct_exe) = super::tools::stable_cockpit_mcp_exe_path() {
+                let cur_cmd = obj
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some((wrapped_cmd, wrapped_args)) =
+                    super::mcp_gate::wrap_stdio_bridge_gated(name, &cur_cmd, &args, &direct_exe)
+                {
+                    obj.insert("command".into(), serde_json::json!(wrapped_cmd));
+                    obj.insert("args".into(), serde_json::json!(&wrapped_args));
                     changed = true;
                 }
             }
@@ -877,11 +933,22 @@ pub fn wrap_windows_stdio_hidden(
 /// privada oculta desde el frame 0 (`CREATE_NEW_CONSOLE` + `SW_HIDE`, heredada a nietos sin flash)
 /// y Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` en Windows para evitar procesos MCP huérfanos.
 pub fn run_exec_hidden(args: &[String]) -> i32 {
-    let Some(program) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+    let (explicit_bridge_id, inner_args) = super::mcp_gate::parse_exec_hidden_args(args);
+    let Some(program) = inner_args.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
         return 2;
     };
+    let effective_bridge = explicit_bridge_id
+        .map(str::to_string)
+        .or_else(|| {
+            super::mcp_gate::infer_mcp_bridge_id(program, &inner_args[1..]).map(str::to_string)
+        });
+    if let Some(bridge_id) = effective_bridge
+        && super::mcp_gate::should_gate_bridge(&bridge_id)
+    {
+        return super::mcp_gate::run_gated_mcp_stub(&bridge_id);
+    }
     #[cfg(windows)]
-    if let Some(child) = super::hidden_console::spawn_with_hidden_console(program, &args[1..]) {
+    if let Some(child) = super::hidden_console::spawn_with_hidden_console(program, &inner_args[1..]) {
         use std::os::windows::io::AsRawHandle;
         use std::sync::{Arc, Mutex};
 
@@ -912,7 +979,7 @@ pub fn run_exec_hidden(args: &[String]) -> i32 {
     }
 
     let mut cmd = std::process::Command::new(program);
-    cmd.args(&args[1..])
+    cmd.args(&inner_args[1..])
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());

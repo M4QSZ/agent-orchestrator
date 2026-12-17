@@ -747,7 +747,9 @@ impl AgentCockpitApp {
                     }
                 };
                 let epoch_lean = if is_fresh_turn {
-                    let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;
+                    let preserve_bridges = did_preventive_rotate
+                        && prev_epoch_needed_bridges
+                        && !prev_epoch_bridges.is_empty();
                     let mut next_bridges = if preserve_bridges {
                         prev_epoch_bridges
                     } else {

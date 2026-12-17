@@ -36,6 +36,13 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     let Ok(text) = std::fs::read_to_string(path) else {
         return err_text(format!("Cannot read `{raw_path}`"));
     };
+    let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+    let (dedup_scope, persist_dedup) = current_dedup_scope();
+    let canon = std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| path.to_string());
+    let (mtime, len) = file_stamp(path);
     if let Some(sym) = args
         .get("symbol")
         .and_then(|v| v.as_str())
@@ -44,16 +51,80 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     {
         return match crate::code_intel::extract_symbol_source(std::path::Path::new(path), &text, sym) {
             Ok((span, body)) => {
+                let s_start = span.start_line;
+                let s_end = span.end_line;
+                let use_sym_dedup = !force && !thread_id.is_empty();
+                let mut prev_sym_slice = None;
+                if use_sym_dedup {
+                    if let Ok(mut map) = read_dedup_cache().lock() {
+                        if let Some((cs, ce, saved_len)) = find_covering_cached_range(
+                            &mut map,
+                            &thread_id,
+                            &dedup_scope,
+                            &canon,
+                            s_start,
+                            s_end,
+                            mtime,
+                            len,
+                        ) {
+                            crate::telemetry::record_token_saving("read_dedup", saved_len.max(body.len()), 110, path);
+                            return ok_text(format!(
+                                "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n[Sin cambios; ya cubierto por lectura previa L{cs}-L{ce} en esta sesión; pasa force=true para re-leer]"
+                            ));
+                        }
+                        let exact_key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), s_start, s_end);
+                        if let Some(entry) = map.get_mut(&exact_key) {
+                            entry.seq = next_read_cache_seq();
+                            prev_sym_slice = Some(entry.slice.clone());
+                        }
+                    }
+                    if prev_sym_slice.is_none()
+                        && persist_dedup
+                        && let Some((cs, ce)) = lookup_persisted_dedup(
+                            &thread_id,
+                            &dedup_scope,
+                            &canon,
+                            s_start,
+                            s_end,
+                            mtime,
+                            len,
+                        )
+                    {
+                        crate::telemetry::record_token_saving("read_dedup", body.len(), 120, path);
+                        return ok_text(format!(
+                            "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n[Ya está en tu contexto del turno anterior (L{cs}-L{ce}); sin cambios; pasa force=true para re-leer]"
+                        ));
+                    }
+                }
                 let numbered = body
                     .lines()
                     .enumerate()
-                    .map(|(i, l)| format!("{}| {l}", span.start_line + i))
+                    .map(|(i, l)| format!("{}| {l}", s_start + i))
                     .collect::<Vec<_>>()
                     .join("\n");
+                if use_sym_dedup {
+                    let key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), s_start, s_end);
+                    if let Ok(mut map) = read_dedup_cache().lock() {
+                        let cached = if numbered.len() <= 32_768 { numbered.clone() } else { String::new() };
+                        insert_read_dedup_entry(&mut map, key, mtime, len, cached);
+                    }
+                    if persist_dedup {
+                        record_persisted_dedup(&thread_id, &dedup_scope, &canon, s_start, s_end, mtime, len);
+                    }
+                    if let Some(prev) = prev_sym_slice
+                        && let Some(delta) = compact_slice_delta(&prev, &numbered)
+                    {
+                        crate::telemetry::record_token_saving("read_dedup", numbered.len(), delta.len(), path);
+                        record_mcp_file_touch(path, false);
+                        return ok_text(format!(
+                            "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n[Delta desde lectura previa]\n{delta}"
+                        ));
+                    }
+                }
                 crate::telemetry::record_token_saving("symbol_read", text.len(), numbered.len(), path);
+                record_mcp_file_touch(path, false);
                 ok_text(format!(
-                    "# {path} · symbol `{sym}` (L{}-L{})\n{numbered}",
-                    span.start_line, span.end_line
+                    "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n{numbered}"
                 ))
             }
             Err(e) => err_text(e),
@@ -80,7 +151,6 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
         .max(start)
         .min(total);
 
-    let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     let compact = args.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
     let hashline = args.get("hashline").and_then(|v| v.as_bool()).unwrap_or(false);
     let focus_query = args
@@ -88,39 +158,72 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
-    let (dedup_scope, persist_dedup) = current_dedup_scope();
-    let canon = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| path.to_string());
-    let (mtime, len) = file_stamp(path);
-    let use_dedup = !force && !compact && !hashline && focus_query.is_none() && !thread_id.is_empty();
+    let dedup_canon = if hashline {
+        format!("{canon}#hashline")
+    } else if compact {
+        format!("{canon}#compact")
+    } else {
+        canon.clone()
+    };
+    let use_dedup = !force && focus_query.is_none() && !thread_id.is_empty();
     let prev_slice = if use_dedup {
-        let key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), start, end);
-        if let Ok(mut map) = read_dedup_cache().lock()
-            && let Some(entry) = map.get_mut(&key)
-        {
-            entry.seq = next_read_cache_seq();
-            if entry.mtime == mtime && entry.len == len {
-                crate::telemetry::record_token_saving("read_dedup", entry.slice.len().max(len as usize), 110, path);
-                return ok_text(format!(
-                    "# {path} (L{start}-L{end})\n[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]"
-                ));
+        let key = (thread_id.clone(), dedup_scope.clone(), dedup_canon.clone(), start, end);
+        if let Ok(mut map) = read_dedup_cache().lock() {
+            if let Some((cs, ce, saved_len)) = find_covering_cached_range(
+                &mut map,
+                &thread_id,
+                &dedup_scope,
+                &dedup_canon,
+                start,
+                end,
+                mtime,
+                len,
+            ) {
+                crate::telemetry::record_token_saving("read_dedup", saved_len.max(len as usize), 110, path);
+                let note = if cs == start && ce == end {
+                    "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
+                } else {
+                    format!(
+                        "[Sin cambios; ya cubierto por lectura previa L{cs}-L{ce} en esta sesión; pasa force=true para re-leer]"
+                    )
+                };
+                return ok_text(format!("# {path} (L{start}-L{end})\n{note}"));
             }
-            Some(entry.slice.clone())
-        } else if persist_dedup
-            && lookup_persisted_dedup(&thread_id, &dedup_scope, &canon, start, end, mtime, len)
-        {
-            crate::telemetry::record_token_saving("read_dedup", len as usize, 120, path);
-            return ok_text(format!(
-                "# {path} (L{start}-L{end})\n[Ya está en tu contexto del turno anterior; sin cambios; pasa force=true para re-leer]"
-            ));
+            if let Some(entry) = map.get_mut(&key) {
+                entry.seq = next_read_cache_seq();
+                Some(entry.slice.clone())
+            } else {
+                None
+            }
         } else {
             None
         }
     } else {
         None
     };
+    if use_dedup
+        && prev_slice.is_none()
+        && persist_dedup
+        && let Some((cs, ce)) = lookup_persisted_dedup(
+            &thread_id,
+            &dedup_scope,
+            &dedup_canon,
+            start,
+            end,
+            mtime,
+            len,
+        )
+    {
+        crate::telemetry::record_token_saving("read_dedup", len as usize, 120, path);
+        let note = if cs == start && ce == end {
+            "[Ya está en tu contexto del turno anterior; sin cambios; pasa force=true para re-leer]".to_string()
+        } else {
+            format!(
+                "[Ya está en tu contexto del turno anterior (L{cs}-L{ce}); sin cambios; pasa force=true para re-leer]"
+            )
+        };
+        return ok_text(format!("# {path} (L{start}-L{end})\n{note}"));
+    }
 
     let slice = if total == 0 {
         String::new()
@@ -168,7 +271,7 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     };
 
     if use_dedup {
-        let key = (thread_id.clone(), dedup_scope.clone(), canon.clone(), start, end);
+        let key = (thread_id.clone(), dedup_scope.clone(), dedup_canon.clone(), start, end);
         if let Ok(mut map) = read_dedup_cache().lock() {
             let cached_slice = if slice.len() <= 32_768 {
                 slice.clone()
@@ -178,7 +281,7 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
             insert_read_dedup_entry(&mut map, key, mtime, len, cached_slice);
         }
         if persist_dedup {
-            record_persisted_dedup(&thread_id, &dedup_scope, &canon, start, end, mtime, len);
+            record_persisted_dedup(&thread_id, &dedup_scope, &dedup_canon, start, end, mtime, len);
         }
         if let Some(prev) = prev_slice
             && let Some(delta) = compact_slice_delta(&prev, &slice)

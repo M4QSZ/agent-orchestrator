@@ -1190,15 +1190,26 @@ pub fn stable_cockpit_mcp_exe_path() -> Option<PathBuf> {
         return Some(exe);
     }
     if (stem.contains("orchestrator-ui") || stem == "cockpit") && exe.is_file() {
+        let mcp_name = if cfg!(windows) {
+            "cockpit-mcp.exe"
+        } else {
+            "cockpit-mcp"
+        };
+        let sibling_mcp = exe.with_file_name(mcp_name);
+        let source = if sibling_mcp.is_file() {
+            sibling_mcp
+        } else {
+            exe
+        };
         #[cfg(windows)]
         {
-            return Some(sync_stable_mcp_binary(&exe, &stable_cockpit_mcp_target()));
+            return Some(sync_stable_mcp_binary(&source, &stable_cockpit_mcp_target()));
         }
         #[cfg(not(windows))]
         {
             // On macOS/Linux open executables can be atomically replaced without file locks,
             // and copying outside `Cockpit.app` on macOS breaks bundle signing / inherits quarantine.
-            return Some(exe);
+            return Some(source);
         }
     }
     None

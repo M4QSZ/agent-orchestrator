@@ -1,7 +1,10 @@
 //! Pipeline principal de filtrado CLI, limpieza ANSI/CR y plegado de stacktraces.
 
 use super::drain::fold_log_templates;
-use super::parsers::{filter_cargo, filter_git_diff, filter_git_status, filter_js_py_tests};
+use super::parsers::{
+    filter_cargo, filter_git_diff, filter_git_status, filter_go_test, filter_js_py_tests,
+    filter_typecheck_lint,
+};
 use super::spill::cap_text;
 
 /// Límite predeterminado de caracteres devueltos al modelo por salida CLI filtrada.
@@ -43,6 +46,20 @@ pub fn filter_cli_output(
         filter_git_status(&cleaned)
     } else if is_diff {
         filter_git_diff(&cleaned, 3_500)
+    } else if hint.contains("go test")
+        || cleaned.contains("=== RUN ")
+        || cleaned.contains("--- PASS:")
+    {
+        filter_go_test(&cleaned)
+    } else if hint.contains("tsc")
+        || hint.contains("eslint")
+        || hint.contains("ruff")
+        || hint.contains("mypy")
+        || hint.contains("pyright")
+        || hint.contains("biome")
+        || cleaned.contains("error TS")
+    {
+        filter_typecheck_lint(&cleaned)
     } else if hint.contains("npm test")
         || hint.contains("pytest")
         || hint.contains("vitest")
