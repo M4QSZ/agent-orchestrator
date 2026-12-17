@@ -166,8 +166,9 @@ fn compress_batch_whitespace(text: &str) -> String {
 }
 
 pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    let Some(steps) = args.get("steps").and_then(Value::as_array) else {
-        return err_text("Missing `steps` array".into());
+    let steps = match super::codemode::extract_execute_ops(args) {
+        Ok(list) => list,
+        Err(msg) => return err_text(msg),
     };
     if steps.is_empty() {
         return err_text("`steps` cannot be empty".into());
@@ -205,7 +206,7 @@ pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> 
     for (idx, step) in steps.iter().enumerate() {
         if step.is_null() {
             return err_text(format!(
-                "Batch step #{idx} is null ({null_count}/{} items in `steps` were null — host CLI serializer dropped nested objects). Retry with explicit {{\"tool\":\"...\",\"args\":{{...}}}} objects or split into 1-2 steps.",
+                "Batch step #{idx} is null ({null_count}/{} items in `steps` were null — host CLI serializer dropped large nested objects). Retry using separate parallel flat calls {{\"tool\":\"...\",\"args\":{{...}}}} or pass `steps_json` as a JSON string.",
                 steps.len()
             ));
         }

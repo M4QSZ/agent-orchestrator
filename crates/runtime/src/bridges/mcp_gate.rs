@@ -63,10 +63,18 @@ pub fn wrap_stdio_bridge_gated(
 }
 
 fn program_stem_lower(program: &str) -> String {
-    std::path::Path::new(program)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default()
+    let base = program
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let lower = base.to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".bat", ".sh"] {
+        if let Some(stem) = lower.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    lower
 }
 
 /// Infiere el ID de puente MCP opcional para entradas legacy `--exec-hidden <cmd> <args...>`

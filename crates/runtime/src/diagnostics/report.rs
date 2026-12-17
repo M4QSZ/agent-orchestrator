@@ -193,7 +193,7 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         return HumanSummary {
             tag: "Code Mode · Payload",
             title: "La CLI envió elementos vacíos (null) en cockpit_execute".into(),
-            hint: "Ocurre en lotes grandes vía call_mcp_tool (AGY). Reintenta con 1-2 ops o pasa `ops` como JSON string.",
+            hint: "Ocurre en lotes grandes vía call_mcp_tool (AGY). Usa llamadas paralelas planas {tool, args} (1 op por llamada) o pasa `ops_json` como string JSON.",
         };
     }
     if matches!(tool.as_str(), "cockpit/pc_ui_tree" | "cockpit/pc_act")

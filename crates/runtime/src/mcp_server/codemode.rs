@@ -591,8 +591,43 @@ struct NormalizedExecuteOp {
     max_chars: usize,
 }
 
-fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
-    match args.get("ops").or_else(|| args.get("steps")) {
+fn extract_flat_single_op(args: &Value) -> Option<Vec<Value>> {
+    let has_top_tool = args
+        .get("tool")
+        .or_else(|| args.get("name"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_top_tool {
+        return None;
+    }
+    let mut single = serde_json::Map::new();
+    if let Some(t) = args.get("tool").or_else(|| args.get("name")) {
+        single.insert("tool".into(), t.clone());
+    }
+    if let Some(a) = args
+        .get("args")
+        .or_else(|| args.get("arguments"))
+        .or_else(|| args.get("params"))
+    {
+        single.insert("args".into(), a.clone());
+    }
+    if let Some(id) = args.get("id") {
+        single.insert("id".into(), id.clone());
+    }
+    if let Some(mc) = args.get("max_chars") {
+        single.insert("max_chars".into(), mc.clone());
+    }
+    Some(vec![Value::Object(single)])
+}
+
+pub(super) fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
+    let raw_ops = args
+        .get("ops")
+        .filter(|v| !v.is_null())
+        .or_else(|| args.get("ops_json").filter(|v| !v.is_null()))
+        .or_else(|| args.get("steps").filter(|v| !v.is_null()))
+        .or_else(|| args.get("steps_json").filter(|v| !v.is_null()));
+    match raw_ops {
         Some(Value::Array(arr)) => Ok(arr.clone()),
         Some(Value::Object(map)) => Ok(vec![Value::Object(map.clone())]),
         Some(Value::String(raw)) => {
@@ -608,46 +643,26 @@ fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
                     json_type_name(&other)
                 )),
                 Err(e) => Err(format!(
-                    "`ops` string is not valid JSON ({e}). Pass ops:[{{\"tool\":\"...\",\"args\":{{...}}}}]."
+                    "`ops` string is not valid JSON ({e}). Pass flat {{\"tool\":\"...\",\"args\":{{...}}}} or ops_json:\"[...\"]."
                 )),
             }
         }
-        Some(Value::Null) => Err(
-            "`ops` was null (host CLI tool serializer dropped payload). Retry with explicit ops:[{\"tool\":\"...\",\"args\":{...}}] or pass `ops` as a JSON string."
-                .into(),
-        ),
         Some(other) => Err(format!(
             "`ops` must be an array of {{\"tool\":\"...\",\"args\":{{...}}}} objects, got {}.",
             json_type_name(other)
         )),
         None => {
-            // Convenience fallback: allow flat single-op invocation `{tool, args, id?, max_chars?}`.
-            let has_top_tool = args
-                .get("tool")
-                .or_else(|| args.get("name"))
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty());
-            if has_top_tool {
-                let mut single = serde_json::Map::new();
-                if let Some(t) = args.get("tool").or_else(|| args.get("name")) {
-                    single.insert("tool".into(), t.clone());
-                }
-                if let Some(a) = args
-                    .get("args")
-                    .or_else(|| args.get("arguments"))
-                    .or_else(|| args.get("params"))
-                {
-                    single.insert("args".into(), a.clone());
-                }
-                if let Some(id) = args.get("id") {
-                    single.insert("id".into(), id.clone());
-                }
-                if let Some(mc) = args.get("max_chars") {
-                    single.insert("max_chars".into(), mc.clone());
-                }
-                Ok(vec![Value::Object(single)])
+            if let Some(single) = extract_flat_single_op(args) {
+                Ok(single)
+            } else if args.get("ops").is_some_and(Value::is_null)
+                || args.get("steps").is_some_and(Value::is_null)
+            {
+                Err(
+                    "`ops` was null (host CLI tool serializer dropped payload). Retry with flat {\"tool\":\"...\",\"args\":{...}} (separate parallel calls for large briefs) or pass `ops_json` as a JSON string."
+                        .into(),
+                )
             } else {
-                Err("Missing `ops` array (expected ops:[{\"tool\":\"...\",\"args\":{...}}]).".into())
+                Err("Missing `tool` or `ops` (expected flat {\"tool\":\"...\",\"args\":{...}} or ops:[{\"tool\":\"...\",\"args\":{...}}]).".into())
             }
         }
     }
@@ -661,7 +676,7 @@ fn parse_execute_op(
 ) -> Result<NormalizedExecuteOp, String> {
     if raw_op.is_null() {
         return Err(format!(
-            "Op #{idx} is null ({null_count}/{total_ops} items in `ops` were null — host CLI tool serializer likely dropped nested objects). Retry with explicit {{\"tool\":\"...\",\"args\":{{...}}}} objects, split large batches to 1-2 ops, or pass `ops` as a JSON string."
+            "Op #{idx} is null ({null_count}/{total_ops} items in `ops` were null — host CLI tool serializer dropped large nested objects). Retry using separate parallel flat calls {{\"tool\":\"...\",\"args\":{{...}}}} (1 op per call) or pass `ops_json` as a JSON string."
         ));
     }
     let decoded_buf;
@@ -1093,7 +1108,7 @@ mod codemode_tests {
         assert!(mixed_null["content"][0]["text"].as_str().unwrap().contains("Op #1 is null (1/2 items"));
         assert!(!marker.exists(), "op #0 must not execute when a sibling op is null");
 
-        // JSON-stringified `ops` survives nested-array stripping by host CLIs.
+        // JSON-stringified `ops` and `ops_json` survive nested-array stripping by host CLIs.
         let ops_str = serde_json::to_string(&json!([
             { "id": "s1", "tool": "cockpit_search", "args": { "query": "fs_tree", "limit": 1 } }
         ]))
@@ -1101,6 +1116,10 @@ mod codemode_tests {
         let str_res = call_tool("cockpit_execute", &json!({ "ops": ops_str }), false);
         assert!(str_res["isError"].is_null(), "stringified ops failed: {str_res}");
         assert!(str_res["content"][0]["text"].as_str().unwrap().contains("0\ts1\tcockpit_search\tok\t"));
+
+        let ops_json_res = call_tool("cockpit_execute", &json!({ "ops_json": ops_str }), false);
+        assert!(ops_json_res["isError"].is_null(), "ops_json failed: {ops_json_res}");
+        assert!(ops_json_res["content"][0]["text"].as_str().unwrap().contains("0\ts1\tcockpit_search\tok\t"));
 
         // Single op object in `ops` + flat top-level `{tool, args}` + `name`/`arguments` aliases.
         let obj_res = call_tool(
@@ -1116,5 +1135,13 @@ mod codemode_tests {
             false,
         );
         assert!(flat_res["isError"].is_null(), "flat top-level execute failed: {flat_res}");
+
+        // Schema advertises flat {tool, args} and ops_json without requiring `ops`.
+        let cm_defs = codemode_tool_definitions();
+        let exec_schema = &cm_defs[1]["inputSchema"];
+        assert!(exec_schema["properties"]["tool"].is_object());
+        assert!(exec_schema["properties"]["args"].is_object());
+        assert!(exec_schema["properties"]["ops_json"].is_object());
+        assert!(exec_schema.get("required").is_none());
     }
 }

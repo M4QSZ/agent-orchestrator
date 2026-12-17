@@ -120,10 +120,12 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "cockpit_execute",
-            "description": "Run ops:[{tool,args,id?,max_chars?}] in 1 turn. Supports $prev/$0.field refs. Returns compact TSV/MD. No nested execute.",
+            "description": "Run 1 op via flat {tool,args} (use separate parallel calls for large briefs/patches) or batch small ops via ops:[{tool,args,id?,max_chars?}] / ops_json. Supports $prev/$0.field. No nested execute.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "tool": {"type": "string"},
+                    "args": {"type": "object", "additionalProperties": true},
                     "ops": {
                         "type": "array",
                         "items": {
@@ -137,13 +139,13 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
                             "required": ["tool"]
                         }
                     },
+                    "ops_json": {"type": "string"},
                     "format": {"type": "string", "enum": ["tsv", "md"]},
                     "continue_on_error": {"type": "boolean"},
                     "summary_only": {"type": "boolean"},
                     "limit": {"type": "integer"},
                     "offset": {"type": "integer"}
-                },
-                "required": ["ops"]
+                }
             }
         }),
     ]
@@ -154,9 +156,9 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
 pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fresh: bool) -> String {
     let mode = effective_mcp_mode(0);
     let mut guide = if is_codemode_profile(&mode) {
-        "Only cockpit_search(query,detail:true) and cockpit_execute(ops:[{tool,args}]) are direct. Invoke every operation below through cockpit_execute.".to_owned()
+        "Only cockpit_search(query,detail:true) and cockpit_execute(tool,args | ops:[{tool,args}]) are direct. Invoke every operation below through cockpit_execute; for large payloads use flat {tool,args} in separate parallel calls instead of packing into one ops array.".to_owned()
     } else {
-        "Find operations with cockpit_tool_search(query). If hidden, call cockpit_batch(steps:[{tool,args}]).".to_owned()
+        "Find operations with cockpit_tool_search(query). If hidden, call cockpit_batch(tool,args | steps:[{tool,args}]).".to_owned()
     };
     guide.push_str(" Files: fs_tree, fs_search, fs_read_range. Integrations: cockpit_list_connections.");
     if pc && !read_only {
@@ -474,10 +476,12 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
         }),
         json!({
             "name": "cockpit_batch",
-            "description": "Run up to 12 Cockpit MCP tool steps in 1 turn (8KB cap, inherits security guards).",
+            "description": "Run 1 op via flat {tool,args} or up to 12 small Cockpit MCP tool steps in 1 turn via steps / steps_json (8KB cap, inherits security guards).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "tool": { "type": "string" },
+                    "args": { "type": "object", "additionalProperties": true },
                     "steps": {
                         "type": "array",
                         "items": {
@@ -491,9 +495,9 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                             "required": ["tool"]
                         }
                     },
+                    "steps_json": { "type": "string" },
                     "stop_on_error": { "type": "boolean" }
-                },
-                "required": ["steps"]
+                }
             }
         }),
         json!({

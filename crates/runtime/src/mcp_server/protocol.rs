@@ -407,7 +407,7 @@ pub(super) fn handle_request_with_depth(
                         "version": env!("CARGO_PKG_VERSION")
                     },
                     "instructions": if is_codemode_profile(&effective_mcp_mode(depth)) {
-                        "Code Mode (2 tools): call cockpit_search(query?,category?,limit?,detail?) for compact TSV discovery, then cockpit_execute(ops:[{tool,args}],format:'tsv'|'md') to chain ops in 1 turn ($prev/$0.field refs; no nested execute). Common ops: fs_fast_context, fs_read_range, fs_patch, fs_search, cockpit_app_status, cockpit_tasks, cockpit_settings."
+                        "Code Mode (2 tools): call cockpit_search(query?,category?,limit?,detail?) for compact TSV discovery, then cockpit_execute(tool,args) for single/large ops (use separate parallel calls for multi-KB delegate/patch) or cockpit_execute(ops:[{tool,args}],format:'tsv'|'md') / ops_json for small chains ($prev/$0.field refs; no nested execute). Common ops: fs_fast_context, fs_read_range, fs_patch, fs_search, cockpit_app_status, cockpit_tasks, cockpit_settings."
                     } else if depth > 0 || is_remote_run_session() {
                         "Use only listed tools within your assigned scope."
                     } else if coordination_allowed(depth) {
