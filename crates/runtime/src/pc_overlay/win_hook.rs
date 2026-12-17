@@ -14,6 +14,7 @@ pub(super) static PILL_HOVERED: AtomicBool = AtomicBool::new(false);
 pub(super) static OVERLAY_THREAD_READY: Once = Once::new();
 pub(super) static GLOW_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) static PILL_HWND: AtomicIsize = AtomicIsize::new(0);
+pub(super) static CURSOR_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) static TRACKED_MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
 pub(super) static ACTION_LABEL: OnceLock<Mutex<String>> = OnceLock::new();

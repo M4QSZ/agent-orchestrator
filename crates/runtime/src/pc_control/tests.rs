@@ -85,6 +85,22 @@ fn semantic_ui_node_resolver_prefers_exact_interactive_match() {
     ];
     let picked_unix = find_best_ui_node(&unix_nodes, "Guardar", None).expect("unix match");
     assert_eq!(picked_unix.id, 11);
+
+    // Numeric ref IDs (`#11`, `[10]`, `ref:11`) resolve directly without fuzzy matching.
+    assert_eq!(parse_element_ref_id("#11"), Some(11));
+    assert_eq!(parse_element_ref_id("[10]"), Some(10));
+    assert_eq!(parse_element_ref_id("ref:2"), Some(2));
+    assert_eq!(parse_element_ref_id("Guardar"), None);
+    assert_eq!(find_best_ui_node(&unix_nodes, "#10", None).unwrap().id, 10);
+
+    // Sensitive & destructive safety gates.
+    assert!(is_sensitive_control("AXSecureTextField", "Input", ""));
+    assert!(is_sensitive_control("Edit", "Password", ""));
+    assert!(!is_sensitive_control("Edit", "Search repositories", ""));
+    assert!(is_destructive_target("Delete permanently", "click"));
+    assert!(is_destructive_target("Pay now ($49)", "click"));
+    assert!(!is_destructive_target("Delete permanently", "hover"));
+    assert!(!is_destructive_target("Save draft", "click"));
 }
 
 #[cfg(target_os = "windows")]

@@ -357,6 +357,7 @@ impl AgentCockpitApp {
         if pc_dirty {
             let st = self.bridge_state.clone();
             let pc = self.pc_control;
+            self.sync_live_voice_context();
             std::thread::spawn(move || {
                 let _ = bridges::save_state_with_pc(&st, pc);
             });

@@ -21,6 +21,8 @@ mod win_uia;
 #[cfg(target_os = "windows")]
 mod win_windows;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_native;
 #[cfg(not(target_os = "windows"))]
 mod unix_desktop;
 
@@ -36,7 +38,34 @@ pub use types::{
     MouseAction, ScreenCapture, ScreenDiffCapture, UiControlNode, UiTreeSnapshot, WindowInfo,
     map_image_to_screen,
 };
-pub use ui_resolver::{act_on_ui_control, find_best_ui_node};
+pub use ui_resolver::{
+    act_on_ui_control, act_on_ui_control_with_confirm, cached_ui_tree, find_best_ui_node,
+    is_destructive_target, is_sensitive_control, parse_element_ref_id,
+};
+
+/// Returns `true` when OS accessibility control is permitted (macOS AXIsProcessTrusted; always true on Win/Linux).
+pub fn is_accessibility_trusted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_native::is_accessibility_trusted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Returns `true` when OS screen capture is permitted (macOS CGPreflightScreenCaptureAccess; true on Win/Linux).
+pub fn is_screen_capture_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_preflight_screen_capture()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
 
 /// Devuelve los límites virtuales de pantalla `(x, y, ancho, alto)`.
 #[allow(dead_code)]
@@ -106,18 +135,25 @@ pub(crate) fn try_uia_background_act(
 }
 
 /// Inspecciona el árbol de controles accesibles de la ventana activa o coincidente con `window_query`.
+/// Cachea el resultado en memoria para permitir targeting instantáneo `#id` en `pc_act` sin recapturar.
 pub fn inspect_ui_tree(
     window_query: Option<&str>,
     max_nodes: usize,
 ) -> Result<UiTreeSnapshot, String> {
-    #[cfg(target_os = "windows")]
-    {
-        win_uia::inspect_ui_tree(window_query, max_nodes)
+    let res = {
+        #[cfg(target_os = "windows")]
+        {
+            win_uia::inspect_ui_tree(window_query, max_nodes)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            unix_desktop::inspect_ui_tree(window_query, max_nodes)
+        }
+    };
+    if let Ok(ref snap) = res {
+        ui_resolver::store_cached_ui_tree(snap.clone());
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        unix_desktop::inspect_ui_tree(window_query, max_nodes)
-    }
+    res
 }
 
 /// Lista las ventanas visibles de escritorio (excluyendo la propia ventana y overlays de Cockpit).

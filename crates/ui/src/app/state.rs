@@ -170,6 +170,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) access: PermissionProfile,
     pub(in crate::app) browser: bool,
     pub(in crate::app) pc_control: bool,
+    pub(in crate::app) browser_allowlist_input: Entity<InputState>,
+    pub(in crate::app) computer_control_notice: Option<String>,
     pub(in crate::app) lean_mcp: bool,
     pub(in crate::app) caveman_mode: bool,
     pub(in crate::app) isolate_next_chat_worktree: bool,

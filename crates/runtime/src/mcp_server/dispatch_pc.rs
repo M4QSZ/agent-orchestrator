@@ -5,14 +5,34 @@ use super::*;
 pub(super) fn dispatch_pc_tool(name: &str, args: &Value) -> Value {
     match name {
         "pc_act" => {
-            let Some(target) = args.get("target").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
-                return err_text("Missing `target` for `pc_act`.".into());
+            let ref_target = args
+                .get("ref_id")
+                .and_then(Value::as_u64)
+                .filter(|&id| id > 0)
+                .map(|id| format!("#{id}"));
+            let target_owned = args
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(ref_target);
+            let Some(target) = target_owned else {
+                return err_text("Missing `target` or `ref_id` for `pc_act`.".into());
             };
             let action = args.get("action").and_then(Value::as_str).unwrap_or("click");
             let text = args.get("text").and_then(Value::as_str);
             let control_type = args.get("control_type").and_then(Value::as_str);
             let window = args.get("window").and_then(Value::as_str);
-            match pc_control::act_on_ui_control(window, target, control_type, action, text) {
+            let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            match pc_control::act_on_ui_control_with_confirm(
+                window,
+                &target,
+                control_type,
+                action,
+                text,
+                confirm,
+            ) {
                 Ok(msg) => ok_text(msg),
                 Err(e) => err_text(e),
             }

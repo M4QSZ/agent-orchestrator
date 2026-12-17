@@ -58,6 +58,8 @@ impl AgentCockpitApp {
         let has_saved = !self.live_voice.config.api_key.trim().is_empty();
         let cur_voice = self.live_voice.config.voice_name.clone();
         let echo_on = self.live_voice.config.speaker_echo_guard;
+        let voice_pc_on = self.live_voice.config.voice_computer_control;
+        let voice_reflex_on = self.live_voice.config.voice_fast_reflexes;
         let is_ptt = self.live_voice.config.mode == LiveVoiceMode::PushToTalk;
 
         v_flex()
@@ -239,6 +241,55 @@ impl AgentCockpitApp {
                                         if let Some(ref h) = this.live_voice.handle {
                                             h.send(LiveVoiceCommand::SetEchoGuard(next));
                                         }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("lv-cfg-pc-ctrl")
+                                    .xsmall()
+                                    .rounded_full()
+                                    .when(voice_pc_on, |b| b.primary())
+                                    .when(!voice_pc_on, |b| b.ghost())
+                                    .label(if voice_pc_on {
+                                        crate::i18n::tr(lang, "Dive In Voice Control: ON", "Control por voz Dive In: ON")
+                                    } else {
+                                        crate::i18n::tr(lang, "Dive In Voice Control: OFF", "Control por voz Dive In: OFF")
+                                    })
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Allow Live Voice to directly click, type, launch apps, and steer Cockpit Browser without slow chat turns",
+                                        "Permite a Voz en Vivo hacer clic, escribir, abrir apps y controlar el navegador de Cockpit al instante",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = !this.live_voice.config.voice_computer_control;
+                                        this.live_voice.config.voice_computer_control = next;
+                                        let _ = live_voice::save_config(&this.live_voice.config);
+                                        if let Some(ref h) = this.live_voice.handle {
+                                            h.send(LiveVoiceCommand::SetComputerControl(next && this.pc_control));
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("lv-cfg-reflex")
+                                    .xsmall()
+                                    .rounded_full()
+                                    .when(voice_reflex_on, |b| b.outline())
+                                    .when(!voice_reflex_on, |b| b.ghost())
+                                    .label(if voice_reflex_on {
+                                        crate::i18n::tr(lang, "Instant reflexes: ON", "Reflejos rápidos: ON")
+                                    } else {
+                                        crate::i18n::tr(lang, "Instant reflexes: OFF", "Reflejos rápidos: OFF")
+                                    })
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Fire emergency voice stops ('stop'/'para') and fast local commands with <10ms latency",
+                                        "Ejecuta frenos de emergencia ('para'/'stop') y comandos rápidos locales en <10ms",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = !this.live_voice.config.voice_fast_reflexes;
+                                        this.live_voice.config.voice_fast_reflexes = next;
+                                        let _ = live_voice::save_config(&this.live_voice.config);
                                         cx.notify();
                                     })),
                             ),

@@ -229,6 +229,22 @@ impl AgentCockpitApp {
                     match res {
                         Ok(text) => {
                             let existing = w_input.read(cx).value().to_string();
+                            if existing.trim().is_empty()
+                                && this.live_voice.config.voice_fast_reflexes
+                                && let Some(reflex_res) =
+                                    voice::execute_quick_voice_command(&text, this.pc_control)
+                            {
+                                match reflex_res {
+                                    Ok(msg) => {
+                                        this.attach_notice = Some(format!("🎙 {text} → {msg}"));
+                                    }
+                                    Err(err) => {
+                                        this.voice_error = Some(err);
+                                    }
+                                }
+                                cx.notify();
+                                return;
+                            }
                             let merged = if existing.trim().is_empty() {
                                 text
                             } else if existing.ends_with(char::is_whitespace) {

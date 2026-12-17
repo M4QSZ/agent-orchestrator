@@ -36,6 +36,7 @@ pub(in crate::app) enum ActiveModal {
     TodoList,
     Trash,
     Accessibility,
+    ComputerControl,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

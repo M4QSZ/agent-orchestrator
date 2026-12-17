@@ -289,6 +289,7 @@ impl AgentCockpitApp {
             OpenOnboarding,
             OpenAppearance,
             OpenAccessibility,
+            OpenComputerControl,
             OpenProfile,
             ToggleWorktree,
         }
@@ -323,6 +324,11 @@ impl AgentCockpitApp {
                 crate::i18n::t("Accessibility", "Accesibilidad"),
                 crate::i18n::t("Chat text, links, spacing, density and zoom", "Texto del chat, enlaces, separación, densidad y zoom"),
                 PaletteCmd::OpenAccessibility,
+            ),
+            (
+                crate::i18n::t("Dive In Mode", "Modo Dive In"),
+                crate::i18n::t("Glowing theme cursor, fast voice control, and browser DOM vision", "Cursor con resplandor del tema, voz rápida y visión DOM del navegador"),
+                PaletteCmd::OpenComputerControl,
             ),
             (
                 crate::i18n::t("Usage & real limits (4 engines)", "Usos y límites reales (4 motores)"),
@@ -436,6 +442,9 @@ impl AgentCockpitApp {
                             PaletteCmd::OpenAppearance => this.active_modal = Some(ActiveModal::Appearance),
                             PaletteCmd::OpenAccessibility => {
                                 this.open_accessibility();
+                            }
+                            PaletteCmd::OpenComputerControl => {
+                                this.open_computer_control_modal(window, cx);
                             }
                             PaletteCmd::OpenProfile => this.open_profile_modal(window, cx),
                             PaletteCmd::ToggleWorktree => {

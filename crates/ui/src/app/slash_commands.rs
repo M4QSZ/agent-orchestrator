@@ -132,6 +132,10 @@ impl AgentCockpitApp {
                 }
             }
             "status" | "usage" => { self.active_modal = Some(ActiveModal::Usage); self.refresh_all_accounts_telemetry(cx); self.refresh_colab_status_async(cx); },
+            "dive-in" | "divein" | "dive" | "computer" | "cursor" => {
+                self.modal_standalone = false;
+                self.open_computer_control_modal(window, cx);
+            }
             "model" => {
                 if args.is_empty() { self.active_modal = Some(ActiveModal::Models); }
                 else if let Some(ix) = self.available_models().iter().position(|m| m.id.eq_ignore_ascii_case(args) || m.label.eq_ignore_ascii_case(args)) {

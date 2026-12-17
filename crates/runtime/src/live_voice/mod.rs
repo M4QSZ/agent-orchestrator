@@ -10,6 +10,7 @@ pub mod protocol;
 pub mod resample;
 pub mod session;
 pub mod tools;
+pub mod voice_reflex;
 
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,12 @@ pub struct LiveVoiceConfig {
     /// Silencia automáticamente el micrófono mientras Gemini reproduce audio (útil con altavoces).
     #[serde(default = "default_true")]
     pub speaker_echo_guard: bool,
+    /// Permite a Voz en Vivo controlar tu escritorio y navegador directamente (Modo Dive In).
+    #[serde(default = "default_true")]
+    pub voice_computer_control: bool,
+    /// Ejecuta reflejos locales instantáneos (<10ms) para "stop/para", scroll, atajos y abrir apps.
+    #[serde(default = "default_true")]
+    pub voice_fast_reflexes: bool,
 }
 
 fn default_model() -> String {
@@ -82,6 +89,8 @@ impl Default for LiveVoiceConfig {
             mode: LiveVoiceMode::PushToTalk,
             api_key: String::new(),
             speaker_echo_guard: true,
+            voice_computer_control: true,
+            voice_fast_reflexes: true,
         }
     }
 }
@@ -106,18 +115,21 @@ pub enum LiveVoiceCommand {
     SetSpeakerMuted(bool),
     SetMode(LiveVoiceMode),
     SetEchoGuard(bool),
+    SetComputerControl(bool),
     UpdateContext {
         thread_id: Option<String>,
         working_dir: PathBuf,
+        pc_control_enabled: bool,
     },
     Stop,
 }
 
-/// Contexto del chat activo que se inyecta en `dispatch_to_cockpit`.
+/// Contexto del chat activo que se inyecta en `dispatch_to_cockpit` y herramientas PC/navegador.
 #[derive(Debug, Clone)]
 pub struct LiveVoiceContext {
     pub thread_id: Option<String>,
     pub working_dir: PathBuf,
+    pub pc_control_enabled: bool,
 }
 
 pub fn config_path() -> PathBuf {

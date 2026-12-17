@@ -163,11 +163,22 @@ fn compact_title_from_url(url: &str) -> String {
     url.chars().take(24).collect()
 }
 
+/// Clean, authentic desktop User-Agent strings so Google OAuth (`403 disallowed_useragent`),
+/// Apple ID, Canva, Figma, Notion, and Cloudflare accept Cockpit's embedded WebView normally.
+#[cfg(target_os = "macos")]
+pub(crate) const DESKTOP_WEBVIEW_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+#[cfg(target_os = "windows")]
+pub(crate) const DESKTOP_WEBVIEW_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0";
+
 /// Detects OAuth / SSO sign-in popups (`window.open`) that rely on `window.opener` callbacks
-/// (Google, Apple, Microsoft, GitHub, Canva, Figma, Slack, Notion) so they open as real native
-/// popup windows instead of detached tabs.
+/// (Google, Apple, Microsoft, GitHub, Canva, Figma, Slack, Notion, Clerk, Supabase, Auth0, Stripe)
+/// including empty / `about:blank` initial popup windows before JS sets `location.href`, so they
+/// open as real native popup windows sharing the same persistent cookie partition.
 pub(crate) fn is_oauth_popup_url(raw: &str) -> bool {
     let low = raw.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "about:blank" {
+        return true;
+    }
     if !(low.starts_with("https://") || low.starts_with("http://")) {
         return false;
     }
@@ -175,11 +186,18 @@ pub(crate) fn is_oauth_popup_url(raw: &str) -> bool {
         && let Some(host) = parsed.host_str()
     {
         let auth_host = host == "accounts.google.com"
+            || host == "accounts.youtube.com"
             || host == "appleid.apple.com"
             || host == "login.microsoftonline.com"
             || host == "login.live.com"
+            || host == "auth.openai.com"
+            || host == "id.atlassian.com"
+            || host == "login.salesforce.com"
             || host.ends_with(".auth0.com")
-            || host.ends_with(".okta.com");
+            || host.ends_with(".okta.com")
+            || host.ends_with(".clerk.accounts.dev")
+            || host.ends_with(".supabase.co")
+            || host.ends_with(".firebaseapp.com");
         if auth_host {
             return true;
         }
@@ -191,8 +209,14 @@ pub(crate) fn is_oauth_popup_url(raw: &str) -> bool {
         return path_q.contains("/oauth")
             || path_q.contains("/authorize")
             || path_q.contains("/auth/")
+            || path_q.contains("/signin")
+            || path_q.contains("/sign-in")
+            || path_q.contains("/login")
             || path_q.contains("/sso")
+            || path_q.contains("/saml")
+            || path_q.contains("/oidc")
             || path_q.contains("redirect_uri=")
+            || path_q.contains("response_type=")
             || path_q.contains("client_id=");
     }
     false
@@ -587,12 +611,74 @@ mod imp {
             Ok(url)
         }
 
-        pub fn inspect(&self, request: orchestrator_runtime::browser_snapshot::Request) {
+        pub fn inspect(&mut self, request: orchestrator_runtime::browser_snapshot::Request) {
+            use orchestrator_runtime::browser_snapshot::{
+                BrowserCommand, CLEAR_OVERLAYS_JS, build_click_script,
+                build_extract_markdown_script, build_inspect_script, build_scroll_script,
+                build_type_script,
+            };
+            match request.command().clone() {
+                BrowserCommand::Navigate { url } => match self.navigate_active(&url) {
+                    Ok(loaded) => {
+                        request.reply(&serde_json::json!({ "ok": true, "url": loaded }).to_string());
+                    }
+                    Err(e) => {
+                        request.reply(&serde_json::json!({ "ok": false, "error": e }).to_string());
+                    }
+                },
+                BrowserCommand::Back => {
+                    self.go_back();
+                    request.reply(&serde_json::json!({ "ok": true, "action": "back" }).to_string());
+                }
+                BrowserCommand::Forward => {
+                    self.go_forward();
+                    request.reply(&serde_json::json!({ "ok": true, "action": "forward" }).to_string());
+                }
+                BrowserCommand::Reload => {
+                    self.reload();
+                    request.reply(&serde_json::json!({ "ok": true, "action": "reload" }).to_string());
+                }
+                cmd => {
+                    let Some(tab) = self.tabs.get(self.active_tab) else {
+                        return;
+                    };
+                    let script = match cmd {
+                        BrowserCommand::Inspect { show_boxes, accent_hex } => {
+                            build_inspect_script(show_boxes, accent_hex)
+                        }
+                        BrowserCommand::ClickElement { id, accent_hex } => {
+                            build_click_script(id, accent_hex)
+                        }
+                        BrowserCommand::TypeInto { id, text, submit, accent_hex } => {
+                            build_type_script(id, &text, submit, accent_hex)
+                        }
+                        BrowserCommand::ScrollPage { direction, amount } => {
+                            build_scroll_script(&direction, amount)
+                        }
+                        BrowserCommand::ExtractMarkdown => build_extract_markdown_script(),
+                        BrowserCommand::ClearOverlays => CLEAR_OVERLAYS_JS.to_string(),
+                        BrowserCommand::Navigate { .. }
+                        | BrowserCommand::Back
+                        | BrowserCommand::Forward
+                        | BrowserCommand::Reload => unreachable!(),
+                    };
+                    let _ = tab.webview.evaluate_script_with_callback(&script, move |raw| {
+                        // WKWebView/WebView2 may JSON-quote string results returned by evaluate_script.
+                        let unwrapped = serde_json::from_str::<String>(&raw).unwrap_or(raw);
+                        request.reply(&unwrapped);
+                    });
+                }
+            }
+        }
+
+        pub fn set_boxes_visible(&self, show: bool, accent_hex: u32) {
             if let Some(tab) = self.tabs.get(self.active_tab) {
-                let _ = tab.webview.evaluate_script_with_callback(
-                    orchestrator_runtime::browser_snapshot::READ_VISIBLE,
-                    move |raw| request.reply(&raw),
-                );
+                let script = if show {
+                    orchestrator_runtime::browser_snapshot::build_inspect_script(true, accent_hex)
+                } else {
+                    orchestrator_runtime::browser_snapshot::CLEAR_OVERLAYS_JS.to_string()
+                };
+                let _ = tab.webview.evaluate_script(&script);
             }
         }
 
@@ -836,9 +922,10 @@ mod imp {
                     self.url.clone()
                 }
             };
-            // Use the actual WebView2 / WebKit version. Keep the named, persistent
-            // website store for each profile when the system engine updates.
+            // Use a clean desktop User-Agent so Google OAuth, Apple ID, Canva & Figma do not reject
+            // embedded sign-in, while preserving the named persistent website store per profile.
             let builder = WebViewBuilder::new_with_web_context(web_context)
+                .with_user_agent(DESKTOP_WEBVIEW_UA)
                 .with_url(&effective_url)
                 .with_bounds(rect)
                 .with_visible(false)
@@ -944,10 +1031,12 @@ mod imp {
         pub fn navigate_active(&mut self, _raw: &str) -> Result<String, String> {
             Err("Usa la pestaña Chrome CDP en este sistema.".into())
         }
+        pub fn inspect(&mut self, _request: orchestrator_runtime::browser_snapshot::Request) {}
         pub fn go_back(&self) {}
         pub fn go_forward(&self) {}
         pub fn reload(&self) {}
         pub fn toggle_devtools(&self) {}
+        pub fn set_boxes_visible(&self, _show: bool, _accent_hex: u32) {}
         pub fn has_pending_updates(&self) -> bool {
             false
         }
@@ -1030,9 +1119,13 @@ mod tests {
 
     #[test]
     fn oauth_popup_detector_allows_sign_in_popups_and_tabs_normal_links() {
+        assert!(is_oauth_popup_url(""));
+        assert!(is_oauth_popup_url("about:blank"));
         assert!(is_oauth_popup_url("https://accounts.google.com/o/oauth2/v2/auth?client_id=abc"));
         assert!(is_oauth_popup_url("https://www.canva.com/oauth/authorize?redirect_uri=x"));
         assert!(is_oauth_popup_url("https://appleid.apple.com/auth/authorize"));
+        assert!(is_oauth_popup_url("https://auth.openai.com/authorize?response_type=code"));
+        assert!(is_oauth_popup_url("https://github.com/login?return_to=%2Fsettings"));
         assert!(!is_oauth_popup_url("https://www.canva.com/design/DAHdcymfTSs/edit"));
         assert!(!is_oauth_popup_url("https://github.com/M4QSZ/Cockpit"));
     }

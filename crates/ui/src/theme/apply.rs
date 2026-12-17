@@ -752,6 +752,7 @@ pub(crate) fn apply_theme_preset_full(
         glass_opacity_pct,
     );
     store_current_palette(pal);
+    orchestrator_runtime::pc_overlay::set_theme_colors(pal.primary_hex, pal.is_dark);
 
     if preset == ThemePreset::CockpitGraphite && !monochrome_accent && !high_contrast {
         apply_codex_dark_theme_exact(cx, bg_alpha, sidebar_alpha);

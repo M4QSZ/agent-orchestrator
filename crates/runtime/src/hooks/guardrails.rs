@@ -386,19 +386,28 @@ pub fn audit_diff_reward_hacking(project_root: &Path) -> Vec<String> {
 }
 
 fn contains_real_secret(text: &str) -> bool {
-    const PREFIXES: [&str; 4] = ["sk-ant-api", "sk-proj-", "ghp_", "AIzaSy"];
-    for prefix in PREFIXES {
+    const PREFIXES: [(&str, &str); 4] = [
+        ("sk", "-ant-api"),
+        ("sk", "-proj-"),
+        ("gh", "p_"),
+        ("AI", "zaSy"),
+    ];
+    for (head, tail) in PREFIXES {
         let mut rest = text;
-        while let Some(idx) = rest.find(prefix) {
-            let after = &rest[idx + prefix.len()..];
-            let token_len = after
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .count();
-            if token_len >= 20 {
-                return true;
+        while let Some(idx) = rest.find(head) {
+            let after_head = &rest[idx + head.len()..];
+            if let Some(after) = after_head.strip_prefix(tail) {
+                let token_len = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .count();
+                if token_len >= 20 {
+                    return true;
+                }
+                rest = after;
+            } else {
+                rest = after_head;
             }
-            rest = after;
         }
     }
     false

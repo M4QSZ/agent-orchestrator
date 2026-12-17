@@ -17,7 +17,138 @@ fn recognizes_internal_cockpit_overlay_classes() {
     assert!(is_internal_overlay_class(GLOW_WINDOW_CLASS));
     assert!(is_internal_overlay_class(PILL_WINDOW_CLASS));
     assert!(is_internal_overlay_class(TRAY_WINDOW_CLASS));
+    assert!(is_internal_overlay_class(CURSOR_WINDOW_CLASS));
     assert!(!is_internal_overlay_class("Chrome_WidgetWin_1"));
+}
+
+#[test]
+fn cockpit_cursor_sdf_matches_rounded_arrowhead_and_glow_renders_valid_premul() {
+    // Center of arrow body is inside (< 0), far corner is outside (> 0), inner notch is concave.
+    assert!(sd_cockpit_cursor(0.28, 0.28) < -0.05);
+    assert!(sd_cockpit_cursor(0.95, 0.95) > 0.15);
+    assert!(sd_cockpit_cursor(0.75, 0.75) > 0.05);
+
+    let dim = CURSOR_CANVAS_LOGICAL;
+    let mut rgba = vec![0u8; (dim * dim * 4) as usize];
+    render_cursor_bitmap(
+        &mut rgba,
+        dim,
+        dim,
+        1.0,
+        CursorRenderParams {
+            accent_hex: 0x0EA5E9,
+            glow_hex: derive_glow_hex(0x0EA5E9),
+            phase: 0.7,
+            scale: 1.0,
+            tilt_rad: 0.05,
+            glow_enabled: true,
+            ripple_t: Some(0.35),
+            voice_pulse: 0.5,
+        },
+        PixelFormat::RgbaPremul,
+    );
+    // All premultiplied RGBA pixels must maintain R,G,B <= A.
+    let mut lit_pixels = 0usize;
+    for px in rgba.chunks_exact(4) {
+        assert!(
+            px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3],
+            "invalid premul RGBA {:?}",
+            px
+        );
+        if px[3] > 20 {
+            lit_pixels += 1;
+        }
+    }
+    assert!(lit_pixels > 400, "expected cursor + glow pixels, got {lit_pixels}");
+    // Top-left corner of canvas must remain completely transparent.
+    assert_eq!(rgba[3], 0);
+    // Under-glow below the arrow body must have non-zero translucent halo.
+    let glow_y = (CURSOR_HOTSPOT_LOGICAL + 28.0) as usize;
+    let glow_x = (CURSOR_HOTSPOT_LOGICAL + 22.0) as usize;
+    let glow_a = rgba[(glow_y * dim as usize + glow_x) * 4 + 3];
+    assert!(glow_a > 20, "expected under-glow alpha > 20, got {glow_a}");
+
+    // BGRA layout swaps R and B cleanly.
+    let mut bgra = vec![0u8; (dim * dim * 4) as usize];
+    render_cursor_bitmap(
+        &mut bgra,
+        dim,
+        dim,
+        1.0,
+        CursorRenderParams {
+            accent_hex: 0xEF4444, // strong red
+            glow_hex: derive_glow_hex(0xEF4444),
+            ..Default::default()
+        },
+        PixelFormat::BgraPremul,
+    );
+    let body_idx = (((CURSOR_HOTSPOT_LOGICAL + 10.0) as usize) * dim as usize
+        + ((CURSOR_HOTSPOT_LOGICAL + 10.0) as usize))
+        * 4;
+    assert!(bgra[body_idx + 2] > bgra[body_idx], "red channel should exceed blue in BGRA");
+
+    if let Ok(out_path) = std::env::var("COCKPIT_DUMP_CURSOR_PNG") {
+        let themes: [(u32, [u8; 3]); 5] = [
+            (0x5cb3e3, [20, 26, 38]), // Kepler electric blue (matches @shot-2.png)
+            (0xa886e8, [26, 24, 41]), // Cockpit violet
+            (0x52c4b0, [20, 34, 38]), // Cluster teal
+            (0xe08f7c, [36, 25, 28]), // Tess coral
+            (0xe0ba60, [22, 23, 32]), // Obliterate amber
+        ];
+        let tile = (dim * 2) as usize;
+        let mut sheet = image::RgbImage::new((tile * themes.len()) as u32, tile as u32);
+        let mut tmp = vec![0u8; tile * tile * 4];
+        for (ti, (hex, bg)) in themes.iter().enumerate() {
+            render_cursor_bitmap(
+                &mut tmp,
+                tile as u32,
+                tile as u32,
+                2.0,
+                CursorRenderParams {
+                    accent_hex: *hex,
+                    glow_hex: derive_glow_hex(*hex),
+                    phase: 1.0,
+                    scale: 1.2,
+                    tilt_rad: 0.0,
+                    glow_enabled: true,
+                    ripple_t: if ti == 0 { Some(0.32) } else { None },
+                    voice_pulse: 0.4,
+                },
+                PixelFormat::RgbaPremul,
+            );
+            for y in 0..tile {
+                for x in 0..tile {
+                    let i = (y * tile + x) * 4;
+                    let a = tmp[i + 3] as f32 / 255.0;
+                    let inv = 1.0 - a;
+                    let r = (tmp[i] as f32 + bg[0] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                    let g = (tmp[i + 1] as f32 + bg[1] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                    let b = (tmp[i + 2] as f32 + bg[2] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                    sheet.put_pixel((ti * tile + x) as u32, y as u32, image::Rgb([r, g, b]));
+                }
+            }
+        }
+        let _ = sheet.save(&out_path);
+    }
+}
+
+#[test]
+fn cursor_flight_glides_smoothly_and_converts_macos_coordinates() {
+    let mut flight = CursorFlight::default();
+    flight.set_target(100.0, 100.0, 0, false);
+    assert_eq!((flight.cur_x, flight.cur_y), (100.0, 100.0));
+    flight.set_target(500.0, 300.0, 1, true);
+    flight.step(0.05);
+    assert!(flight.cur_x > 100.0 && flight.cur_x < 500.0);
+    assert!(flight.ripple_progress().is_some());
+    for _ in 0..20 {
+        flight.step(0.03);
+    }
+    assert!((flight.cur_x - 500.0).abs() < 0.5);
+    assert!((flight.cur_y - 300.0).abs() < 0.5);
+
+    let (ax, ay, aw, ah) = cg_to_appkit_rect(200.0, 100.0, 148.0, 148.0, 1080.0);
+    assert_eq!((ax, ay, aw, ah), (200.0, 832.0, 148.0, 148.0));
 }
 
 #[test]

@@ -49,7 +49,7 @@ impl AgentCockpitApp {
         let (
             simple_mode_now,
             enter_newline_now,
-            _pc_ctrl_now,
+            pc_ctrl_now,
             caveman_now,
             lean_mcp_now,
             codemode_now,
@@ -412,6 +412,7 @@ impl AgentCockpitApp {
         let v_md = view.clone();
         let v_bench = view.clone();
         let v_live_voice = view.clone();
+        let v_computer_ctrl = view.clone();
         let v_bot = view.clone();
         let v_presets = view.clone();
         let v_imp = view.clone();
@@ -897,6 +898,25 @@ impl AgentCockpitApp {
                                                     this.modal_standalone = false;
                                                     this.open_live_voice_modal(cx);
                                                     this.modal_standalone = false;
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_item(
+                                            "opt-computer-control",
+                                            Some(ActiveModal::ComputerControl),
+                                            LucideIconName::Monitor,
+                                            crate::i18n::tr(
+                                                ui_language,
+                                                "Dive In Mode",
+                                                "Modo Dive In",
+                                            )
+                                            .into(),
+                                            if pc_ctrl_now { "ON".into() } else { "".into() },
+                                            true,
+                                            std::rc::Rc::new(move |window, cx| {
+                                                v_computer_ctrl.update(cx, |this, cx| {
+                                                    this.modal_standalone = false;
+                                                    this.open_computer_control_modal(window, cx);
                                                 });
                                             }),
                                         ))

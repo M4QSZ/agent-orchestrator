@@ -84,6 +84,7 @@ mod cockpit_button;
 mod colab_ui;
 mod license_ui;
 mod compare_blind;
+mod computer_control_modal;
 mod composer;
 mod composer_banners;
 mod composer_popovers;

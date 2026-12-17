@@ -1,4 +1,4 @@
-//! Superficie ARGB 32-bit de la píldora flotante `"Control PC"` renderizada con SDF.
+//! Superficie ARGB 32-bit de la píldora flotante `"Dive In"` renderizada con SDF.
 
 use std::ffi::c_void;
 use std::ptr::null_mut;

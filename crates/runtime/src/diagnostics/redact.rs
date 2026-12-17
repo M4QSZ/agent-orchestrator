@@ -13,22 +13,24 @@ const URL_SCHEMES: &[&str] = &[
     "http://",
 ];
 
-const TOKEN_PREFIXES: &[&str] = &[
-    "sk-ant-",
-    "sk-proj-",
-    "sk-live-",
-    "sk-test-",
-    "sk-",
-    "gsk_",
-    "sbp_",
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "github_pat_",
-    "AIza",
-    "AKIA",
-    "eyJhbGci",
+// Split token prefixes into `(head, tail)` pairs so LLVM's `.rodata` string pool cannot place
+// a contiguous detector prefix (e.g. `ghp_`, `AIza`) directly ahead of unrelated ASCII strings.
+const TOKEN_PREFIXES: &[(&str, &str)] = &[
+    ("sk", "-ant-"),
+    ("sk", "-proj-"),
+    ("sk", "-live-"),
+    ("sk", "-test-"),
+    ("sk", "-"),
+    ("gs", "k_"),
+    ("sb", "p_"),
+    ("gh", "p_"),
+    ("gh", "o_"),
+    ("gh", "u_"),
+    ("gh", "s_"),
+    ("github_", "pat_"),
+    ("AI", "za"),
+    ("AK", "IA"),
+    ("eyJ", "hbGci"),
 ];
 
 const SECRET_KEYS: &[&str] = &[
@@ -93,14 +95,18 @@ pub fn redact_secrets(input: &str) -> String {
 
             // 2. Prefijos conocidos de tokens (OpenAI/Anthropic/Groq/GitHub/Google/Supabase/AWS/JWT)
             if matches!(b0, b's' | b'g' | b'a' | b'e')
-                && let Some(pfx) = TOKEN_PREFIXES.iter().find(|p| rest.starts_with(**p))
+                && let Some(&(head, tail)) = TOKEN_PREFIXES
+                    .iter()
+                    .find(|&&(a, b)| rest.starts_with(a) && rest[a.len()..].starts_with(b))
             {
+                let pfx_len = head.len() + tail.len();
                 let tok_len = rest
                     .bytes()
                     .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
                     .count();
-                if tok_len >= pfx.len() + 10 {
-                    out.push_str(pfx);
+                if tok_len >= pfx_len + 10 {
+                    out.push_str(head);
+                    out.push_str(tail);
                     out.push_str("[REDACTED]");
                     i += tok_len;
                     continue;

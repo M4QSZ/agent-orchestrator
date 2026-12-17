@@ -308,6 +308,7 @@ impl Default for CdpFrameSnapshot {
 #[derive(Debug, Clone)]
 pub enum CdpCommand {
     Inspect(crate::browser_snapshot::Request),
+    EvalJs(String),
     Navigate(String),
     Back,
     Forward,
@@ -737,12 +738,73 @@ async fn run_cdp_loop(
                         let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Page.stopScreencast", json!({})).await;
                         break;
                     }
-                    Ok(CdpCommand::Inspect(request)) => {
-                        if send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({
-                            "expression": crate::browser_snapshot::READ_VISIBLE,
+                    Ok(CdpCommand::EvalJs(expr)) => {
+                        let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({
+                            "expression": expr,
                             "returnByValue": true
-                        })).await.is_ok() {
-                            inspection = Some((next_id, request));
+                        })).await;
+                    }
+                    Ok(CdpCommand::Inspect(request)) => {
+                        use crate::browser_snapshot::{
+                            BrowserCommand, CLEAR_OVERLAYS_JS, build_click_script,
+                            build_extract_markdown_script, build_inspect_script,
+                            build_scroll_script, build_type_script,
+                        };
+                        match request.command().clone() {
+                            BrowserCommand::Navigate { url } => {
+                                match send_cdp_method(&mut ws_tx, &mut next_id, "Page.navigate", json!({ "url": url })).await {
+                                    Ok(()) => {
+                                        if let Ok(mut g) = state.lock() {
+                                            g.current_url = url.clone();
+                                            g.error = None;
+                                        }
+                                        request.reply(&json!({ "ok": true, "url": url }).to_string());
+                                    }
+                                    Err(e) => {
+                                        request.reply(&json!({ "ok": false, "error": e }).to_string());
+                                    }
+                                }
+                            }
+                            BrowserCommand::Back => {
+                                let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({ "expression": "history.back()" })).await;
+                                request.reply(&json!({ "ok": true, "action": "back" }).to_string());
+                            }
+                            BrowserCommand::Forward => {
+                                let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({ "expression": "history.forward()" })).await;
+                                request.reply(&json!({ "ok": true, "action": "forward" }).to_string());
+                            }
+                            BrowserCommand::Reload => {
+                                let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Page.reload", json!({})).await;
+                                request.reply(&json!({ "ok": true, "action": "reload" }).to_string());
+                            }
+                            cmd => {
+                                let expr = match cmd {
+                                    BrowserCommand::Inspect { show_boxes, accent_hex } => {
+                                        build_inspect_script(show_boxes, accent_hex)
+                                    }
+                                    BrowserCommand::ClickElement { id, accent_hex } => {
+                                        build_click_script(id, accent_hex)
+                                    }
+                                    BrowserCommand::TypeInto { id, text, submit, accent_hex } => {
+                                        build_type_script(id, &text, submit, accent_hex)
+                                    }
+                                    BrowserCommand::ScrollPage { direction, amount } => {
+                                        build_scroll_script(&direction, amount)
+                                    }
+                                    BrowserCommand::ExtractMarkdown => build_extract_markdown_script(),
+                                    BrowserCommand::ClearOverlays => CLEAR_OVERLAYS_JS.to_string(),
+                                    BrowserCommand::Navigate { .. }
+                                    | BrowserCommand::Back
+                                    | BrowserCommand::Forward
+                                    | BrowserCommand::Reload => unreachable!(),
+                                };
+                                if send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({
+                                    "expression": expr,
+                                    "returnByValue": true
+                                })).await.is_ok() {
+                                    inspection = Some((next_id, request));
+                                }
+                            }
                         }
                     }
                     Ok(CdpCommand::Navigate(raw)) => {
@@ -822,7 +884,11 @@ async fn run_cdp_loop(
                         if inspection.as_ref().is_some_and(|(id, _)| val["id"].as_u64() == Some(*id))
                             && let Some((_, request)) = inspection.take()
                         {
-                            request.reply(&val["result"]["result"]["value"].to_string());
+                            let raw_reply = match val["result"]["result"]["value"].as_str() {
+                                Some(s) => s.to_string(),
+                                None => val["result"]["result"]["value"].to_string(),
+                            };
+                            request.reply(&raw_reply);
                             continue;
                         }
                         let method = val.get("method").and_then(Value::as_str).unwrap_or("");

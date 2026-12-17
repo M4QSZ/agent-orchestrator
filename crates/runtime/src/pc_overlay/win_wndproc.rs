@@ -4,7 +4,11 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
-use super::state::{abort_pc_control, now_ms, GLOW_WINDOW_CLASS, IDLE_TIMEOUT_MS, PILL_WINDOW_CLASS};
+use super::state::{
+    abort_pc_control, load_state, now_ms, CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS, IDLE_TIMEOUT_MS,
+    PILL_WINDOW_CLASS,
+};
+use super::win_cursor::CursorSurface;
 use super::win_ffi::{
     set_capture_exclusion, utf16_z, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
     GetModuleHandleW, GetSystemMetrics, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW,
@@ -18,8 +22,8 @@ use super::win_ffi::{
 };
 use super::win_glow::GlowSurface;
 use super::win_hook::{
-    current_action_label, install_esc_hook, uninstall_esc_hook, ACTION_LABEL, GLOW_HWND,
-    LAST_PULSE_MS, OVERLAY_ACTIVE, OVERLAY_THREAD_READY, PILL_HOVERED, PILL_HWND,
+    current_action_label, install_esc_hook, uninstall_esc_hook, ACTION_LABEL, CURSOR_HWND,
+    GLOW_HWND, LAST_PULSE_MS, OVERLAY_ACTIVE, OVERLAY_THREAD_READY, PILL_HOVERED, PILL_HWND,
     TRACKED_MAIN_HWND,
 };
 use super::win_pill::PillSurface;
@@ -27,6 +31,30 @@ use super::win_pill::PillSurface;
 thread_local! {
     static SURFACE: std::cell::RefCell<Option<GlowSurface>> = const { std::cell::RefCell::new(None) };
     static PILL_SURFACE: std::cell::RefCell<Option<PillSurface>> = const { std::cell::RefCell::new(None) };
+    static CURSOR_SURFACE: std::cell::RefCell<Option<CursorSurface>> = const { std::cell::RefCell::new(None) };
+}
+
+unsafe fn update_and_show_cursor(phase: f32) {
+    let cursor_hwnd = CURSOR_HWND.load(Ordering::Acquire);
+    if cursor_hwnd == 0 {
+        return;
+    }
+    let st = load_state();
+    unsafe {
+        if st.active && !st.aborted && st.custom_cursor_enabled && st.cursor_visible {
+            CURSOR_SURFACE.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if slot.is_none() {
+                    *slot = CursorSurface::create();
+                }
+                if let Some(cs) = slot.as_mut() {
+                    cs.paint_frame(cursor_hwnd, &st, phase);
+                }
+            });
+        } else {
+            ShowWindow(cursor_hwnd, SW_HIDE);
+        }
+    }
 }
 
 unsafe fn update_and_show_pill(pill: isize, screen_w: i32, phase: f32, ensure_topmost: bool) {
@@ -95,6 +123,7 @@ unsafe extern "system" fn glow_wnd_proc(
                 if pill != 0 {
                     update_and_show_pill(pill, sw, phase, !was_active || resized);
                 }
+                update_and_show_cursor(phase);
                 if !was_active {
                     install_esc_hook();
                     let _ = SetTimer(hwnd, TIMER_ANIM_ID, 33, 0);
@@ -111,8 +140,13 @@ unsafe extern "system" fn glow_wnd_proc(
                 if pill != 0 {
                     ShowWindow(pill, SW_HIDE);
                 }
+                let cursor = CURSOR_HWND.load(Ordering::Acquire);
+                if cursor != 0 {
+                    ShowWindow(cursor, SW_HIDE);
+                }
                 SURFACE.with(|cell| *cell.borrow_mut() = None);
                 PILL_SURFACE.with(|cell| *cell.borrow_mut() = None);
+                CURSOR_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 let main_hwnd = TRACKED_MAIN_HWND.load(Ordering::Acquire);
                 set_capture_exclusion(main_hwnd, false);
                 0
@@ -143,6 +177,7 @@ unsafe extern "system" fn glow_wnd_proc(
                             }
                         });
                     }
+                    update_and_show_cursor(phase);
                 }
                 0
             }
@@ -152,6 +187,7 @@ unsafe extern "system" fn glow_wnd_proc(
                 uninstall_esc_hook();
                 SURFACE.with(|cell| *cell.borrow_mut() = None);
                 PILL_SURFACE.with(|cell| *cell.borrow_mut() = None);
+                CURSOR_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 0
             }
             _ => DefWindowProcW(hwnd, msg, w_param, l_param),
@@ -223,6 +259,7 @@ fn ensure_overlay_thread() {
                 let hinst = GetModuleHandleW(null());
                 let glow_cls = utf16_z(GLOW_WINDOW_CLASS);
                 let pill_cls = utf16_z(PILL_WINDOW_CLASS);
+                let cursor_cls = utf16_z(CURSOR_WINDOW_CLASS);
 
                 let wc_glow = WNDCLASSEXW {
                     cb_size: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -240,6 +277,14 @@ fn ensure_overlay_thread() {
                 };
                 RegisterClassExW(&wc_pill);
 
+                let wc_cursor = WNDCLASSEXW {
+                    cb_size: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    style: 0, lpfn_wnd_proc: DefWindowProcW, cb_cls_extra: 0, cb_wnd_extra: 0,
+                    h_instance: hinst, h_icon: 0, h_cursor: 0, hbr_background: 0,
+                    lpsz_menu_name: null(), lpsz_class_name: cursor_cls.as_ptr(), h_icon_sm: 0,
+                };
+                RegisterClassExW(&wc_cursor);
+
                 let glow_hwnd = CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     glow_cls.as_ptr(), glow_cls.as_ptr(), WS_POPUP, 0, 0, 100, 100, 0, 0, hinst, null_mut(),
@@ -248,6 +293,10 @@ fn ensure_overlay_thread() {
                     WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     pill_cls.as_ptr(), pill_cls.as_ptr(), WS_POPUP, 0, 0, 400, 36, 0, 0, hinst, null_mut(),
                 );
+                let cursor_hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    cursor_cls.as_ptr(), cursor_cls.as_ptr(), WS_POPUP, 0, 0, 148, 148, 0, 0, hinst, null_mut(),
+                );
                 if glow_hwnd != 0 {
                     let _ = SetWindowDisplayAffinity(glow_hwnd, WDA_EXCLUDEFROMCAPTURE);
                     GLOW_HWND.store(glow_hwnd, Ordering::Release);
@@ -255,6 +304,10 @@ fn ensure_overlay_thread() {
                 if pill_hwnd != 0 {
                     let _ = SetWindowDisplayAffinity(pill_hwnd, WDA_EXCLUDEFROMCAPTURE);
                     PILL_HWND.store(pill_hwnd, Ordering::Release);
+                }
+                if cursor_hwnd != 0 {
+                    let _ = SetWindowDisplayAffinity(cursor_hwnd, WDA_EXCLUDEFROMCAPTURE);
+                    CURSOR_HWND.store(cursor_hwnd, Ordering::Release);
                 }
                 let _ = tx.send(());
 

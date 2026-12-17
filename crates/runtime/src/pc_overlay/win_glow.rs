@@ -80,6 +80,10 @@ impl GlowSurface {
             let thick: u32 = 16;
             let slice = std::slice::from_raw_parts_mut(self.bits, (w as usize) * (h as usize) * 4);
 
+            let (accent_hex, glow_hex) = super::state::current_theme_colors();
+            let (ar, ag, ab) = super::cursor_render::hex_to_rgb_f32(accent_hex);
+            let (gr, gg, gb) = super::cursor_render::hex_to_rgb_f32(glow_hex);
+
             let paint_px = |buf: &mut [u8], x: u32, y: u32, edge_dist: u32, phase: f32, pulse: f32| {
                 let base_alpha = compute_glow_edge_alpha(edge_dist, thick, pulse);
                 let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
@@ -95,9 +99,9 @@ impl GlowSurface {
                     + (y as f32 / h as f32) * std::f32::consts::PI
                     + phase;
                 let mix = 0.5 + 0.5 * angle.sin();
-                let r = 168.0 + 62.0 * mix;
-                let g = 170.0 + 60.0 * mix;
-                let b = 178.0 + 56.0 * mix;
+                let r = (ar * (1.0 - mix) + gr * mix) * 255.0;
+                let g = (ag * (1.0 - mix) + gg * mix) * 255.0;
+                let b = (ab * (1.0 - mix) + gb * mix) * 255.0;
                 let a_f = alpha as f32 / 255.0;
                 buf[idx] = (b * a_f).round() as u8;
                 buf[idx + 1] = (g * a_f).round() as u8;

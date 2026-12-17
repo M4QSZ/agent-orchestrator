@@ -82,7 +82,7 @@ impl VoiceRecorder {
 
         #[cfg(not(target_os = "windows"))]
         {
-            start_unix_recorder()
+            start_cpal_recorder().or_else(|_| start_unix_recorder())
         }
     }
 
@@ -95,6 +95,134 @@ impl VoiceRecorder {
         rx.recv()
             .map_err(|_| "No se pudo finalizar el archivo de audio.".to_string())?
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn write_pcm16_mono_wav(path: &Path, sample_rate: u32, pcm_le: &[u8]) -> Result<(), String> {
+    let data_len = pcm_le.len() as u32;
+    let riff_len = 36u32.saturating_add(data_len);
+    let byte_rate = sample_rate * 2;
+    let mut header = Vec::with_capacity(44 + pcm_le.len());
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&riff_len.to_le_bytes());
+    header.extend_from_slice(b"WAVE");
+    header.extend_from_slice(b"fmt ");
+    header.extend_from_slice(&16u32.to_le_bytes());
+    header.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    header.extend_from_slice(&1u16.to_le_bytes()); // mono
+    header.extend_from_slice(&sample_rate.to_le_bytes());
+    header.extend_from_slice(&byte_rate.to_le_bytes());
+    header.extend_from_slice(&2u16.to_le_bytes()); // block align
+    header.extend_from_slice(&16u16.to_le_bytes()); // bits/sample
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&data_len.to_le_bytes());
+    header.extend_from_slice(pcm_le);
+    std::fs::write(path, &header).map_err(|e| format!("No se pudo guardar WAV nativo: {e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn start_cpal_recorder() -> Result<VoiceRecorder, String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::{Arc, Mutex};
+
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let (stop_tx, stop_rx) = mpsc::channel::<mpsc::Sender<Result<PathBuf, String>>>();
+    let wav_path = temp_voice_wav_path();
+
+    std::thread::Builder::new()
+        .name("cockpit-voice-cpal".into())
+        .spawn(move || {
+            let host = cpal::default_host();
+            let Some(dev) = host.default_input_device() else {
+                let _ = ready_tx.send(Err("No default input device.".into()));
+                return;
+            };
+            let Ok(sup) = dev.default_input_config() else {
+                let _ = ready_tx.send(Err("Unsupported input config.".into()));
+                return;
+            };
+            let channels = sup.channels() as usize;
+            let in_rate = sup.sample_rate().0;
+            let config: cpal::StreamConfig = sup.config();
+            let pcm_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::with_capacity(64 * 1024)));
+            let buf_cb = Arc::clone(&pcm_buf);
+            let err_fn = |_| {};
+            let stream_res = match sup.sample_format() {
+                cpal::SampleFormat::F32 => dev.build_input_stream(
+                    &config,
+                    move |data: &[f32], _| {
+                        let chunk = crate::live_voice::resample::resample_f32_to_pcm16le(
+                            data, channels, in_rate, 16_000,
+                        );
+                        if let Ok(mut g) = buf_cb.lock()
+                            && g.len() < 16_000 * 2 * 120
+                        {
+                            g.extend_from_slice(&chunk);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I16 => dev.build_input_stream(
+                    &config,
+                    move |data: &[i16], _| {
+                        let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                        let chunk = crate::live_voice::resample::resample_f32_to_pcm16le(
+                            &f, channels, in_rate, 16_000,
+                        );
+                        if let Ok(mut g) = buf_cb.lock()
+                            && g.len() < 16_000 * 2 * 120
+                        {
+                            g.extend_from_slice(&chunk);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ),
+                _ => {
+                    let _ = ready_tx.send(Err("Unsupported cpal sample format.".into()));
+                    return;
+                }
+            };
+            let Ok(stream) = stream_res else {
+                let _ = ready_tx.send(Err("Failed to build cpal input stream.".into()));
+                return;
+            };
+            if stream.play().is_err() {
+                let _ = ready_tx.send(Err("Failed to start cpal capture.".into()));
+                return;
+            }
+            let _ = ready_tx.send(Ok(()));
+            if let Ok(reply) = stop_rx.recv() {
+                drop(stream);
+                let data = pcm_buf.lock().map(|g| g.clone()).unwrap_or_default();
+                let res = if data.len() < 640 {
+                    Err("Grabación demasiado corta.".into())
+                } else {
+                    write_pcm16_mono_wav(&wav_path, 16_000, &data).map(|()| wav_path)
+                };
+                let _ = reply.send(res);
+            }
+        })
+        .map_err(|e| format!("Error iniciando hilo cpal: {e}"))?;
+
+    ready_rx
+        .recv()
+        .map_err(|_| "Grabador cpal cerró inesperadamente.".to_string())??;
+    Ok(VoiceRecorder { stop_tx })
+}
+
+/// Attempts to execute a short spoken transcript as an instant local computer-control reflex (<10ms).
+/// Returns `Some(result)` if handled locally, or `None` when it should go to the AI model/chat.
+pub fn execute_quick_voice_command(
+    transcript: &str,
+    pc_control_enabled: bool,
+) -> Option<Result<String, String>> {
+    let reflex = crate::live_voice::voice_reflex::parse_voice_reflex(transcript)?;
+    if !pc_control_enabled && !matches!(reflex, crate::live_voice::voice_reflex::VoiceReflex::Abort) {
+        return None;
+    }
+    Some(crate::live_voice::voice_reflex::execute_voice_reflex(&reflex))
 }
 
 #[cfg(not(target_os = "windows"))]

@@ -167,7 +167,8 @@ impl AgentCockpitApp {
             return;
         }
         self.clear_browser_panel_state();
-        self.preview_tab = if NativeBrowserHost::is_supported() {
+        let sec = orchestrator_runtime::browser_snapshot::load_security_config();
+        self.preview_tab = if NativeBrowserHost::is_supported() && !sec.prefer_chrome_cdp {
             PreviewTab::NativeBrowser
         } else {
             PreviewTab::ChromeCdp
@@ -176,6 +177,36 @@ impl AgentCockpitApp {
         if self.preview_tab == PreviewTab::ChromeCdp {
             self.refresh_cdp_pages(cfg!(target_os = "linux"), cx);
         }
+    }
+
+    pub(in crate::app) fn switch_browser_engine(
+        &mut self,
+        next: PreviewTab,
+        auto_launch_cdp: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preview_tab == next {
+            if next == PreviewTab::ChromeCdp && auto_launch_cdp {
+                self.refresh_cdp_pages(true, cx);
+            }
+            return;
+        }
+        if next != PreviewTab::NativeBrowser {
+            self.native_browser.hide_all();
+        }
+        self.preview_tab = next;
+        match next {
+            PreviewTab::ChromeCdp => {
+                self.refresh_cdp_pages(auto_launch_cdp, cx);
+            }
+            PreviewTab::LocalApps => {
+                self.refresh_preview_targets(cx);
+            }
+            PreviewTab::NativeBrowser => {
+                self.native_browser.active.host.retry_initial_tab();
+            }
+        }
+        cx.notify();
     }
 
     fn deactivate_browser(&mut self) {
@@ -472,6 +503,11 @@ impl AgentCockpitApp {
     fn browser_profile_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let active = self.browser_reader_thread().is_some();
         let epoch = self.native_browser.epoch;
+        let pal = crate::theme::current_palette();
+        let sec = orchestrator_runtime::browser_snapshot::load_security_config();
+        let boxes_on = sec.show_bounding_boxes;
+        let tab_now = self.preview_tab;
+        let native_ok = NativeBrowserHost::is_supported();
         let name = match self.native_browser.active.profile {
             BrowserProfile::Cockpit => "Cockpit",
             BrowserProfile::Assistant => self.active_bot().display_name(),
@@ -479,63 +515,242 @@ impl AgentCockpitApp {
         let label = format!("{} · {name}", crate::i18n::t("Profile", "Perfil"));
         let help = if !self.pc_control {
             crate::i18n::t(
-                "Enable PC Control to share visible text with this chat.",
-                "Activa Control de PC para compartir el texto visible con este chat.",
+                "Enable Dive In Mode to allow DOM Vision & AI browser actions.",
+                "Activa Modo Dive In para habilitar Visión DOM y acciones de IA.",
             )
         } else if !self.can_share_browser() {
             crate::i18n::t(
-                "Open a local chat with editing permissions to share this tab.",
-                "Abre un chat local con permiso de edición para compartir esta pestaña.",
+                "Open a local chat with editing permissions to enable AI browser control.",
+                "Abre un chat local con permiso de edición para habilitar el control IA.",
+            )
+        } else if active {
+            crate::i18n::t(
+                "AI Control is active (DOM Vision [1][2][3]). Click 'Take Over' anytime to pause AI and browse/sign in manually.",
+                "Control IA activo (Visión DOM [1][2][3]). Pulsa 'Tomar control' cuando quieras pausar a la IA y navegar o iniciar sesión manualmente.",
             )
         } else {
             crate::i18n::t(
-                "Only this chat can read visible tab text. Close the panel, switch chats or click again to stop.",
-                "Solo este chat puede leer el texto visible. Cierra el panel, cambia de chat o pulsa de nuevo para dejar de compartir.",
+                "Manual mode: AI cannot read or click this tab. Click 'AI Control' to let this chat use DOM Vision tools.",
+                "Modo manual: la IA no puede leer ni hacer clic aquí. Pulsa 'Control IA' para autorizar Visión DOM a este chat.",
             )
         };
         let profile_info = format!("{label}\n{}\n{help}", crate::i18n::t(
-            "Each profile keeps its own sign-ins on this device while sites allow it.",
-            "Cada perfil guarda sus propias sesiones en este equipo mientras el sitio lo permita.",
+            "WebView keeps isolated persistent sessions; switch to Chrome CDP anytime to reuse your logged-in Chrome sessions.",
+            "WebView guarda sesiones persistentes aisladas; cambia a Chrome CDP cuando quieras reutilizar tus sesiones ya abiertas en Chrome.",
         ));
         h_flex()
             .w_full()
             .min_w_0()
-            .gap_2()
+            .flex_wrap()
+            .gap_1()
             .items_center()
+            .justify_between()
             .child(
-                div()
-                    .id("browser-profile")
-                    .flex_1()
-                    .min_w_0()
-                    .px_1()
-                    .truncate()
-                    .text_size(ui_px(11.))
-                    .text_color(cx.theme().muted_foreground)
-                    .tooltip(move |w, cx| make_wrapped_tooltip(profile_info.clone(), w, cx))
-                    .child(label),
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .when(native_ok, |row| {
+                        row.child(
+                            Button::new("browser-eng-webview")
+                                .xsmall()
+                                .rounded_full()
+                                .when(tab_now == PreviewTab::NativeBrowser, |b| b.primary())
+                                .when(tab_now != PreviewTab::NativeBrowser, |b| b.ghost())
+                                .label("WebView")
+                                .tooltip(crate::i18n::t(
+                                    "Embedded native WebView (60fps, isolated persistent profile)",
+                                    "WebView nativo embebido (60fps, perfil persistente aislado)",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.switch_browser_engine(PreviewTab::NativeBrowser, false, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("browser-eng-cdp")
+                            .xsmall()
+                            .rounded_full()
+                            .when(tab_now == PreviewTab::ChromeCdp, |b| b.primary())
+                            .when(tab_now != PreviewTab::ChromeCdp, |b| b.ghost())
+                            .label("Chrome CDP")
+                            .tooltip(crate::i18n::t(
+                                "Attach to live Chrome (:9222 / Work Chrome :9223) with your real signed-in sessions (zero auth issues)",
+                                "Conecta con Chrome real (:9222 / Chrome Trabajo :9223) con tus sesiones ya iniciadas (cero problemas de auth)",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.switch_browser_engine(PreviewTab::ChromeCdp, true, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("browser-eng-local")
+                            .xsmall()
+                            .rounded_full()
+                            .when(tab_now == PreviewTab::LocalApps, |b| b.primary())
+                            .when(tab_now != PreviewTab::LocalApps, |b| b.ghost())
+                            .label(crate::i18n::t("Local", "Local"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.switch_browser_engine(PreviewTab::LocalApps, false, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("browser-profile")
+                            .px_1()
+                            .truncate()
+                            .text_size(ui_px(10.5))
+                            .text_color(cx.theme().muted_foreground)
+                            .tooltip(move |w, cx| make_wrapped_tooltip(profile_info.clone(), w, cx))
+                            .child(name.to_string()),
+                    ),
             )
             .child(
-                Button::new("browser-reader")
-                    .xsmall()
-                    .ghost()
-                    .label(if active {
-                        crate::i18n::t("Stop sharing", "Dejar de compartir")
-                    } else {
-                        crate::i18n::t("Share with AI", "Compartir con IA")
-                    })
-                    .when(active, |b| b.primary())
-                    .disabled(!self.can_share_browser())
-                    .tooltip(help)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.browser_scope_is_current(epoch) {
-                            this.native_browser.reader = if active || !this.can_share_browser() {
-                                None
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("browser-boxes-toggle")
+                            .xsmall()
+                            .rounded_full()
+                            .when(boxes_on, |b| b.outline())
+                            .when(!boxes_on, |b| b.ghost())
+                            .label("[1]")
+                            .tooltip(crate::i18n::t(
+                                "Toggle numbered DOM Vision bounding boxes ([1], [2], [3]) on interactive elements",
+                                "Mostrar u ocultar cajas numeradas de Visión DOM ([1], [2], [3]) sobre elementos interactivos",
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let mut cfg = orchestrator_runtime::browser_snapshot::load_security_config();
+                                cfg.show_bounding_boxes = !cfg.show_bounding_boxes;
+                                let next = cfg.show_bounding_boxes;
+                                let _ = orchestrator_runtime::browser_snapshot::save_security_config(&cfg);
+                                let accent = crate::theme::current_palette().primary_hex;
+                                match this.preview_tab {
+                                    PreviewTab::NativeBrowser => {
+                                        this.native_browser.active.host.set_boxes_visible(next, accent);
+                                    }
+                                    PreviewTab::ChromeCdp => {
+                                        if let Some(ref sess) = this.cdp_session {
+                                            let js = if next {
+                                                orchestrator_runtime::browser_snapshot::build_inspect_script(true, accent)
+                                            } else {
+                                                orchestrator_runtime::browser_snapshot::CLEAR_OVERLAYS_JS.to_string()
+                                            };
+                                            sess.send(CdpCommand::EvalJs(js));
+                                        }
+                                    }
+                                    PreviewTab::LocalApps => {}
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("browser-reader")
+                            .xsmall()
+                            .rounded_full()
+                            .when(active, |b| b.primary())
+                            .when(!active, |b| b.outline())
+                            .label(if active {
+                                crate::i18n::t("Take Over", "Tomar control")
                             } else {
-                                this.active_thread.map(Arc::new)
-                            };
-                            cx.notify();
-                        }
-                    })),
+                                crate::i18n::t("AI Control", "Control IA")
+                            })
+                            .disabled(!self.can_share_browser())
+                            .tooltip(help)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.browser_scope_is_current(epoch) {
+                                    let revoking = active || !this.can_share_browser();
+                                    this.native_browser.reader = if revoking {
+                                        None
+                                    } else {
+                                        this.active_thread.map(Arc::new)
+                                    };
+                                    if revoking {
+                                        this.native_browser.active.host.set_boxes_visible(false, pal.primary_hex);
+                                        if let Some(ref sess) = this.cdp_session {
+                                            sess.send(CdpCommand::EvalJs(
+                                                orchestrator_runtime::browser_snapshot::CLEAR_OVERLAYS_JS.to_string(),
+                                            ));
+                                        }
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            )
+    }
+
+    fn auth_handoff_bar(&self, gate: &'static str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pal = crate::theme::current_palette();
+        let active = self.browser_reader_thread().is_some();
+        let on_cdp = self.preview_tab == PreviewTab::ChromeCdp;
+        let msg = match gate {
+            "payment" => crate::i18n::t(
+                "Payment page detected — complete checkout manually.",
+                "Página de pago detectada — completa el pago manualmente.",
+            ),
+            "captcha" => crate::i18n::t(
+                "Verification challenge detected — complete it manually.",
+                "Verificación humana detectada — complétala manualmente.",
+            ),
+            _ => crate::i18n::t(
+                "Sign-in page — sign in here or switch to Chrome CDP (your logged-in sessions).",
+                "Inicio de sesión — inicia aquí o cambia a Chrome CDP (tus sesiones ya abiertas).",
+            ),
+        };
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_1p5()
+            .px_2()
+            .py_1()
+            .rounded(crate::theme::radius::control())
+            .bg(crate::theme::rgba_with_alpha(pal.warn_hex, 0.12))
+            .border_1()
+            .border_color(crate::theme::rgba_with_alpha(pal.warn_hex, 0.35))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(ui_px(10.5))
+                    .text_color(cx.theme().foreground)
+                    .child(msg),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .when(!on_cdp, |r| {
+                        r.child(
+                            Button::new("browser-auth-cdp")
+                                .xsmall()
+                                .outline()
+                                .rounded_full()
+                                .label(crate::i18n::t("Use Chrome CDP", "Usar Chrome CDP"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.switch_browser_engine(PreviewTab::ChromeCdp, true, cx);
+                                })),
+                        )
+                    })
+                    .when(active, |r| {
+                        r.child(
+                            Button::new("browser-auth-pause")
+                                .xsmall()
+                                .primary()
+                                .rounded_full()
+                                .label(crate::i18n::t("Take Over", "Tomar control"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.native_browser.reader = None;
+                                    this.native_browser.active.host.set_boxes_visible(
+                                        false,
+                                        crate::theme::current_palette().primary_hex,
+                                    );
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
     }
 
@@ -546,7 +761,7 @@ impl AgentCockpitApp {
         let task = cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(400))
+                    .timer(std::time::Duration::from_millis(160))
                     .await;
                 let grant = weak.read_with(cx, |this, _| {
                     this.native_browser.reader.as_ref().map(Arc::downgrade)
@@ -572,8 +787,7 @@ impl AgentCockpitApp {
                                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                                 PreviewTab::NativeBrowser if this.native_browser_should_be_visible()
                                     && this.native_browser.active.host.has_visible_tab() => this.native_browser.active.host.inspect(request),
-                                #[cfg(target_os = "linux")]
-                                PreviewTab::ChromeCdp if this.cdp_frame_image.is_some() => {
+                                PreviewTab::ChromeCdp => {
                                     if let Some(ref session) = this.cdp_session {
                                         session.send(CdpCommand::Inspect(request));
                                     }
@@ -683,6 +897,7 @@ impl AgentCockpitApp {
     pub(crate) fn release_runtime_resources_on_exit(&mut self) {
         self.deactivate_browser();
         self.embedded_terminal = None;
+        orchestrator_runtime::pc_overlay::hide_native_overlay_on_main_thread();
     }
 
     pub(in crate::app) fn refresh_cdp_pages(&mut self, auto_launch: bool, cx: &mut Context<Self>) {
@@ -1154,10 +1369,10 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let tab = if NativeBrowserHost::is_supported() {
-            PreviewTab::NativeBrowser
-        } else {
+        let tab = if self.preview_tab == PreviewTab::NativeBrowser && !NativeBrowserHost::is_supported() {
             PreviewTab::ChromeCdp
+        } else {
+            self.preview_tab
         };
 
         v_flex()
@@ -1345,6 +1560,7 @@ impl AgentCockpitApp {
             .collect();
 
         let canva = native_browser::canva_browser_target(&active_url);
+        let auth_gate = orchestrator_runtime::browser_snapshot::detect_auth_or_payment_url(&active_url);
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
         let close_on_left = cfg!(target_os = "windows") || win_ctrl_pad > 0.0;
         let close_btn = || {
@@ -1478,6 +1694,7 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.browser_profile_bar(cx))
+            .when_some(auth_gate, |col, gate| col.child(self.auth_handoff_bar(gate, cx)))
             .when_some(canva, |col, target| col.child(self.canva_browser_action(target, cx)))
             .when(self.native_browser.show_sign_in_hint, |col| {
                 col.child(
@@ -1769,6 +1986,10 @@ impl AgentCockpitApp {
                     ),
             )
             .child(self.browser_profile_bar(cx))
+            .when_some(
+                orchestrator_runtime::browser_snapshot::detect_auth_or_payment_url(&current_url),
+                |col, gate| col.child(self.auth_handoff_bar(gate, cx)),
+            )
             .when_some(canva.clone(), |col, target| col.child(self.canva_browser_action(target, cx)))
             .child(
                 // Fila de estado + acciones rápidas (Abrir Chrome, Al chat, Desacoplar)
@@ -2045,16 +2266,26 @@ impl AgentCockpitApp {
             })
             .collect();
 
-        div()
-            .id("preview-panel-scroll")
+        v_flex()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .p_3()
+            .w_full()
+            .px_2p5()
+            .pt_1p5()
+            .pb_2p5()
+            .gap_1p5()
+            .child(self.browser_profile_bar(cx))
             .child(
-                v_flex()
-                    .w_full()
-                    .gap_3()
+                div()
+                    .id("preview-panel-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_1()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_3()
                     .when_some(self.preview_snapshot_path.clone(), |col, snap_path| {
                         let attach_path = snap_path.clone();
                         let win_label = self
@@ -2159,6 +2390,7 @@ impl AgentCockpitApp {
                             })
                             .children(target_rows),
                     ),
+                ),
             )
     }
 

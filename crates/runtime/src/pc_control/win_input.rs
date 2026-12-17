@@ -52,15 +52,16 @@ pub(super) fn mouse_action(
     end_y: Option<i32>,
     scroll_delta: i32,
 ) -> Result<(), String> {
-    let lbl = match action {
-        MouseAction::Move => format!("Moviendo cursor ({x}, {y})"),
-        MouseAction::Click => format!("Clic en ({x}, {y})"),
-        MouseAction::DoubleClick => format!("Doble clic en ({x}, {y})"),
-        MouseAction::RightClick => format!("Clic derecho en ({x}, {y})"),
-        MouseAction::Drag => format!("Arrastrando desde ({x}, {y})"),
-        MouseAction::Scroll => "Desplazando pantalla".to_string(),
+    let (action_tag, lbl, is_click) = match action {
+        MouseAction::Move => ("move", format!("Moviendo cursor ({x}, {y})"), false),
+        MouseAction::Click => ("click", format!("Clic en ({x}, {y})"), true),
+        MouseAction::DoubleClick => ("double_click", format!("Doble clic en ({x}, {y})"), true),
+        MouseAction::RightClick => ("right_click", format!("Clic derecho en ({x}, {y})"), true),
+        MouseAction::Drag => ("drag", format!("Arrastrando desde ({x}, {y})"), true),
+        MouseAction::Scroll => ("scroll", "Desplazando pantalla".to_string(), false),
     };
     crate::pc_overlay::begin_pc_action(&lbl)?;
+    crate::pc_overlay::set_cursor_target(x, y, None, action_tag, is_click);
     ensure_dpi_aware();
     slip_cockpit_behind_target_at(x, y);
     crate::pc_overlay::check_not_aborted()?;

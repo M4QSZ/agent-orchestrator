@@ -117,6 +117,7 @@ impl AgentCockpitApp {
         let ctx = LiveVoiceContext {
             thread_id: self.active_thread.map(|id| id.to_string()),
             working_dir: self.current_project(),
+            pc_control_enabled: self.pc_control && self.live_voice.config.voice_computer_control,
         };
         let cfg = self.live_voice.config.clone();
         match live_voice::start_session(cfg.clone(), ctx) {
@@ -286,6 +287,7 @@ impl AgentCockpitApp {
             h.send(LiveVoiceCommand::UpdateContext {
                 thread_id: self.active_thread.map(|id| id.to_string()),
                 working_dir: self.current_project(),
+                pc_control_enabled: self.pc_control && self.live_voice.config.voice_computer_control,
             });
         }
     }

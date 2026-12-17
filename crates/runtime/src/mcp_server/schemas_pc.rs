@@ -8,7 +8,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             json!({
                 "name": "pc_ui_tree",
                 "annotations": {"readOnlyHint": true},
-                "description": "Desktop accessibility tree on Windows, macOS and Linux: inspect native app buttons, inputs, text, and exact click centers (cx,cy) in ~200 tokens BEFORE taking a screenshot.",
+                "description": "Fast Accessibility-tree-first desktop inspector (Windows UIA, macOS AX, Linux AT-SPI2): returns numbered interactive controls (#1, #2, #3...) with role, label, bounds, and exact click centers in ~200 tokens WITHOUT screenshots. Pass `#id` directly to `pc_act`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -19,17 +19,18 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_act",
-                "description": "Locate a desktop control by name or accessibility ID and perform click/double_click/right_click/type without fragile coordinates.",
+                "description": "Act on a desktop UI control by numeric `#id` from `pc_ui_tree` (e.g. '#4') or by name/automation_id without screenshots. Flies Cockpit's glowing cursor to the element, highlights its bounds, and supports click/double_click/right_click/hover/focus/scroll/type/clear_and_type.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "target": { "type": "string", "description": "Control name or automation_id substring (e.g. 'Guardar', 'Export')." },
-                        "action": { "type": "string", "enum": ["click", "double_click", "right_click", "type"], "description": "Default 'click'." },
-                        "text": { "type": "string", "description": "Text to type when action='type'." },
-                        "control_type": { "type": "string", "description": "Optional UIA type filter (Button, Edit, MenuItem, TabItem)." },
-                        "window": { "type": "string", "description": "Optional window title substring." }
-                    },
-                    "required": ["target"]
+                        "target": { "type": "string", "description": "Element ref '#id' from pc_ui_tree (fastest) OR control name/automation_id substring (e.g. '#3', 'Save', 'Search')." },
+                        "ref_id": { "type": "integer", "description": "Optional numeric element ID from pc_ui_tree (alternative to passing '#id' in target)." },
+                        "action": { "type": "string", "enum": ["click", "double_click", "right_click", "hover", "focus", "scroll", "type", "clear_and_type"], "description": "Default 'click'." },
+                        "text": { "type": "string", "description": "Text to type when action is 'type'/'clear_and_type', or integer scroll delta when action is 'scroll'." },
+                        "control_type": { "type": "string", "description": "Optional UIA/AX type filter (Button, Edit, TextField, MenuItem, TabItem)." },
+                        "window": { "type": "string", "description": "Optional window title substring." },
+                        "confirm": { "type": "boolean", "description": "Set true only after explicit user confirmation for destructive or payment actions." }
+                    }
                 }
             }),
             json!({

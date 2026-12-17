@@ -251,6 +251,7 @@ async fn run_session_loop(
     if let Some((lic, sid, started)) = managed_session_info.take() {
         crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());
     }
+    crate::pc_overlay::set_voice_cursor_pulse(false);
     audio.clear_playback();
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));
 }
@@ -301,6 +302,7 @@ async fn run_single_ws(
                     Ok(LiveVoiceCommand::SetMicActive(on)) => {
                         let was_on = std::mem::replace(mic_active, on);
                         audio.set_mic_enabled(on);
+                        crate::pc_overlay::set_voice_cursor_pulse(on && cfg.voice_computer_control);
                         if was_on && !on && setup_complete {
                             let _ = ws_tx.send(Message::Text(build_audio_stream_end_message().to_string().into())).await;
                         }
@@ -321,10 +323,22 @@ async fn run_single_ws(
                         cfg.speaker_echo_guard = guard;
                         audio.set_echo_guard(guard);
                     }
-                    Ok(LiveVoiceCommand::UpdateContext { thread_id, working_dir }) => {
+                    Ok(LiveVoiceCommand::SetComputerControl(on)) => {
+                        cfg.voice_computer_control = on;
+                        if let Ok(mut g) = shared_ctx.lock() {
+                            g.pc_control_enabled = on;
+                        }
+                        crate::pc_overlay::set_voice_cursor_pulse(on && *mic_active);
+                    }
+                    Ok(LiveVoiceCommand::UpdateContext {
+                        thread_id,
+                        working_dir,
+                        pc_control_enabled,
+                    }) => {
                         if let Ok(mut g) = shared_ctx.lock() {
                             g.thread_id = thread_id;
                             g.working_dir = working_dir;
+                            g.pc_control_enabled = pc_control_enabled && cfg.voice_computer_control;
                         }
                     }
                 }
@@ -371,13 +385,24 @@ async fn run_single_ws(
                     match dir {
                         ServerDirective::SetupComplete => {
                             setup_complete = true;
+                            crate::pc_overlay::set_voice_cursor_pulse(*mic_active && cfg.voice_computer_control);
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                         }
                         ServerDirective::AudioPcm24k(bytes) => {
                             audio.push_pcm24k(&bytes);
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Speaking));
                         }
-                        ServerDirective::InputTranscript(txt) => { let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(txt)); }
+                        ServerDirective::InputTranscript(txt) => {
+                            if cfg.voice_fast_reflexes
+                                && super::voice_reflex::is_emergency_stop_utterance(&txt)
+                            {
+                                crate::pc_overlay::abort_pc_control("Voz en Vivo: detener");
+                                let _ = ev_tx.send(LiveVoiceEvent::Notice(
+                                    "Emergency voice stop triggered.".into(),
+                                ));
+                            }
+                            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(txt));
+                        }
                         ServerDirective::OutputTranscript(txt) => { let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(txt)); }
                         ServerDirective::Interrupted => {
                             audio.clear_playback();

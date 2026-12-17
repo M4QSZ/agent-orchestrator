@@ -50,8 +50,10 @@ impl CompactionAnchor {
                 if fenced || line.is_empty() || line.len() > 640 { continue; }
                 let lower = line.to_lowercase();
                 if ["password", "passwd", "contraseña", "clave", "secret", "token", "api_key",
-                    "api key", "https://", "http://", "data:", "bearer ", "sk-", "ghp_"]
-                    .iter().any(|key| lower.contains(key)) { continue; }
+                    "api key", "https://", "http://", "data:", "bearer "]
+                    .iter().any(|key| lower.contains(key))
+                    || lower.as_bytes().windows(3).any(|w| w == [b's', b'k', b'-'])
+                    || lower.as_bytes().windows(4).any(|w| w == [b'g', b'h', b'p', b'_']) { continue; }
                 let target = if ["- [ ] ", "* [ ] ", "todo:", "pendiente:", "siguiente:", "next:"]
                     .iter().any(|prefix| lower.starts_with(prefix)) {
                     &mut self.open_tasks

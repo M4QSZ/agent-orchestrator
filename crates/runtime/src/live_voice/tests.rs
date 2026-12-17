@@ -22,6 +22,8 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
         mode: LiveVoiceMode::PushToTalk,
         api_key: String::new(),
         speaker_echo_guard: true,
+        voice_computer_control: true,
+        voice_fast_reflexes: true,
     };
     let msg = build_setup_message(&cfg, Some("resume-handle-42"));
     let setup = &msg["setup"];
@@ -39,6 +41,47 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
     let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
     let dispatch = decls.iter().find(|d| d["name"] == "dispatch_to_cockpit").unwrap();
     assert_eq!(dispatch["behavior"], "NON_BLOCKING");
+    assert!(decls.iter().any(|d| d["name"] == "pc_inspect_screen"));
+    assert!(decls.iter().any(|d| d["name"] == "pc_act"));
+    assert!(decls.iter().any(|d| d["name"] == "browser_act"));
+    assert!(decls.iter().any(|d| d["name"] == "pc_stop"));
+}
+
+#[test]
+fn voice_reflex_parses_bilingual_fast_commands_without_false_positives() {
+    use super::voice_reflex::{VoiceReflex, is_emergency_stop_utterance, parse_voice_reflex};
+
+    assert!(is_emergency_stop_utterance("Stop!"));
+    assert!(is_emergency_stop_utterance("¡Para!"));
+    assert!(is_emergency_stop_utterance("detente."));
+    assert_eq!(parse_voice_reflex("stop"), Some(VoiceReflex::Abort));
+    assert_eq!(parse_voice_reflex("scroll down"), Some(VoiceReflex::Scroll { delta: -6 }));
+    assert_eq!(parse_voice_reflex("sube"), Some(VoiceReflex::Scroll { delta: 6 }));
+    assert!(matches!(
+        parse_voice_reflex("open Chrome"),
+        Some(VoiceReflex::LaunchApp { .. })
+    ));
+    assert!(matches!(
+        parse_voice_reflex("cambia a Safari"),
+        Some(VoiceReflex::FocusWindow { ref query }) if query == "Safari"
+    ));
+    assert_eq!(
+        parse_voice_reflex("click #4"),
+        Some(VoiceReflex::ClickTarget { target: "#4".into() })
+    );
+    assert_eq!(
+        parse_voice_reflex("haz clic en Guardar"),
+        Some(VoiceReflex::ClickTarget { target: "Guardar".into() })
+    );
+    assert_eq!(
+        parse_voice_reflex("escribe hola mundo"),
+        Some(VoiceReflex::TypeText { text: "hola mundo".into() })
+    );
+    // Conversational sentences must NOT trigger reflexes so the model handles them cleanly.
+    assert_eq!(
+        parse_voice_reflex("open a discussion about how we should refactor the authentication module"),
+        None
+    );
 }
 
 #[test]

@@ -20,23 +20,98 @@ pub const WM_PC_CONTROL_STOP: u32 = 0x8000 + 106;
 pub const TRAY_WINDOW_CLASS: &str = "CockpitSystemTrayWindow";
 pub const GLOW_WINDOW_CLASS: &str = "CockpitPcGlowOverlay";
 pub const PILL_WINDOW_CLASS: &str = "CockpitPcControlPill";
+pub const CURSOR_WINDOW_CLASS: &str = "CockpitPcCursorOverlay";
 
 const STATE_FILE: &str = "pc_control_state.json";
 pub(super) const IDLE_TIMEOUT_MS: i64 = 12_000;
 
 static COCKPIT_HWND: AtomicIsize = AtomicIsize::new(0);
 static COCKPIT_PID: AtomicU32 = AtomicU32::new(0);
+static THEME_ACCENT_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_ACCENT_HEX);
+static THEME_GLOW_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_GLOW_HEX);
 
-/// Estado persistido de la sesión activa de Control PC.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_accent_hex() -> u32 {
+    super::cursor_render::DEFAULT_CURSOR_ACCENT_HEX
+}
+
+fn default_glow_hex() -> u32 {
+    super::cursor_render::DEFAULT_CURSOR_GLOW_HEX
+}
+
+/// Estado persistido de la sesión activa de Control PC, cursor animado y colores del tema.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PcControlState {
+    #[serde(default)]
     pub active: bool,
+    #[serde(default)]
     pub action_label: String,
+    #[serde(default)]
     pub updated_at_ms: i64,
+    #[serde(default)]
     pub aborted: bool,
+    #[serde(default)]
     pub abort_reason: Option<String>,
+    #[serde(default)]
     pub cockpit_hwnd: usize,
+    #[serde(default)]
     pub cockpit_pid: u32,
+    #[serde(default)]
+    pub cursor_x: i32,
+    #[serde(default)]
+    pub cursor_y: i32,
+    #[serde(default)]
+    pub cursor_visible: bool,
+    #[serde(default)]
+    pub click_seq: u64,
+    #[serde(default)]
+    pub cursor_action: String,
+    #[serde(default)]
+    pub target_rect: Option<[i32; 4]>,
+    #[serde(default = "default_accent_hex")]
+    pub theme_accent_hex: u32,
+    #[serde(default = "default_glow_hex")]
+    pub theme_glow_hex: u32,
+    #[serde(default = "default_true")]
+    pub theme_is_dark: bool,
+    #[serde(default = "default_true")]
+    pub custom_cursor_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cursor_glow_enabled: bool,
+    #[serde(default = "default_true")]
+    pub confirm_destructive: bool,
+    #[serde(default)]
+    pub voice_active: bool,
+}
+
+impl Default for PcControlState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            action_label: String::new(),
+            updated_at_ms: 0,
+            aborted: false,
+            abort_reason: None,
+            cockpit_hwnd: 0,
+            cockpit_pid: 0,
+            cursor_x: 0,
+            cursor_y: 0,
+            cursor_visible: false,
+            click_seq: 0,
+            cursor_action: String::new(),
+            target_rect: None,
+            theme_accent_hex: default_accent_hex(),
+            theme_glow_hex: default_glow_hex(),
+            theme_is_dark: true,
+            custom_cursor_enabled: true,
+            cursor_glow_enabled: true,
+            confirm_destructive: true,
+            voice_active: false,
+        }
+    }
 }
 
 fn state_path() -> PathBuf {
@@ -66,8 +141,119 @@ fn save_state(state: &PcControlState) {
 pub fn is_internal_overlay_class(class_name: &str) -> bool {
     matches!(
         class_name,
-        GLOW_WINDOW_CLASS | PILL_WINDOW_CLASS | TRAY_WINDOW_CLASS
+        GLOW_WINDOW_CLASS | PILL_WINDOW_CLASS | TRAY_WINDOW_CLASS | CURSOR_WINDOW_CLASS
     )
+}
+
+/// Sincroniza el color de acento y resplandor del tema activo de Cockpit hacia el cursor y overlay.
+pub fn set_theme_colors(accent_hex: u32, is_dark: bool) {
+    let accent = accent_hex & 0x00ff_ffff;
+    let glow = super::cursor_render::derive_glow_hex(accent);
+    THEME_ACCENT_HEX.store(accent, Ordering::Release);
+    THEME_GLOW_HEX.store(glow, Ordering::Release);
+    let mut st = load_state();
+    if st.theme_accent_hex != accent || st.theme_glow_hex != glow || st.theme_is_dark != is_dark {
+        st.theme_accent_hex = accent;
+        st.theme_glow_hex = glow;
+        st.theme_is_dark = is_dark;
+        save_state(&st);
+    }
+}
+
+/// Devuelve `(accent_hex, glow_hex)` del tema sincronizado.
+pub fn current_theme_colors() -> (u32, u32) {
+    let a = THEME_ACCENT_HEX.load(Ordering::Acquire);
+    let g = THEME_GLOW_HEX.load(Ordering::Acquire);
+    if a != 0 {
+        return (a, g);
+    }
+    let st = load_state();
+    (st.theme_accent_hex, st.theme_glow_hex)
+}
+
+/// Actualiza las preferencias persistidas del cursor personalizado de Cockpit y seguridad.
+pub fn set_cursor_preferences(
+    custom_cursor_enabled: bool,
+    cursor_glow_enabled: bool,
+    confirm_destructive: bool,
+) {
+    let mut st = load_state();
+    if st.custom_cursor_enabled != custom_cursor_enabled
+        || st.cursor_glow_enabled != cursor_glow_enabled
+        || st.confirm_destructive != confirm_destructive
+    {
+        st.custom_cursor_enabled = custom_cursor_enabled;
+        st.cursor_glow_enabled = cursor_glow_enabled;
+        st.confirm_destructive = confirm_destructive;
+        save_state(&st);
+    }
+}
+
+/// Actualiza si Voz en Vivo está controlando/escuchando activamente para pulsar el halo del cursor.
+pub fn set_voice_cursor_pulse(active: bool) {
+    let mut st = load_state();
+    if st.voice_active != active {
+        st.voice_active = active;
+        save_state(&st);
+    }
+}
+
+/// Mueve el cursor animado de Cockpit al destino `(x, y)` (en coordenadas de pantalla top-left),
+/// opcionalmente destacando un rectángulo de control accesible `[x, y, w, h]` y disparando onda de clic.
+pub fn set_cursor_target(
+    x: i32,
+    y: i32,
+    target_rect: Option<[i32; 4]>,
+    action_kind: &str,
+    is_click: bool,
+) {
+    let mut st = load_state();
+    if st.aborted {
+        return;
+    }
+    st.active = true;
+    st.cursor_visible = st.custom_cursor_enabled;
+    st.cursor_x = x;
+    st.cursor_y = y;
+    st.target_rect = target_rect;
+    st.cursor_action = action_kind.chars().take(24).collect();
+    if is_click {
+        st.click_seq = st.click_seq.saturating_add(1);
+    }
+    st.updated_at_ms = now_ms();
+    save_state(&st);
+
+    #[cfg(target_os = "windows")]
+    {
+        if !win_ffi::send_pulse_to_tray() {
+            win_wndproc::activate_local_overlay(0, &st.action_label);
+        }
+    }
+}
+
+/// Ejecuta una demostración corta del cursor con resplandor en pantalla (sin hacer clic real).
+pub fn trigger_cursor_demo(x: i32, y: i32, action_label: &str) {
+    clear_pc_control_abort();
+    let mut st = load_state();
+    st.active = true;
+    st.aborted = false;
+    st.abort_reason = None;
+    st.cursor_visible = true;
+    st.cursor_x = x;
+    st.cursor_y = y;
+    st.target_rect = Some([x.saturating_sub(24), y.saturating_sub(16), 140, 44]);
+    st.cursor_action = "demo".into();
+    st.action_label = action_label.chars().take(72).collect();
+    st.click_seq = st.click_seq.saturating_add(1);
+    st.updated_at_ms = now_ms();
+    save_state(&st);
+
+    #[cfg(target_os = "windows")]
+    {
+        if !win_ffi::send_pulse_to_tray() {
+            win_wndproc::activate_local_overlay(0, &st.action_label);
+        }
+    }
 }
 
 /// Calcula el alfa cuadrático del halo de borde (0..=255) según distancia al borde y pulso.
@@ -150,6 +336,8 @@ pub fn check_not_aborted() -> Result<(), String> {
 pub fn abort_pc_control(reason: &str) {
     let mut st = load_state();
     st.active = false;
+    st.cursor_visible = false;
+    st.target_rect = None;
     st.aborted = true;
     st.abort_reason = Some(reason.to_string());
     st.updated_at_ms = now_ms();
@@ -177,6 +365,8 @@ pub fn notify_stop_pc_control(clear_abort: bool) {
     let mut st = load_state();
     let was_active = st.active;
     st.active = false;
+    st.cursor_visible = false;
+    st.target_rect = None;
     if clear_abort {
         st.aborted = false;
         st.abort_reason = None;

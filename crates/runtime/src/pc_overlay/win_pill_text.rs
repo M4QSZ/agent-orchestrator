@@ -14,7 +14,7 @@ pub(super) const TEXT_SLOT_TITLE: u8 = 0;
 pub(super) const TEXT_SLOT_SUBTITLE: u8 = 1;
 pub(super) const TEXT_SLOT_EXIT: u8 = 2;
 
-/// Rasteriza `"Control PC"`, el subtítulo activo y `"Esc · Salir"` en píxeles `(idx, cov, slot)`.
+/// Rasteriza `"Dive In"`, el subtítulo activo y `"Esc · Salir"` en píxeles `(idx, cov, slot)`.
 pub(super) unsafe fn rasterize_pill_glyphs(
     width: i32,
     height: i32,
@@ -114,7 +114,7 @@ pub(super) unsafe fn rasterize_pill_glyphs(
         };
 
         capture_pass(
-            "Control PC",
+            "Dive In",
             f_title,
             RECT {
                 left: s(cap_x0 + 28.0),

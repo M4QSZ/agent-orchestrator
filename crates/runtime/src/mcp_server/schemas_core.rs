@@ -621,12 +621,19 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
     if allow_pc_control {
         tools.push(json!({
             "name":"cockpit_browser",
-            "description":"Read visible labels and controls from the open built-in browser tab. No screenshots. Filter with query. Pass since with the same query to skip unchanged results.",
-            "annotations":{"readOnlyHint":true},
+            "description":"DOM Vision bridge for Cockpit's integrated browser (Native WebView or Chrome CDP). Tags interactive elements with numbered IDs ([1],[2],[3]) and optional visual bounding boxes — no screenshots needed. Supports inspect, navigate, click_element, type_into, scroll_page, extract_markdown, back, forward, reload, clear_overlays. Automatically pauses on login/CAPTCHA/payment screens.",
             "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-                "query":{"type":"string","maxLength":120},
-                "limit":{"type":"integer","minimum":1,"maximum":60},
-                "since":{"type":"string","description":"Previous revision"}
+                "action":{"type":"string","enum":["inspect","navigate","click_element","type_into","scroll_page","extract_markdown","back","forward","reload","clear_overlays"],"description":"Default 'inspect'."},
+                "url":{"type":"string","description":"Target http(s) URL for action='navigate'."},
+                "id":{"type":"integer","minimum":1,"description":"Numeric element ID ([1],[2],[3]) from inspect for click_element / type_into."},
+                "text":{"type":"string","description":"Text to type into element id for action='type_into'."},
+                "submit":{"type":"boolean","description":"Press Enter / submit form after type_into (default false)."},
+                "direction":{"type":"string","enum":["up","down","top","bottom"],"description":"Scroll direction for action='scroll_page'."},
+                "amount":{"type":"integer","minimum":120,"maximum":3200,"description":"Scroll pixels for up/down (default 520)."},
+                "show_boxes":{"type":"boolean","description":"Draw subtle numbered visual bounding boxes over interactive elements during inspect."},
+                "query":{"type":"string","maxLength":120,"description":"Filter visible elements during inspect."},
+                "limit":{"type":"integer","minimum":1,"maximum":100},
+                "since":{"type":"string","description":"Previous revision to skip unchanged inspect results."}
             }}
         }));
         tools.push(json!({"name":"cockpit_suite_releases","description":"List Cockpit Suite releases using local GitHub CLI authorization, including the private suite repository. Never returns credentials.","annotations":{"readOnlyHint":true},

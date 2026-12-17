@@ -258,6 +258,15 @@ impl AgentCockpitApp {
                 LucideIconName::Eye,
                 crate::i18n::tr(lang, "Accessibility", "Accesibilidad").into(),
             ),
+            ActiveModal::ComputerControl => (
+                LucideIconName::Monitor,
+                crate::i18n::tr(
+                    lang,
+                    "Dive In Mode · Cursor, Voice & Browser",
+                    "Modo Dive In · Cursor, Voz y Navegador",
+                )
+                .into(),
+            ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
                 crate::i18n::tr(lang, "Appearance & Themes (23 presets)", "Apariencia y paletas (23 temas)").into(),
@@ -671,6 +680,9 @@ impl AgentCockpitApp {
                                                         &self.accessibility_scroll,
                                                         cx,
                                                     )
+                                                }
+                                                ActiveModal::ComputerControl => {
+                                                    self.render_computer_control_modal(cx).into_any_element()
                                                 }
                                                 ActiveModal::Appearance => {
                                                     let width = ((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.).max(200.0);

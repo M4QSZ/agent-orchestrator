@@ -783,6 +783,12 @@ impl AgentCockpitApp {
                 "https://... o buscar en la web",
             ))
         });
+        let browser_allowlist_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "github.com, canva.com, localhost",
+                "github.com, canva.com, localhost",
+            ))
+        });
         let _browser_url_sub = cx.subscribe_in(
             &browser_url_input,
             window,
@@ -998,6 +1004,8 @@ impl AgentCockpitApp {
             access: saved_access,
             browser: saved_settings.browser,
             pc_control: saved_settings.pc_control,
+            browser_allowlist_input,
+            computer_control_notice: None,
             lean_mcp: saved_settings.lean_mcp,
             caveman_mode: saved_settings.caveman_mode,
             isolate_next_chat_worktree: saved_settings.isolate_next_chat_worktree,
@@ -1410,6 +1418,19 @@ impl AgentCockpitApp {
             // and burns ~6% `coreaudiod` CPU + continuous GPU wakeups on battery.
         }
         app.check_for_updates(false, cx);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        cx.spawn(async move |_weak, cx| {
+            loop {
+                let active = cx.update(|_| {
+                    orchestrator_runtime::pc_overlay::sync_native_overlay_on_main_thread()
+                });
+                let sleep_ms = if active { 33 } else { 180 };
+                cx.background_executor()
+                    .timer(Duration::from_millis(sleep_ms))
+                    .await;
+            }
+        })
+        .detach();
         app
     }
 

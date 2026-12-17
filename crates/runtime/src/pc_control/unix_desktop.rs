@@ -1224,7 +1224,8 @@ if (selected && selected.error) {{
     })
 }
 
-/// Ejecuta acciones de ratón nativas en macOS (CoreGraphics `CGEvent` vía JXA) o Linux (`xdotool`).
+/// Ejecuta acciones de ratón nativas en macOS (CoreGraphics `CGEvent` FFI <10ms con fallback JXA)
+/// o Linux (`xdotool` / `ydotool`), moviendo el cursor iluminado de Cockpit al objetivo.
 pub(super) fn mouse_action(
     action: MouseAction,
     x: i32,
@@ -1233,20 +1234,33 @@ pub(super) fn mouse_action(
     end_y: Option<i32>,
     scroll_delta: i32,
 ) -> Result<(), String> {
-    crate::pc_overlay::begin_pc_action("Control de ratón")?;
+    let (action_tag, lbl, is_click) = match action {
+        MouseAction::Move => ("move", format!("Moviendo cursor ({x}, {y})"), false),
+        MouseAction::Click => ("click", format!("Clic en ({x}, {y})"), true),
+        MouseAction::DoubleClick => ("double_click", format!("Doble clic en ({x}, {y})"), true),
+        MouseAction::RightClick => ("right_click", format!("Clic derecho en ({x}, {y})"), true),
+        MouseAction::Drag => ("drag", format!("Arrastrando ({x}, {y})"), true),
+        MouseAction::Scroll => ("scroll", "Desplazando pantalla".to_string(), false),
+    };
+    crate::pc_overlay::begin_pc_action(&lbl)?;
+    crate::pc_overlay::set_cursor_target(x, y, None, action_tag, is_click);
     crate::pc_overlay::check_not_aborted()?;
+
+    #[cfg(target_os = "macos")]
+    {
+        if super::macos_native::mouse_action_native(action, x, y, end_x, end_y, scroll_delta).is_ok() {
+            if matches!(action, MouseAction::Drag)
+                && let (Some(ex), Some(ey)) = (end_x, end_y)
+            {
+                crate::pc_overlay::set_cursor_target(ex, ey, None, "drag", false);
+            }
+            return Ok(());
+        }
+    }
 
     if cfg!(target_os = "macos") {
         let ex = end_x.unwrap_or(x);
         let ey = end_y.unwrap_or(y);
-        let action_tag = match action {
-            MouseAction::Move => "move",
-            MouseAction::Click => "click",
-            MouseAction::DoubleClick => "double_click",
-            MouseAction::RightClick => "right_click",
-            MouseAction::Drag => "drag",
-            MouseAction::Scroll => "scroll",
-        };
         let script = format!(
             r#"
 ObjC.import('CoreGraphics');
@@ -1402,6 +1416,13 @@ pub(super) fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<
     };
     crate::pc_overlay::begin_pc_action(&lbl)?;
     crate::pc_overlay::check_not_aborted()?;
+
+    #[cfg(target_os = "macos")]
+    {
+        if super::macos_native::keyboard_action_native(text, keys).is_ok() {
+            return Ok(());
+        }
+    }
 
     if cfg!(target_os = "macos") {
         let mut lines = Vec::new();
