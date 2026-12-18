@@ -275,3 +275,24 @@ fn auto_worktree_triggers_only_for_parallel_write_subagents_on_same_repo() {
     // Explicit isolate_worktree=true always isolates when writable
     assert!(should_auto_isolate_worktree(false, Some(true), Some(repo), Some("parent-0"), &[]));
 }
+
+#[test]
+fn extract_delegate_task_accepts_brief_and_common_aliases() {
+    assert_eq!(extract_delegate_task(&json!({"task": "Port module"})), Some("Port module"));
+    assert_eq!(extract_delegate_task(&json!({"brief": "Goal: Port module"})), Some("Goal: Port module"));
+    assert_eq!(extract_delegate_task(&json!({"prompt": "Check tests"})), Some("Check tests"));
+    assert_eq!(extract_delegate_task(&json!({"instructions": "Run audit"})), Some("Run audit"));
+    assert_eq!(extract_delegate_task(&json!({"description": "Fix bug"})), Some("Fix bug"));
+    // Explicit `task` wins over `brief`
+    assert_eq!(
+        extract_delegate_task(&json!({"task": "Primary", "brief": "Fallback"})),
+        Some("Primary")
+    );
+    // Blank strings are ignored and fall through to next alias
+    assert_eq!(
+        extract_delegate_task(&json!({"task": "   ", "brief": "Use brief"})),
+        Some("Use brief")
+    );
+    assert_eq!(extract_delegate_task(&json!({"brief": "  "})), None);
+    assert_eq!(extract_delegate_task(&json!({})), None);
+}

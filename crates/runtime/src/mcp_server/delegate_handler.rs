@@ -114,11 +114,27 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     handle_delegate_agent_single(args)
 }
 
+pub(super) fn extract_delegate_task(args: &Value) -> Option<&str> {
+    ["task", "brief", "prompt", "instructions", "description"]
+        .into_iter()
+        .find_map(|key| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        })
+}
+
 fn handle_delegate_agent_single(args: &Value) -> Value {
-    let Some(task) = args.get("task").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
+    let Some(task) = extract_delegate_task(args) else {
         return err_text("Missing `task`".into());
     };
-    let requested = args.get("working_dir").and_then(Value::as_str).filter(|path| !path.trim().is_empty());
+    let requested = ["working_dir", "cwd", "dir"]
+        .into_iter()
+        .find_map(|key| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .filter(|path| !path.trim().is_empty())
+        });
     let scoped = std::env::var_os("COCKPIT_COORD_PROJECT").map(std::path::PathBuf::from);
     let parent_profile = std::env::var("COCKPIT_PERMISSION_PROFILE").ok();
     let requested_profile = args.get("permission_profile").and_then(Value::as_str);
