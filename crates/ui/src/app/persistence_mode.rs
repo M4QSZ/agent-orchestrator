@@ -5,13 +5,14 @@ pub(super) const LABEL: &str = "Persistent · Continuar";
 const LIMIT: u8 = 8;
 const WAIT_BACKOFF_SECS: u64 = 20;
 const STALL_BACKOFF_SECS: u64 = 30;
-const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Only if you genuinely must end a turn with concrete unblocked work remaining, put [CONTINUE_WORK] on its own last line. For a real blocker end with [WORK_BLOCKED].";
+const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan. For a real blocker end with [WORK_BLOCKED].";
 
 pub(super) struct Progress {
     run: AgentId,
     steps: u8,
     last: Option<(usize, usize, Option<String>)>,
     stalled: u8,
+    pub(super) saw_continue_marker: bool,
 }
 
 fn actionable(plan: &TaskPlan) -> bool {
@@ -33,25 +34,44 @@ fn has_continue_marker(text: &str) -> bool {
         .is_some_and(|s| s.trim() == "[CONTINUE_WORK]")
 }
 
-fn strip_continue_marker(text: &str) -> Option<String> {
-    if !has_continue_marker(text) {
+/// Strips ALL standalone `[CONTINUE_WORK]` lines (both intermediate and trailing) so the
+/// internal protocol token never leaks into chat UI or accumulates across multi-turn CLI runs.
+/// Returns `Some((cleaned, ended_with_marker))` when at least one marker line was removed.
+pub(super) fn strip_all_continue_markers(text: &str) -> Option<(String, bool)> {
+    if !text.contains("[CONTINUE_WORK]") {
         return None;
     }
-    let trimmed = text.trim_end();
-    let without_marker = trimmed
-        .strip_suffix("[CONTINUE_WORK]")
-        .unwrap_or(trimmed)
-        .trim_end();
-    Some(without_marker.to_string())
+    let ended_with_marker = has_continue_marker(text);
+    let mut removed = false;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if line.trim() == "[CONTINUE_WORK]" {
+            removed = true;
+            continue;
+        }
+        kept.push(line);
+    }
+    if !removed {
+        return None;
+    }
+    let cleaned = kept.join("\n").trim_end().to_string();
+    Some((cleaned, ended_with_marker))
 }
 
 fn looks_like_wait_only(text: &str, has_file_changes: bool) -> bool {
-    if has_file_changes {
+    let cleaned = strip_all_continue_markers(text).map(|(c, _)| c);
+    let full = cleaned.as_deref().unwrap_or(text).trim();
+    if full.is_empty() {
         return false;
     }
-    let cleaned = strip_continue_marker(text);
-    let body = cleaned.as_deref().unwrap_or(text).trim();
-    if body.is_empty() || body.chars().count() > 320 {
+    // Check the trailing paragraph when files were edited earlier in the same turn,
+    // or the full body when no files changed.
+    let body = if has_file_changes {
+        full.rsplit("\n\n").next().unwrap_or(full).trim()
+    } else {
+        full
+    };
+    if body.is_empty() || body.chars().count() > 360 {
         return false;
     }
     let lower = body.to_ascii_lowercase();
@@ -60,6 +80,12 @@ fn looks_like_wait_only(text: &str, has_file_changes: bool) -> bool {
         "en espera",
         "compilando ",
         "terminando cargo",
+        "terminando la compilación",
+        "terminando la compilacion",
+        "compilación en curso",
+        "compilacion en curso",
+        "ejecutando --verify",
+        "ejecutando --build",
         "waiting for",
         "still running",
         "still compiling",
@@ -73,12 +99,21 @@ fn looks_like_wait_only(text: &str, has_file_changes: bool) -> bool {
 }
 
 impl Progress {
-    fn next_step(&mut self, text: &str, plan: Option<&TaskPlan>, has_file_changes: bool) -> Option<u64> {
+    fn next_step(
+        &mut self,
+        text: &str,
+        explicit_marker: bool,
+        plan: Option<&TaskPlan>,
+        has_file_changes: bool,
+    ) -> Option<u64> {
         let text = text.trim_end();
-        if text.is_empty() || text.ends_with("[WORK_BLOCKED]") || self.steps >= LIMIT {
+        if (text.is_empty() && !explicit_marker)
+            || text.ends_with("[WORK_BLOCKED]")
+            || self.steps >= LIMIT
+        {
             return None;
         }
-        let explicit = has_continue_marker(text);
+        let explicit = explicit_marker || has_continue_marker(text);
         if !plan.map(actionable).unwrap_or(explicit) {
             return None;
         }
@@ -142,28 +177,33 @@ impl AgentCockpitApp {
                 steps: 0,
                 last: None,
                 stalled: 0,
+                saw_continue_marker: false,
             });
             state.run = run;
+            state.saw_continue_marker = false;
             self.persistent_runs.insert(id, state);
         }
         context
     }
 
     pub(super) fn advance_persistent(&mut self, id: ThreadId, run: AgentId, ix: usize) -> Option<u64> {
-        // Always strip the internal trailing `[CONTINUE_WORK]` marker so it never clutters the chat UI.
-        let raw_text = {
+        // Always strip ALL internal `[CONTINUE_WORK]` lines so they never clutter the chat UI.
+        let (raw_text, ended_with_marker) = {
             let th = self.threads.iter_mut().find(|t| t.id == id)?;
             let turn = th.turns.get_mut(ix)?;
             let raw = turn.markdown_text.clone();
-            if let Some(cleaned) = strip_continue_marker(&raw) {
+            let mut ended = false;
+            if let Some((cleaned, was_trailing)) = strip_all_continue_markers(&raw) {
+                ended = was_trailing;
                 turn.markdown_text = cleaned;
                 turn.frozen_markdown = None;
                 turn.markdown_state = None;
             }
-            raw
+            (raw, ended)
         };
 
         let progress = self.persistent_runs.get_mut(&id).filter(|p| p.run == run)?;
+        let explicit_marker = ended_with_marker || std::mem::take(&mut progress.saw_continue_marker);
         let th = self.threads.iter().find(|t| t.id == id)?;
         if th.is_trashed()
             || th.archived
@@ -181,6 +221,7 @@ impl AgentCockpitApp {
         let turn = th.turns.get(ix)?;
         let delay_secs = progress.next_step(
             &raw_text,
+            explicit_marker,
             turn.task_plan.as_ref(),
             !turn.modified_files.is_empty(),
         )?;
@@ -220,28 +261,29 @@ mod tests {
             steps: 0,
             last: None,
             stalled: 0,
+            saw_continue_marker: false,
         };
         let mut plan: TaskPlan = serde_json::from_str(
             r#"{"tasks":[{"id":"1","title":"Check","status":"in_progress"}]}"#,
         )
         .unwrap();
-        assert_eq!(progress.next_step("Finished", None, false), None);
+        assert_eq!(progress.next_step("Finished", false, None, false), None);
         assert_eq!(
-            progress.next_step("Missing credentials [WORK_BLOCKED]", Some(&plan), false),
+            progress.next_step("Missing credentials [WORK_BLOCKED]", false, Some(&plan), false),
             None
         );
-        assert_eq!(progress.next_step("Checking", Some(&plan), false), Some(0));
+        assert_eq!(progress.next_step("Checking", false, Some(&plan), false), Some(0));
         assert_eq!(
-            progress.next_step("Checking", Some(&plan), false),
+            progress.next_step("Checking", false, Some(&plan), false),
             Some(STALL_BACKOFF_SECS)
         );
-        assert_eq!(progress.next_step("Checking", Some(&plan), false), None);
+        assert_eq!(progress.next_step("Checking", false, Some(&plan), false), None);
         plan.tasks[0].status = TaskStatus::Blocked;
         assert!(!actionable(&plan));
         plan.tasks[0].status = TaskStatus::Completed;
         assert!(!actionable(&plan));
         progress.steps = LIMIT;
-        assert_eq!(progress.next_step("[CONTINUE_WORK]", None, false), None);
+        assert_eq!(progress.next_step("[CONTINUE_WORK]", true, None, false), None);
     }
 
     #[test]
@@ -251,17 +293,31 @@ mod tests {
             steps: 0,
             last: None,
             stalled: 0,
+            saw_continue_marker: false,
         };
         let msg = "Esperando cierre de rapier_bridge (rapier3d/rapier2d).\n[CONTINUE_WORK]";
         assert_eq!(
-            strip_continue_marker(msg).as_deref(),
-            Some("Esperando cierre de rapier_bridge (rapier3d/rapier2d).")
+            strip_all_continue_markers(msg),
+            Some(("Esperando cierre de rapier_bridge (rapier3d/rapier2d).".to_string(), true))
         );
         assert_eq!(
-            progress.next_step(msg, None, false),
+            progress.next_step(msg, true, None, false),
             Some(WAIT_BACKOFF_SECS)
         );
         // Second consecutive wait-only turn stops instead of spinning.
-        assert_eq!(progress.next_step(msg, None, false), None);
+        assert_eq!(progress.next_step(msg, true, None, false), None);
+    }
+
+    #[test]
+    fn strips_intermediate_and_trailing_continue_markers() {
+        let multi = "Fase 1 lista.\n[CONTINUE_WORK]\nCorregidos 2 detalles; terminando la compilación.\n[CONTINUE_WORK]\nEjecutando --verify.\n[CONTINUE_WORK]";
+        let (cleaned, trailing) = strip_all_continue_markers(multi).expect("should strip");
+        assert!(trailing);
+        assert!(!cleaned.contains("[CONTINUE_WORK]"));
+        assert_eq!(
+            cleaned,
+            "Fase 1 lista.\nCorregidos 2 detalles; terminando la compilación.\nEjecutando --verify."
+        );
+        assert!(looks_like_wait_only(multi, true));
     }
 }

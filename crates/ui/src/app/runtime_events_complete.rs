@@ -664,11 +664,12 @@ impl AgentCockpitApp {
                             }
                         }
                     }
+                    let mut persistent_delay_secs: Option<u64> = None;
                     if turn_ok && !manually_stopped && !interrupted && !long_run_handled
                         && !scheduled_resume && !failed_over && !retried_oc
                         && self.composers.edits.get(t_id).is_none()
                     {
-                        self.advance_persistent(t_id, agent_id, turn_ix);
+                        persistent_delay_secs = self.advance_persistent(t_id, agent_id, turn_ix);
                     }
                     if turn_ok && !manually_stopped && !interrupted {
                         self.maybe_refresh_compaction_anchor_bg(t_id, cx);
@@ -680,7 +681,41 @@ impl AgentCockpitApp {
                         .map(|th| (th.queue_paused, !th.queued_prompts.is_empty()))
                         .unwrap_or((true, false));
                     let editing_queue = self.composers.edits.get(t_id).is_some();
-                    if should_advance_queue_on_complete(
+                    if let Some(delay) = persistent_delay_secs.filter(|&d| d > 0)
+                        && should_advance_queue_on_complete(
+                            interrupted,
+                            manually_stopped,
+                            queue_paused,
+                            editing_queue,
+                            has_queued,
+                            scheduled_resume,
+                            retried_oc || failed_over,
+                        )
+                    {
+                        cx.spawn(async move |weak_self, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_secs(delay))
+                                .await;
+                            let _ = weak_self.update(cx, |this, cx| {
+                                let can_run = this
+                                    .threads
+                                    .iter()
+                                    .find(|t| t.id == t_id)
+                                    .is_some_and(|th| {
+                                        !th.is_trashed()
+                                            && !th.archived
+                                            && !th.queue_paused
+                                            && th.active_run_id.is_none()
+                                            && !th.queued_prompts.is_empty()
+                                    })
+                                    && this.composers.edits.get(t_id).is_none();
+                                if can_run {
+                                    this.pop_and_run_next_queued(t_id, cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    } else if should_advance_queue_on_complete(
                         interrupted,
                         manually_stopped,
                         queue_paused,

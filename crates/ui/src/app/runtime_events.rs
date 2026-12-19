@@ -316,10 +316,25 @@ impl AgentCockpitApp {
                     }
                     to_push.push_str(&cleaned);
                     turn.markdown_text.push_str(&to_push);
-                    if let Some(ref md) = turn.markdown_state {
+                    let mut stripped_marker = None;
+                    if let Some((clean_full, ended_with_marker)) =
+                        persistence_mode::strip_all_continue_markers(&turn.markdown_text)
+                    {
+                        turn.markdown_text = clean_full;
+                        turn.markdown_state = None;
+                        turn.frozen_markdown = None;
+                        stripped_marker = Some(ended_with_marker);
+                    } else if let Some(ref md) = turn.markdown_state {
                         md.view.update(cx, |state, cx| {
                             state.push_str(&to_push, cx);
                         });
+                    }
+                    if let Some(progress) = self.persistent_runs.get_mut(&t_id) {
+                        if let Some(ended) = stripped_marker {
+                            progress.saw_continue_marker = ended;
+                        } else if !cleaned.trim().is_empty() {
+                            progress.saw_continue_marker = false;
+                        }
                     }
                     return self.active_thread == Some(t_id);
                 }
