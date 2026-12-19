@@ -480,6 +480,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                         && !this.right_panel_changes_open
                                         && !this.right_panel_media_open
                                         && !this.right_panel_roblox_open
+                                        && !this.right_panel_menu_open
                                     {
                                         this.subagent_view = Some(session.run_id.clone());
                                         this.right_panel_open = true;

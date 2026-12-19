@@ -66,13 +66,13 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         h_flex()
-                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
+                            .min_w_0()
+                            .overflow_hidden()
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
@@ -238,7 +238,8 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
-                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .child(self.right_panel_menu_button("rbx-exp-panel-menu", cx))
+                            .child(panel_close())
                             .map(Self::drawer_actions),
                     ),
             )

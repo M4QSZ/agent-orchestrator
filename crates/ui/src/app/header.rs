@@ -72,51 +72,13 @@ impl AgentCockpitApp {
             short_file_label(&cur_proj.to_string_lossy())
         };
         let hub_active = self.project_hub_dir.is_some();
-        let view = cx.entity().clone();
-        let active_wt = thread.and_then(|t| t.worktree.as_ref()).cloned();
-        let media_count = thread.map(|t| t.cached_images.len()).unwrap_or(0);
-        let user_turns = thread.map(|t| t.turns.iter().filter(|tu| tu.is_user).count()).unwrap_or(0);
-        let has_turns = thread.is_some_and(|t| !t.turns.is_empty());
-        let clear_thread = thread
-            .filter(|t| has_turns && !hub_active && !t.is_trashed() && self.timeline_selection.is_empty())
-            .map(|t| t.id);
         let is_split = self.split_thread.is_some();
         let any_right_active = self.right_panel_open
             || (!self.simple_mode && self.chat_timeline_open)
             || self.worktree_diff_open
             || self.isolate_next_chat_worktree
             || is_split;
-        let changes_active = self.right_panel_open && self.right_panel_changes_open;
-        let media_active = self.right_panel_open && self.right_panel_media_open;
-        let explorer_open = self.right_panel_open && self.right_panel_roblox_open;
-        let files_active = explorer_open && self.roblox_explorer.mode == roblox_explorer_view::ExplorerMode::Files;
-        let roblox_active = explorer_open && !files_active;
-        let terminal_active = self.right_panel_open && self.right_panel_terminal_open;
-        let preview_active = self.right_panel_open && self.right_panel_preview_open;
-        let show_roblox_explorer = self.roblox_explorer.should_show_header_pill();
-        let roblox_studio_live = self.roblox_explorer.studio_online;
-        let subagent_active = self.right_panel_open && self.subagent_view.is_some();
-        let account_active = self.right_panel_open
-            && !self.right_panel_changes_open
-            && !self.right_panel_media_open
-            && !self.right_panel_roblox_open
-            && !self.right_panel_terminal_open
-            && !self.right_panel_preview_open
-            && self.subagent_view.is_none();
-        let active_tid_s = self.active_thread.map(|id| id.to_string());
-        let latest_subagent_id: Option<String> = self
-            .delegated
-            .iter()
-            .rev()
-            .find(|s| active_tid_s.as_deref().is_none_or(|tid| s.thread_id == tid))
-            .or_else(|| self.delegated.last())
-            .map(|s| s.run_id.clone());
-        let subagent_count = self.delegated.len();
-        let timeline_open = !self.simple_mode && self.chat_timeline_open;
-        let wt_isolate = self.isolate_next_chat_worktree;
-        let wt_drawer_open = self.worktree_diff_open;
 
-        let is_dark = cx.theme().is_dark();
         let active_chat_title = thread
             .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
             .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
@@ -516,101 +478,69 @@ impl AgentCockpitApp {
                         .when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
                         .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
                         .child(self.render_space_switcher(is_tight, cx))
-                        .child({
-                            let view_for_open = view.clone();
-                            attach_header_panel_menu(
-                                style_menu_popover(
-                                    Popover::new("header-right-panels-popover")
-                                        .anchor(Anchor::TopRight)
-                                        .on_open_change(move |open, _, cx| {
-                                            let is_open = *open;
-                                            let _ = view_for_open.update(cx, |this, cx| {
-                                                if this.right_panel_menu_open != is_open {
-                                                    this.right_panel_menu_open = is_open;
-                                                    if is_open {
-                                                        this.native_browser.hide_all();
-                                                    }
-                                                    cx.notify();
-                                                }
-                                            });
-                                        }),
-                                    is_dark,
-                                )
-                                    .trigger(
-                                        Button::new("header-right-panels-btn")
-                                            .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))
-                                            .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
-                                            .rounded_full()
-                                            .ghost()
-                                            .tooltip(crate::i18n::t(
-                                                "Right panel (Built-in browser, Diff, Terminal, Explorer, Account)",
-                                                "Panel derecho (Navegador interno, Diff, Terminal, Explorador, Cuenta)",
-                                            ))
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(
-                                                        Icon::empty()
-                                                        .data(if self.right_panel_open {
-                                                            PANEL_RIGHT_OPEN_SVG
-                                                        } else {
-                                                            PANEL_RIGHT_CLOSED_SVG
-                                                        })
-                                                        .size(ui_px(HEADER_ICON_SIZE))
-                                                        .text_color(if any_right_active {
-                                                            cx.theme().foreground
-                                                        } else {
-                                                            muted
-                                                        }),
-                                                )
-                                                .when(any_right_active, |r| {
-                                                    r.child(
-                                                        div()
-                                                            .absolute()
-                                                            .top(ui_px(-2.))
-                                                            .right(ui_px(-3.))
-                                                            .size(ui_px(4.5))
-                                                            .rounded_full()
-                                                            .bg(cx.theme().foreground)
-                                                            .opacity(0.85),
-                                                    )
+                        .child(
+                            Button::new("header-right-panels-btn")
+                                .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))
+                                .xsmall()
+                                .size(ui_px(HEADER_CTRL_SIZE))
+                                .px_0()
+                                .rounded_full()
+                                .ghost()
+                                .tooltip(if self.right_panel_open {
+                                    crate::i18n::t("Hide right panel", "Ocultar panel derecho")
+                                } else {
+                                    crate::i18n::t(
+                                        "Show right panel (Browser, Diff, Terminal, Explorer, Tools)",
+                                        "Mostrar panel derecho (Navegador, Diff, Terminal, Explorador, Herramientas)",
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::empty()
+                                                .data(if self.right_panel_open {
+                                                    PANEL_RIGHT_OPEN_SVG
+                                                } else {
+                                                    PANEL_RIGHT_CLOSED_SVG
+                                                })
+                                                .size(ui_px(HEADER_ICON_SIZE))
+                                                .text_color(if any_right_active {
+                                                    cx.theme().foreground
+                                                } else {
+                                                    muted
                                                 }),
-                                        ),
+                                        )
+                                        .when(any_right_active, |r| {
+                                            r.child(
+                                                div()
+                                                    .absolute()
+                                                    .top(ui_px(-2.))
+                                                    .right(ui_px(-3.))
+                                                    .size(ui_px(4.5))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().foreground)
+                                                    .opacity(0.85),
+                                            )
+                                        }),
                                 )
-                                    ,
-                                    HeaderPanelMenuCtx {
-                                        view,
-                                        active_wt,
-                                        latest_subagent_id,
-                                        changes_active,
-                                        media_active,
-                                        media_count,
-                                        show_roblox_explorer,
-                                        files_active,
-                                        roblox_active,
-                                        roblox_studio_live,
-                                        terminal_active,
-                                        preview_active,
-                                        subagent_active,
-                                        subagent_count,
-                                        account_active,
-                                        timeline_open,
-                                        user_turns,
-                                        clear_thread,
-                                        has_turns,
-                                        is_split,
-                                        wt_isolate,
-                                        wt_drawer_open,
-                                        cloud_no_mcp: self.cloud_no_mcp,
-                                        menu_scroll: self.header_panel_menu_scroll.clone(),
-                                        is_fullscreen,
-                                        simple_mode: self.simple_mode,
-                                    },
-                                )
-                        }),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.right_panel_open {
+                                        this.right_panel_open = false;
+                                        this.right_panel_menu_open = false;
+                                        this.native_browser.hide_all();
+                                    } else {
+                                        this.right_panel_open = true;
+                                        this.right_panel_menu_open = true;
+                                        this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
+                                        this.native_browser.hide_all();
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
                 );
 
         // Unified 36px transparent floating drag titlebar aligned with the 36px sidebar header

@@ -108,7 +108,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn open_preview_panel(&mut self, cx: &mut Context<Self>) {
-        if self.right_panel_open && self.right_panel_preview_open {
+        if self.right_panel_open && !self.right_panel_menu_open && self.right_panel_preview_open {
             self.close_preview_panel(cx);
             return;
         }
@@ -117,12 +117,14 @@ impl AgentCockpitApp {
 
     fn show_browser(&mut self, cx: &mut Context<Self>) {
         self.subagent_view = None;
+        self.right_panel_menu_open = false;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
         self.right_panel_roblox_open = false;
         self.right_panel_terminal_open = false;
         self.right_panel_preview_open = true;
         self.right_panel_open = true;
+        self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
         if self.right_panel_width < 460.0 {
             self.right_panel_width = 520.0;
         }
@@ -1562,7 +1564,6 @@ impl AgentCockpitApp {
         let canva = native_browser::canva_browser_target(&active_url);
         let auth_gate = orchestrator_runtime::browser_snapshot::detect_auth_or_payment_url(&active_url);
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
-        let close_on_left = cfg!(target_os = "windows") || win_ctrl_pad > 0.0;
         let close_btn = || {
             Button::new("preview-close-btn")
                 .xsmall()
@@ -1585,8 +1586,7 @@ impl AgentCockpitApp {
             .pt_1p5()
             .pb_2p5()
             .gap_1p5()
-            // Single-row minimalist tab strip + close button (on left of tabs on Windows so it
-            // never sits next to native — □ × window controls; on right on macOS).
+            // Single-row minimalist tab strip + panels switcher + close button.
             .child(
                 h_flex()
                     .w_full()
@@ -1595,7 +1595,6 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_between()
                     .gap_1()
-                    .when(close_on_left, |row| row.child(close_btn()))
                     .child(
                         h_flex()
                             .flex_1()
@@ -1618,7 +1617,14 @@ impl AgentCockpitApp {
                                     })),
                             ),
                     )
-                    .when(!close_on_left, |row| row.child(close_btn())),
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_0p5()
+                            .child(self.right_panel_menu_button("preview-panel-menu", cx))
+                            .child(close_btn()),
+                    ),
             )
             .child(
                 // Minimalist Cockpit omnibox bar (← → ↻ pill URL bar · DevTools · External)
@@ -1932,9 +1938,6 @@ impl AgentCockpitApp {
                 // Minimalist Cockpit omnibox bar for Chromium CDP / Linux headless browser
                 h_flex()
                     .w_full()
-                    .when(cfg!(target_os = "windows"), |row| {
-                        row.pr(ui_px(self.right_panel_win_ctrl_pad())).child(panel_close())
-                    })
                     .items_center()
                     .gap_1()
                     .child(
@@ -2087,7 +2090,8 @@ impl AgentCockpitApp {
                                         }
                                     })),
                             ))
-                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close())),
+                            .child(self.right_panel_menu_button("cdp-panel-menu", cx))
+                            .child(panel_close()),
                     ),
             )
             .when(!page_pills.is_empty() || cfg!(target_os = "linux"), |col| {

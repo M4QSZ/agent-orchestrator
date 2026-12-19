@@ -5,7 +5,7 @@ use super::*;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn open_terminal_panel(&mut self, cx: &mut Context<Self>) {
-        if self.right_panel_open && self.right_panel_terminal_open {
+        if self.right_panel_open && !self.right_panel_menu_open && self.right_panel_terminal_open {
             self.right_panel_terminal_open = false;
             self.right_panel_open = false;
             self.terminal_poll_task = None;
@@ -61,6 +61,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         self.subagent_view = None;
+        self.right_panel_menu_open = false;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
         self.right_panel_roblox_open = false;
@@ -68,6 +69,7 @@ impl AgentCockpitApp {
         self.native_browser.hide_all();
         self.right_panel_terminal_open = true;
         self.right_panel_open = true;
+        self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
         let dir = preferred_dir.unwrap_or_else(|| self.terminal_project_dir());
         self.cli_picker.refresh();
         self.ensure_embedded_terminal_started(dir);
@@ -600,13 +602,13 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         h_flex()
-                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
+                            .min_w_0()
+                            .overflow_hidden()
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
@@ -734,7 +736,8 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     })),
                             )
-                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .child(self.right_panel_menu_button("term-panel-menu", cx))
+                            .child(panel_close())
                             .map(Self::drawer_actions),
                     ),
             )

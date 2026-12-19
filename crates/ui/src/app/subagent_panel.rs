@@ -334,13 +334,13 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .py_2p5()
                     .items_center()
                     .justify_between()
                     .child(
                         h_flex()
-                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
+                            .min_w_0()
+                            .overflow_hidden()
                             .gap_2()
                             .items_center()
                             .min_w_0()
@@ -381,7 +381,8 @@ impl AgentCockpitApp {
                                     .tooltip(crate::i18n::t("Copy subagent report", "Copiar reporte del subagente"))
                                     .value(format_subagent_session_report(session)),
                             )
-                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .child(self.right_panel_menu_button("subagent-panel-menu", cx))
+                            .child(panel_close())
                             .map(Self::drawer_actions),
                     ),
             )

@@ -581,8 +581,28 @@ impl AgentCockpitApp {
         )
     }
 
+    /// Shared header button inside right-panel views to switch back to the Panels & Tools drawer.
+    pub(in crate::app) fn right_panel_menu_button(
+        &self,
+        id: &'static str,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .xsmall()
+            .rounded_full()
+            .ghost()
+            .icon(LucideIconName::SlidersHorizontal)
+            .tooltip(crate::i18n::t("Panels & tools", "Paneles y herramientas"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.right_panel_menu_open = true;
+                this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
+                this.native_browser.hide_all();
+                cx.notify();
+            }))
+    }
+
     // =========================================================================
-    // Rendering: Right Panel (Floating Monochrome Cards: Accounts, Diff, Media, Subagents)
+    // Rendering: Right Panel (Floating Monochrome Cards: Menu, Accounts, Diff, Media, Subagents)
     // =========================================================================
     pub(in crate::app) fn render_right_panel(
         &self,
@@ -591,7 +611,8 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
-        let showing_browser = self.right_panel_preview_open
+        let showing_browser = !self.right_panel_menu_open
+            && self.right_panel_preview_open
             && !self.right_panel_terminal_open
             && self.subagent_view.is_none();
         // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
@@ -608,7 +629,9 @@ impl AgentCockpitApp {
         } else {
             theme_pal.glass_panel_border()
         };
-        let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
+        let inner = if self.right_panel_menu_open {
+            self.render_right_panel_menu(is_fullscreen, cx).into_any_element()
+        } else if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {
             self.render_terminal_panel(cx).into_any_element()
@@ -653,37 +676,53 @@ impl AgentCockpitApp {
         let simulated_glass =
             !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
         let panel_r = crate::theme::radius::PANEL;
-        div()
+        v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .pt(ui_px(top_pad))
-            .pr(ui_px(8.))
-            .pb(ui_px(8.))
-            .pl(ui_px(4.))
+            .when(top_pad > 0.0, |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .h(ui_px(top_pad))
+                        .flex_shrink_0()
+                        .when(top_pad > 8.0, |drag| {
+                            drag.window_control_area(gpui::WindowControlArea::Drag)
+                        }),
+                )
+            })
             .child(
-                v_flex()
-                    .relative()
-                    .size_full()
+                div()
+                    .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(ui_px(panel_r))
-                    .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
-                    .map(|card| {
-                        self.with_browser_backdrop(card, card_bg, panel_r)
-                    })
-                    .when(!native_glass, |card| {
-                        card.border_1().border_color(card_border)
-                    })
-                    .overflow_hidden()
-
-                    .child(inner_el),
+                    .pr(ui_px(8.))
+                    .pb(ui_px(8.))
+                    .pl(ui_px(4.))
+                    .child(
+                        v_flex()
+                            .relative()
+                            .size_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .rounded(ui_px(panel_r))
+                            .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
+                            .map(|card| {
+                                self.with_browser_backdrop(card, card_bg, panel_r)
+                            })
+                            .when(!native_glass, |card| {
+                                card.border_1().border_color(card_border)
+                            })
+                            .overflow_hidden()
+                            .child(inner_el),
+                    ),
             )
             .into_any_element()
     }
 
     pub(in crate::app) fn open_image_in_right_panel(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.subagent_view = None;
+        self.right_panel_menu_open = false;
         self.right_panel_changes_open = false;
         self.right_panel_roblox_open = false;
         self.right_panel_terminal_open = false;
@@ -691,6 +730,7 @@ impl AgentCockpitApp {
         self.media_view = Some(path);
         self.right_panel_media_open = true;
         self.right_panel_open = true;
+        self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
         if let Some(tid) = self.active_thread {
             self.ensure_thread_images_indexed_async(tid, cx);
         }

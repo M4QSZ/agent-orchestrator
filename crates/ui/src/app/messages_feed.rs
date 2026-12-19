@@ -614,6 +614,7 @@ impl AgentCockpitApp {
                                                             format!("+{hidden_imgs} más en Galería")
                                                         })
                                                         .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.right_panel_menu_open = false;
                                                             this.right_panel_media_open = true;
                                                             this.right_panel_open = true;
                                                             if let Some(tid) = this.active_thread {

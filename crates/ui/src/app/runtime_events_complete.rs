@@ -496,6 +496,7 @@ impl AgentCockpitApp {
                     {
                         self.media_view = Some(canva_preview);
                         self.subagent_view = None;
+                        self.right_panel_menu_open = false;
                         self.right_panel_changes_open = false;
                         self.right_panel_roblox_open = false;
                         self.right_panel_terminal_open = false;

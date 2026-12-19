@@ -115,13 +115,11 @@ impl AgentCockpitApp {
         }
     }
 
-    /// Right padding reserved inside top-right panel headers for native Windows/Linux-CSD
-    /// `— □ ×` window controls when the floating right panel is aligned full-height (`top: 8px`).
+    /// Right padding reserved inside top-right panel headers for native window controls.
+    /// Now that Windows/Linux-CSD start the right panel below the 36px titlebar band,
+    /// panel headers never collide with `— □ ×` controls.
     pub(in crate::app) fn right_panel_win_ctrl_pad(&self) -> f32 {
-        let is_fullscreen = self.applied_glass_fullscreen.unwrap_or(false);
-        let has_right_ctrls =
-            !cfg!(target_os = "macos") && !prefers_left_window_controls() && !is_fullscreen;
-        if has_right_ctrls { 108.0 } else { 0.0 }
+        0.0
     }
 }
 
@@ -429,15 +427,21 @@ impl Render for AgentCockpitApp {
             (0.44 + 0.48 * full_glass_t).clamp(0.44, 0.92)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
-        // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
-        // across macOS, Windows, and Linux. On Windows/Linux-CSD with right-side `— □ ×`
-        // controls, our sleek rounded controls sit once at top-right (`top: 13px, right: 14px`).
+        // Keep left sidebar and center chat header flush at `top = 8px` across macOS, Windows,
+        // and Linux. On Windows/Linux-CSD with right-side `— □ ×` controls, our sleek rounded
+        // controls sit once at top-right (`top: 13px, right: 14px`) and the floating right panel
+        // starts directly below the 36px titlebar band (`top: 44px`) so it never collides with
+        // the window controls.
         let has_right_win_controls = !left_traffic_inset
             && !is_fullscreen
             && (cfg!(target_os = "windows") || is_csd);
         let right_win_controls = has_right_win_controls
             .then(|| self.render_right_window_controls(window, cx));
-        let right_panel_top_pad = 8.0_f32;
+        let right_panel_top_pad = if has_right_win_controls {
+            8.0 + crate::theme::controls::HEADER_HEIGHT
+        } else {
+            8.0
+        };
         let header_top_inset = ui_px(8.);
         let has_chat_bottom_fade = self.project_hub_dir.is_none()
             && self
@@ -637,6 +641,7 @@ impl Render for AgentCockpitApp {
                                 .w(ui_px(6.))
                                 .ml(ui_px(-3.))
                                 .mr(ui_px(-3.))
+                                .pt(ui_px(right_panel_top_pad))
                                 .h_full()
                                 .flex_shrink_0()
                                 .cursor_col_resize()

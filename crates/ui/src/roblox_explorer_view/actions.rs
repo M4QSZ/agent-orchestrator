@@ -14,7 +14,11 @@ impl AgentCockpitApp {
 
     /// Independent menu entries share the drawer but never switch each other off.
     pub(in crate::app) fn toggle_explorer_panel(&mut self, mode: ExplorerMode, cx: &mut Context<Self>) {
-        if self.right_panel_open && self.right_panel_roblox_open && self.roblox_explorer.mode == mode {
+        if self.right_panel_open
+            && !self.right_panel_menu_open
+            && self.right_panel_roblox_open
+            && self.roblox_explorer.mode == mode
+        {
             self.right_panel_roblox_open = false;
             self.right_panel_open = false;
             cx.notify();
@@ -22,12 +26,14 @@ impl AgentCockpitApp {
         }
         self.native_browser.hide_all();
         self.subagent_view = None;
+        self.right_panel_menu_open = false;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
         self.right_panel_terminal_open = false;
         self.right_panel_preview_open = false;
         self.right_panel_roblox_open = true;
         self.right_panel_open = true;
+        self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
 
         self.roblox_explorer.mode = mode;
         match mode {

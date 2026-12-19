@@ -194,7 +194,6 @@ use self::cockpit_button::{Button, Clipboard};
 use self::copy_extract::*;
 use self::copy_popover::*;
 use self::git_diff_helpers::*;
-use self::header_panel_menu::*;
 use self::helpers_media_os::*;
 use self::helpers_text::*;
 use self::init_tasks::*;

@@ -173,6 +173,7 @@ impl AgentCockpitApp {
                                 this.expanded_subagent_stacks.insert(turn_id);
                             }
                         } else if let Some(ref rid) = single_run_id_hdr {
+                            this.right_panel_menu_open = false;
                             this.right_panel_changes_open = false;
                             this.right_panel_media_open = false;
                             this.subagent_view = Some(rid.clone());
@@ -275,6 +276,7 @@ impl AgentCockpitApp {
                                         .hover(move |s| s.bg(header_hover).text_color(fg))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
+                                            this.right_panel_menu_open = false;
                                             this.right_panel_changes_open = false;
                                             this.right_panel_media_open = false;
                                             this.subagent_view = Some(rid.clone());
@@ -413,6 +415,7 @@ impl AgentCockpitApp {
                                         .when(is_selected, |r| r.bg(selected_row_bg))
                                         .hover(move |s| s.bg(header_hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.right_panel_menu_open = false;
                                             this.right_panel_changes_open = false;
                                             this.right_panel_media_open = false;
                                             this.subagent_view = Some(run_id.clone());
