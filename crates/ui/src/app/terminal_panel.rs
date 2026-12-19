@@ -577,7 +577,10 @@ impl AgentCockpitApp {
                 .xsmall()
                 .ghost()
                 .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t("Close and release PTY", "Cerrar y liberar PTY"))
+                .tooltip(crate::i18n::t(
+                    "Release PTY and back to panels menu",
+                    "Liberar PTY y volver a paneles y herramientas",
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.embedded_terminal = None;
                     this.cli_active = None;
@@ -585,7 +588,7 @@ impl AgentCockpitApp {
                     this.process_log_task = None;
                     this.process_log = None;
                     this.right_panel_terminal_open = false;
-                    this.right_panel_open = false;
+                    this.right_panel_menu_open = true;
                     cx.notify();
                 }))
         };

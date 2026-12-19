@@ -225,6 +225,14 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn back_from_preview_panel(&mut self, cx: &mut Context<Self>) {
+        self.right_panel_preview_open = false;
+        self.right_panel_menu_open = true;
+        self.deactivate_browser();
+        self.native_browser.focus_parent();
+        cx.notify();
+    }
+
     pub(in crate::app) fn native_browser_should_be_visible(&self) -> bool {
         NativeBrowserHost::is_supported()
             && self.right_panel_open
@@ -1570,11 +1578,11 @@ impl AgentCockpitApp {
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t(
-                    "Close built-in browser",
-                    "Cerrar navegador interno",
+                    "Back to panels menu",
+                    "Volver a paneles y herramientas",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_preview_panel(cx);
+                    this.back_from_preview_panel(cx);
                 }))
         };
 
@@ -1918,11 +1926,11 @@ impl AgentCockpitApp {
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t(
-                    "Close built-in browser",
-                    "Cerrar navegador interno",
+                    "Back to panels menu",
+                    "Volver a paneles y herramientas",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_preview_panel(cx);
+                    this.back_from_preview_panel(cx);
                 }))
         };
         let pal = crate::theme::current_palette();

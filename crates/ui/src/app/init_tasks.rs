@@ -84,8 +84,11 @@ pub(in crate::app) fn spawn_app_background_tasks(
         });
 
         let _auto_resume_task = cx.spawn(async move |weak_self, cx| {
-            // One-time cleanup of stale sessions, orphaned .tmp files, expired non-favorite images (>48h),
-            // and old jobs/checkpoints/attachments off the UI thread.
+            // Defer one-time app-data cleanup so startup disk I/O stays completely uncontended
+            // across Windows, macOS, and Linux.
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(15))
+                .await;
             let cleanup_rep = cx
                 .background_executor()
                 .spawn(async { orchestrator_runtime::workspace_state::cleanup_app_data() })

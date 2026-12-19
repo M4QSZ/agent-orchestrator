@@ -105,19 +105,20 @@ pub(in crate::app) fn compute_responsive_layout(
 }
 
 impl AgentCockpitApp {
-    /// Keep the close button pinned and allow the tool strip to scroll on narrow drawers.
+    /// Keep the close button pinned and allow the tool strip to scroll on narrow drawers
+    /// consistently across Windows, macOS, and Linux.
     pub(in crate::app) fn drawer_actions(actions: gpui::Div) -> gpui::AnyElement {
-        if cfg!(target_os = "windows") {
-            div().id("drawer-actions").min_w_0().overflow_x_scroll()
-                .child(actions.flex_shrink_0()).into_any_element()
-        } else {
-            actions.into_any_element()
-        }
+        div()
+            .id("drawer-actions")
+            .min_w_0()
+            .overflow_x_scroll()
+            .child(actions.flex_shrink_0())
+            .into_any_element()
     }
 
     /// Right padding reserved inside top-right panel headers for native window controls.
-    /// Now that Windows/Linux-CSD start the right panel below the 36px titlebar band,
-    /// panel headers never collide with `— □ ×` controls.
+    /// Because the right panel always starts below the unified 36px top header band on all
+    /// platforms (Windows, macOS, Linux), panel headers never collide with window controls.
     pub(in crate::app) fn right_panel_win_ctrl_pad(&self) -> f32 {
         0.0
     }
@@ -427,21 +428,17 @@ impl Render for AgentCockpitApp {
             (0.44 + 0.48 * full_glass_t).clamp(0.44, 0.92)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
-        // Keep left sidebar and center chat header flush at `top = 8px` across macOS, Windows,
-        // and Linux. On Windows/Linux-CSD with right-side `— □ ×` controls, our sleek rounded
-        // controls sit once at top-right (`top: 13px, right: 14px`) and the floating right panel
-        // starts directly below the 36px titlebar band (`top: 44px`) so it never collides with
-        // the window controls.
+        // Keep left sidebar and top workspace header flush at `top = 8px` across macOS, Windows,
+        // and Linux. The top header spans the full right-of-sidebar workspace width so its
+        // right-side actions (Spaces, panels menu, etc.) stay pinned and never shift left or clip
+        // when opening a right drawer; the floating right panel always starts directly below the
+        // 36px header band (`top = 44px`) on all platforms.
         let has_right_win_controls = !left_traffic_inset
             && !is_fullscreen
             && (cfg!(target_os = "windows") || is_csd);
         let right_win_controls = has_right_win_controls
             .then(|| self.render_right_window_controls(window, cx));
-        let right_panel_top_pad = if has_right_win_controls {
-            8.0 + crate::theme::controls::HEADER_HEIGHT
-        } else {
-            8.0
-        };
+        let right_panel_top_pad = 8.0 + crate::theme::controls::HEADER_HEIGHT;
         let header_top_inset = ui_px(8.);
         let has_chat_bottom_fade = self.project_hub_dir.is_none()
             && self
@@ -550,32 +547,12 @@ impl Render for AgentCockpitApp {
             } else {
                 Vec::new()
             };
-        let chat_header_reserve_right_controls =
-            has_right_win_controls && !self.right_panel_open;
         let chat_pane = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
             .child(main_chat_el)
-            // Floating transparent titlebar overlay strictly scoped to the chat column.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .pt(header_top_inset)
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .child(self.render_header(
-                        is_fullscreen,
-                        left_traffic_inset,
-                        chat_header_reserve_right_controls,
-                        docked_sidebar_open,
-                        chat_area_w,
-                        cx,
-                    )),
-            )
             .into_any_element();
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
@@ -671,6 +648,26 @@ impl Render for AgentCockpitApp {
                         )
                     })
                     .child(right_panel_slot),
+            )
+            // Floating transparent titlebar overlay spanning the full workspace width (chat +
+            // right drawer) so header actions stay anchored on the right across all platforms
+            // while the right panel sits cleanly below it.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .pt(header_top_inset)
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .child(self.render_header(
+                        is_fullscreen,
+                        left_traffic_inset,
+                        has_right_win_controls,
+                        docked_sidebar_open,
+                        layout.workspace_w,
+                        cx,
+                    )),
             );
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };

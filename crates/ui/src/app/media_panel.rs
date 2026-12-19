@@ -319,10 +319,10 @@ impl AgentCockpitApp {
                 .xsmall()
                 .ghost()
                 .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
+                .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.right_panel_media_open = false;
-                    this.right_panel_open = false;
+                    this.right_panel_menu_open = true;
                     cx.notify();
                 }))
         };

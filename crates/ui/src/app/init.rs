@@ -668,10 +668,6 @@ impl AgentCockpitApp {
 
         let (_event_bridge_task, _auto_resume_task) = spawn_app_background_tasks(&orchestrator, cx);
 
-        if !crate::showcase_mode() {
-            orchestrator.vpn_refresh();
-        }
-
         let initial_usage: HashMap<String, UsageTotals> = accounts::load_usage_stats()
             .into_iter()
             .map(|(k, v)| {
@@ -757,8 +753,11 @@ impl AgentCockpitApp {
             });
         }
 
-        let workspace_entries = scan_workspace_entries(&working_dir);
-        let skills_list = skills::discover_skills(&working_dir);
+        let workspace_entries = vec![WorkspaceEntry {
+            rel_path: "./".to_string(),
+            is_dir: true,
+        }];
+        let skills_list = Vec::new();
         let roblox_explorer =
             roblox_explorer_view::RobloxExplorerState::new(&working_dir, window, cx);
 
@@ -820,19 +819,17 @@ impl AgentCockpitApp {
             "full_access" => PermissionProfile::FullAutoBypass,
             _ => PermissionProfile::AcceptEdits,
         };
-        let mut initial_pinned_projects: HashSet<PathBuf> = HashSet::new();
+        let mut pinned_project_candidates: Vec<PathBuf> = Vec::new();
         for p in open_projects
             .iter()
             .chain(std::iter::once(&working_dir))
             .chain(restored_threads.iter().map(|t| &t.working_dir))
         {
-            if !is_general_chat_dir(p)
-                && !initial_pinned_projects.contains(p)
-                && orchestrator_runtime::project_config::load_project_config(p).pinned
-            {
-                initial_pinned_projects.insert(p.clone());
+            if !is_general_chat_dir(p) && !pinned_project_candidates.contains(p) {
+                pinned_project_candidates.push(p.clone());
             }
         }
+        let initial_pinned_projects: HashSet<PathBuf> = HashSet::new();
         let timeline_focus = cx.focus_handle().tab_stop(true);
         cx.on_focus_out(&timeline_focus, window, |this, _, _, cx| {
             if !this.timeline_hovered && !this.timeline_menu_hovered && this.timeline_hover_slot.is_some() {
@@ -1087,7 +1084,7 @@ impl AgentCockpitApp {
             expanded_subagent_stacks: HashSet::new(),
             prompt_opt_notice: None,
             delegated: Vec::new(),
-            agent_timers: orchestrator_runtime::timers::list_timers(None),
+            agent_timers: Vec::new(),
             active_processes: Vec::new(),
             pending_approvals: Vec::new(),
             subagent_cache: HashMap::new(),
@@ -1130,12 +1127,7 @@ impl AgentCockpitApp {
             account_tab: AgentKind::ClaudeCode,
             account_busy: None,
             account_choice: [None, None, None, None],
-            account_list: [
-                accounts::list_profiles(AgentKind::ClaudeCode),
-                accounts::list_profiles(AgentKind::CodexCli),
-                Vec::new(),
-                Vec::new(),
-            ],
+            account_list: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             account_telemetry: [None, None, None, None],
             accounts_refresh_in_flight: false,
             last_accounts_refresh_at: [None, None, None, None],
@@ -1253,17 +1245,7 @@ impl AgentCockpitApp {
             voice_busy: false,
             voice_error: None,
             live_voice: live_voice_ui::LiveVoiceUiState::new(window, cx),
-            bug_logs: orchestrator_runtime::diagnostics::load_recent(80)
-                .into_iter()
-                .filter_map(|mut diag| {
-                    diag.category = orchestrator_runtime::diagnostics::reclassify(&diag)?;
-                    diag.turn_prompt = clip_chars(diag.turn_prompt.trim(), 300);
-                    Some(diag)
-                })
-                .rev()
-                .enumerate()
-                .map(|(ix, diag)| BugReportEntry { id: usize::MAX - ix, kind: None, diag })
-                .collect(),
+            bug_logs: Vec::new(),
             bug_copied: false,
             bug_copied_id: None,
             inbox: Default::default(),
@@ -1284,19 +1266,12 @@ impl AgentCockpitApp {
             pair_origin: None,
             usage_per_model: initial_usage,
             pending_usage: HashMap::new(),
-            usage_events: accounts::load_usage_events(),
+            usage_events: Vec::new(),
             usage_period: accounts::UsagePeriod::Day,
             usage_tab: UsageModalTab::Quotas,
             peer_stats: Vec::new(),
-            telemetry_events: {
-                let mut evs = orchestrator_runtime::telemetry::load_events();
-                if evs.len() > 500 {
-                    let excess = evs.len() - 500;
-                    evs.drain(..excess);
-                }
-                evs
-            },
-            eval_cases: orchestrator_runtime::telemetry::load_eval_cases(),
+            telemetry_events: Vec::new(),
+            eval_cases: Vec::new(),
             split_thread: None,
             vpn_info: VpnTunnelInfo::default(),
             vpn_policy: VpnGuardPolicy::Disabled,
@@ -1355,7 +1330,7 @@ impl AgentCockpitApp {
             right_panel_width,
             right_panel_drag_preview: None,
             tasks_jsonl_mtimes: HashMap::new(),
-            cockpit_repo_root: bridges::detect_cockpit_repo_root(),
+            cockpit_repo_root: None,
             pending_md_break: HashSet::new(),
             pending_steer_attachments: HashMap::new(),
             rename_thread_input,
@@ -1394,7 +1369,6 @@ impl AgentCockpitApp {
         if consumed_pending_relinks {
             app.save_workspace_snapshot();
         }
-        app.check_new_clis(cx);
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {
             if !has_saved_ws {
@@ -1414,14 +1388,173 @@ impl AgentCockpitApp {
         if let Some(active_tid) = app.active_thread {
             app.ensure_thread_images_indexed_async(active_tid, cx);
         }
-        if !crate::showcase_mode() {
-            app.refresh_all_accounts_telemetry(cx);
-            app.sync_discovered_models_async(cx);
+        // Hydrate heavy disk/JSONL/directory state off the UI thread right after the first frame
+        // paints so startup never freezes on Windows, macOS, or Linux.
+        let hydrate_dir = app.working_dir.clone();
+        cx.spawn(async move |weak_self, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
+            let bg_dir = hydrate_dir.clone();
+            let (
+                entries,
+                skills_list,
+                pinned,
+                timers,
+                claude_profiles,
+                codex_profiles,
+                bug_logs,
+                usage_events,
+                telemetry_events,
+                eval_cases,
+                repo_root,
+            ) = cx
+                .background_executor()
+                .spawn(async move {
+                    let entries = scan_workspace_entries(&bg_dir);
+                    let skills_list = skills::discover_skills(&bg_dir);
+                    let mut pinned: HashSet<PathBuf> = HashSet::new();
+                    for p in pinned_project_candidates {
+                        if orchestrator_runtime::project_config::load_project_config(&p).pinned {
+                            pinned.insert(p);
+                        }
+                    }
+                    let timers = orchestrator_runtime::timers::list_timers(None);
+                    let claude_profiles = accounts::list_profiles(AgentKind::ClaudeCode);
+                    let codex_profiles = accounts::list_profiles(AgentKind::CodexCli);
+                    let bug_logs: Vec<BugReportEntry> = orchestrator_runtime::diagnostics::load_recent(80)
+                        .into_iter()
+                        .filter_map(|mut diag| {
+                            diag.category = orchestrator_runtime::diagnostics::reclassify(&diag)?;
+                            diag.turn_prompt = clip_chars(diag.turn_prompt.trim(), 300);
+                            Some(diag)
+                        })
+                        .rev()
+                        .enumerate()
+                        .map(|(ix, diag)| BugReportEntry { id: usize::MAX - ix, kind: None, diag })
+                        .collect();
+                    let usage_events = accounts::load_usage_events();
+                    let mut telemetry_events = orchestrator_runtime::telemetry::load_events();
+                    if telemetry_events.len() > 500 {
+                        let excess = telemetry_events.len() - 500;
+                        telemetry_events.drain(..excess);
+                    }
+                    let eval_cases = orchestrator_runtime::telemetry::load_eval_cases();
+                    let repo_root = bridges::detect_cockpit_repo_root();
+                    (
+                        entries,
+                        skills_list,
+                        pinned,
+                        timers,
+                        claude_profiles,
+                        codex_profiles,
+                        bug_logs,
+                        usage_events,
+                        telemetry_events,
+                        eval_cases,
+                        repo_root,
+                    )
+                })
+                .await;
+            let _ = weak_self.update(cx, |this, cx| {
+                if this.working_dir == hydrate_dir {
+                    this.workspace_entries = entries;
+                    if this.skills.is_empty() {
+                        this.skills = skills_list;
+                    }
+                }
+                this.pinned_projects.extend(pinned);
+                if this.agent_timers.is_empty() {
+                    this.agent_timers = timers;
+                }
+                if this.account_list[0].is_empty() {
+                    this.account_list[0] = claude_profiles;
+                }
+                if this.account_list[1].is_empty() {
+                    this.account_list[1] = codex_profiles;
+                }
+                if this.bug_logs.is_empty() {
+                    this.bug_logs = bug_logs;
+                }
+                if this.usage_events.is_empty() {
+                    this.usage_events = usage_events;
+                } else {
+                    let mut merged = usage_events;
+                    merged.extend(std::mem::take(&mut this.usage_events));
+                    this.usage_events = merged;
+                }
+                if this.telemetry_events.is_empty() {
+                    this.telemetry_events = telemetry_events;
+                } else {
+                    let mut merged = telemetry_events;
+                    merged.extend(std::mem::take(&mut this.telemetry_events));
+                    if merged.len() > 500 {
+                        let excess = merged.len() - 500;
+                        merged.drain(..excess);
+                    }
+                    this.telemetry_events = merged;
+                }
+                if this.eval_cases.is_empty() {
+                    this.eval_cases = eval_cases;
+                }
+                if this.cockpit_repo_root.is_none() {
+                    this.cockpit_repo_root = repo_root;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        // Stagger external CLI & network startup probes across Windows, macOS, and Linux so
+        // launching Cockpit never spawns a T=0 storm of concurrent CLI/MCP child processes.
+        let showcase = crate::showcase_mode();
+        cx.spawn(async move |weak_self, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let ok = weak_self
+                .update(cx, |this, cx| {
+                    if !showcase {
+                        this.orchestrator.vpn_refresh();
+                    }
+                    this.check_for_updates(false, cx);
+                })
+                .is_ok();
+            if !ok || showcase {
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            if weak_self
+                .update(cx, |this, cx| {
+                    this.refresh_all_accounts_telemetry(cx);
+                })
+                .is_err()
+            {
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(2000))
+                .await;
+            if weak_self
+                .update(cx, |this, cx| {
+                    this.check_new_clis(cx);
+                })
+                .is_err()
+            {
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(2500))
+                .await;
+            let _ = weak_self.update(cx, |this, cx| {
+                this.sync_discovered_models_async(cx);
+            });
             // Note: Do NOT auto-start macOS CoreAudio system-audio tap (`timeline-tap`) at
             // launch — keeping an aggregate HAL tap alive holds `PreventUserIdleSystemSleep`
             // and burns ~6% `coreaudiod` CPU + continuous GPU wakeups on battery.
-        }
-        app.check_for_updates(false, cx);
+        })
+        .detach();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         cx.spawn(async move |_weak, cx| {
             loop {
