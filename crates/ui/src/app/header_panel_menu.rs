@@ -26,6 +26,8 @@ pub(in crate::app) struct HeaderPanelMenuCtx {
     pub(in crate::app) is_split: bool,
     pub(in crate::app) wt_isolate: bool,
     pub(in crate::app) wt_drawer_open: bool,
+    pub(in crate::app) cloud_no_mcp: bool,
+    pub(in crate::app) menu_scroll: ScrollHandle,
     pub(in crate::app) is_fullscreen: bool,
     pub(in crate::app) simple_mode: bool,
 }
@@ -57,6 +59,8 @@ pub(in crate::app) fn attach_header_panel_menu(
         is_split,
         wt_isolate,
         wt_drawer_open,
+        cloud_no_mcp,
+        menu_scroll,
         is_fullscreen,
         simple_mode,
     } = ctx;
@@ -82,6 +86,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     let v13 = view.clone();
                                     let v14 = view.clone();
                                     let v15 = view.clone();
+                                    let v_cloud = view.clone();
                                     let wt_info = active_wt.clone();
                                     let sub_pick_id = latest_subagent_id.clone();
 
@@ -151,13 +156,27 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             )
                                     };
 
+                                    let menu_scroll_bar = menu_scroll.clone();
+                                    let pop_w = clamped_popover_w(POPOVER_MENU_W, window);
+                                    let pop_max_h = clamped_popover_max_h(POPOVER_MENU_MAX_H + 80., window);
+                                    let scroll_hint_border = if dark_now { rgba(0xffffff18) } else { rgba(0x00000014) };
+
                                     v_flex()
-                                        .id("header-panel-menu-scroll")
-                                        .w(clamped_popover_w(POPOVER_MENU_W, window))
-                                        .max_h(clamped_popover_max_h(POPOVER_MENU_MAX_H + 140., window))
-                                        .overflow_y_scroll()
-                                        .gap(ui_px(2.))
-                                        .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
+                                        .w(pop_w)
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .w_full()
+                                                .child(
+                                                    v_flex()
+                                                        .id("header-panel-menu-scroll")
+                                                        .track_scroll(&menu_scroll)
+                                                        .w_full()
+                                                        .max_h(pop_max_h)
+                                                        .overflow_y_scroll()
+                                                        .pr(ui_px(10.))
+                                                        .gap(ui_px(2.))
+                                                        .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
                                         .child(panel_row(
                                             "rp-menu-preview",
                                             LucideIconName::Monitor,
@@ -398,6 +417,19 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             ))
                                         })
                                         .child(panel_row(
+                                            "rp-menu-cloud-no-mcp",
+                                            LucideIconName::Globe,
+                                            crate::i18n::t("Work in cloud (no MCP)", "Trabajar en la nube (sin MCP)").into(),
+                                            Some(if cloud_no_mcp { "ON".into() } else { "OFF".into() }),
+                                            cloud_no_mcp,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v_cloud.update(cx, |this, cx| {
+                                                    this.cloud_no_mcp = !this.cloud_no_mcp;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(panel_row(
                                             "rp-menu-wt-toggle",
                                             LucideIconName::FolderOpen,
                                             crate::i18n::t("Isolate next chat (Worktree)", "Aislar próximo chat (Worktree)").into(),
@@ -422,13 +454,45 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                     v6.update(cx, |this, cx| {
                                                         this.worktree_diff_open = !this.worktree_diff_open;
                                                         if this.worktree_diff_open {
-                                                            this.refresh_active_worktree_diff();
+                                                            this.refresh_active_worktree_diff(cx);
                                                         }
                                                         cx.notify();
                                                     });
                                                 }),
                                             ))
-                                        })
+                                        }),
+                                                )
+                                                .child(
+                                                    Scrollbar::vertical(&menu_scroll_bar)
+                                                        .id("header-panel-menu-scrollbar")
+                                                        .mode(ScrollbarMode::Always),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .w_full()
+                                                .pt(ui_px(4.))
+                                                .mt(ui_px(2.))
+                                                .border_t_1()
+                                                .border_color(scroll_hint_border)
+                                                .items_center()
+                                                .justify_center()
+                                                .gap_1()
+                                                .child(
+                                                    Icon::new(LucideIconName::ChevronDown)
+                                                        .size(ui_px(10.))
+                                                        .text_color(pm),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(9.5))
+                                                        .text_color(pm)
+                                                        .child(crate::i18n::t(
+                                                            "Scroll for more options",
+                                                            "Desliza para más opciones",
+                                                        )),
+                                                ),
+                                        )
                                         .map(|el| crate::theme::motion::dialog(el, "header-panel-menu-in"))
     })
 }

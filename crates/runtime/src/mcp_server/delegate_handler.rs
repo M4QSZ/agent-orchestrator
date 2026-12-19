@@ -2,6 +2,58 @@
 
 use super::*;
 
+pub(super) fn resolve_subagent_effort(
+    explicit_effort: Option<&str>,
+    policy: &str,
+    pin_model: Option<&str>,
+    model: &str,
+    pin_effort: Option<&str>,
+    task: &str,
+    read_only: bool,
+    delegate_intent: router::DelegateIntent,
+    delegate_task_class: router::TaskClass,
+) -> Option<String> {
+    let valid_level = |raw: &str| match raw.trim().to_ascii_lowercase().as_str() {
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        "max" => Some("max"),
+        "ultra" => Some("ultra"),
+        _ => None,
+    };
+    if let Some(level) = explicit_effort.and_then(valid_level) {
+        return Some(level.to_owned());
+    }
+    let norm_policy =
+        crate::app_settings::normalize_subagent_effort_policy(policy).unwrap_or("auto");
+    let chosen = match norm_policy {
+        "inherit" => {
+            if pin_model == Some(model) {
+                pin_effort.and_then(valid_level)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| {
+                router::recommend_delegate_effort(
+                    task,
+                    read_only,
+                    delegate_intent,
+                    delegate_task_class,
+                )
+            })
+        }
+        "low" | "medium" | "high" | "xhigh" | "max" | "ultra" => norm_policy,
+        _ => router::recommend_delegate_effort(
+            task,
+            read_only,
+            delegate_intent,
+            delegate_task_class,
+        ),
+    };
+    Some(chosen.to_owned())
+}
+
 pub(super) fn should_auto_isolate_worktree(
     read_only: bool,
     explicit_isolate: Option<bool>,
@@ -400,15 +452,22 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
     let delegate_task_class = router::classify_prompt(task, false);
     let delegate_intent = router::classify_delegate_intent(task, read_only);
     let pin_effort = std::env::var("COCKPIT_PIN_EFFORT").ok();
-    spec.effort = args.get("effort").and_then(Value::as_str)
-        .or_else(|| (pin_model.as_deref() == Some(model.as_str())).then_some(pin_effort.as_deref()).flatten())
-        .or_else(|| {
-            (explicit_model.is_none() && engine_raw.eq_ignore_ascii_case("auto")).then(|| {
-                router::recommend_delegate_effort(task, read_only, delegate_intent, delegate_task_class)
-            })
-        })
-        .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
-        .map(str::to_owned);
+    let effort_policy = std::env::var("COCKPIT_SUBAGENT_EFFORT_POLICY")
+        .ok()
+        .and_then(|v| crate::app_settings::normalize_subagent_effort_policy(&v))
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::app_settings::load_snapshot().subagent_effort_policy);
+    spec.effort = resolve_subagent_effort(
+        args.get("effort").and_then(Value::as_str),
+        &effort_policy,
+        pin_model.as_deref(),
+        model.as_str(),
+        pin_effort.as_deref(),
+        task,
+        read_only,
+        delegate_intent,
+        delegate_task_class,
+    );
     if let Ok(parent) = std::env::var("COCKPIT_RUN_ID") { spec.env.push(("COCKPIT_PARENT_RUN".into(), parent)); }
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     if let Ok(thread) = std::env::var("COCKPIT_THREAD_ID") { spec.env.push(("COCKPIT_THREAD_ID".into(), thread)); }

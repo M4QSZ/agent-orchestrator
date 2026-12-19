@@ -260,6 +260,116 @@ impl Remote {
                     .expect("static headers"),
             );
         }
+        if path == "/v1/events" {
+            {
+                let state = self.lock_state();
+                if device(&state, token).is_none() {
+                    return Some(reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    ));
+                }
+            }
+            let since_seq = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("since_seq="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            let limit = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("limit="))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(64);
+            let (latest_seq, rev, resync_required, events) = self.events_since(since_seq, limit);
+            return Some(reply(
+                StatusCode::OK,
+                json!({
+                    "latest_seq": latest_seq,
+                    "rev": rev,
+                    "resync_required": resync_required,
+                    "events": events,
+                }),
+            ));
+        }
+        if let Some(rest) = path.strip_prefix("/v1/threads/")
+            && let Some(thread_id) = rest.strip_suffix("/turns")
+            && !thread_id.is_empty()
+            && !thread_id.contains('/')
+        {
+            let (latest_seq, snapshot_bytes) = {
+                let state = self.lock_state();
+                if device(&state, token).is_none() {
+                    return Some(reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    ));
+                }
+                (state.event_seq, state.snapshot.clone())
+            };
+            let offset = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("offset="))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let limit = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("limit="))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(40)
+                .clamp(1, 200);
+            if let Ok((turns, total_turns)) = crate::workspace_state::load_thread_turns_page_sqlite_in(
+                &app_data_dir(),
+                thread_id,
+                offset,
+                limit,
+            ) && (total_turns > 0 || offset == 0)
+            {
+                let has_more = offset.saturating_add(turns.len()) < total_turns;
+                return Some(reply(
+                    StatusCode::OK,
+                    json!({
+                        "thread_id": thread_id,
+                        "offset": offset,
+                        "limit": limit,
+                        "total_turns": total_turns,
+                        "has_more": has_more,
+                        "latest_seq": latest_seq,
+                        "turns": turns,
+                    }),
+                ));
+            }
+            if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes)
+                && let Some(arr) = snap_val.get("threads").and_then(Value::as_array)
+                && let Some(thread) = arr
+                    .iter()
+                    .find(|t| t.get("id").and_then(Value::as_str) == Some(thread_id))
+            {
+                let all_turns = thread
+                    .get("turns")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let total_turns = all_turns.len();
+                let slice: Vec<Value> = all_turns.into_iter().skip(offset).take(limit).collect();
+                let has_more = offset.saturating_add(slice.len()) < total_turns;
+                return Some(reply(
+                    StatusCode::OK,
+                    json!({
+                        "thread_id": thread_id,
+                        "offset": offset,
+                        "limit": limit,
+                        "total_turns": total_turns,
+                        "has_more": has_more,
+                        "latest_seq": latest_seq,
+                        "turns": slice,
+                    }),
+                ));
+            }
+            return Some(reply(
+                StatusCode::NOT_FOUND,
+                json!({"error":"hilo no encontrado"}),
+            ));
+        }
         if path == "/v1/hello" {
             let state = self.lock_state();
             return Some(match device(&state, token) {

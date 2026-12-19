@@ -432,7 +432,7 @@ const COPY = {
     s6Pills: ["Android Kotlin", "iOS SwiftUI", "Mobile PWA"],
     s6Sync: "AES-256-GCM E2EE · Live Theme &amp; Chat Sync",
     s7H2: 'Your Multi-AI Workspace. <span class="grad">Everywhere.</span>',
-    s7Sub: "Open-source dual MIT/Apache. Install in one command with your own accounts, local LLMs, or APIs.",
+    s7Sub: "Free local desktop app (source-available). Install in one command with your own accounts, local LLMs, or APIs.",
     s7Plats: [
       ["Windows", "Rust + GPUI (DirectX)", "ZIP · irm | iex"],
       ["macOS", "Rust + GPUI (Metal)", "DMG · Homebrew"],
@@ -440,7 +440,7 @@ const COPY = {
       ["Android", "Native Kotlin + E2EE", "APK Ready"],
       ["iOS", "Native SwiftUI + CryptoKit", "SwiftUI + PWA"],
     ],
-    s7Pills: ["github.com/M4QSZ/agent-orchestrator", "100% Local-First", "Free &amp; Open Source"],
+    s7Pills: ["github.com/M4QSZ/agent-orchestrator", "100% Local-First", "Free Desktop App"],
   },
   es: {
     s1Kicker: "RUST + GPUI · CERO ELECTRON",
@@ -489,7 +489,7 @@ const COPY = {
     s6Pills: ["Android Kotlin", "iOS SwiftUI", "PWA Móvil"],
     s6Sync: "AES-256-GCM E2EE · Sync en Vivo de Chats y Tema",
     s7H2: 'Tu Espacio Multi-IA. <span class="grad">En Todas Partes.</span>',
-    s7Sub: "Open-source MIT/Apache. Instala en un comando con tus propias cuentas, LLMs locales o APIs.",
+    s7Sub: "App local gratuita (source-available). Instala en un comando con tus propias cuentas, LLMs locales o APIs.",
     s7Plats: [
       ["Windows", "Rust + GPUI (DirectX)", "ZIP · irm | iex"],
       ["macOS", "Rust + GPUI (Metal)", "DMG · Homebrew"],
@@ -497,7 +497,7 @@ const COPY = {
       ["Android", "Kotlin Nativo + E2EE", "APK Listo"],
       ["iOS", "SwiftUI + CryptoKit", "SwiftUI + PWA"],
     ],
-    s7Pills: ["github.com/M4QSZ/agent-orchestrator", "100% Local-First", "Gratis y Open Source"],
+    s7Pills: ["github.com/M4QSZ/agent-orchestrator", "100% Local-First", "App Local Gratuita"],
   },
 };
 

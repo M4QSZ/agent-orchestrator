@@ -604,6 +604,8 @@ impl AgentCockpitApp {
                                         is_split,
                                         wt_isolate,
                                         wt_drawer_open,
+                                        cloud_no_mcp: self.cloud_no_mcp,
+                                        menu_scroll: self.header_panel_menu_scroll.clone(),
                                         is_fullscreen,
                                         simple_mode: self.simple_mode,
                                     },

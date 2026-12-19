@@ -16,6 +16,7 @@ mod recovery_agy;
 mod recovery_claude;
 mod recovery_codex;
 mod split_store;
+mod sqlite_store;
 mod types;
 
 #[cfg(test)]
@@ -42,6 +43,10 @@ pub use recovery::{recover_cli_threads, recover_cli_threads_in};
 pub use split_store::{
     load_workspace_state, load_workspace_state_in, save_split_workspace_state_in,
     save_workspace_state, save_workspace_state_durable,
+};
+pub use sqlite_store::{
+    load_thread_turns_page_sqlite_in, load_workspace_sqlite_in, save_workspace_sqlite_in,
+    workspace_db_path_in,
 };
 pub mod spaces;
 pub use types::{

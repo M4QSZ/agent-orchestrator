@@ -344,8 +344,12 @@ impl AgentCockpitApp {
             }
         }
 
-        let TurnContext { resume_id: native_resume, capsule, rebase } = self.threads[t_ix]
-            .prepare_context_filtered(&model, &user_prompt, &self.handoff_disabled_sections);
+        let (TurnContext { resume_id: native_resume, mut capsule, rebase }, pending_ctx_io) =
+            self.threads[t_ix].prepare_context_nonblocking(
+                &model,
+                &user_prompt,
+                &self.handoff_disabled_sections,
+            );
         let compacted_note = if rebase.is_some() && !capsule.text.is_empty() {
             let orig_tok = (capsule.original_bytes as u64).div_ceil(3);
             let comp_tok = capsule.estimated_tokens() as u64;
@@ -567,22 +571,12 @@ impl AgentCockpitApp {
         } else {
             thread_access
         };
-        let proj_cfg = if is_general_chat_dir(&cwd) {
-            orchestrator_runtime::project_config::ProjectConfig::default()
-        } else {
-            orchestrator_runtime::project_config::load_project_config(&cwd)
-        };
         let browser = self.browser && !from_remote;
         let pc_control = self.pc_control
             && !from_remote
             && permission_profile != PermissionProfile::SafeReadOnly;
-        let caveman_mode = proj_cfg.caveman_mode.unwrap_or(self.caveman_mode);
-        let proj_lean_override = proj_cfg.lean_mcp;
-        let proj_allowed_bridges = if proj_cfg.enabled_bridges.is_empty() {
-            None
-        } else {
-            Some(proj_cfg.enabled_bridges.clone())
-        };
+        let default_caveman_mode = self.caveman_mode;
+        let active_preset_id_bg = self.active_preset_id.clone();
 
         self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
         if orchestrator_runtime::long_run::strip_auto_recovery_prefix(&user_prompt)
@@ -616,21 +610,41 @@ impl AgentCockpitApp {
             self.threads[t_ix].cli_epoch_start[slot]
         );
         let mut pinned_skills = self.threads[t_ix].pinned_skills.clone();
-        if let Some(pid) = self.active_preset_id.as_deref()
-            && let Some(preset) = orchestrator_runtime::presets::resolve_preset(pid, Some(&cwd))
-        {
-            for sk in preset.skills {
-                if !pinned_skills.iter().any(|p| p.eq_ignore_ascii_case(&sk)) {
-                    pinned_skills.push(sk);
-                }
-            }
-        }
         let muted_skills = self.threads[t_ix].muted_skills.clone();
         let bg_cwd = cwd.clone();
         cx.spawn(async move |weak, cx| {
-            let (cli_base, requested_bridges, resumed_goal_plan, activated_skills) = cx
+            let (
+                cli_base,
+                requested_bridges,
+                resumed_goal_plan,
+                activated_skills,
+                proj_lean_override,
+                proj_allowed_bridges,
+            ) = cx
                 .background_executor()
                 .spawn(async move {
+                    let proj_cfg = if is_general_chat_dir(&bg_cwd) {
+                        orchestrator_runtime::project_config::ProjectConfig::default()
+                    } else {
+                        orchestrator_runtime::project_config::load_project_config(&bg_cwd)
+                    };
+                    let caveman_mode = proj_cfg.caveman_mode.unwrap_or(default_caveman_mode);
+                    let proj_lean_override = proj_cfg.lean_mcp;
+                    let proj_allowed_bridges = if proj_cfg.enabled_bridges.is_empty() {
+                        None
+                    } else {
+                        Some(proj_cfg.enabled_bridges.clone())
+                    };
+                    if let Some(pid) = active_preset_id_bg.as_deref()
+                        && let Some(preset) = orchestrator_runtime::presets::resolve_preset(pid, Some(&bg_cwd))
+                    {
+                        for sk in preset.skills {
+                            if !pinned_skills.iter().any(|p| p.eq_ignore_ascii_case(&sk)) {
+                                pinned_skills.push(sk);
+                            }
+                        }
+                    }
+                    pending_ctx_io.enrich_capsule(&mut capsule.text);
                     // If this thread has a `/goal` paused in `AwaitingAnswers`, answering in chat
                     // transitions it to `Executing` and wraps the reply with the Master Plan context.
                     let mut effective_user_prompt = user_prompt.clone();
@@ -763,7 +777,14 @@ impl AgentCockpitApp {
                         cli_base.push_str("\n[Current request]\n");
                         cli_base.push_str(&request);
                     }
-                    (cli_base, requested_bridges, resumed_goal_plan, activated_skills)
+                    (
+                        cli_base,
+                        requested_bridges,
+                        resumed_goal_plan,
+                        activated_skills,
+                        proj_lean_override,
+                        proj_allowed_bridges,
+                    )
                 })
                 .await;
 
@@ -847,13 +868,15 @@ impl AgentCockpitApp {
                     None
                 };
 
+                let cloud_no_mcp = this.cloud_no_mcp;
                 let mut spec = AgentLaunchSpec {
                     id: run_id,
                     permission_profile,
-                    browser,
-                    pc_control,
-                    lean_mcp: epoch_lean,
-                    allowed_bridges: selective_allowed,
+                    browser: browser && !cloud_no_mcp,
+                    pc_control: pc_control && !cloud_no_mcp,
+                    lean_mcp: epoch_lean || cloud_no_mcp,
+                    cloud_no_mcp,
+                    allowed_bridges: if cloud_no_mcp { Some(Vec::new()) } else { selective_allowed },
                     resume_id: native_resume,
                     env: base_env,
                     attachments: attach_paths,

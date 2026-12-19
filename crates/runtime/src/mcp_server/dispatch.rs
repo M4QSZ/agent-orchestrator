@@ -247,6 +247,33 @@ pub(super) fn is_readonly_blocked_tool(name: &str, args: &Value) -> bool {
 
 /// Builds a human-readable approval label for tools that require interactive user confirmation
 /// in `AcceptEdits` (`Edit`) mode (PC/app control, queued shell commands, bisect/evolve code exec, self-rebuild restart).
+pub(super) fn infer_queued_command_action(args: &Value) -> Option<&str> {
+    if let Some(action) = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(action)
+    } else if args
+        .get("command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        Some("submit")
+    } else if args
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        Some("status")
+    } else {
+        Some("list")
+    }
+}
+
 fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
     match name {
         "cluster" if !cluster::read_only(args) => Some(format!("Cluster {} {}", args["action"], args["id"])),
@@ -269,8 +296,7 @@ fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
             Some(format!("pc_focus_window {title}"))
         }
         "pc_run_command_queued" => {
-            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
-            if action == "submit" {
+            if infer_queued_command_action(args) == Some("submit") {
                 let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
                 let (risk, _) = crate::approvals::classify_command_risk(cmd);
                 if risk == crate::approvals::CommandRisk::High {
@@ -571,7 +597,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "pc_run_command_queued" if allow_pc_control => {
             use crate::resource_guard;
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match args.get("action").and_then(Value::as_str) {
+            match infer_queued_command_action(args) {
                 Some("submit") => {
                     let cwd = resolve_fs_path(args.get("working_dir").and_then(Value::as_str));
                     let command = args.get("command").and_then(Value::as_str).unwrap_or_default();
@@ -681,4 +707,7 @@ fn edit_allows_routine_work_and_gates_pc_actions_and_high_risk_commands() {
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"status"})).is_none());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"cargo build"})).is_none());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"git reset --hard"})).is_some());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"command":"git reset --hard"})).is_some());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"command":"cargo build"})).is_none());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({})).is_none());
 }

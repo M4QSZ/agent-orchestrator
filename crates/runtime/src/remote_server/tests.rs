@@ -60,6 +60,8 @@ fn empty_state(secret: Vec<u8>) -> State {
         snapshot: Arc::new(Bytes::from_static(b"{\"rev\":0}")),
         snapshot_hash: 0,
         rev: 0,
+        event_seq: 0,
+        event_log: VecDeque::new(),
         recent: VecDeque::new(),
         mesh_replay: crate::mesh_crypto::ReplayCache::default(),
     }
@@ -893,4 +895,54 @@ async fn mesh_e2ee_honors_if_none_match_and_returns_304_with_etag() {
     let dec2: Value = open_json(&mesh_key, r_aad2.as_bytes(), &env_res2.nonce, &env_res2.ct).unwrap();
     assert_eq!(dec2["status"], 304);
     assert_eq!(dec2["etag"], "\"rev-7-t1-p0\"");
+}
+
+#[tokio::test]
+async fn remote_events_since_seq_and_thread_turns_pagination() {
+    let secret = vec![7u8; 32];
+    let dev_id = AgentId::new();
+    let tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let sig = URL_SAFE_NO_PAD.encode(mac(&secret, &tok).finalize().into_bytes());
+    let mut st = empty_state(secret);
+    st.devices.push(Device {
+        id: dev_id,
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: "ios".into(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    remote.publish(json!({
+        "threads": [{
+            "id": "th-page-1",
+            "turns": [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}]
+        }]
+    }));
+    let seq2 = remote.push_event("turn_delta", Some("th-page-1"), json!({"delta": "hi"}));
+    assert!(seq2 >= 2);
+
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let ev_resp = remote
+        .dispatch_api(Method::GET, "/v1/events", "since_seq=1&limit=10", Some(&tok), None, None, ip)
+        .await;
+    assert_eq!(ev_resp.status(), StatusCode::OK);
+    let ev_json: Value = serde_json::from_slice(&ev_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ev_json["latest_seq"], seq2);
+    assert_eq!(ev_json["resync_required"], false);
+    assert_eq!(ev_json["events"].as_array().unwrap().len(), 1);
+    assert_eq!(ev_json["events"][0]["kind"], "turn_delta");
+
+    let page_resp = remote
+        .dispatch_api(Method::GET, "/v1/threads/th-page-1/turns", "offset=1&limit=2", Some(&tok), None, None, ip)
+        .await;
+    assert_eq!(page_resp.status(), StatusCode::OK);
+    let page_json: Value = serde_json::from_slice(&page_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(page_json["total_turns"], 4);
+    assert_eq!(page_json["has_more"], true);
+    assert_eq!(page_json["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(page_json["turns"][0]["id"], 2);
+    assert_eq!(page_json["turns"][1]["id"], 3);
 }

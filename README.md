@@ -192,7 +192,7 @@ The installers and desktop updater default to `M4QSZ/agent-orchestrator`. Set `C
 
 ## Trademarks & Non-Affiliation
 
-Cockpit is an independent open-source project with no affiliation, endorsement, or sponsorship from Anthropic, OpenAI, Google, GitHub, Microsoft, Canva, Meta (WhatsApp), Roblox Corporation, Blender Foundation, Unity Technologies, or Cloudflare. Product names, logos, and brands belong to their respective owners.
+Cockpit is an independent project with no affiliation, endorsement, or sponsorship from Anthropic, OpenAI, Google, GitHub, Microsoft, Canva, Meta (WhatsApp), Roblox Corporation, Blender Foundation, Unity Technologies, or Cloudflare. Product names, logos, and brands belong to their respective owners.
 
 ## Contributing & Security
 
@@ -203,7 +203,7 @@ Cockpit is an independent open-source project with no affiliation, endorsement, 
 
 ## Support the Project
 
-Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are **free and open-source forever**. If Cockpit saves you time or tokens, you can support ongoing development, multi-OS builds, and infrastructure:
+Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are **free to use for personal use**. If Cockpit saves you time or tokens, you can support ongoing development, multi-OS builds, and infrastructure:
 
 <p>
   <a href="https://ckpit.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
@@ -217,4 +217,6 @@ Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are *
 
 ## License
 
-Dual-licensed under **MIT** ([LICENSE-MIT](LICENSE-MIT)) or **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)), at your option.
+**Proprietary — Source-Available (All Rights Reserved).** See [LICENSE](LICENSE).
+
+The source code may be publicly viewable for reading and security auditing, and official unmodified binaries may be used according to Cockpit's terms, but **you may not copy, modify, redistribute, sublicense, train models on, or commercially use this codebase without prior written permission from M4QSZ (MAQZ Studios)**.

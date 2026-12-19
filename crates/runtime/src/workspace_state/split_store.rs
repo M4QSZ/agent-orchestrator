@@ -46,6 +46,12 @@ pub(super) fn save_split_with_edit(
     {
         return Err("Invalid history edit target".into());
     }
+    // Persistencia incremental rápida en SQLite WAL (`workspace.db`).
+    // En snapshots no durables (streaming cada 12s) evita clonar/fsync masivo de JSON si ya existe índice.
+    let sqlite_ok = super::sqlite_store::save_workspace_sqlite_in(base_dir, state, edited).is_ok();
+    if sqlite_ok && !durable && edited.is_none() && base_dir.join("workspace_index.json").is_file() {
+        return Ok(());
+    }
     let mut compacted = state.clone();
     compact_state_for_disk(&mut compacted);
 
@@ -164,6 +170,28 @@ pub(super) fn save_split_with_edit(
 /// 5. Reconstrucción automática de sesiones huérfanas en `sessions/*.jsonl`.
 pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
     let index_path = base_dir.join("workspace_index.json");
+    let db_path = super::sqlite_store::workspace_db_path_in(base_dir);
+    // Nivel 0 (SQLite WAL): si `workspace.db` existe y es al menos tan reciente como
+    // `workspace_index.json` (o no existe el índice JSON), cargar directamente desde SQLite WAL.
+    if db_path.is_file() {
+        let db_newer_or_sole = if index_path.is_file() {
+            let db_mtime = std::fs::metadata(&db_path).and_then(|m| m.modified()).ok();
+            let idx_mtime = std::fs::metadata(&index_path).and_then(|m| m.modified()).ok();
+            match (db_mtime, idx_mtime) {
+                (Some(d), Some(i)) => d >= i,
+                _ => false,
+            }
+        } else {
+            true
+        };
+        if db_newer_or_sole {
+            if let Some(st) = super::sqlite_store::load_workspace_sqlite_in(base_dir) {
+                if !st.threads.is_empty() || !index_path.is_file() {
+                    return Some(st);
+                }
+            }
+        }
+    }
     let mut loaded_from_fallback = false;
     let mut state_opt: Option<SavedWorkspaceState> = None;
 

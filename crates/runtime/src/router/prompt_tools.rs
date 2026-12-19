@@ -14,7 +14,7 @@ use super::types::{
 
 /// Política de coordinación técnica con delegación consciente de niveles, paralelismo automático y cuotas.
 pub fn coordinator_context() -> &'static str {
-    "[Coordinator] Handle short single-focus tasks directly. When a prompt contains multiple distinct tasks (bullets, numbered items, 'and also'/'además'/'también', or multi-module scope), AUTOMATICALLY decompose into independent workstreams with disjoint file scopes and launch up to 5 parallel workers in the same turn via separate parallel cockpit_delegate_agent(task:'...', background:true) calls (1 worker per call for large tasks; avoid packing multiple large briefs into one ops/tasks array), then wait with cockpit_tasks(action:'delegate_status', ids:[...], wait_secs:30). Inherit pinned model/effort unless overridden; use engine:'auto' for domain-optimal routing when unpinned. Honor requests to work alone. Never use opencode-go/* or groq/qwen3.8-27b. Include goal, exact paths and verification check in every task; use read_only:true for review."
+    "[Coordinator] Handle short single-focus tasks directly. When a prompt contains multiple distinct tasks (bullets, numbered items, 'and also'/'además'/'también', or multi-module scope), AUTOMATICALLY decompose into independent workstreams with disjoint file scopes and launch up to 5 parallel workers in the same turn via separate parallel cockpit_delegate_agent(task:'...', background:true) calls (1 worker per call; keep each task brief concise <1200 chars to avoid HTTP 400 tool-payload limits, and avoid packing multiple large briefs into one ops/tasks array), then wait with cockpit_tasks(action:'delegate_status', ids:[...], wait_secs:30). Subagent effort ladder (low -> max): low (read/lookup/simple) < medium (routine code/tests/default) < high (complex multi-file/debug/review) < xhigh/max (hard arch/concurrency only); omit effort for Auto unless a task clearly needs a specific tier. Use engine:'auto' for domain-optimal routing when unpinned. Honor requests to work alone. Never use opencode-go/* or groq/qwen3.8-27b. Include goal, exact paths and verification check in every task; use read_only:true for review."
 }
 
 /// Política simplificada para el Modo Simple sin exponer jerga técnica al usuario.
@@ -230,8 +230,18 @@ pub fn detect_multi_task_signals(prompt: &str) -> (bool, usize) {
         " tambien ",
         " por otro lado ",
     ];
-    let has_multi_conjunction = multi_conjunctions.iter().any(|c| low.contains(c))
-        && trimmed.chars().count() >= 55;
+    let action_verbs = [
+        "fix", "arregl", "implement", "crea", "create", "build", "construy", "add ", "añad",
+        "anad", "agreg", "refactor", "migra", "migrate", "update", "actualiz", "edit", "cambia",
+        "change", "write", "escrib", "remove", "elimin", "delete", "borra", "test", "audit",
+        "optimiz", "reemplaz", "replace",
+    ];
+    let is_pure_question = trimmed.ends_with('?')
+        && !action_verbs.iter().any(|v| low.contains(v));
+    let has_multi_conjunction = !is_pure_question
+        && multi_conjunctions.iter().any(|c| low.contains(c))
+        && trimmed.chars().count() >= 55
+        && action_verbs.iter().any(|v| low.contains(v));
 
     let distinct_scopes = [
         "crates/ui",

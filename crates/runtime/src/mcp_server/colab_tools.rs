@@ -8,10 +8,17 @@ use crate::colab_runner::{
 
 fn colab_err(raw: String) -> Value {
     let diag = crate::colab_runner::diagnose_colab_error(&raw);
+    let retryable = !matches!(
+        diag.kind,
+        crate::colab_runner::ColabErrorKind::AuthRequired
+            | crate::colab_runner::ColabErrorKind::CliMissing
+            | crate::colab_runner::ColabErrorKind::QuotaExhausted
+    );
     err_text(
         json!({
             "ok": false,
             "error_kind": diag.kind,
+            "retryable": retryable,
             "error": raw,
             "remediation": diag.remediation,
         })

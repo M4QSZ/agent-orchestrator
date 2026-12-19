@@ -18,39 +18,66 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     )
                 )
             };
+            let is_terminal = |ev: &RuntimeEvent| {
+                matches!(
+                    ev,
+                    RuntimeEvent::Agent(AgentEvent::Completed { .. } | AgentEvent::Error { .. })
+                )
+            };
+            let mut last_flush = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_millis(50))
+                .unwrap_or_else(std::time::Instant::now);
             while let Ok(first) = rx.recv_async().await {
                 let mut batch = Vec::with_capacity(128);
                 let mut all_deltas = is_streaming_delta(&first);
+                let mut has_terminal = is_terminal(&first);
                 batch.push(first);
                 while batch.len() < 512 {
                     match rx.try_recv() {
                         Ok(next) => {
                             all_deltas &= is_streaming_delta(&next);
+                            has_terminal |= is_terminal(&next);
                             batch.push(next);
                         }
                         Err(_) => break,
                     }
                 }
-                // Coalesce high-frequency streaming deltas into a ~30 FPS (~33ms) redraw window,
-                // while flushing immediately on any non-delta lifecycle event (Completed, Error,
-                // ToolActivity, SessionInitialized, etc.) or when >64 events are already queued.
-                if all_deltas && batch.len() <= 64 {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(33))
-                        .await;
-                    while batch.len() < 512 {
-                        match rx.try_recv() {
-                            Ok(next) => batch.push(next),
-                            Err(_) => break,
+                // Always preserve GPUI frame budget under high-frequency streaming or multi-agent
+                // tool bursts: coalesce delta-only batches into ~30 FPS (~33ms) and cap non-terminal
+                // bursts to ~60 FPS (>=16ms between UI updates) so clicks/scroll/paint never starve.
+                if !has_terminal {
+                    let target_gap = if all_deltas {
+                        std::time::Duration::from_millis(33)
+                    } else {
+                        std::time::Duration::from_millis(16)
+                    };
+                    if let Some(wait) = target_gap.checked_sub(last_flush.elapsed()) {
+                        cx.background_executor().timer(wait).await;
+                        while batch.len() < 512 {
+                            match rx.try_recv() {
+                                Ok(next) => batch.push(next),
+                                Err(_) => break,
+                            }
                         }
                     }
                 }
-                if weak_self
+                let batch_len = batch.len();
+                let t0 = std::time::Instant::now();
+                let updated = weak_self
                     .update(cx, |this, cx| {
                         this.apply_runtime_events(batch, cx);
                     })
-                    .is_err()
-                {
+                    .is_ok();
+                last_flush = std::time::Instant::now();
+                let apply_ms = t0.elapsed().as_millis() as u64;
+                if apply_ms >= 250 {
+                    cx.background_executor()
+                        .spawn(async move {
+                            record_ui_stall("apply_runtime_events", apply_ms, batch_len, 0, None);
+                        })
+                        .detach();
+                }
+                if !updated {
                     break;
                 }
             }
@@ -80,6 +107,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
             let mut last_proc_poll = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(20))
                 .unwrap_or_else(std::time::Instant::now);
+            let mut last_child_proc_poll = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(20))
+                .unwrap_or_else(std::time::Instant::now);
+            let mut last_delegated_poll = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(20))
+                .unwrap_or_else(std::time::Instant::now);
+            let mut cached_busy_children = std::collections::HashSet::<String>::new();
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
                 .unwrap_or_else(std::time::Instant::now);
@@ -213,9 +247,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     last_roblox_probe = std::time::Instant::now();
                 }
                 let proc_interval = if terminal_open {
-                    std::time::Duration::from_secs(3)
+                    std::time::Duration::from_secs(4)
                 } else if has_running_threads {
-                    std::time::Duration::from_secs(6)
+                    std::time::Duration::from_secs(10)
                 } else {
                     std::time::Duration::from_secs(45)
                 };
@@ -224,6 +258,21 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     && last_proc_poll.elapsed() >= proc_interval;
                 if poll_procs {
                     last_proc_poll = std::time::Instant::now();
+                }
+                let poll_child_procs = has_running_threads
+                    && last_child_proc_poll.elapsed() >= std::time::Duration::from_secs(10);
+                if poll_child_procs {
+                    last_child_proc_poll = std::time::Instant::now();
+                }
+                let delegated_interval = if has_running_threads {
+                    std::time::Duration::from_secs(3)
+                } else {
+                    std::time::Duration::from_secs(12)
+                };
+                let poll_delegated = (has_running_threads || !bg_throttled)
+                    && last_delegated_poll.elapsed() >= delegated_interval;
+                if poll_delegated {
+                    last_delegated_poll = std::time::Instant::now();
                 }
                 let check_colab_idle = last_colab_watchdog.elapsed() >= std::time::Duration::from_secs(30);
                 if check_colab_idle {
@@ -241,6 +290,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     local_dispatches,
                     settings_patches,
                     pending_approvals,
+                    bg_done_at,
                 ) = cx
                     .background_executor()
                     .spawn(async move {
@@ -251,10 +301,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             None
                         };
                         let (due, active) = orchestrator_runtime::timers::poll_timers(now);
-                        let busy_children = if has_running_threads {
-                            orchestrator_runtime::resource_guard::active_threads_with_child_work()
+                        let busy_children = if poll_child_procs {
+                            Some(orchestrator_runtime::resource_guard::active_threads_with_child_work())
                         } else {
-                            std::collections::HashSet::new()
+                            None
                         };
                         let native_live = if !silent_probes.is_empty() {
                             orchestrator_runtime::long_run::probe_threads_native_liveness(
@@ -263,7 +313,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             std::collections::HashMap::new()
                         };
-                        let delegated = if has_running_threads || !bg_throttled {
+                        let delegated = if poll_delegated {
                             Some(orchestrator_runtime::coordination::recent_delegated_sessions(900))
                         } else {
                             None
@@ -284,6 +334,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 dispatches,
                                 patches,
                                 approvals,
+                                std::time::Instant::now(),
                             );
                         }
                         let procs = if poll_procs {
@@ -320,9 +371,27 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             dispatches,
                             patches,
                             approvals,
+                            std::time::Instant::now(),
                         )
                     })
                     .await;
+                let ui_resume_lag_ms = bg_done_at.elapsed().as_millis() as u64;
+                if ui_resume_lag_ms >= 400 && !bg_throttled {
+                    let diag = weak_self
+                        .read_with(cx, |this, _| {
+                            let running = this.threads.iter().filter(|t| t.active_run_id.is_some()).count();
+                            let modal = this.active_modal.map(|m| format!("{m:?}"));
+                            (this.threads.len(), running, modal)
+                        })
+                        .ok();
+                    if let Some((threads_n, running_n, modal)) = diag {
+                        cx.background_executor()
+                            .spawn(async move {
+                                record_ui_stall("main_thread_lag", ui_resume_lag_ms, threads_n, running_n, modal);
+                            })
+                            .detach();
+                    }
+                }
                 fast_tick = has_auto_resume
                     || has_running_threads
                     || !active_timers.is_empty()
@@ -351,6 +420,12 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if should_check_disk_exe {
                     last_disk_exe_check = std::time::Instant::now();
                 }
+                if let Some(fresh_busy) = busy_child_threads {
+                    cached_busy_children = fresh_busy;
+                } else if !has_running_threads {
+                    cached_busy_children.clear();
+                }
+                let busy_child_threads = cached_busy_children.clone();
                 let ok = weak_self
                     .update(cx, |this, cx| {
                         if should_refresh_quotas {
@@ -515,4 +590,31 @@ pub(in crate::app) fn spawn_app_background_tasks(
             }
         });
         (_event_bridge_task, _auto_resume_task)
+}
+
+fn record_ui_stall(
+    source: &str,
+    stall_ms: u64,
+    count: usize,
+    running_threads: usize,
+    active_modal: Option<String>,
+) {
+    use std::io::Write;
+    let path = orchestrator_runtime::skills::app_data_dir().join("ui_stalls.jsonl");
+    if let Ok(meta) = std::fs::metadata(&path)
+        && meta.len() > 256 * 1024
+    {
+        let _ = std::fs::write(&path, b"");
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let line = serde_json::json!({
+            "ts": chrono::Utc::now().to_rfc3339(),
+            "source": source,
+            "stall_ms": stall_ms,
+            "count": count,
+            "running_threads": running_threads,
+            "active_modal": active_modal,
+        });
+        let _ = writeln!(f, "{line}");
+    }
 }

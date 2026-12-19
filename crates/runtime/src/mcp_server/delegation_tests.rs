@@ -296,3 +296,163 @@ fn extract_delegate_task_accepts_brief_and_common_aliases() {
     assert_eq!(extract_delegate_task(&json!({"brief": "  "})), None);
     assert_eq!(extract_delegate_task(&json!({})), None);
 }
+
+#[test]
+fn pc_run_command_queued_infers_action_when_omitted() {
+    assert_eq!(
+        infer_queued_command_action(&json!({"command": "cargo test"})),
+        Some("submit")
+    );
+    assert_eq!(
+        infer_queued_command_action(&json!({"id": "job-42"})),
+        Some("status")
+    );
+    assert_eq!(infer_queued_command_action(&json!({})), Some("list"));
+    assert_eq!(
+        infer_queued_command_action(&json!({"action": "cancel", "id": "job-42"})),
+        Some("cancel")
+    );
+    // Blank action falls through to inference; explicit action wins over command.
+    assert_eq!(
+        infer_queued_command_action(&json!({"action": "  ", "command": "cargo check"})),
+        Some("submit")
+    );
+    assert_eq!(
+        infer_queued_command_action(&json!({"action": "cancel", "command": "cargo check"})),
+        Some("cancel")
+    );
+}
+
+#[test]
+fn subagent_effort_policy_auto_inherit_fixed_and_explicit_override() {
+    let routine_code = "Add a helper function and unit test for parsing flags";
+    let routine_class = router::classify_prompt(routine_code, false);
+    let routine_intent = router::classify_delegate_intent(routine_code, false);
+    let expected_routine =
+        router::recommend_delegate_effort(routine_code, false, routine_intent, routine_class);
+
+    // "auto" ignores COCKPIT_PIN_EFFORT=xhigh even when pin_model == model.
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "auto",
+            Some("gpt-6.2-sol"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            routine_code,
+            false,
+            routine_intent,
+            routine_class,
+        )
+        .as_deref(),
+        Some(expected_routine)
+    );
+
+    // "auto" gives complex architecture / hard code tasks high effort (never capped).
+    let arch_task =
+        "Refactor and implement distributed backend architecture to fix concurrency race condition";
+    let arch_intent = router::classify_delegate_intent(arch_task, false);
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "auto",
+            Some("gpt-6.2-sol"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            arch_task,
+            false,
+            arch_intent,
+            router::TaskClass::DeepArchitecture,
+        )
+        .as_deref(),
+        Some("high")
+    );
+
+    // "auto" gives read-only info search low effort even with coordinator pinned to xhigh.
+    let search_task = "Find where cockpit_settings is handled";
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "auto",
+            Some("gpt-6.2-sol"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            search_task,
+            true,
+            router::DelegateIntent::InfoSearch,
+            router::TaskClass::Simple,
+        )
+        .as_deref(),
+        Some("low")
+    );
+
+    // "inherit" inherits COCKPIT_PIN_EFFORT when pin_model == model.
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "inherit",
+            Some("gpt-6.2-sol"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            routine_code,
+            false,
+            routine_intent,
+            routine_class,
+        )
+        .as_deref(),
+        Some("xhigh")
+    );
+
+    // "inherit" falls back to recommend_delegate_effort when pin_model != model.
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "inherit",
+            Some("claude-opus-5-5"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            routine_code,
+            false,
+            routine_intent,
+            routine_class,
+        )
+        .as_deref(),
+        Some(expected_routine)
+    );
+
+    // Fixed policy uses that fixed effort.
+    assert_eq!(
+        resolve_subagent_effort(
+            None,
+            "high",
+            Some("gpt-6.2-sol"),
+            "gpt-6.2-sol",
+            Some("xhigh"),
+            routine_code,
+            false,
+            routine_intent,
+            routine_class,
+        )
+        .as_deref(),
+        Some("high")
+    );
+
+    // Explicit effort arg overrides both "auto" and "inherit".
+    for policy in ["auto", "inherit", "low"] {
+        assert_eq!(
+            resolve_subagent_effort(
+                Some("max"),
+                policy,
+                Some("gpt-6.2-sol"),
+                "gpt-6.2-sol",
+                Some("xhigh"),
+                routine_code,
+                false,
+                routine_intent,
+                routine_class,
+            )
+            .as_deref(),
+            Some("max")
+        );
+    }
+}

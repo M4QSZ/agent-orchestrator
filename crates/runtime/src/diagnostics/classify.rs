@@ -284,6 +284,56 @@ fn is_cua_refresh_request(server: &str, tool: &str, message: &str) -> bool {
         && message.ends_with("Re-query the latest state with `get_app_state` before sending more actions.")
 }
 
+/// Búsquedas o lecturas locales sin coincidencia en herramientas propias de Cockpit
+/// (`cockpit_search`, `fs_read_range`, `fs_tree`, `cockpit_execute`, etc.), p. ej.
+/// `No tool matched query \`helium\`` o `No se encontró la definición del símbolo ...`.
+/// Equivalen a un `grep`/`Read` sin resultados y no son un bug de Cockpit.
+fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> bool {
+    if !(server.eq_ignore_ascii_case("cockpit") || server.is_empty()) {
+        return false;
+    }
+    if !matches!(classify_failure(message), FailureKind::Other)
+        || is_permission_block(message)
+        || contains(message, "timed out")
+        || contains(message, "timeout")
+        || contains(message, "transport closed")
+        || contains(message, "connection refused")
+        || contains(message, "connection reset")
+    {
+        return false;
+    }
+    let tool_lc = tool.to_ascii_lowercase();
+    if matches!(tool_lc.as_str(), "cockpit_search" | "cockpit_tool_search")
+        && contains(message, "no tool matched query")
+    {
+        return true;
+    }
+    let is_cockpit_fs_or_exec = matches!(
+        tool_lc.as_str(),
+        "fs_read_range"
+            | "fs_tree"
+            | "fs_search"
+            | "fs_skeleton"
+            | "fs_fast_context"
+            | "cockpit_execute"
+            | "cockpit_batch"
+    );
+    is_cockpit_fs_or_exec
+        && [
+            "no se encontró la definición del símbolo",
+            "no se encontro la definicion del simbolo",
+            "spill ticket not found or expired",
+            "no existe el archivo",
+            "no existe la ruta",
+            "no existe el directorio",
+            "the system cannot find the file specified",
+            "the system cannot find the path specified",
+            "no such file or directory",
+        ]
+        .iter()
+        .any(|needle| contains(message, needle))
+}
+
 /// Clasifica un fallo de herramienta. Devuelve `None` si no merece ser registrado.
 pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     let is_supabase_tool = contains(server, "supabase") || contains(tool, "supabase");
@@ -307,6 +357,7 @@ pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
         Some(Category::Permission)
     } else if (is_builtin_server(server) && !tool.is_empty())
         || is_cua_refresh_request(server, tool, message)
+        || is_ordinary_cockpit_lookup_miss(server, tool, message)
         || is_ordinary_roblox_tool_error(server, tool, message)
         || is_ordinary_external_lookup_error(server, tool, message)
     {

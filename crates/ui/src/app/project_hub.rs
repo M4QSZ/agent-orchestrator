@@ -253,14 +253,32 @@ impl AgentCockpitApp {
         self.store_current_draft_before_switch(cx);
         self.project_hub_dir = Some(dir.clone());
         self.restore_draft_into_input(window, cx);
-        self.refresh_project_hub_files(&dir);
+        self.refresh_project_hub_files(&dir, cx);
         self.save_workspace_snapshot();
         cx.notify();
     }
 
-    pub(in crate::app) fn refresh_project_hub_files(&mut self, dir: &Path) {
-        let items = scan_project_files(dir);
-        self.project_hub_cached_files = (Some(dir.to_path_buf()), items);
+    pub(in crate::app) fn refresh_project_hub_files(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        let dir_bg = dir.to_path_buf();
+        if self.project_hub_cached_files.0.as_deref() != Some(dir) {
+            self.project_hub_cached_files = (Some(dir_bg.clone()), Vec::new());
+        }
+        cx.spawn(async move |weak, cx| {
+            let (dir_done, items) = cx
+                .background_executor()
+                .spawn(async move {
+                    let items = scan_project_files(&dir_bg);
+                    (dir_bg, items)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.project_hub_dir.as_deref() == Some(dir_done.as_path()) {
+                    this.project_hub_cached_files = (Some(dir_done), items);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn update_hub_project_config(
@@ -1747,7 +1765,7 @@ impl AgentCockpitApp {
                                                 "Actualizar archivos",
                                             ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.refresh_project_hub_files(&dir_for_refresh);
+                                                this.refresh_project_hub_files(&dir_for_refresh, cx);
                                                 cx.notify();
                                             })),
                                     )

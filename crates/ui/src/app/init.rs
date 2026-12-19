@@ -1007,6 +1007,8 @@ impl AgentCockpitApp {
             browser_allowlist_input,
             computer_control_notice: None,
             lean_mcp: saved_settings.lean_mcp,
+            cloud_no_mcp: false,
+            header_panel_menu_scroll: ScrollHandle::new(),
             caveman_mode: saved_settings.caveman_mode,
             isolate_next_chat_worktree: saved_settings.isolate_next_chat_worktree,
             worktree_diff_open: false,

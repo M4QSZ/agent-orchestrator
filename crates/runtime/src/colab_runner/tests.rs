@@ -577,6 +577,32 @@ fn strips_xssi_and_ansi_and_parses_kernel_json_and_errors_cleanly() {
         diagnose_colab_error("Timeout tras 90s ejecutando colab").kind,
         ColabErrorKind::Timeout
     );
+    assert_eq!(
+        diagnose_colab_error(
+            "No se pudo ejecutar `C:\\Users\\test\\colab.exe` (windows-native): Timeout tras 45s ejecutando `colab` (verifica login OAuth con `colab usage`)."
+        )
+        .kind,
+        ColabErrorKind::Timeout
+    );
+    assert_eq!(
+        diagnose_colab_error(
+            "No se pudo ejecutar `colab` (windows-native): The system cannot find the file specified. (os error 2)"
+        )
+        .kind,
+        ColabErrorKind::CliMissing
+    );
+    assert_eq!(
+        diagnose_colab_error(
+            "No se pudo ejecutar `C:\\Users\\test\\colab.exe` (windows-native): Access is denied. (os error 5)"
+        )
+        .kind,
+        ColabErrorKind::Unknown
+    );
+    assert!(
+        diagnose_colab_error("HTTP 401 unauthorized")
+            .remediation
+            .contains("Do NOT retry")
+    );
 
     // 4. Remote path validation and pre-allocation input validation.
     assert_eq!(validate_remote_colab_path("data.csv").unwrap(), "/content/data.csv");

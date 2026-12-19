@@ -173,6 +173,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) browser_allowlist_input: Entity<InputState>,
     pub(in crate::app) computer_control_notice: Option<String>,
     pub(in crate::app) lean_mcp: bool,
+    pub(in crate::app) cloud_no_mcp: bool,
+    pub(in crate::app) header_panel_menu_scroll: ScrollHandle,
     pub(in crate::app) caveman_mode: bool,
     pub(in crate::app) isolate_next_chat_worktree: bool,
     pub(in crate::app) worktree_diff_open: bool,

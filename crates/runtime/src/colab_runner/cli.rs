@@ -369,13 +369,30 @@ pub fn diagnose_colab_error(detail: &str) -> ColabErrorDiagnostic {
     let low = clean.to_ascii_lowercase();
     let (kind, remediation) = if low.contains("no such file or directory")
         || low.contains("program not found")
-        || low.contains("no se pudo ejecutar")
         || low.contains("command not found")
         || low.contains("not recognized as an internal or external command")
+        || low.contains("os error 2")
+        || low.contains("os error 3")
+        || low.contains("the system cannot find the file specified")
+        || low.contains("the system cannot find the path specified")
+        || low.contains("el sistema no puede encontrar el archivo especificado")
+        || low.contains("el sistema no puede encontrar la ruta especificada")
     {
         (
             ColabErrorKind::CliMissing,
             cli_install_hint_for(HostPlatform::current()),
+        )
+    } else if low.contains("timeout tras ")
+        || low.contains("timed out")
+        || (low.contains("timeout")
+            && !low.contains("401")
+            && !low.contains("403")
+            && !low.contains("unauthorized")
+            && !low.contains("invalid_grant"))
+    {
+        (
+            ColabErrorKind::Timeout,
+            "Colab CLI or kernel execution timed out. For long GPU jobs, launch in background (`nohup ... > /content/job.log 2>&1 &`) and poll briefly instead of blocking `run`, or increase `timeout_secs`.".into(),
         )
     } else if low.contains("401")
         || low.contains("403")
@@ -392,7 +409,7 @@ pub fn diagnose_colab_error(detail: &str) -> ColabErrorDiagnostic {
     {
         (
             ColabErrorKind::AuthRequired,
-            "Google Colab OAuth token is missing or expired. Run `colab usage` (or `colab auth login`) in a terminal to complete Google OAuth2 login in your browser, then retry.".into(),
+            "Google Colab OAuth token is missing or expired. Do NOT retry `cockpit_colab(action: \"run\")` in a loop; ask the user to run `colab usage` (or `colab auth login`) in a terminal to complete Google OAuth2 login in their browser, then retry.".into(),
         )
     } else if low.contains("503")
         || low.contains("unavailable")
@@ -423,11 +440,6 @@ pub fn diagnose_colab_error(detail: &str) -> ColabErrorDiagnostic {
         (
             ColabErrorKind::SessionNotFound,
             "Colab session is missing or disconnected. Call `cockpit_colab(action: \"connect\")` or pass `ephemeral: true` on `run`.".into(),
-        )
-    } else if low.contains("timed out") || low.contains("timeout") {
-        (
-            ColabErrorKind::Timeout,
-            "Colab CLI or kernel execution timed out. Increase `timeout_secs` or check if `colab` is waiting for browser OAuth login (`colab usage`).".into(),
         )
     } else if low.contains("connection refused")
         || low.contains("connection reset")
@@ -653,7 +665,7 @@ fn run_command_with_timeout(
                     let _ = child.kill();
                     let _ = child.wait();
                     break Err(format!(
-                        "Timeout tras {timeout_secs}s ejecutando `colab` (verifica login OAuth con `colab usage`)."
+                        "Timeout tras {timeout_secs}s ejecutando `colab`."
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(60));
@@ -696,10 +708,21 @@ pub fn run_colab_cli_full_with_timeout(
     cmd.args(&inv.args);
     let (code, stdout, stderr) = run_command_with_timeout(cmd, timeout_secs).map_err(|e| {
         let diag = diagnose_colab_error(&e);
-        format!(
-            "No se pudo ejecutar `{}` ({}): {}. {}",
-            inv.program, inv.mode, diag.message, diag.remediation
-        )
+        if diag.kind == ColabErrorKind::CliMissing {
+            format!(
+                "No se pudo ejecutar `{}` ({}): {}. {}",
+                inv.program, inv.mode, diag.message, diag.remediation
+            )
+        } else {
+            format!(
+                "`colab {}` falló [{:?}] ({}): {}. {}",
+                colab_args.join(" "),
+                diag.kind,
+                inv.mode,
+                diag.message,
+                diag.remediation
+            )
+        }
     })?;
     if code != Some(0) {
         let detail = if !stderr.is_empty() {

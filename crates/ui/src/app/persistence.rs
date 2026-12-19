@@ -71,6 +71,7 @@ impl AgentCockpitApp {
             ui_language: self.ui_language.code().to_string(),
             permission_profile: profile.to_string(),
             effort: self.current_effort().unwrap_or("auto").to_string(),
+            subagent_effort_policy: String::new(),
             model_id: model.id.to_string(),
             model_label: model.label.to_string(),
             active_preset_id: self.active_preset_id.clone(),

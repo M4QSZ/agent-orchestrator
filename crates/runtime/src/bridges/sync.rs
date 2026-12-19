@@ -101,12 +101,17 @@ pub(super) fn sync_antigravity_config_mcp(state: &State, servers: &[ServerSpec])
 
     let _ = std::fs::create_dir_all(&cfg_dir);
     if let Ok(pretty) = serde_json::to_string_pretty(&root) {
-        let _ = std::fs::write(&cfg_path, &pretty);
+        let write_if_changed = |target: &std::path::Path| {
+            if std::fs::read_to_string(target).ok().as_deref() != Some(pretty.as_str()) {
+                let _ = std::fs::write(target, &pretty);
+            }
+        };
+        write_if_changed(&cfg_path);
         // Also keep ~/.gemini/antigravity/mcp_config.json in sync when Antigravity IDE/App is installed.
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             let agy_dir = PathBuf::from(home).join(".gemini").join("antigravity");
             if agy_dir.is_dir() {
-                let _ = std::fs::write(agy_dir.join("mcp_config.json"), &pretty);
+                write_if_changed(&agy_dir.join("mcp_config.json"));
             }
         }
     }

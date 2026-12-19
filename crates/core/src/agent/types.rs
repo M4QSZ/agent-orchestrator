@@ -143,6 +143,9 @@ pub struct AgentLaunchSpec {
     /// Adjunta únicamente el servidor MCP `cockpit`, omitiendo puentes opcionales pesados.
     #[serde(default)]
     pub lean_mcp: bool,
+    /// Ejecuta el agente en la nube (`--remote-agent` / `--cloud`) sin servidores MCP locales.
+    #[serde(default)]
+    pub cloud_no_mcp: bool,
     /// Lista opcional de puentes MCP permitidos para reducir tokens de esquema.
     #[serde(default)]
     pub allowed_bridges: Option<Vec<String>>,
@@ -178,6 +181,7 @@ impl AgentLaunchSpec {
             browser: false,
             pc_control: false,
             lean_mcp: false,
+            cloud_no_mcp: false,
             allowed_bridges: None,
             resume_id: None,
             env: Vec::new(),

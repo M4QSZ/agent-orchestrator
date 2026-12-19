@@ -416,6 +416,117 @@ pub fn estimate_prompt(prompt: &str, has_images: bool) -> TaskEstimate {
     }
 }
 
+/// Guía ordenada de niveles de esfuerzo de razonamiento (compartida entre UI y enrutador de subagentes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffortTierGuide {
+    pub key: Option<&'static str>,
+    pub order: u8,
+    pub label_en: &'static str,
+    pub label_es: &'static str,
+    pub pros_en: &'static str,
+    pub pros_es: &'static str,
+    pub cons_en: &'static str,
+    pub cons_es: &'static str,
+    pub best_for_en: &'static str,
+    pub best_for_es: &'static str,
+}
+
+/// Orden canónico de menor a mayor esfuerzo (`Auto -> Low -> Med -> High -> XHigh -> Max -> Ultra`).
+pub const EFFORT_TIERS: &[EffortTierGuide] = &[
+    EffortTierGuide {
+        key: None,
+        order: 0,
+        label_en: "Auto",
+        label_es: "Auto",
+        pros_en: "Adapts automatically by task complexity; subagents pick optimal effort without wasting quota.",
+        pros_es: "Se adapta automáticamente según complejidad; los subagentes eligen el nivel óptimo sin quemar cuota.",
+        cons_en: "Less predictable reasoning depth on tricky edge cases unless pinned.",
+        cons_es: "Profundidad menos fija en casos límite si no se fija un nivel.",
+        best_for_en: "Everyday chats & coordinating parallel subagents.",
+        best_for_es: "Uso diario y coordinar subagentes en paralelo.",
+    },
+    EffortTierGuide {
+        key: Some("low"),
+        order: 1,
+        label_en: "Low",
+        label_es: "Bajo",
+        pros_en: "Fastest response, ~60-80% fewer thinking tokens, lowest quota usage.",
+        pros_es: "Respuesta más rápida, ~60-80% menos tokens de pensamiento y mínimo consumo de cuota.",
+        cons_en: "Shallow reasoning; may miss subtle bugs or multi-file invariants.",
+        cons_es: "Razonamiento superficial; puede pasar por alto bugs sutiles o efectos en varios archivos.",
+        best_for_en: "Quick Q&A, summaries, typos, read-only scans & lookups.",
+        best_for_es: "Preguntas rápidas, resúmenes, búsquedas y subagentes solo lectura.",
+    },
+    EffortTierGuide {
+        key: Some("medium"),
+        order: 2,
+        label_en: "Med",
+        label_es: "Medio",
+        pros_en: "Best speed/quality/token balance; handles multi-step tool loops cleanly without burning quota.",
+        pros_es: "Mejor equilibrio velocidad/calidad/tokens; aguanta loops de herramientas sin disparar consumo.",
+        cons_en: "Can require a follow-up pass on deep concurrency or subtle architecture bugs.",
+        cons_es: "Puede necesitar un segundo pase en bugs profundos de concurrencia o arquitectura.",
+        best_for_en: "Routine coding, bug fixes, tests, refactors & default code subagents.",
+        best_for_es: "Código diario, fixes, tests, refactors y subagentes de código por defecto.",
+    },
+    EffortTierGuide {
+        key: Some("high"),
+        order: 3,
+        label_en: "High",
+        label_es: "Alto",
+        pros_en: "Thorough multi-file reasoning, strong edge-case detection and solid test design.",
+        pros_es: "Razonamiento sólido multi-archivo, buena detección de casos límite y tests robustos.",
+        cons_en: "Slower per step and ~2-3x more thinking tokens than Medium.",
+        cons_es: "Más lento por paso y ~2-3× más tokens de pensamiento que Medio.",
+        best_for_en: "Complex features, tricky debugging, security/code reviews & cross-module changes.",
+        best_for_es: "Features complejos, depuración difícil, auditorías y cambios multi-módulo.",
+    },
+    EffortTierGuide {
+        key: Some("xhigh"),
+        order: 4,
+        label_en: "XHigh",
+        label_es: "Muy alto",
+        pros_en: "Extended deep reasoning for hard architectural, concurrency or algorithmic problems.",
+        pros_es: "Razonamiento profundo extendido para arquitectura difícil, concurrencia o algoritmos.",
+        cons_en: "High latency and heavy thinking-token burn on every tool step (avoid on trivial loops).",
+        cons_es: "Alta latencia y consumo alto de tokens en cada paso de herramienta (evitar en tareas simples).",
+        best_for_en: "Hard root-cause bugs, system architecture specs & difficult proofs/algorithms.",
+        best_for_es: "Bugs raíz muy difíciles, diseño de arquitectura y algoritmos complejos.",
+    },
+    EffortTierGuide {
+        key: Some("max"),
+        order: 5,
+        label_en: "Max",
+        label_es: "Máx",
+        pros_en: "Maximum reasoning depth available on supported models.",
+        pros_es: "Máxima profundidad de razonamiento disponible en modelos compatibles.",
+        cons_en: "Slowest responses and highest quota consumption.",
+        cons_es: "Respuestas más lentas y mayor gasto de cuota.",
+        best_for_en: "One-shot hardest design or debugging problems where accuracy beats speed.",
+        best_for_es: "Problemas críticos de diseño o depuración donde importa la precisión sobre la velocidad.",
+    },
+    EffortTierGuide {
+        key: Some("ultra"),
+        order: 6,
+        label_en: "Ultra",
+        label_es: "Ultra",
+        pros_en: "Uncapped frontier reasoning budget for extreme complexity.",
+        pros_es: "Presupuesto máximo sin tope para complejidad extrema.",
+        cons_en: "Very slow and consumes quota rapidly.",
+        cons_es: "Muy lento y consume cuota rápidamente.",
+        best_for_en: "Rare extreme reasoning, formal verification & research problems.",
+        best_for_es: "Razonamiento extremo, verificación formal e investigación avanzada.",
+    },
+];
+
+/// Devuelve la guía de esfuerzo para una clave (`None` = Auto).
+pub fn effort_tier_guide(key: Option<&str>) -> &'static EffortTierGuide {
+    EFFORT_TIERS
+        .iter()
+        .find(|t| t.key == key)
+        .unwrap_or(&EFFORT_TIERS[0])
+}
+
 /// Detecta el dominio principal de una subtarea para asignar el subagente y esfuerzo óptimos.
 pub fn detect_delegate_domain(task: &str) -> &'static str {
     let lower = task.to_ascii_lowercase();

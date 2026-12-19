@@ -4,18 +4,46 @@ use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn refresh_active_worktree_diff(&mut self) {
-        if let Some(wt) = self.active_thread_ref().and_then(|t| t.worktree.as_ref()).cloned() {
-            match orchestrator_runtime::worktree::diff_summary(&wt.worktree_path, &wt.base_branch) {
-                Ok(sum) => {
-                    self.worktree_diff_summary = Some(sum);
-                    self.worktree_status_msg = None;
+    pub(in crate::app) fn refresh_active_worktree_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(wt) = self
+            .active_thread_ref()
+            .and_then(|t| t.worktree.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        let target_path = wt.worktree_path.clone();
+        let base_branch = wt.base_branch.clone();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::worktree::diff_summary(&target_path, &base_branch)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if this
+                    .active_thread_ref()
+                    .and_then(|t| t.worktree.as_ref())
+                    .is_some_and(|cur| cur.worktree_path == wt.worktree_path)
+                {
+                    match res {
+                        Ok(sum) => {
+                            this.worktree_diff_summary = Some(sum);
+                            this.worktree_status_msg = None;
+                        }
+                        Err(e) => {
+                            this.worktree_status_msg = Some(format!(
+                                "{}: {e}",
+                                crate::i18n::t("Diff error", "Error diff")
+                            ));
+                        }
+                    }
+                    cx.notify();
                 }
-                Err(e) => {
-                    self.worktree_status_msg = Some(format!("{}: {e}", crate::i18n::t("Diff error", "Error diff")));
-                }
-            }
-        }
+            });
+        })
+        .detach();
     }
 
     pub(in crate::app) fn render_worktree_diff_drawer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -167,7 +195,7 @@ impl AgentCockpitApp {
                                 .ghost()
                                 .label(crate::i18n::t("Refresh", "Actualizar"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.refresh_active_worktree_diff();
+                                    this.refresh_active_worktree_diff(cx);
                                     cx.notify();
                                 })),
                         )
@@ -213,17 +241,33 @@ impl AgentCockpitApp {
                                 .primary()
                                 .label(crate::i18n::t("Merge into base branch", "Merge a rama base"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    match orchestrator_runtime::worktree::merge_into_base(&wt_merge) {
-                                        Ok(msg) => this.worktree_status_msg = Some(msg),
-                                        Err(e) => {
-                                            this.worktree_status_msg = Some(format!(
-                                                "{}: {e}",
-                                                crate::i18n::t("Merge error", "Error merge")
-                                            ))
-                                        }
-                                    }
-                                    this.refresh_active_worktree_diff();
+                                    this.worktree_status_msg = Some(
+                                        crate::i18n::t("Merging into base branch…", "Mezclando en rama base…").into(),
+                                    );
                                     cx.notify();
+                                    let wt_bg = wt_merge.clone();
+                                    cx.spawn(async move |weak, cx| {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                orchestrator_runtime::worktree::merge_into_base(&wt_bg)
+                                            })
+                                            .await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            match res {
+                                                Ok(msg) => this.worktree_status_msg = Some(msg),
+                                                Err(e) => {
+                                                    this.worktree_status_msg = Some(format!(
+                                                        "{}: {e}",
+                                                        crate::i18n::t("Merge error", "Error merge")
+                                                    ))
+                                                }
+                                            }
+                                            this.refresh_active_worktree_diff(cx);
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
                                 })),
                         )
                         .child(
@@ -232,17 +276,38 @@ impl AgentCockpitApp {
                                 .secondary()
                                 .label(crate::i18n::t("Create PR (gh)", "Crear PR (gh)"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    match orchestrator_runtime::worktree::create_pr_with_gh(&wt_pr, &title_for_pr) {
-                                        Ok(url) => {
-                                            this.worktree_status_msg =
-                                                Some(format!("{}: {url}", crate::i18n::t("PR created", "PR creado")))
-                                        }
-                                        Err(e) => {
-                                            this.worktree_status_msg =
-                                                Some(format!("{}: {e}", crate::i18n::t("PR error", "Error PR")))
-                                        }
-                                    }
+                                    this.worktree_status_msg = Some(
+                                        crate::i18n::t("Creating PR with gh…", "Creando PR con gh…").into(),
+                                    );
                                     cx.notify();
+                                    let wt_bg = wt_pr.clone();
+                                    let title_bg = title_for_pr.clone();
+                                    cx.spawn(async move |weak, cx| {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                orchestrator_runtime::worktree::create_pr_with_gh(&wt_bg, &title_bg)
+                                            })
+                                            .await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            match res {
+                                                Ok(url) => {
+                                                    this.worktree_status_msg = Some(format!(
+                                                        "{}: {url}",
+                                                        crate::i18n::t("PR created", "PR creado")
+                                                    ))
+                                                }
+                                                Err(e) => {
+                                                    this.worktree_status_msg = Some(format!(
+                                                        "{}: {e}",
+                                                        crate::i18n::t("PR error", "Error PR")
+                                                    ))
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
                                 })),
                         )
                         .child(
@@ -251,18 +316,36 @@ impl AgentCockpitApp {
                                 .danger()
                                 .label(crate::i18n::t("Clean up worktree", "Limpiar worktree"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = orchestrator_runtime::worktree::remove_worktree(&wt_clean, false);
-                                    if let Some(th) = this.active_thread_mut() {
-                                        th.working_dir = wt_clean.repo_root.clone();
-                                        th.worktree = None;
-                                    }
-                                    this.worktree_diff_open = false;
-                                    this.worktree_diff_summary = None;
                                     this.worktree_status_msg = Some(
-                                        crate::i18n::t("Worktree removed.", "Worktree eliminado.").into(),
+                                        crate::i18n::t("Removing worktree…", "Eliminando worktree…").into(),
                                     );
-                                    this.save_workspace_snapshot();
                                     cx.notify();
+                                    let wt_bg = wt_clean.clone();
+                                    let target_tid = this.active_thread;
+                                    cx.spawn(async move |weak, cx| {
+                                        let repo_root = wt_bg.repo_root.clone();
+                                        cx.background_executor()
+                                            .spawn(async move {
+                                                let _ = orchestrator_runtime::worktree::remove_worktree(&wt_bg, false);
+                                            })
+                                            .await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            if let Some(tid) = target_tid
+                                                && let Some(th) = this.threads.iter_mut().find(|t| t.id == tid)
+                                            {
+                                                th.working_dir = repo_root;
+                                                th.worktree = None;
+                                            }
+                                            this.worktree_diff_open = false;
+                                            this.worktree_diff_summary = None;
+                                            this.worktree_status_msg = Some(
+                                                crate::i18n::t("Worktree removed.", "Worktree eliminado.").into(),
+                                            );
+                                            this.save_workspace_snapshot();
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
                                 })),
                         ),
                 )

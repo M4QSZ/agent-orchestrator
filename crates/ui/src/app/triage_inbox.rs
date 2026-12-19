@@ -26,7 +26,7 @@ impl AgentCockpitApp {
         if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
             th.needs_attention = None;
             th.attention_dismissed_turns = Some(th.turns.len());
-            self.save_workspace_on_close(cx);
+            self.save_workspace_snapshot();
             cx.notify();
         }
     }
@@ -46,7 +46,7 @@ impl AgentCockpitApp {
             }
         }
         if changed {
-            self.save_workspace_on_close(cx);
+            self.save_workspace_snapshot();
             cx.notify();
         }
     }

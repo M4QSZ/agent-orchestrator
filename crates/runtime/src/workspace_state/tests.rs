@@ -419,3 +419,62 @@ fn purge_expired_archived_60d_and_trash_15d() {
     assert_eq!(retention_days_remaining(now - 10 * day, TRASH_RETENTION_DAYS, now), 5);
     assert_eq!(retention_days_remaining(now - 59 * day, ARCHIVE_RETENTION_DAYS, now), 1);
 }
+
+#[test]
+fn sqlite_wal_incremental_save_reload_and_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    let mk_turn = |id: usize, txt: &str| SavedTurn {
+        id,
+        is_user: id % 2 == 1,
+        user_text: txt.into(),
+        attachments: vec![],
+        markdown_text: format!("resp {txt}"),
+        kind: orchestrator_core::AgentKind::Antigravity,
+        model_label: "Neon".into(),
+        working_dir: "/proj".into(),
+        was_active: false,
+        thinking_text: String::new(),
+        analyzed_files: vec![],
+        modified_files: vec![],
+        tools: vec![],
+        usage: SavedUsageTotals::default(),
+        error_text: None,
+        task_plan: None,
+        starred: false,
+    };
+    let mut thread: SavedThread = serde_json::from_value(serde_json::json!({
+        "id": "t-wal-1",
+        "title": "WAL Thread",
+        "working_dir": "/proj",
+        "last_kind": "Antigravity",
+        "last_model_label": "Neon"
+    }))
+    .unwrap();
+    thread.turns = vec![mk_turn(1, "one"), mk_turn(2, "two"), mk_turn(3, "three")];
+    let mut state = SavedWorkspaceState {
+        active_working_dir: "/proj".into(),
+        threads: vec![thread],
+        ..Default::default()
+    };
+    save_workspace_sqlite_in(dir.path(), &state, None).unwrap();
+    let loaded = load_workspace_sqlite_in(dir.path()).expect("sqlite reload");
+    assert_eq!(loaded.threads.len(), 1);
+    assert_eq!(loaded.threads[0].turns.len(), 3);
+
+    // Append-only update + pagination
+    state.threads[0].turns.push(mk_turn(4, "four"));
+    state.threads[0].turns.push(mk_turn(5, "five"));
+    save_workspace_sqlite_in(dir.path(), &state, None).unwrap();
+    let (page, total) = load_thread_turns_page_sqlite_in(dir.path(), "t-wal-1", 1, 2).unwrap();
+    assert_eq!(total, 5);
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].id, 2);
+    assert_eq!(page[1].id, 3);
+
+    // History edit shrinks turns cleanly without reviving deleted turns
+    state.threads[0].turns.truncate(1);
+    save_workspace_sqlite_in(dir.path(), &state, Some("t-wal-1")).unwrap();
+    let reloaded = load_workspace_sqlite_in(dir.path()).unwrap();
+    assert_eq!(reloaded.threads[0].turns.len(), 1);
+    assert_eq!(reloaded.threads[0].turns[0].id, 1);
+}

@@ -200,7 +200,9 @@ pub(super) fn handle_codemode_search(args: &Value, allow_pc_control: bool, depth
         if let Some((_, _, first)) = scored.first() {
             return ok_text(serde_json::to_string(first).unwrap_or_default());
         }
-        return err_text(format!("No tool matched query `{query}`"));
+        return ok_text(format!(
+            "No tool matched query `{query}`. Try broader keywords or call `cockpit_search` without `query` to list available tools."
+        ));
     }
 
     let total = scored.len();
@@ -717,8 +719,33 @@ fn parse_execute_op(
         ));
     }
     if matches!(tool.as_str(), "cockpit_execute" | "cockpit_batch") {
+        let nested_args = op
+            .get("args")
+            .or_else(|| op.get("arguments"))
+            .or_else(|| op.get("params"));
+        let looks_like_bg_task = nested_args.is_some_and(|a| {
+            let has_bg_id = a
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.trim().starts_with("bg-"))
+                || a.get("ids").and_then(Value::as_array).is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .any(|s| s.trim().starts_with("bg-"))
+                });
+            let is_task_action = a
+                .get("action")
+                .and_then(Value::as_str)
+                .is_some_and(|act| matches!(act, "get" | "delegate_status"));
+            has_bg_id || is_task_action
+        });
+        let hint = if looks_like_bg_task {
+            " Hint: to poll background jobs (`bg-*`) or task checklists, use `tool: \"cockpit_tasks\"`."
+        } else {
+            ""
+        };
         return Err(format!(
-            "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx})."
+            "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx}).{hint}"
         ));
     }
 
@@ -958,6 +985,16 @@ mod codemode_tests {
             serde_json::from_str(detail_res["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(detail_json["name"], "fs_read_range");
         assert!(detail_json["inputSchema"]["properties"].is_object());
+
+        // Unmatched detail search returns an informative non-error result (not a tool failure).
+        let miss_res = call_tool(
+            "cockpit_search",
+            &json!({ "query": "helium", "detail": true }),
+            false,
+        );
+        assert!(miss_res["isError"].is_null());
+        let miss_txt = miss_res["content"][0]["text"].as_str().unwrap();
+        assert!(miss_txt.contains("No tool matched query `helium`"));
     }
 
     #[test]
@@ -1011,6 +1048,16 @@ mod codemode_tests {
             false,
         );
         assert_eq!(rec_batch["isError"], true);
+
+        let rec_bg_hint = call_tool(
+            "cockpit_execute",
+            &json!({ "ops": [{ "tool": "cockpit_execute", "args": { "action": "get", "id": "bg-6734c21e" } }] }),
+            false,
+        );
+        assert_eq!(rec_bg_hint["isError"], true);
+        let rec_bg_txt = rec_bg_hint["content"][0]["text"].as_str().unwrap();
+        assert!(rec_bg_txt.contains("Recursion blocked"));
+        assert!(rec_bg_txt.contains("cockpit_tasks"));
 
         // Error handling: default stops on first error; continue_on_error:true runs remaining ops.
         let missing = dir.path().join("nope.txt");

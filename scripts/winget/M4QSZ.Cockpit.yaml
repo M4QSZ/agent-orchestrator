@@ -7,8 +7,8 @@ PublisherUrl: https://github.com/M4QSZ/agent-orchestrator
 PublisherSupportUrl: https://github.com/M4QSZ/agent-orchestrator/issues
 PackageName: Cockpit
 PackageUrl: https://ckpit.pages.dev
-License: MIT OR Apache-2.0
-LicenseUrl: https://github.com/M4QSZ/agent-orchestrator/blob/main/LICENSE-MIT
+License: Proprietary
+LicenseUrl: https://github.com/M4QSZ/agent-orchestrator/blob/main/LICENSE
 ShortDescription: Native Rust + GPUI workspace for Claude Code, Codex CLI, Antigravity, and OpenCode.
 Tags:
   - ai

@@ -334,6 +334,10 @@ pub(super) fn is_transient_provider_error(err: &str) -> bool {
         "http 503",
         "temporarily unavailable",
         "connection reset",
+        "workspace routing discovery",
+        "stream disconnected",
+        "bad gateway",
+        "gateway timeout",
     ]
     .iter()
     .any(|needle| low.contains(needle))

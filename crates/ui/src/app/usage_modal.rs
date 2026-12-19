@@ -27,39 +27,71 @@ impl AgentCockpitApp {
             else { usage.total() }
         }).sum();
         let persisted_cost: f64 = self.usage_per_model.values().map(|u| u.cost).sum();
-        let persisted_usage_snap: HashMap<String, accounts::PersistedModelUsage> = self
-            .usage_per_model
-            .iter()
-            .map(|(k, t)| {
-                (
-                    k.clone(),
-                    accounts::PersistedModelUsage {
-                        input: t.input,
-                        output: t.output,
-                        cache: t.cache,
-                        thinking: t.thinking,
-                        cost: t.cost,
-                        has_cost: t.has_cost,
-                        turns: t.turns,
-                    },
-                )
-            })
-            .collect();
         let now_ts = chrono::Utc::now().timestamp();
-        let period_summary = accounts::summarize_usage_period(
-            &self.usage_events,
-            &persisted_usage_snap,
+        let cache_key = (
             self.usage_period,
-            now_ts,
-            40.0, // Claude Pro ($20) + Codex Plus ($20) baseline
+            self.usage_events.len(),
+            persisted_total,
+            self.telemetry_events.len(),
+            self.eval_cases.len(),
+            now_ts / 30,
         );
-        let global_local = accounts::summarize_usage_period(
-            &self.usage_events,
-            &persisted_usage_snap,
-            accounts::UsagePeriod::All,
-            now_ts,
-            40.0,
-        );
+        thread_local! {
+            static USAGE_MODAL_CACHE: std::cell::RefCell<Option<(
+                (accounts::UsagePeriod, usize, u64, usize, usize, i64),
+                HashMap<String, accounts::PersistedModelUsage>,
+                accounts::UsagePeriodSummary,
+                accounts::UsagePeriodSummary,
+                orchestrator_runtime::telemetry::TelemetrySummary,
+            )>> = const { std::cell::RefCell::new(None) };
+        }
+        let (persisted_usage_snap, period_summary, global_local, global_tel) = USAGE_MODAL_CACHE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((k, snap, p, g, t)) = slot.as_ref()
+                && *k == cache_key
+            {
+                return (snap.clone(), p.clone(), g.clone(), t.clone());
+            }
+            let persisted_usage_snap: HashMap<String, accounts::PersistedModelUsage> = self
+                .usage_per_model
+                .iter()
+                .map(|(k, t)| {
+                    (
+                        k.clone(),
+                        accounts::PersistedModelUsage {
+                            input: t.input,
+                            output: t.output,
+                            cache: t.cache,
+                            thinking: t.thinking,
+                            cost: t.cost,
+                            has_cost: t.has_cost,
+                            turns: t.turns,
+                        },
+                    )
+                })
+                .collect();
+            let p = accounts::summarize_usage_period(
+                &self.usage_events,
+                &persisted_usage_snap,
+                self.usage_period,
+                now_ts,
+                40.0, // Claude Pro ($20) + Codex Plus ($20) baseline
+            );
+            let g = accounts::summarize_usage_period(
+                &self.usage_events,
+                &persisted_usage_snap,
+                accounts::UsagePeriod::All,
+                now_ts,
+                40.0,
+            );
+            let t = orchestrator_runtime::telemetry::summarize(
+                &self.telemetry_events,
+                &self.eval_cases,
+                None,
+            );
+            *slot = Some((cache_key, persisted_usage_snap.clone(), p.clone(), g.clone(), t.clone()));
+            (persisted_usage_snap, p, g, t)
+        });
         let peer_tokens: u64 = self.peer_stats.iter().map(|p| p.total_tokens).sum();
         let peer_turns: u32 = self.peer_stats.iter().map(|p| p.turns).sum();
         let peer_api: f64 = self.peer_stats.iter().map(|p| p.api_equivalent_usd).sum();
@@ -72,11 +104,6 @@ impl AgentCockpitApp {
         let global_free_turns = global_local.free_turns + peer_free;
         let global_net_saved_usd = (global_api_usd - 40.0).max(0.0);
         let global_roi = if global_api_usd > 0.0 { global_api_usd / 40.0 } else { 0.0 };
-        let global_tel = orchestrator_runtime::telemetry::summarize(
-            &self.telemetry_events,
-            &self.eval_cases,
-            None,
-        );
         let device_count = 1 + self.peer_stats.len();
         let green_col = theme_pal.ok;
         let amber_col = theme_pal.warn;
@@ -403,22 +430,37 @@ impl AgentCockpitApp {
                                                 .label(crate::i18n::tr(lang, "Clean", "Depurar"))
                                                 .tooltip(crate::i18n::t("Recalculate usage_stats.json after subtracting historical AGY/Codex cumulative counts", "Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    if let Ok((n, _, _)) = accounts::sanitize_legacy_usage_stats_from_events() {
-                                                        this.usage_per_model = accounts::load_usage_stats()
-                                                            .into_iter()
-                                                            .map(|(k, u)| (k, UsageTotals {
-                                                                input: u.input,
-                                                                output: u.output,
-                                                                cache: u.cache,
-                                                                thinking: u.thinking,
-                                                                cost: u.cost,
-                                                                has_cost: u.has_cost,
-                                                                turns: u.turns,
-                                                            }))
-                                                            .collect();
-                                                        this.account_notice = Some(crate::i18n::format_text!("History cleared. Recalculated results for {n} models.", "Historial depurado ({n} modelos recalculados)."));
-                                                        cx.notify();
-                                                    }
+                                                    this.account_notice = Some(crate::i18n::t("Recalculating usage history…", "Recalculando historial de uso…").into());
+                                                    cx.notify();
+                                                    cx.spawn(async move |weak, cx| {
+                                                        let res = cx
+                                                            .background_executor()
+                                                            .spawn(async move {
+                                                                accounts::sanitize_legacy_usage_stats_from_events()
+                                                                    .ok()
+                                                                    .map(|(n, _, _)| (n, accounts::load_usage_stats()))
+                                                            })
+                                                            .await;
+                                                        let _ = weak.update(cx, |this, cx| {
+                                                            if let Some((n, loaded)) = res {
+                                                                this.usage_per_model = loaded
+                                                                    .into_iter()
+                                                                    .map(|(k, u)| (k, UsageTotals {
+                                                                        input: u.input,
+                                                                        output: u.output,
+                                                                        cache: u.cache,
+                                                                        thinking: u.thinking,
+                                                                        cost: u.cost,
+                                                                        has_cost: u.has_cost,
+                                                                        turns: u.turns,
+                                                                    }))
+                                                                    .collect();
+                                                                this.account_notice = Some(crate::i18n::format_text!("History cleared. Recalculated results for {n} models.", "Historial depurado ({n} modelos recalculados)."));
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    })
+                                                    .detach();
                                                 })),
                                         ),
                                 ),

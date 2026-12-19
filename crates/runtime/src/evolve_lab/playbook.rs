@@ -65,8 +65,8 @@ pub fn math_music_playbook() -> String {
         .to_string()
 }
 
-/// Devuelve un recordatorio contextual corto solo cuando el proyecto o prompt trata de matemáticas o música.
-pub fn math_music_context_hint(working_dir: &Path, prompt: &str) -> Option<String> {
+/// Devuelve un recordatorio contextual corto solo cuando el prompt trata explícitamente de matemáticas o música.
+pub fn math_music_context_hint(_working_dir: &Path, prompt: &str) -> Option<String> {
     let p = prompt.to_ascii_lowercase();
     let prompt_hit = [
         "matem", "teorema", "lean 4", "lean4", "mathlib", "loogle", "moogle", "leansearch",
@@ -81,30 +81,7 @@ pub fn math_music_context_hint(working_dir: &Path, prompt: &str) -> Option<Strin
     .iter()
     .any(|kw| p.contains(kw));
 
-    let dir_hit = working_dir.join(".cockpit").join("lab_log.jsonl").is_file()
-        || working_dir.join("lakefile.lean").is_file()
-        || working_dir.join("lean-toolchain").is_file()
-        || std::fs::read_dir(working_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .take(60)
-            .filter_map(|e| e.ok())
-            .any(|e| {
-                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-                name.ends_with(".lean")
-                    || name.ends_with(".mid")
-                    || name.ends_with(".midi")
-                    || name.ends_with(".dsp")
-                    || name.ends_with(".ly")
-                    || name.ends_with(".sf2")
-                    || name.ends_with(".sf3")
-                    || name.ends_with(".rpp")
-                    || name.ends_with(".flp")
-                    || name.ends_with(".als")
-            });
-
-    if !prompt_hit && !dir_hit {
+    if !prompt_hit {
         return None;
     }
 

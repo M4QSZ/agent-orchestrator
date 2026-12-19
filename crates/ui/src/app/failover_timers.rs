@@ -689,7 +689,10 @@ impl AgentCockpitApp {
                 run_state.consecutive_failures = run_state.consecutive_failures.saturating_add(1);
                 run_state.last_error = err_hint.map(|s| clip_chars(s, 220));
                 run_state.updated_at_utc = chrono::Utc::now().timestamp();
-                if run_state.consecutive_failures > 3 {
+                let is_agy_400 = turn_kind == AgentKind::Antigravity
+                    && err_hint.is_some_and(super::runtime_events_complete::is_agy_stale_session_error);
+                let max_fail = if is_agy_400 { 2 } else { 3 };
+                if run_state.consecutive_failures > max_fail {
                     run_state.active = false;
                     let _ = long_run::save_run(&working_dir, &run_state);
                     let (it, max_it) = (run_state.iteration, run_state.max_iterations);
@@ -705,13 +708,18 @@ impl AgentCockpitApp {
                     return false;
                 }
                 let _ = long_run::save_run(&working_dir, &run_state);
-                let next_prompt = long_run::build_part_execution_prompt(
+                let mut next_prompt = long_run::build_part_execution_prompt(
                     &run_state,
                     plan_summary.as_deref(),
                     &modified_files,
                     None,
                     err_hint,
                 );
+                if is_agy_400 {
+                    next_prompt = format!(
+                        "[Recovery after AGY HTTP 400 INVALID_ARGUMENT] Keep each tool call compact (<1200 chars) and launch at most 2 concise delegations per step.\n\n{next_prompt}"
+                    );
+                }
                 let failover_fired = if run_state.consecutive_failures >= 2 {
                     self.try_hot_failover_with_prompt(
                         thread_id,

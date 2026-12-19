@@ -709,3 +709,19 @@ fn classifies_and_recovers_opencode_drain_session_browser_and_github_production_
         assert_eq!(recovery::for_entry(&entry), Some(expected_recovery), "{message}");
     }
 }
+
+#[test]
+fn codex_workspace_routing_and_gateway_errors_humanize_as_network() {
+    for msg in [
+        "workspace routing discovery failed",
+        "stream disconnected before completion",
+        "Eligibility check failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist\": Bad Gateway",
+    ] {
+        let mut entry = sample_entry();
+        entry.category = Category::Agent;
+        entry.tool = None;
+        entry.message = msg.into();
+        let summary = humanize_entry(&entry);
+        assert_eq!(summary.tag, "Red / Conexión", "{msg}");
+    }
+}

@@ -426,7 +426,7 @@ impl ChatThread {
         });
         let original_tokens = original_bytes.div_ceil(3);
         let est_tokens = if rebase.is_some() {
-            (self.rebase_handoff_capsule(model, "", false).estimated_tokens() as u64)
+            (self.rebase_handoff_capsule_with_io(model, "", false, false).estimated_tokens() as u64)
                 .min(original_tokens)
         } else {
             original_bytes.min(4_200).div_ceil(3)
@@ -506,6 +506,101 @@ impl ChatThread {
         ctx
     }
 
+    pub(in crate::app) fn prepare_context_nonblocking(
+        &self,
+        model: &ActiveModel,
+        request: &str,
+        disabled: &HashSet<String>,
+    ) -> (TurnContext, PendingContextIo) {
+        let slot = kind_slot(model.kind);
+        let native = self.cli_sessions[slot].as_ref();
+        let rebase = if self.compact_pending && !self.turns.is_empty() {
+            Some(RebaseReason::Requested)
+        } else if native.is_some() {
+            self.context_rebase(model, slot)
+        } else {
+            None
+        };
+        let resume_id = native.filter(|_| rebase.is_none()).cloned();
+        let synced = if resume_id.is_some() { self.cli_synced_turns[slot].min(self.turns.len()) } else { 0 };
+        let is_rebase = rebase.is_some() && !self.turns.is_empty();
+        let mut capsule = if is_rebase {
+            self.rebase_handoff_capsule_with_io(model, request, false, false)
+        } else {
+            let mut history = self.history_capsule_with_io(synced, request, false);
+            if resume_id.is_none() && self.compaction_anchor.is_some()
+                && self.only_protected_history()
+            {
+                let memory = self.retained_history_memory();
+                history.original_bytes = history.original_bytes.saturating_add(memory.original_bytes);
+                history.text.insert_str(0, &memory.text);
+            }
+            history
+        };
+        if !disabled.is_empty() {
+            let draft = self.handoff_draft(model, request, disabled);
+            if !draft.sections.is_empty() {
+                capsule = draft.render_enabled();
+            }
+        }
+        let mut edited_files: Vec<String> = Vec::new();
+        let max_files = if is_rebase {
+            let profile = compact_context::CompactionProfile::for_model(model.kind, &model.id, &model.label);
+            if profile.rich_handoff { 12 } else { 8 }
+        } else {
+            8
+        };
+        for t in self.turns.iter().rev() {
+            for f in t.modified_files.iter().rev() {
+                if !edited_files.contains(&f.path) {
+                    edited_files.push(f.path.clone());
+                    if edited_files.len() >= max_files {
+                        break;
+                    }
+                }
+            }
+            if edited_files.len() >= max_files {
+                break;
+            }
+        }
+        let snapshot_turns = if is_rebase {
+            self.turns
+                .iter()
+                .map(|turn| {
+                    (
+                        turn.is_user,
+                        if turn.is_user {
+                            turn.user_text.clone()
+                        } else {
+                            turn.markdown_text.clone()
+                        },
+                        turn.error_text.clone(),
+                        turn.modified_files.last().map(|f| f.path.clone()),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let diff_budget = if is_rebase {
+            let profile = compact_context::CompactionProfile::for_model(model.kind, &model.id, &model.label);
+            if profile.rich_handoff { 1_200 } else { 600 }
+        } else {
+            600
+        };
+        let pending_io = PendingContextIo {
+            should_snapshot: is_rebase,
+            thread_id: self.id.to_string(),
+            title: self.title.clone(),
+            cwd: self.working_dir.clone(),
+            epoch_base_sha: self.epoch_base_sha.clone(),
+            edited_files,
+            diff_budget,
+            snapshot_turns,
+        };
+        (TurnContext { resume_id, capsule, rebase }, pending_io)
+    }
+
     pub(in crate::app) fn prepare_context(&self, model: &ActiveModel, request: &str) -> TurnContext {
         let slot = kind_slot(model.kind);
         let native = self.cli_sessions[slot].as_ref();
@@ -541,6 +636,16 @@ impl ChatThread {
         model: &ActiveModel,
         request: &str,
         persist_snapshot: bool,
+    ) -> Capsule {
+        self.rebase_handoff_capsule_with_io(model, request, persist_snapshot, true)
+    }
+
+    pub(in crate::app) fn rebase_handoff_capsule_with_io(
+        &self,
+        model: &ActiveModel,
+        request: &str,
+        persist_snapshot: bool,
+        run_git_diff: bool,
     ) -> Capsule {
         let profile = compact_context::CompactionProfile::for_model(
             model.kind,
@@ -593,7 +698,7 @@ impl ChatThread {
             &records,
             &files,
             request,
-            Some(&self.working_dir),
+            run_git_diff.then_some(self.working_dir.as_path()),
             profile,
             snapshot_path.as_deref(),
             compact_context::HandoffSignals {
@@ -694,6 +799,15 @@ impl ChatThread {
     }
 
     pub(in crate::app) fn history_capsule(&self, synced: usize, request: &str) -> Capsule {
+        self.history_capsule_with_io(synced, request, true)
+    }
+
+    pub(in crate::app) fn history_capsule_with_io(
+        &self,
+        synced: usize,
+        request: &str,
+        run_git_diff: bool,
+    ) -> Capsule {
         if synced >= self.turns.len() {
             return Capsule::default();
         }
@@ -703,7 +817,12 @@ impl ChatThread {
             error: turn.error_text.as_deref(),
             edited_file: turn.modified_files.last().map(|file| file.path.as_str()),
         }).collect::<Vec<_>>();
-        compact_context::build_with_cwd(&records, synced, request, Some(&self.working_dir))
+        compact_context::build_with_cwd(
+            &records,
+            synced,
+            request,
+            run_git_diff.then_some(self.working_dir.as_path()),
+        )
     }
 
     pub(in crate::app) fn context_rebase(&self, model: &ActiveModel, slot: usize) -> Option<RebaseReason> {
@@ -778,5 +897,71 @@ impl ChatThread {
             sum.saturating_add(if turn.is_user { turn.user_text.len() } else { turn.markdown_text.len() } as u64)
         });
         (visible_bytes.div_ceil(3) >= cap).then_some(RebaseReason::NearWindow)
+    }
+}
+
+pub(in crate::app) struct PendingContextIo {
+    pub should_snapshot: bool,
+    pub thread_id: String,
+    pub title: String,
+    pub cwd: PathBuf,
+    pub epoch_base_sha: Option<String>,
+    pub edited_files: Vec<String>,
+    pub diff_budget: usize,
+    pub snapshot_turns: Vec<(bool, String, Option<String>, Option<String>)>,
+}
+
+impl PendingContextIo {
+    /// Runs blocking filesystem/git enrichment (`write_pre_compact_snapshot` + `git diff`)
+    /// on a background thread and appends the resulting blocks to `capsule_text`.
+    pub(in crate::app) fn enrich_capsule(&self, capsule_text: &mut String) {
+        if capsule_text.is_empty() {
+            return;
+        }
+        if self.should_snapshot && !capsule_text.contains("TRANSCRIPT: ") && !self.snapshot_turns.is_empty() {
+            let records: Vec<HistoryTurn<'_>> = self
+                .snapshot_turns
+                .iter()
+                .map(|(user, text, err, edited)| HistoryTurn {
+                    user: *user,
+                    text: text.as_str(),
+                    error: err.as_deref(),
+                    edited_file: edited.as_deref(),
+                })
+                .collect();
+            if let Some(snap) = compact_context::write_pre_compact_snapshot(
+                &self.thread_id,
+                &self.title,
+                Some(&self.cwd),
+                &records,
+            ) {
+                if !capsule_text.ends_with('\n') {
+                    capsule_text.push('\n');
+                }
+                capsule_text.push_str(&format!(
+                    "TRANSCRIPT: {} (full pre-compaction log with TOC; read only if exact detail needed)\n",
+                    snap.display().to_string().replace('\\', "/")
+                ));
+            }
+        }
+        if !self.edited_files.is_empty() && !capsule_text.contains("\nDIFF:\n") {
+            let refs: Vec<&str> = self.edited_files.iter().map(String::as_str).collect();
+            let micro = compact_context::structural_micro_diff_with_base(
+                &self.cwd,
+                &refs,
+                self.epoch_base_sha.as_deref(),
+                self.diff_budget,
+            );
+            if !micro.is_empty() {
+                if !capsule_text.ends_with('\n') {
+                    capsule_text.push('\n');
+                }
+                capsule_text.push_str("DIFF:\n");
+                capsule_text.push_str(&micro);
+                if !capsule_text.ends_with('\n') {
+                    capsule_text.push('\n');
+                }
+            }
+        }
     }
 }

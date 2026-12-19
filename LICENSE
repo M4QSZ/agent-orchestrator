@@ -1,0 +1,46 @@
+Cockpit (`agent-orchestrator`) Proprietary Source-Available License
+Copyright (c) 2026 M4QSZ (MAQZ Studios). All Rights Reserved.
+
+1. Ownership & All Rights Reserved
+This repository, including all source code, assets, documentation, designs,
+prompts, scripts, and compiled binaries ("Software"), is the exclusive
+proprietary property of M4QSZ / MAQZ Studios ("Copyright Holder"). All rights
+not expressly granted herein are reserved.
+
+2. Permitted Viewing & Official Binary Use
+- If this repository is made publicly visible, you may view and inspect the
+  source code solely for personal reading, security auditing, or evaluation.
+- You may download and run official, unmodified Cockpit binaries distributed
+  by the Copyright Holder in accordance with the applicable plan terms
+  (Free local desktop / BYOK, or paid Cockpit Cloud / Pro / Teams).
+
+3. Prohibited Actions
+Without prior express written permission from the Copyright Holder, you may NOT:
+- Copy, reproduce, or reuse any portion of the source code in another project,
+  product, or service (commercial or non-commercial).
+- Modify, adapt, translate, or create derivative works from the Software.
+- Distribute, redistribute, publish, mirror, sublicense, rent, lease, or sell
+  the Software or any derivative thereof.
+- Use the Software or its source code to train, fine-tune, or distill AI/ML
+  models, or to build a competing product or service.
+
+4. Contributions
+Any feedback, bug reports, patches, or pull requests submitted to this
+repository grant the Copyright Holder a perpetual, irrevocable, worldwide,
+royalty-free license to use, modify, distribute, and relicense such
+contributions as part of the Software.
+
+5. Third-Party Components
+Third-party open-source libraries and dependencies referenced by this project
+remain subject to their own respective licenses.
+
+6. Disclaimer of Warranty
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+For licensing inquiries or commercial permissions, contact the Copyright Holder
+via https://github.com/M4QSZ/agent-orchestrator or https://ckpit.pages.dev.

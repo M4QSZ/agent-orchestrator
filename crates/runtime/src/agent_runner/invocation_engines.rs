@@ -281,6 +281,9 @@ pub(super) fn push_claude_args(
     is_remote: bool,
     strip_offline_roblox: bool,
 ) {
+    if spec.cloud_no_mcp {
+        args.push("--cloud".into());
+    }
     args.push("-p".into());
     args.push(expanded_prompt.to_string());
     if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.is_empty()) {
@@ -394,6 +397,9 @@ pub(super) fn push_codex_args(
     strip_offline_roblox: bool,
 ) {
     let resume_sid = spec.resume_id.as_deref().filter(|s| !s.is_empty());
+    if spec.cloud_no_mcp {
+        args.push("--cloud".into());
+    }
     args.push("exec".into());
     if resume_sid.is_some() {
         args.push("resume".into());
@@ -496,12 +502,15 @@ pub(super) fn push_antigravity_args(
     is_remote: bool,
     strip_offline_roblox: bool,
 ) {
-    if !cfg!(test) && !effective_lean && !is_subagent && !is_remote {
+    if !cfg!(test) && !effective_lean && !is_subagent && !is_remote && !spec.cloud_no_mcp {
         let _ = crate::bridges::regenerate_mcp_file(
             &crate::bridges::load_state(),
             &crate::bridges::load_custom_bridges(),
             spec.pc_control,
         );
+    }
+    if spec.cloud_no_mcp {
+        args.push("--remote-agent".into());
     }
     args.push("-p".into());
     args.push(expanded_prompt);

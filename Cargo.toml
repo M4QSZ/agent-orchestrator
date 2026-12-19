@@ -10,7 +10,8 @@ resolver = "2"
 [workspace.package]
 version = "0.2.126"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license-file = "LICENSE"
+publish = false
 authors = ["M4QSZ", "Cockpit Contributors"]
 repository = "https://github.com/M4QSZ/agent-orchestrator"
 description = "Native Rust + GPUI multi-engine AI orchestrator for desktop and mobile"

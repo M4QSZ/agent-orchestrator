@@ -18,7 +18,7 @@ use super::lan::{
 use super::security::{audit, ct_eq, fnv1a_bytes, is_allowed_remote_ip, mac, redact_json_secrets};
 use super::types::{
     Action, DESKTOP_CLIENT, Device, PORT, PairedDevice, Pairing, PendingPeerLink, Prompt, Remote,
-    State, load, store,
+    RemoteEventEnvelope, State, load, store,
 };
 
 impl Remote {
@@ -63,6 +63,8 @@ impl Remote {
             snapshot: Arc::new(Bytes::from_static(b"{\"rev\":0}")),
             snapshot_hash: 0,
             rev: 0,
+            event_seq: 0,
+            event_log: VecDeque::new(),
             recent: load("remote_receipts.json").unwrap_or_default(),
             mesh_replay: crate::mesh_crypto::ReplayCache::default(),
         })));
@@ -345,6 +347,63 @@ impl Remote {
             raw_bytes
         };
         state.snapshot = Arc::new(Bytes::from(serialized));
+        const MAX_EVENTS: usize = 512;
+        state.event_seq = state.event_seq.saturating_add(1);
+        let seq = state.event_seq;
+        state.event_log.push_back(RemoteEventEnvelope {
+            seq,
+            ts: chrono::Utc::now().timestamp(),
+            kind: "state_rev".into(),
+            thread_id: None,
+            payload: serde_json::json!({ "rev": rev }),
+        });
+        while state.event_log.len() > MAX_EVENTS {
+            state.event_log.pop_front();
+        }
+    }
+
+    /// Registra un evento incremental con `seq` monotónico en el bus remoto.
+    pub fn push_event(&self, kind: &str, thread_id: Option<&str>, payload: Value) -> u64 {
+        const MAX_EVENTS: usize = 512;
+        let mut state = self.lock_state();
+        state.event_seq = state.event_seq.saturating_add(1);
+        let seq = state.event_seq;
+        state.event_log.push_back(RemoteEventEnvelope {
+            seq,
+            ts: chrono::Utc::now().timestamp(),
+            kind: kind.to_string(),
+            thread_id: thread_id.map(str::to_owned),
+            payload,
+        });
+        while state.event_log.len() > MAX_EVENTS {
+            state.event_log.pop_front();
+        }
+        seq
+    }
+
+    /// Devuelve `(latest_seq, rev, resync_required, events)` posteriores a `since_seq`.
+    pub fn events_since(
+        &self,
+        since_seq: u64,
+        limit: usize,
+    ) -> (u64, u64, bool, Vec<RemoteEventEnvelope>) {
+        let state = self.lock_state();
+        let latest_seq = state.event_seq;
+        let rev = state.rev;
+        let resync_required = since_seq > 0
+            && state
+                .event_log
+                .front()
+                .is_some_and(|first| first.seq > since_seq.saturating_add(1));
+        let cap = limit.clamp(1, 256);
+        let events = state
+            .event_log
+            .iter()
+            .filter(|ev| ev.seq > since_seq)
+            .take(cap)
+            .cloned()
+            .collect();
+        (latest_seq, rev, resync_required, events)
     }
 
     /// Devuelve el número de revisión actual del snapshot publicado.

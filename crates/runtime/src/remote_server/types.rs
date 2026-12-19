@@ -130,6 +130,18 @@ pub struct DeviceResponse {
     pub responded_at: i64,
 }
 
+/// Evento incremental del bus remoto indexado por `seq` monotónico (Desktop / iOS / Android / PWA).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteEventEnvelope {
+    pub seq: u64,
+    pub ts: i64,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub payload: serde_json::Value,
+}
+
 pub(super) struct State {
     pub(super) secret: Vec<u8>,
     pub(super) pairing: Option<Pairing>,
@@ -143,6 +155,8 @@ pub(super) struct State {
     pub(super) snapshot: Arc<Bytes>,
     pub(super) snapshot_hash: u64,
     pub(super) rev: u64,
+    pub(super) event_seq: u64,
+    pub(super) event_log: VecDeque<RemoteEventEnvelope>,
     pub(super) recent: VecDeque<AgentId>,
     pub(super) mesh_replay: crate::mesh_crypto::ReplayCache,
 }

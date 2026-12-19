@@ -159,7 +159,10 @@ impl AgentCockpitApp {
         {
             self.scroll_chat_to_bottom();
         }
-        if self.threads.iter().any(|t| t.is_running()) && self.last_stream_save.elapsed().as_secs() >= 12 {
+        if should_notify
+            && self.threads.iter().any(|t| t.is_running())
+            && self.last_stream_save.elapsed().as_secs() >= 25
+        {
             self.last_stream_save = std::time::Instant::now();
             self.save_workspace_snapshot();
         }

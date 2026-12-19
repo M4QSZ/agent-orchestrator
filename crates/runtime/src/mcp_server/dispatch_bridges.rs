@@ -302,6 +302,7 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         "ui_language",
         "permission_profile",
         "effort",
+        "subagent_effort_policy",
         "model",
         "preset",
         "bridges",
@@ -451,6 +452,16 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
                 } else {
                     errors.push(format!(
                         "Unknown effort `{raw_eff}` (use auto | low | medium | high | xhigh | max | ultra)"
+                    ));
+                }
+            }
+            if let Some(raw_policy) = args.get("subagent_effort_policy").and_then(Value::as_str) {
+                if let Some(norm) = app_settings::normalize_subagent_effort_policy(raw_policy) {
+                    patch.subagent_effort_policy = Some(norm.to_string());
+                    applied.push(format!("subagent_effort_policy={norm}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown subagent_effort_policy `{raw_policy}` (use auto | inherit | low | medium | high | xhigh | max | ultra)"
                     ));
                 }
             }

@@ -23,5 +23,5 @@ pub use security::{
 };
 pub use types::{
     Action, DESKTOP_CLIENT, DISCOVERY_PORT, DeviceRequest, DeviceResponse, PORT, PairedDevice,
-    PendingPeerLink, Prompt, Remote,
+    PendingPeerLink, Prompt, Remote, RemoteEventEnvelope,
 };

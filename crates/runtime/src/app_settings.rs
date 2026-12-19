@@ -110,6 +110,14 @@ pub fn normalize_effort(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// Normaliza la política de esfuerzo de subagentes a `"auto" | "inherit" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"`.
+pub fn normalize_subagent_effort_policy(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "inherit" | "heredar" | "parent" | "coordinator" => Some("inherit"),
+        _ => normalize_effort(raw),
+    }
+}
+
 /// Normaliza el idioma de la interfaz a `"en" | "es"`.
 pub fn normalize_ui_language(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -177,6 +185,8 @@ pub struct AppSettingsSnapshot {
     pub permission_profile: String,
     #[serde(default = "default_effort")]
     pub effort: String,
+    #[serde(default = "default_subagent_effort_policy")]
+    pub subagent_effort_policy: String,
     #[serde(default)]
     pub model_id: String,
     #[serde(default)]
@@ -204,6 +214,10 @@ fn default_profile() -> String {
 }
 
 fn default_effort() -> String {
+    "auto".into()
+}
+
+fn default_subagent_effort_policy() -> String {
     "auto".into()
 }
 
@@ -247,6 +261,7 @@ impl Default for AppSettingsSnapshot {
             ui_language: default_ui_language(),
             permission_profile: default_profile(),
             effort: default_effort(),
+            subagent_effort_policy: default_subagent_effort_policy(),
             model_id: String::new(),
             model_label: String::new(),
             active_preset_id: None,
@@ -304,6 +319,8 @@ pub struct AppSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_effort_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
@@ -338,6 +355,7 @@ impl AppSettingsPatch {
             && self.ui_language.is_none()
             && self.permission_profile.is_none()
             && self.effort.is_none()
+            && self.subagent_effort_policy.is_none()
             && self.model.is_none()
             && self.preset.is_none()
             && self.reload_bridges.is_none()
@@ -409,6 +427,9 @@ impl AppSettingsPatch {
         }
         if let Some(ref v) = self.effort {
             snap.effort = v.clone();
+        }
+        if let Some(ref v) = self.subagent_effort_policy {
+            snap.subagent_effort_policy = v.clone();
         }
         if let Some(ref v) = self.model {
             if v.eq_ignore_ascii_case("auto") {
@@ -577,6 +598,7 @@ pub fn format_settings_summary(snap: &AppSettingsSnapshot, enabled_bridges: &[St
     map.insert("ui_language", snap.ui_language.clone().into());
     map.insert("permission_profile", snap.permission_profile.clone().into());
     map.insert("effort", snap.effort.clone().into());
+    map.insert("subagent_effort_policy", snap.subagent_effort_policy.clone().into());
     map.insert("model_id", snap.model_id.clone().into());
     map.insert("model_label", snap.model_label.clone().into());
     map.insert(
@@ -618,6 +640,15 @@ mod tests {
         assert_eq!(normalize_effort("alto"), Some("high"));
         assert_eq!(normalize_effort("xhigh"), Some("xhigh"));
         assert_eq!(normalize_effort("invalid"), None);
+
+        assert_eq!(normalize_subagent_effort_policy("auto"), Some("auto"));
+        assert_eq!(normalize_subagent_effort_policy("inherit"), Some("inherit"));
+        assert_eq!(normalize_subagent_effort_policy("heredar"), Some("inherit"));
+        assert_eq!(normalize_subagent_effort_policy("medium"), Some("medium"));
+        assert_eq!(normalize_subagent_effort_policy("xhigh"), Some("xhigh"));
+        assert_eq!(normalize_subagent_effort_policy("ultra"), Some("ultra"));
+        assert_eq!(normalize_subagent_effort_policy("invalid"), None);
+        assert_eq!(AppSettingsSnapshot::default().subagent_effort_policy, "auto");
 
         assert_eq!(normalize_ui_language("en"), Some("en"));
         assert_eq!(normalize_ui_language("English"), Some("en"));

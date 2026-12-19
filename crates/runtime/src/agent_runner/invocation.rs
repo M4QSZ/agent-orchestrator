@@ -31,6 +31,15 @@ struct ResolvedBridgePolicy {
 }
 
 fn resolve_bridge_policy(spec: &AgentLaunchSpec) -> ResolvedBridgePolicy {
+    if spec.cloud_no_mcp {
+        return ResolvedBridgePolicy {
+            allowed_bridges: Some(Vec::new()),
+            effective_lean: true,
+            is_subagent: super::nested(spec),
+            is_remote: true,
+            strip_offline_roblox: true,
+        };
+    }
     let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
@@ -266,6 +275,47 @@ fn should_inject_host_state(dedup_scope: Option<&str>, state_label: &str) -> boo
     true
 }
 
+fn hash_preamble_state(
+    permission_profile: orchestrator_core::PermissionProfile,
+    coordinator_enabled: bool,
+    proj_block: Option<&str>,
+    rules_block: Option<&str>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(&permission_profile).hash(&mut h);
+    coordinator_enabled.hash(&mut h);
+    proj_block.hash(&mut h);
+    rules_block.hash(&mut h);
+    h.finish()
+}
+
+/// Prompt Compiler (`Session Preamble` vs `Turn Delta`):
+/// Devuelve `true` si hay que emitir el preámbulo completo (sesión nueva o cambió perfil/reglas/proyecto)
+/// y `false` cuando la sesión reanudada ya tiene el mismo estado (emite delta ultra-corto).
+fn should_emit_full_preamble(dedup_scope: Option<&str>, is_fresh: bool, fingerprint: u64) -> bool {
+    let Some(scope) = dedup_scope else {
+        return true;
+    };
+    const MAX_SCOPES: usize = 64;
+    static LAST_PREAMBLE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    let mut map = LAST_PREAMBLE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !is_fresh && map.get(scope).copied() == Some(fingerprint) {
+        return false;
+    }
+    if map.len() >= MAX_SCOPES && !map.contains_key(scope) {
+        if let Some(evict) = map.keys().next().cloned() {
+            map.remove(&evict);
+        }
+    }
+    map.insert(scope.to_string(), fingerprint);
+    true
+}
+
 fn append_once(prompt: &mut String, marker: &str, block: &str) {
     if !prompt.contains(marker) {
         prompt.push_str(block);
@@ -300,7 +350,16 @@ fn prepare_expanded_prompt(
     let request = hint_request(&spec.prompt);
     let is_fresh = spec.resume_id.as_deref().is_none_or(str::is_empty);
 
-    if bridge_allows("cockpit") && !(is_subagent && effective_lean)
+    if spec.cloud_no_mcp {
+        append_once(
+            &mut expanded_prompt,
+            "[Cloud Mode]",
+            "\n\n[Cloud Mode] Running in cloud without local MCP servers. Work directly with the remote repository and CLI tools.",
+        );
+    }
+    if !spec.cloud_no_mcp
+        && bridge_allows("cockpit")
+        && !(is_subagent && effective_lean)
         && !spec.env.iter().any(|(k, v)| k == "COCKPIT_REMOTE_RUN" && v == "1")
     {
         if !is_subagent && is_fresh {
@@ -517,14 +576,11 @@ fn prepare_expanded_prompt(
         }
     }
 
-    // Re-inyección obligatoria al FINAL de CADA turno (sesión nueva, native_resume y subagentes):
-    // zona de máxima atención para que la IA respete config del proyecto y reglas fijadas.
+    // Prompt Compiler: Session Preamble vs Turn Delta.
+    // Emite bloques completos al abrir sesión o si cambia perfil/reglas/proyecto;
+    // en turnos reanudados sin cambios emite un delta compacto de 1 línea.
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
-    if let Some(proj_block) = crate::project_config::format_project_harness_block(&proj_cfg)
-    {
-        expanded_prompt.push_str("\n\n");
-        expanded_prompt.push_str(&proj_block);
-    }
+    let proj_block = crate::project_config::format_project_harness_block(&proj_cfg);
     let thread_rules = spec
         .env
         .iter()
@@ -532,15 +588,31 @@ fn prepare_expanded_prompt(
         .map(|(_, tid)| crate::pinned_rules::load_thread_rules(tid))
         .unwrap_or_default();
     let project_rules = crate::pinned_rules::load_project_learned_rules(&spec.working_dir);
-    if let Some(rules_block) =
-        crate::pinned_rules::format_active_rules_block(&thread_rules, &project_rules)
-    {
-        expanded_prompt.push_str("\n\n");
-        expanded_prompt.push_str(&rules_block);
+    let rules_block =
+        crate::pinned_rules::format_active_rules_block(&thread_rules, &project_rules);
+    let coord_on = super::coordinator_enabled(spec);
+    let preamble_fp = hash_preamble_state(
+        spec.permission_profile,
+        coord_on,
+        proj_block.as_deref(),
+        rules_block.as_deref(),
+    );
+    let emit_full_preamble =
+        should_emit_full_preamble(dedup_scope.as_deref(), is_fresh, preamble_fp);
+
+    if emit_full_preamble {
+        if let Some(pb) = proj_block.as_deref() {
+            expanded_prompt.push_str("\n\n");
+            expanded_prompt.push_str(pb);
+        }
+        if let Some(rb) = rules_block.as_deref() {
+            expanded_prompt.push_str("\n\n");
+            expanded_prompt.push_str(rb);
+        }
     }
     match spec.permission_profile {
         orchestrator_core::PermissionProfile::SafeReadOnly => {
-            let perm_text = if is_fresh {
+            let perm_text = if emit_full_preamble {
                 "\n\n[Permissions: READ-ONLY] Read & plan only. Never edit or create files, run mutating terminal commands, change settings, or control desktop apps/PC."
             } else {
                 "\n\n[Permissions: READ-ONLY] Read & plan only; no writes, mutations, or PC control."
@@ -548,25 +620,37 @@ fn prepare_expanded_prompt(
             append_once(&mut expanded_prompt, "[Permissions: READ-ONLY]", perm_text);
         }
         orchestrator_core::PermissionProfile::AcceptEdits => {
-            expanded_prompt.push_str("\n\n[Permissions: EDIT] Project edits, fs_patch and routine builds are authorized. Proceed directly. Honor denials and use the Cockpit approval flow for high-risk commands and desktop actions.");
+            let perm_text = if emit_full_preamble {
+                "\n\n[Permissions: EDIT] Project edits, fs_patch and routine builds are authorized. Proceed directly. Honor denials and use the Cockpit approval flow for high-risk commands and desktop actions."
+            } else {
+                "\n\n[Permissions: EDIT] Routine edits authorized; approval required for high-risk actions."
+            };
+            append_once(&mut expanded_prompt, "[Permissions: EDIT]", perm_text);
         }
         orchestrator_core::PermissionProfile::FullAutoBypass => {
-            expanded_prompt.push_str("\n\n[Permissions: TURBO] All Cockpit actions within the requested task are already authorized. Do not ask for permission or pause for confirmation. Use available tools, choose reasonable defaults and continue through verification. Respect explicit user limits, OS consent and external service requirements.");
+            let perm_text = if emit_full_preamble {
+                "\n\n[Permissions: TURBO] All Cockpit actions within the requested task are already authorized. Do not ask for permission or pause for confirmation. Use available tools, choose reasonable defaults and continue through verification. Respect explicit user limits, OS consent and external service requirements."
+            } else {
+                "\n\n[Permissions: TURBO] Authorized; proceed directly through verification."
+            };
+            append_once(&mut expanded_prompt, "[Permissions: TURBO]", perm_text);
         }
     }
 
-    if is_subagent {
-        append_once(
-            &mut expanded_prompt,
-            "[Progress]",
-            "\n\n[Progress] Use cockpit_tasks for your in-memory checklist. Keep 1 active step, never close a step without running a check/diff/test, mark milestones with cockpit_tasks(action:'complete', id, evidence:'...') and immediately advance. If unavailable, use a Markdown checklist.",
-        );
-    } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
-        append_once(
-            &mut expanded_prompt,
-            "[Progress]",
-            "\n\n[Progress] For requested chat rules use cockpit_settings(action=rule_add,scope=chat), then verify with rule_list. Create/resume cockpit_tasks (get/add/set/update/complete). Add requested tasks to this chat and verify with get. Keep 1 active step, never close a step without running a check/diff/test, mark completed milestones with cockpit_tasks(action:'complete', id, evidence:'...'), and immediately advance to the next step. Preserve unfinished tasks and avoid duplicates.",
-        );
+    if emit_full_preamble {
+        if is_subagent {
+            append_once(
+                &mut expanded_prompt,
+                "[Progress]",
+                "\n\n[Progress] Use cockpit_tasks for your in-memory checklist. Keep 1 active step, never close a step without running a check/diff/test, mark milestones with cockpit_tasks(action:'complete', id, evidence:'...') and immediately advance. If unavailable, use a Markdown checklist.",
+            );
+        } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
+            append_once(
+                &mut expanded_prompt,
+                "[Progress]",
+                "\n\n[Progress] For requested chat rules use cockpit_settings(action=rule_add,scope=chat), then verify with rule_list. Create/resume cockpit_tasks (get/add/set/update/complete). Add requested tasks to this chat and verify with get. Keep 1 active step, never close a step without running a check/diff/test, mark completed milestones with cockpit_tasks(action:'complete', id, evidence:'...'), and immediately advance to the next step. Preserve unfinished tasks and avoid duplicates.",
+            );
+        }
     }
     if super::scoped_turn(spec) {
         if !super::coordinator_enabled(spec) {

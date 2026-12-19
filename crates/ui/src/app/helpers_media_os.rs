@@ -436,8 +436,13 @@ pub(in crate::app) fn is_transient_network_drop(err_text: &str) -> bool {
         || low.contains("broken pipe")
         || low.contains("tls handshake timeout")
         || low.contains("stream closed")
+        || low.contains("stream disconnected")
         || low.contains("http2 error")
         || low.contains("connection closed before message completed")
+        || low.contains("workspace routing discovery")
+        || low.contains("bad gateway")
+        || low.contains("gateway timeout")
+        || low.contains("service unavailable")
 }
 
 pub(in crate::app) fn normalize_image_key(path: &Path) -> String {

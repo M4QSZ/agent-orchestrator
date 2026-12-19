@@ -154,19 +154,24 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                         AgentKind::OpenCode => "OpenCode",
                     };
 
-                    let mut steps: Vec<(Option<&'static str>, &'static str, &'static str)> = vec![
-                        (None, "Auto", crate::i18n::t("Model's default level", "Nivel por defecto del modelo")),
-                    ];
-                    for (key, short, desc) in [
-                        ("low", crate::i18n::t("Low", "Bajo"), crate::i18n::t("Fast and economical", "Rápido y económico")),
-                        ("medium", "Med", crate::i18n::t("Balance of speed and quality", "Equilibrio velocidad y calidad")),
-                        ("high", crate::i18n::t("High", "Alto"), crate::i18n::t("Thinks deeper on complex problems", "Piensa más en problemas complejos")),
-                        ("xhigh", "XHigh", crate::i18n::t("Extended deep reasoning", "Razonamiento profundo extendido")),
-                        ("max", crate::i18n::t("Max", "Máx"), crate::i18n::t("Maximum depth available", "Máxima profundidad disponible")),
-                        ("ultra", "Ultra", crate::i18n::t("Maximum reasoning", "Razonamiento máximo")),
-                    ] {
-                        if cur_m.efforts.iter().any(|e| e == key) {
-                            steps.push((Some(key), short, desc));
+                    let mut steps: Vec<(Option<&'static str>, &'static str, String)> = Vec::new();
+                    for tier in orchestrator_runtime::router::EFFORT_TIERS {
+                        let include = match tier.key {
+                            None => true,
+                            Some(k) => cur_m.efforts.iter().any(|e| e == k),
+                        };
+                        if include {
+                            let lbl = crate::i18n::t(tier.label_en, tier.label_es);
+                            let pros = crate::i18n::t(tier.pros_en, tier.pros_es);
+                            let cons = crate::i18n::t(tier.cons_en, tier.cons_es);
+                            let best = crate::i18n::t(tier.best_for_en, tier.best_for_es);
+                            let tip = format!(
+                                "{lbl}\n+ {}: {pros}\n- {}: {cons}\n• {}: {best}",
+                                crate::i18n::t("Pros", "Pros"),
+                                crate::i18n::t("Cons", "Contras"),
+                                crate::i18n::t("Best for", "Ideal para"),
+                            );
+                            steps.push((tier.key, lbl, tip));
                         }
                     }
                     let has_efforts = steps.len() > 1;
@@ -400,7 +405,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                             .cursor_pointer()
                                                             .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
                                                             .tooltip(move |w, cx| {
-                                                                make_wrapped_tooltip(format!("{} {lbl}. {tip}", crate::i18n::t("Select", "Seleccionar")), w, cx)
+                                                                make_wrapped_tooltip(tip.clone(), w, cx)
                                                             })
                                                             .on_click(pop_cx.listener(move |_, _, _, cx| {
                                                                 cx.stop_propagation();

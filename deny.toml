@@ -20,3 +20,6 @@ allow = [
     "NCSA",
     "OpenSSL",
 ]
+
+[licenses.private]
+ignore = true

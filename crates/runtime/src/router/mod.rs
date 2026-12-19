@@ -33,8 +33,9 @@ pub use budget::{
 };
 pub use cascade::{build_rlm_cascade_plan, should_escalate_cascade};
 pub use classify::{
-    classify_delegate_intent, classify_model_role, classify_prompt, classify_prompt_calibrated,
-    detect_delegate_domain, estimate_prompt, is_ambiguous_estimate, recommend_delegate_effort,
+    EFFORT_TIERS, EffortTierGuide, classify_delegate_intent, classify_model_role, classify_prompt,
+    classify_prompt_calibrated, detect_delegate_domain, effort_tier_guide, estimate_prompt,
+    is_ambiguous_estimate, recommend_delegate_effort,
 };
 pub use failover::{
     is_engine_circuit_open, is_failover_trigger, pick_cross_provider_verifier,

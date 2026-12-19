@@ -115,7 +115,13 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             last_draft_hash = Some(h);
                         }
                     }
-                    if let Some(s) = latest_settings {
+                    if let Some(mut s) = latest_settings {
+                        if s.subagent_effort_policy.trim().is_empty() {
+                            s.subagent_effort_policy = crate::app_settings::load_snapshot_in(&app_data_dir())
+                                .map(|prev| prev.subagent_effort_policy)
+                                .filter(|v| !v.trim().is_empty())
+                                .unwrap_or_else(|| "auto".to_string());
+                        }
                         let _ = crate::app_settings::save_snapshot(&s);
                     }
                     if let Some(w) = latest_ws {
