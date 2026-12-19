@@ -60,6 +60,7 @@ impl AgentCockpitApp {
                     automatic: false,
                     coordinator: false,
                     effort: inherited_model.effort,
+                    speed_tier: inherited_model.speed_tier,
                 });
                 self.threads.insert(0, thread);
                 if req.focus {
@@ -118,6 +119,7 @@ impl AgentCockpitApp {
                 th.model_selection = Some(SavedModelSelection {
                     kind: model.kind, id: model.id.clone(), label: model.label.clone(),
                     automatic: false, coordinator: false, effort: effort.map(str::to_owned),
+                    speed_tier: None,
                 });
             }
             let is_busy = self
@@ -202,6 +204,7 @@ impl AgentCockpitApp {
                         coordinator: coordinator.unwrap_or_else(|| old.is_some_and(|p| p.coordinator)),
                         effort: effort.or_else(|| old.and_then(|p| p.effort.clone()))
                             .filter(|e| !e.eq_ignore_ascii_case("auto")),
+                        speed_tier: old.and_then(|p| p.speed_tier.clone()),
                     };
                     routing::apply_thread_selection(&mut self.threads[ix], pin);
                 }
@@ -804,6 +807,7 @@ impl AgentCockpitApp {
                         target.model_selection = Some(SavedModelSelection {
                             kind, id: model.id.clone(), label: model.label.clone(), automatic, coordinator,
                             effort: if automatic { req_effort } else { effort }.map(str::to_owned),
+                            speed_tier: target.model_selection.as_ref().and_then(|m| m.speed_tier.clone()),
                         });
                     }
                     self.dispatch_turn_in_thread(Some(prompt.thread), format!("{marker}\n{}", prompt.text), model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);

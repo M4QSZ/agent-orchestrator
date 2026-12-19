@@ -108,6 +108,191 @@ pub(in crate::app) fn codemode_toggle<V: 'static>(
         .into_any_element()
 }
 
+pub(in crate::app) fn persistent_mode_toggle<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let enabled = view.read(cx).current_persistent_mode();
+    let pal = crate::theme::current_palette();
+    let muted = cx.theme().muted_foreground;
+    let track = if enabled { cx.theme().primary } else { muted };
+    let detail = if enabled {
+        crate::i18n::t(
+            "Keeps going until the task is complete (this chat)",
+            "Continúa solo hasta completar la tarea (este chat)",
+        )
+    } else {
+        crate::i18n::t(
+            "One turn per message (this chat)",
+            "Un turno por mensaje (este chat)",
+        )
+    };
+    h_flex()
+        .id("effort-persistent-toggle")
+        .role(gpui::Role::Button)
+        .focusable().tab_stop(true)
+        .aria_label(format!("{} · {detail}", crate::i18n::t("Persistent mode", "Modo persistente")))
+        .aria_toggled(if enabled { gpui::Toggled::True } else { gpui::Toggled::False })
+        .focus_visible(move |s| s.bg(pal.pill_active_bg))
+        .w_full().flex_shrink_0().items_center().justify_between()
+        .gap_2().px_2().py_1p5().rounded(crate::theme::radius::control())
+        .cursor_pointer().hover(move |s| s.bg(pal.row_hover))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |app, cx| {
+                app.toggle_current_persistent_mode(cx);
+            });
+            cx.notify();
+        }))
+        .child(v_flex().flex_1().min_w_0()
+            .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
+                .child(crate::i18n::t("Persistent mode", "Modo persistente")))
+            .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
+        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
+            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
+                crate::i18n::t("On", "Sí")
+            } else {
+                crate::i18n::t("Off", "No")
+            }))
+            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+                .items_center().when(enabled, |row| row.justify_end())
+                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
+        .into_any_element()
+}
+
+pub(in crate::app) fn speed_tier_selector<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    kind: AgentKind,
+    is_dark: bool,
+    muted: gpui::Hsla,
+    fg: gpui::Hsla,
+    hairline: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    cc_track_bg: gpui::Rgba,
+    cx: &mut Context<V>,
+) -> Option<gpui::AnyElement> {
+    let supported = routing::supported_speed_tiers(kind);
+    if supported.is_empty() {
+        return None;
+    }
+    let current = view.read(cx).current_speed_tier();
+    let pal = crate::theme::current_palette();
+    let primary = cx.theme().primary;
+    let mut options: Vec<(Option<&'static str>, &'static str, &'static str)> = vec![(
+        None,
+        crate::i18n::t("Normal", "Normal"),
+        crate::i18n::t("Standard speed and normal quota usage", "Velocidad estándar y consumo normal"),
+    )];
+    for &(key, en, es) in supported {
+        let tip = match key {
+            "ultrafast" => crate::i18n::t(
+                "Maximum token speed (service_tier=ultrafast · higher quota usage)",
+                "Velocidad máxima de tokens (service_tier=ultrafast · mayor consumo de cuota)",
+            ),
+            _ => crate::i18n::t(
+                "Faster responses (Fast mode · higher quota usage)",
+                "Respuestas más rápidas (modo Rápido · mayor consumo de cuota)",
+            ),
+        };
+        options.push((Some(key), crate::i18n::t(en, es), tip));
+    }
+    let active_bg = gpui::Hsla {
+        alpha: if pal.high_contrast {
+            0.34
+        } else if is_dark {
+            0.22
+        } else {
+            0.16
+        },
+        ..primary
+    };
+    let active_edge = gpui::Hsla {
+        alpha: if pal.high_contrast { 0.85 } else { 0.50 },
+        ..primary
+    };
+    Some(
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_2()
+                    .h(ui_px(22.))
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(ui_px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(muted)
+                            .child(crate::i18n::t("Speed", "Velocidad")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(ui_px(32.))
+                    .p(ui_px(2.))
+                    .gap(ui_px(2.))
+                    .rounded(crate::theme::radius::control())
+                    .bg(cc_track_bg)
+                    .border_1()
+                    .border_color(hairline)
+                    .items_center()
+                    .children(options.into_iter().map(|(val, lbl, tip)| {
+                        let is_cur = current == val;
+                        let v_click = view.clone();
+                        let seg_id = val.unwrap_or("normal");
+                        h_flex()
+                            .id(gpui::SharedString::from(format!("stage1-speed-{seg_id}")))
+                            .flex_1()
+                            .h_full()
+                            .gap_1()
+                            .items_center()
+                            .justify_center()
+                            .rounded(ui_px(6.))
+                            .cursor_pointer()
+                            .when(is_cur, |d| {
+                                d.bg(active_bg).border_1().border_color(active_edge)
+                            })
+                            .when(!is_cur, |d| d.hover(move |s| s.bg(hover_bg)))
+                            .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                v_click.update(cx, |this, cx| {
+                                    if this.current_speed_tier() != val {
+                                        this.set_speed_tier(val);
+                                        cx.notify();
+                                    }
+                                });
+                                cx.notify();
+                            }))
+                            .when(val.is_some(), |row| {
+                                row.child(
+                                    Icon::new(LucideIconName::Zap)
+                                        .size(ui_px(11.5))
+                                        .text_color(if is_cur { primary } else { muted }),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.))
+                                    .font_weight(if is_cur {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if is_cur { fg } else { muted })
+                                    .truncate()
+                                    .child(lbl),
+                            )
+                    })),
+            )
+            .into_any_element(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
     view: Entity<AgentCockpitApp>,
@@ -449,7 +634,22 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
+                        .when_some(
+                            speed_tier_selector(
+                                view.clone(),
+                                cur_m.kind,
+                                is_dark,
+                                muted,
+                                fg,
+                                hairline,
+                                hover_bg,
+                                cc_track_bg,
+                                pop_cx,
+                            ),
+                            |col, bar| col.child(bar),
+                        )
                         .child(coordinator_toggle(view.clone(), pop_cx))
+                        .child(persistent_mode_toggle(view.clone(), pop_cx))
                         .child(codemode_toggle(view, pop_cx))
                         .into_any_element()
 }

@@ -277,6 +277,7 @@ impl AgentCockpitApp {
                 worktree: t.worktree.clone(),
                 action_plan: t.action_plan.clone(),
                 action_plan_collapsed: t.action_plan_collapsed,
+                persistent_mode: t.persistent_mode,
                 marathon: t.marathon.clone(),
                 compaction_anchor: t.compaction_anchor.clone(),
                 epoch_base_sha: t.epoch_base_sha.clone(),

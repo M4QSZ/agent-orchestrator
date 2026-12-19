@@ -521,6 +521,7 @@ fn restore_workspace_in(
                     attention_dismissed_turns: st.attention_dismissed_turns,
                     action_plan: restored_action_plan,
                     action_plan_collapsed: st.action_plan_collapsed,
+            persistent_mode: st.persistent_mode,
                     marathon: st.marathon,
                     compaction_anchor: st.compaction_anchor,
                     epoch_base_sha: st.epoch_base_sha,

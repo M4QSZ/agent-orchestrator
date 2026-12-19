@@ -83,6 +83,7 @@ fn model_selection_is_independent_of_catalog_order_and_label() {
         automatic: false,
         coordinator: false,
         effort: None,
+        speed_tier: None,
     });
     assert_eq!(chat.model_index(&[other.clone(), preferred.clone()]), Some(1));
     assert_eq!(chat.model_index(&[preferred, other]), Some(0));

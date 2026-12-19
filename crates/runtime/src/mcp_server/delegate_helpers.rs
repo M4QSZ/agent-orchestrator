@@ -224,6 +224,11 @@ pub(super) fn resolve_delegate_model_alias(engine_raw: &str, req_model: &str) ->
         let eng = if is_auto { "antigravity" } else { engine_raw };
         return (eng.to_string(), model);
     }
+    if let Some(eff) = split_effort("helium") {
+        let model = format!("gemini-helium-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
     if let Some(eff) = split_effort("flash") {
         let model = format!("gemini-3.8-flash-{}", eff.unwrap_or("medium"));
         let eng = if is_auto { "antigravity" } else { engine_raw };
@@ -309,16 +314,26 @@ pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[mo
         )
         .unwrap_or_else(|| "gemini-4-hydrogen-medium".to_string());
     }
-    let lower = trimmed.to_ascii_lowercase();
+    // Antigravity advertises `gemini-helium-{low|medium|high|xhigh}` without the `4-` prefix;
+    // rewrite accidental `gemini-4-helium*` requests so `agy --model` never rejects them.
+    let canonical = if let Some(rest) = trimmed
+        .to_ascii_lowercase()
+        .strip_prefix("gemini-4-helium")
+    {
+        format!("gemini-helium{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    let lower = canonical.to_ascii_lowercase();
     if ["-low", "-medium", "-high", "-xhigh", "-max", "-ultra"]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
     {
-        return trimmed.to_string();
+        return canonical;
     }
     if let Some(dm) = discovered.iter().find(|dm| {
         dm.kind == orchestrator_core::AgentKind::Antigravity
-            && dm.id.eq_ignore_ascii_case(trimmed)
+            && dm.id.eq_ignore_ascii_case(&canonical)
             && !dm.efforts.is_empty()
     }) {
         let suffix = dm
@@ -328,7 +343,7 @@ pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[mo
             .or_else(|| dm.efforts.first())
             .map(String::as_str)
             .unwrap_or("medium");
-        return format!("{trimmed}-{suffix}");
+        return format!("{canonical}-{suffix}");
     }
     if matches!(
         lower.as_str(),
@@ -336,14 +351,15 @@ pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[mo
             | "gemini-4-hydrogen"
             | "gemini-4-argon"
             | "gemini-4-carbon"
+            | "gemini-helium"
             | "gemini-3.8-flash"
             | "claude-opus-5-5"
             | "claude-sonnet-5-5"
             | "gpt-oss-120b"
     ) {
-        return format!("{trimmed}-medium");
+        return format!("{canonical}-medium");
     }
-    trimmed.to_string()
+    canonical
 }
 
 pub(super) fn format_delegated_report(header: &str, read_only: bool, res: &agent_runner::DelegatedResult) -> String {

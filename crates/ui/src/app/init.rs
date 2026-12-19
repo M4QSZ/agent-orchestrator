@@ -579,6 +579,46 @@ impl AgentCockpitApp {
                 cx.stop_propagation();
                 return;
             }
+            // Global Space switching: Alt+1..9 (direct) & Alt+PageUp/PageDown (cycle).
+            // Requires !mods.control so AltGr (Ctrl+Alt on Windows/Linux EU layouts) is never intercepted.
+            if mods.alt
+                && !mods.control
+                && !mods.platform
+                && !mods.shift
+                && window.window_handle().window_id() == primary_window
+            {
+                let space_action = match key_low.as_str() {
+                    "1" => Some(0isize),
+                    "2" => Some(1),
+                    "3" => Some(2),
+                    "4" => Some(3),
+                    "5" => Some(4),
+                    "6" => Some(5),
+                    "7" => Some(6),
+                    "8" => Some(7),
+                    "9" => Some(8),
+                    "pageup" => Some(-1),
+                    "pagedown" => Some(-2),
+                    _ => None,
+                };
+                if let Some(action) = space_action {
+                    let mut consumed = false;
+                    let _ = weak_for_keys.update(cx, |this, cx| {
+                        if this.renaming_thread.is_some() {
+                            return;
+                        }
+                        consumed = match action {
+                            -1 => this.cycle_space(-1, window, cx),
+                            -2 => this.cycle_space(1, window, cx),
+                            idx => this.switch_space_by_index(idx as usize, window, cx),
+                        };
+                    });
+                    if consumed {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+            }
             let is_primary_send = !mods.alt
                 && !mods.shift
                 && key_low == "enter"

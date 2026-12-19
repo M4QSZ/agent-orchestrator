@@ -58,6 +58,7 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         worktree: None,
         action_plan: None,
         action_plan_collapsed: false,
+        persistent_mode: None,
         marathon: None,
         compaction_anchor: None,
         epoch_base_sha: None,

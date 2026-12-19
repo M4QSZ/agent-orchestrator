@@ -314,6 +314,7 @@ impl AgentCockpitApp {
                                 automatic: self.auto_mode && self.coordinator_mode,
                                 coordinator: self.coordinator_mode,
                                 effort: self.effort_choice.map(str::to_owned),
+                                speed_tier: self.current_speed_tier().map(str::to_owned),
                             });
                             self.threads.insert(0, th);
                             self.active_thread = Some(new_id);
@@ -987,6 +988,7 @@ impl AgentCockpitApp {
                     pinned_skills: st.pinned_skills.clone(),
                     muted_skills: st.muted_skills.clone(),
                     last_active_skills: Vec::new(),
+                    persistent_mode: st.persistent_mode,
                     worktree: None,
                     needs_attention: None,
                     attention_dismissed_turns: None,

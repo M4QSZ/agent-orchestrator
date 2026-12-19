@@ -256,10 +256,16 @@ impl AgentCockpitApp {
             .or_else(|| self.available_models().get(self.selected_model_ix)
                 .map(|m| (m.kind, m.id.clone(), m.label.clone())))
             .unwrap_or((AgentKind::OpenCode, String::new(), String::new()));
+        let preserved_speed = self
+            .new_chat_model
+            .as_ref()
+            .and_then(|m| saved_speed_tier(model.0, m.speed_tier.as_deref()))
+            .map(str::to_owned);
         SavedModelSelection {
             kind: model.0, id: model.1, label: model.2,
             automatic: self.auto_mode && self.coordinator_mode, coordinator: self.coordinator_mode,
             effort: self.effort_choice.map(str::to_owned),
+            speed_tier: preserved_speed,
         }
     }
 
@@ -407,9 +413,11 @@ impl AgentCockpitApp {
         let automatic = automatic && coordinator;
         let model = index.and_then(|ix| self.available_models().into_iter().nth(ix))
             .unwrap_or_else(|| self.current_model());
+        let preserved_speed = saved_speed_tier(model.kind, self.current_speed_tier()).map(str::to_owned);
         let selection = SavedModelSelection {
             kind: model.kind, id: model.id, label: model.label,
             automatic, coordinator, effort: effort.map(str::to_owned),
+            speed_tier: preserved_speed,
         };
         if let Some(thread) = self.active_thread_mut() {
             apply_thread_selection(thread, selection);
@@ -421,6 +429,49 @@ impl AgentCockpitApp {
             self.auto_mode = automatic;
             self.coordinator_mode = coordinator;
             self.effort_choice = effort;
+        }
+        self.save_workspace_snapshot();
+    }
+
+    pub(in crate::app) fn thread_speed_tier(&self, thread: &ChatThread) -> Option<&'static str> {
+        let pin = thread.model_selection.as_ref()?;
+        saved_speed_tier(pin.kind, pin.speed_tier.as_deref())
+    }
+
+    pub(in crate::app) fn current_speed_tier(&self) -> Option<&'static str> {
+        let kind = self.current_model().kind;
+        let raw = self
+            .active_thread_ref()
+            .and_then(|th| th.model_selection.as_ref())
+            .or(self.new_chat_model.as_ref())
+            .and_then(|pin| pin.speed_tier.as_deref());
+        saved_speed_tier(kind, raw)
+    }
+
+    pub(in crate::app) fn set_speed_tier(&mut self, tier: Option<&'static str>) {
+        let model = self.current_model();
+        let clamped = saved_speed_tier(model.kind, tier).map(str::to_owned);
+        let automatic = self.auto_mode && self.coordinator_mode;
+        let coordinator = self.coordinator_mode;
+        let effort = self.effort_choice.map(str::to_owned);
+        if let Some(thread) = self.active_thread_mut() {
+            if let Some(pin) = thread.model_selection.as_mut() {
+                pin.speed_tier = clamped;
+            } else {
+                thread.model_selection = Some(SavedModelSelection {
+                    kind: model.kind,
+                    id: model.id,
+                    label: model.label,
+                    automatic,
+                    coordinator,
+                    effort,
+                    speed_tier: clamped,
+                });
+            }
+        } else {
+            let mut sel = self.new_chat_selection();
+            sel.speed_tier = clamped;
+            self.new_chat_model = Some(sel);
         }
         self.save_workspace_snapshot();
     }
@@ -439,6 +490,30 @@ impl AgentCockpitApp {
 
 // The picker and dispatch must use the same saved choice, including Auto.
 // Pinned instructions are prompt text and cannot change the selection.
+pub(in crate::app) fn supported_speed_tiers(
+    kind: AgentKind,
+) -> &'static [(&'static str, &'static str, &'static str)] {
+    match kind {
+        AgentKind::CodexCli => &[
+            ("fast", "Fast", "Rápido"),
+            ("ultrafast", "Ultra fast", "Ultra rápido"),
+        ],
+        AgentKind::ClaudeCode => &[("fast", "Fast", "Rápido")],
+        AgentKind::Antigravity | AgentKind::OpenCode => &[],
+    }
+}
+
+pub(in crate::app) fn saved_speed_tier(
+    kind: AgentKind,
+    raw: Option<&str>,
+) -> Option<&'static str> {
+    let wanted = raw?.trim();
+    supported_speed_tiers(kind)
+        .iter()
+        .find(|(k, _, _)| k.eq_ignore_ascii_case(wanted))
+        .map(|(k, _, _)| *k)
+}
+
 pub(in crate::app) fn thread_effort(thread: &ChatThread) -> Option<&'static str> {
     let pin = thread.model_selection.as_ref()?;
     saved_effort(pin.effort.as_deref())
@@ -477,7 +552,7 @@ fn pinned_model(catalog: &[ActiveModel], choice: &SavedModelSelection) -> Active
 fn coordinator_is_independent_of_auto_and_preserves_pinned_effort() {
     let mut pin = SavedModelSelection {
         kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
-        automatic: true, coordinator: false, effort: Some("max".into()),
+        automatic: true, coordinator: false, effort: Some("max".into()), speed_tier: None,
     };
     assert!(!auto_enabled(&pin));
     pin.coordinator = true;
@@ -499,7 +574,7 @@ fn disabling_coordination_only_resets_the_target_sessions() {
         AgentKind::CodexCli, "Astra".into());
     let mut pin = SavedModelSelection {
         kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
-        automatic: true, coordinator: true, effort: Some("max".into()),
+        automatic: true, coordinator: true, effort: Some("max".into()), speed_tier: None,
     };
     target.model_selection = Some(pin.clone());
     target.cli_sessions[0] = Some("resumed".into());
@@ -521,7 +596,7 @@ fn disabling_coordination_only_resets_the_target_sessions() {
 fn manual_selection_survives_provider_outage_and_reordering() {
     let choice = SavedModelSelection {
         kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
-        automatic: false, coordinator: true, effort: Some("max".into()),
+        automatic: false, coordinator: true, effort: Some("max".into()), speed_tier: None,
     };
     let mut list = vec![unavailable_model(choice.kind, "different", "Astra")];
     let missing = pinned_model(&list, &choice);
@@ -542,7 +617,7 @@ fn manual_effort_is_local_to_each_chat_and_ignores_rule_text() {
     let mut second = make_chat();
     let selection = |effort: Option<&str>| SavedModelSelection {
         kind: AgentKind::CodexCli, id: "gpt-demo".into(), label: "GPT Demo".into(),
-        automatic: false, coordinator: false, effort: effort.map(str::to_owned),
+        automatic: false, coordinator: false, effort: effort.map(str::to_owned), speed_tier: None,
     };
     apply_thread_selection(&mut first, selection(Some("max")));
     apply_thread_selection(&mut second, selection(Some("high")));

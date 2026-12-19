@@ -86,6 +86,12 @@ impl AgentCockpitApp {
         let view = cx.entity().clone();
         let search_input = self.model_search_input.clone();
         let muted_trig = cx.theme().muted_foreground;
+        let speed_tag = match self.current_speed_tier() {
+            Some("ultrafast") => Some("⚡⚡"),
+            Some("fast") => Some("⚡"),
+            _ => None,
+        };
+        let speed_color = cx.theme().primary;
 
         // An open picker must not carry its controls into another conversation.
         let picker_id = self.active_thread.map_or_else(
@@ -137,6 +143,15 @@ impl AgentCockpitApp {
                                         div()
                                             .text_size(ui_px(11.))
                                             .text_color(muted_trig)
+                                            .child(tag),
+                                    )
+                                })
+                                .when_some(speed_tag, |row, tag| {
+                                    row.child(
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(speed_color)
                                             .child(tag),
                                     )
                                 })

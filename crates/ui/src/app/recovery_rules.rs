@@ -181,6 +181,7 @@ impl AgentCockpitApp {
                         attention_dismissed_turns: None,
                         action_plan: None,
                         action_plan_collapsed: false,
+                persistent_mode: None,
                         marathon: None,
                         compaction_anchor: st.compaction_anchor,
                         epoch_base_sha: st.epoch_base_sha,

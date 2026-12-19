@@ -370,6 +370,15 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .min_h_0()
                     .child(
+                        // Active Space switcher at the top of the sidebar (parent of projects & chats)
+                        h_flex()
+                            .w_full()
+                            .px(ui_px(BODY_INSET))
+                            .pb(ui_px(PILL_GAP))
+                            .items_center()
+                            .child(self.render_space_switcher(cx)),
+                    )
+                    .child(
                         // New chat
                         h_flex()
                             .w_full()

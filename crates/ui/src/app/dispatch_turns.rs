@@ -80,6 +80,7 @@ impl AgentCockpitApp {
                 automatic: self.auto_mode && self.coordinator_mode,
                 coordinator: self.coordinator_mode,
                 effort: self.effort_choice.map(str::to_owned),
+                speed_tier: self.current_speed_tier().map(str::to_owned),
             });
             self.threads.insert(0, thread);
             self.active_thread = Some(id);
@@ -885,6 +886,10 @@ impl AgentCockpitApp {
                 };
                 spec.model = resolved_model;
                 spec.effort = resolved_effort;
+                spec.speed_tier = this
+                    .thread_speed_tier(&this.threads[t_ix])
+                    .and_then(|t| routing::saved_speed_tier(kind, Some(t)))
+                    .map(str::to_owned);
                 this.orchestrator.launch_agent(spec);
             });
         })

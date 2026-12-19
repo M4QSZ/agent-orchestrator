@@ -147,6 +147,31 @@ impl Progress {
 }
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn is_thread_persistent(&self, th: &ChatThread) -> bool {
+        th.persistent_mode.unwrap_or_else(|| {
+            self.spaces
+                .get(self.spaces.owner(&th.working_dir))
+                .is_some_and(|s| s.persistent)
+        })
+    }
+
+    pub(in crate::app) fn current_persistent_mode(&self) -> bool {
+        self.active_thread_ref()
+            .map(|th| self.is_thread_persistent(th))
+            .unwrap_or_else(|| self.spaces.current().persistent)
+    }
+
+    pub(in crate::app) fn toggle_current_persistent_mode(&mut self, cx: &mut Context<Self>) {
+        let next = !self.current_persistent_mode();
+        if let Some(th) = self.active_thread_mut() {
+            th.persistent_mode = Some(next);
+        } else {
+            self.spaces.current_mut().persistent = next;
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
     pub(super) fn local_space_context(
         &mut self,
         id: ThreadId,
@@ -162,6 +187,8 @@ impl AgentCockpitApp {
         if remote || th.is_assistant_bot {
             return String::new();
         }
+        let persistent_enabled = self.is_thread_persistent(th);
+        let marathon_active = th.marathon.as_ref().is_some_and(|m| m.active);
         let Some(space) = self.spaces.get(self.spaces.owner(&th.working_dir)) else {
             return String::new();
         };
@@ -170,7 +197,7 @@ impl AgentCockpitApp {
             context.push_str("\n\n[Space instructions]\n");
             context.push_str(space.rules.trim());
         }
-        if !read_once && space.persistent && !th.marathon.as_ref().is_some_and(|m| m.active) {
+        if !read_once && persistent_enabled && !marathon_active {
             context.push_str(INSTRUCTIONS);
             let mut state = previous.filter(|_| continuing).unwrap_or(Progress {
                 run,
@@ -211,10 +238,11 @@ impl AgentCockpitApp {
             || !th.queued_prompts.is_empty()
             || th.marathon.as_ref().is_some_and(|m| m.active)
             || th.interrupting
-            || !self
-                .spaces
-                .get(self.spaces.owner(&th.working_dir))
-                .is_some_and(|s| s.persistent)
+            || !th.persistent_mode.unwrap_or_else(|| {
+                self.spaces
+                    .get(self.spaces.owner(&th.working_dir))
+                    .is_some_and(|s| s.persistent)
+            })
         {
             return None;
         }

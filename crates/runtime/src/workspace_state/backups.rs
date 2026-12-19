@@ -300,6 +300,7 @@ pub(super) fn reconstruct_thread_from_turns(
         worktree: None,
         action_plan: None,
         action_plan_collapsed: false,
+        persistent_mode: None,
         marathon: None,
         compaction_anchor: None,
         epoch_base_sha: None,

@@ -313,13 +313,34 @@ pub(super) fn push_claude_args(
     if spec.browser && !is_remote {
         args.push("--chrome".into());
     }
+    let claude_fast = spec
+        .speed_tier
+        .as_deref()
+        .is_some_and(|t| matches!(t, "fast" | "ultrafast"));
     if !cfg!(test)
         && spec.permission_profile != PermissionProfile::SafeReadOnly
         && std::env::var("COCKPIT_DISABLE_HOOKS").ok().as_deref() != Some("1")
         && let Some(hooks_file) = crate::cli_filter::ensure_claude_settings_hook()
     {
+        if claude_fast {
+            let merged = std::fs::read_to_string(&hooks_file)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|mut v| {
+                    v.as_object_mut()?
+                        .insert("fastMode".into(), serde_json::Value::Bool(true));
+                    serde_json::to_string(&v).ok()
+                })
+                .unwrap_or_else(|| "{\"fastMode\":true}".into());
+            args.push("--settings".into());
+            args.push(merged);
+        } else {
+            args.push("--settings".into());
+            args.push(hooks_file.to_string_lossy().to_string());
+        }
+    } else if claude_fast {
         args.push("--settings".into());
-        args.push(hooks_file.to_string_lossy().to_string());
+        args.push("{\"fastMode\":true}".into());
     }
     let untrusted_remote = is_remote && spec.permission_profile == PermissionProfile::SafeReadOnly;
     let claude_lean = if has_bridge_filter {
@@ -416,6 +437,14 @@ pub(super) fn push_codex_args(
     if let Some(effort) = &spec.effort {
         args.push("-c".into());
         args.push(format!("model_reasoning_effort=\"{effort}\""));
+    }
+    if let Some(tier) = spec
+        .speed_tier
+        .as_deref()
+        .filter(|t| matches!(*t, "fast" | "ultrafast"))
+    {
+        args.push("-c".into());
+        args.push(format!("service_tier=\"{tier}\""));
     }
     let mut servers = super::turn_servers(spec, effective_lean);
     if strip_offline_roblox {

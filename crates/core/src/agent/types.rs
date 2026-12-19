@@ -134,6 +134,9 @@ pub struct AgentLaunchSpec {
     /// Esfuerzo de razonamiento: `"low"` | `"medium"` | `"high"` | `"max"`.
     #[serde(default)]
     pub effort: Option<String>,
+    /// Nivel de velocidad / service tier cuando el CLI lo soporta (`"fast"` | `"ultrafast"`).
+    #[serde(default)]
+    pub speed_tier: Option<String>,
     /// Habilita control del navegador cuando el CLI lo soporta (`--chrome`).
     #[serde(default)]
     pub browser: bool,
@@ -178,6 +181,7 @@ impl AgentLaunchSpec {
             working_dir,
             model: None,
             effort: None,
+            speed_tier: None,
             browser: false,
             pc_control: false,
             lean_mcp: false,

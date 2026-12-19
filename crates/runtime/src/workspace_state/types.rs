@@ -121,6 +121,8 @@ pub struct SavedModelSelection {
     pub coordinator: bool,
     #[serde(default)]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_tier: Option<String>,
 }
 
 /// Estado persistido del **Modo Maratón** (ejecución continua autónoma con auto-rebase de contexto).
@@ -205,6 +207,8 @@ pub struct SavedThread {
     pub action_plan: Option<orchestrator_core::TaskPlan>,
     #[serde(default)]
     pub action_plan_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marathon: Option<SavedMarathonState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -477,7 +477,6 @@ impl AgentCockpitApp {
                         )
                         .when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
                         .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
-                        .child(self.render_space_switcher(is_tight, cx))
                         .child(
                             Button::new("header-right-panels-btn")
                                 .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))

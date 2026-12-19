@@ -130,6 +130,32 @@ pub(crate) const SPEAKER_ON_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.
 
 pub(crate) const SPEAKER_OFF_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M11 5.4 6.8 8.7H4.4a1.9 1.9 0 0 0-1.9 1.9v2.8a1.9 1.9 0 0 0 1.9 1.9h2.4L11 18.6a1.1 1.1 0 0 0 1.8-.86V6.26A1.1 1.1 0 0 0 11 5.4Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="m16.2 9.2 5.2 5.6M21.4 9.2l-5.2 5.6" stroke="currentColor" stroke-width="2.05" stroke-linecap="round"/></svg>"##;
 
+// ── Íconos Soft Duotone dedicados para Espacios (General, Trabajo, Estudio, Código, etc.) ────
+
+pub(crate) const SPACE_GENERAL_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.9"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.4" fill="currentColor" fill-opacity="0.13" stroke="currentColor" stroke-width="1.9"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.4" fill="currentColor" fill-opacity="0.13" stroke="currentColor" stroke-width="1.9"/><rect x="13.3" y="13.3" width="7.2" height="7.2" rx="2.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.9"/></svg>"##;
+
+pub(crate) const SPACE_WORK_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.2" y="7.4" width="17.6" height="12.6" rx="3.8" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95"/><path d="M8.6 7.4V5.6a2.1 2.1 0 0 1 2.1-2.1h2.6a2.1 2.1 0 0 1 2.1 2.1v1.8M3.6 12.6h16.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M10.8 12.6h2.4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>"##;
+
+pub(crate) const SPACE_STUDY_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 4.5 2.8 9.2 12 13.9l9.2-4.7L12 4.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M6.4 11.4v4.6c0 1.4 2.5 2.8 5.6 2.8s5.6-1.4 5.6-2.8v-4.6" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 9.6v5.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>"##;
+
+pub(crate) const SPACE_CODE_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.2" y="4.2" width="17.6" height="15.6" rx="4.2" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.95"/><path d="m9.4 9.5-2.6 2.5 2.6 2.5M14.6 9.5l2.6 2.5-2.6 2.5M12.8 8.8l-1.6 6.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+pub(crate) const SPACE_PERSONAL_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.2 10.6 12 4.2l7.8 6.4v7.6a2.3 2.3 0 0 1-2.3 2.3H6.5a2.3 2.3 0 0 1-2.3-2.3v-7.6Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="M9.6 20.5v-5.2a1.8 1.8 0 0 1 1.8-1.8h1.2a1.8 1.8 0 0 1 1.8 1.8v5.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>"##;
+
+pub(crate) const SPACE_CREATIVE_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 3.4a8.6 8.6 0 0 0-8.6 8.6c0 4.8 3.8 8.6 8.6 8.6 1.5 0 2.5-.95 2.5-2.1 0-.55-.2-1.05-.55-1.45-.32-.36-.5-.8-.5-1.3 0-1.05.85-1.9 1.9-1.9h1.65a3.6 3.6 0 0 0 3.6-3.6C20.6 6.3 16.7 3.4 12 3.4Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="8" cy="11.2" r="1.25" fill="currentColor"/><circle cx="10.8" cy="7.9" r="1.25" fill="currentColor"/><circle cx="15.2" cy="8.4" r="1.25" fill="currentColor"/></svg>"##;
+
+pub(crate) const SPACE_RESEARCH_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9.4 4h5.2M10 4v4.8L5.3 16.9A2.6 2.6 0 0 0 7.5 20.6h9a2.6 2.6 0 0 0 2.2-3.7L14 8.8V4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.6 14.4h8.8" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/></svg>"##;
+
+pub(crate) const SPACE_FINANCE_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.4" y="6.2" width="17.2" height="12.8" rx="3.8" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95"/><path d="M15.4 12.6h5.2M6.8 6.2l8.2-2.2a1.7 1.7 0 0 1 2.1 1.65v.55" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="15.4" cy="12.6" r="1.35" fill="currentColor"/></svg>"##;
+
+pub(crate) const SPACE_GAMES_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M6.8 7.5h10.4a4.4 4.4 0 0 1 4.3 3.7l.6 4.1a2.8 2.8 0 0 1-4.6 2.5l-2.3-1.9H8.8l-2.3 1.9a2.8 2.8 0 0 1-4.6-2.5l.6-4.1a4.4 4.4 0 0 1 4.3-3.7Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M7.4 11.7h3.2M9 10.1v3.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="15.2" cy="11.2" r="1.1" fill="currentColor"/><circle cx="17.3" cy="12.9" r="1.1" fill="currentColor"/></svg>"##;
+
+pub(crate) const SPACE_MUSIC_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9.6 17.6V6.4l9.6-2v11.2" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.6 10.2l9.6-2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/><circle cx="7.2" cy="17.6" r="2.6" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.9"/><circle cx="16.8" cy="15.6" r="2.6" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.9"/></svg>"##;
+
+pub(crate) const SPACE_NOTES_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 6.8A4.2 4.2 0 0 0 7.8 4H4.4A1.4 1.4 0 0 0 3 5.4v11.8a1.4 1.4 0 0 0 1.4 1.4h4a3.6 3.6 0 0 1 3.6 2.2 3.6 3.6 0 0 1 3.6-2.2h4a1.4 1.4 0 0 0 1.4-1.4V5.4A1.4 1.4 0 0 0 19.6 4h-3.4A4.2 4.2 0 0 0 12 6.8Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round"/><path d="M12 6.8v14" stroke="currentColor" stroke-width="1.9"/></svg>"##;
+
+pub(crate) const SPACE_ROCKET_DUOTONE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.6 9.4 9.4 14.6m9.8-10c-.4 4.8-2.6 8.4-6.2 11.4l-2.4.8-2.6-2.6.8-2.4c3-3.6 6.6-5.8 11.4-6.2Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.4 13.8 5.2 14.4l-1.4 2.4 3.4-.2M10.2 15.6l-.6 3.2-2.4 1.4.2-3.4" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14.7" cy="9.3" r="1.35" fill="currentColor"/></svg>"##;
+
 // ── Catálogo completo `icons/*.svg` (gpui_kit + Cockpit) en estilo Cockpit Soft Duotone ───────
 
 const ICON_ARROW_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 5v13.5M6.5 13.5 12 19l5.5-5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -538,6 +564,18 @@ mod tests {
             ("compass", COMPASS_DUOTONE_SVG),
             ("speaker-on", SPEAKER_ON_DUOTONE_SVG),
             ("speaker-off", SPEAKER_OFF_DUOTONE_SVG),
+            ("space-general", SPACE_GENERAL_DUOTONE_SVG),
+            ("space-work", SPACE_WORK_DUOTONE_SVG),
+            ("space-study", SPACE_STUDY_DUOTONE_SVG),
+            ("space-code", SPACE_CODE_DUOTONE_SVG),
+            ("space-personal", SPACE_PERSONAL_DUOTONE_SVG),
+            ("space-creative", SPACE_CREATIVE_DUOTONE_SVG),
+            ("space-research", SPACE_RESEARCH_DUOTONE_SVG),
+            ("space-finance", SPACE_FINANCE_DUOTONE_SVG),
+            ("space-games", SPACE_GAMES_DUOTONE_SVG),
+            ("space-music", SPACE_MUSIC_DUOTONE_SVG),
+            ("space-notes", SPACE_NOTES_DUOTONE_SVG),
+            ("space-rocket", SPACE_ROCKET_DUOTONE_SVG),
         ];
 
         for &(name, bytes) in extra_svgs {
