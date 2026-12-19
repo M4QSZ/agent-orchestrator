@@ -190,25 +190,87 @@ pub(super) fn handle_ask_oracle(args: &Value) -> Value {
     }
 }
 
+fn parse_timer_delay_secs(args: &Value) -> Option<u64> {
+    for key in ["delay_secs", "seconds", "duration_secs", "duration", "secs"] {
+        if let Some(v) = args.get(key) {
+            if let Some(n) = v.as_u64() {
+                return Some(n);
+            }
+            if let Some(f) = v.as_f64().filter(|f| f.is_finite() && *f >= 0.0) {
+                return Some(f.round() as u64);
+            }
+            if let Some(s) = v.as_str().and_then(|s| s.trim().parse::<u64>().ok()) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn infer_timer_action(args: &Value) -> &'static str {
+    match args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some("set" | "create" | "start" | "add") => "set",
+        Some("list" | "get" | "status") => "list",
+        Some("cancel" | "stop" | "delete" | "remove" | "clear") => "cancel",
+        Some(_) => "",
+        None => {
+            if parse_timer_delay_secs(args).is_some()
+                || args
+                    .get("prompt")
+                    .or_else(|| args.get("message"))
+                    .or_else(|| args.get("label"))
+                    .or_else(|| args.get("title"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                "set"
+            } else if args
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                "cancel"
+            } else {
+                "list"
+            }
+        }
+    }
+}
+
 pub(super) fn handle_cockpit_timer(args: &Value) -> Value {
     let Some(tid) = crate::resource_guard::bridge_thread() else {
         return err_text("Abre un chat para gestionar sus temporizadores.".into());
     };
-    match args.get("action").and_then(Value::as_str) {
-        Some("set") => {
-            let delay = args.get("delay_secs").and_then(Value::as_u64).unwrap_or(60);
-            let label = args.get("label").and_then(Value::as_str).unwrap_or_default();
-            let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or_default();
+    match infer_timer_action(args) {
+        "set" => {
+            let delay = parse_timer_delay_secs(args).unwrap_or(60);
+            let label = args
+                .get("label")
+                .or_else(|| args.get("title"))
+                .or_else(|| args.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let prompt = args
+                .get("prompt")
+                .or_else(|| args.get("message"))
+                .or_else(|| args.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             match crate::timers::set_timer(&tid, delay, label, prompt) {
                 Ok(t) => ok_text(json!({ "ok": true, "timer": t }).to_string()),
                 Err(e) => err_text(e),
             }
         }
-        Some("list") => {
+        "list" => {
             let timers = crate::timers::list_timers(Some(&tid));
             ok_text(json!({ "timers": timers }).to_string())
         }
-        Some("cancel") => {
+        "cancel" => {
             if let Some(id) = args.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 match crate::timers::cancel_owned_timer(id, &tid) {
                     Ok(removed) => ok_text(json!({ "ok": true, "removed": removed, "id": id }).to_string()),
@@ -393,5 +455,20 @@ pub(super) fn handle_generate_image(args: &Value) -> Value {
                 err_text(format!("cockpit_generate_image falló: {e}"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_infers_action_and_duration_aliases() {
+        assert_eq!(infer_timer_action(&json!({ "seconds": 30 })), "set");
+        assert_eq!(parse_timer_delay_secs(&json!({ "seconds": 30 })), Some(30));
+        assert_eq!(parse_timer_delay_secs(&json!({ "duration_secs": "45" })), Some(45));
+        assert_eq!(infer_timer_action(&json!({ "id": "t-1" })), "cancel");
+        assert_eq!(infer_timer_action(&json!({})), "list");
+        assert_eq!(infer_timer_action(&json!({ "action": "bogus" })), "");
     }
 }

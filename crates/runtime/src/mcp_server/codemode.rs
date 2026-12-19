@@ -630,14 +630,31 @@ pub(super) fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
         .or_else(|| args.get("steps").filter(|v| !v.is_null()))
         .or_else(|| args.get("steps_json").filter(|v| !v.is_null()));
     match raw_ops {
+        Some(Value::Array(arr)) if arr.is_empty() => {
+            if let Some(single) = extract_flat_single_op(args) {
+                Ok(single)
+            } else {
+                Ok(Vec::new())
+            }
+        }
         Some(Value::Array(arr)) => Ok(arr.clone()),
         Some(Value::Object(map)) => Ok(vec![Value::Object(map.clone())]),
         Some(Value::String(raw)) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
+                if let Some(single) = extract_flat_single_op(args) {
+                    return Ok(single);
+                }
                 return Err("`ops` cannot be empty".into());
             }
             match serde_json::from_str::<Value>(trimmed) {
+                Ok(Value::Array(arr)) if arr.is_empty() => {
+                    if let Some(single) = extract_flat_single_op(args) {
+                        Ok(single)
+                    } else {
+                        Ok(arr)
+                    }
+                }
                 Ok(Value::Array(arr)) => Ok(arr),
                 Ok(Value::Object(map)) => Ok(vec![Value::Object(map)]),
                 Ok(other) => Err(format!(
@@ -656,6 +673,19 @@ pub(super) fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
         None => {
             if let Some(single) = extract_flat_single_op(args) {
                 Ok(single)
+            } else if let Some(nested) = args
+                .get("args")
+                .or_else(|| args.get("arguments"))
+                .and_then(|v| match v {
+                    Value::Object(_) => Some(v.clone()),
+                    Value::String(s) if s.trim().starts_with('{') => {
+                        serde_json::from_str::<Value>(s.trim()).ok().filter(Value::is_object)
+                    }
+                    _ => None,
+                })
+                .filter(|v| v.get("tool").is_some() || v.get("name").is_some() || v.get("ops").is_some())
+            {
+                extract_execute_ops(&nested)
             } else if args.get("ops").is_some_and(Value::is_null)
                 || args.get("steps").is_some_and(Value::is_null)
             {
@@ -761,6 +791,7 @@ fn parse_execute_op(
         .or_else(|| op.get("params"))
     {
         None | Some(Value::Null) => json!({}),
+        Some(Value::String(s)) if s.trim().is_empty() => json!({}),
         Some(Value::String(s)) if s.trim().starts_with('{') => {
             match serde_json::from_str::<Value>(s.trim()) {
                 Ok(v @ Value::Object(_)) => v,
@@ -1182,6 +1213,25 @@ mod codemode_tests {
             false,
         );
         assert!(flat_res["isError"].is_null(), "flat top-level execute failed: {flat_res}");
+
+        // Empty `ops: []` paired with flat top-level `tool` falls back to flat single-op execution.
+        let empty_ops_with_tool = call_tool(
+            "cockpit_execute",
+            &json!({ "ops": [], "tool": "cockpit_search", "args": "" }),
+            false,
+        );
+        assert!(
+            empty_ops_with_tool["isError"].is_null(),
+            "empty ops + top-level tool failed: {empty_ops_with_tool}"
+        );
+
+        // Wrapped JSON string inside `args` containing `{tool, args}` unwraps cleanly.
+        let wrapped_args = call_tool(
+            "cockpit_execute",
+            &json!({ "args": "{\"tool\":\"cockpit_search\",\"args\":{\"query\":\"fs_tree\",\"limit\":1}}" }),
+            false,
+        );
+        assert!(wrapped_args["isError"].is_null(), "wrapped args failed: {wrapped_args}");
 
         // Schema advertises flat {tool, args} and ops_json without requiring `ops`.
         let cm_defs = codemode_tool_definitions();
