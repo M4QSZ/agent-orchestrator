@@ -267,6 +267,19 @@ impl AgentCockpitApp {
                 )
                 .into(),
             ),
+            ActiveModal::Vpn => (
+                if self.vpn_info.state.is_protected() {
+                    LucideIconName::ShieldCheck
+                } else {
+                    LucideIconName::ShieldOff
+                },
+                crate::i18n::tr(
+                    lang,
+                    "Proton VPN · Per-CLI Routing",
+                    "Proton VPN · Enrutado por CLI",
+                )
+                .into(),
+            ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
                 crate::i18n::tr(lang, "Appearance & Themes (23 presets)", "Apariencia y paletas (23 temas)").into(),
@@ -683,6 +696,9 @@ impl AgentCockpitApp {
                                                 }
                                                 ActiveModal::ComputerControl => {
                                                     self.render_computer_control_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::Vpn => {
+                                                    self.render_vpn_modal(cx).into_any_element()
                                                 }
                                                 ActiveModal::Appearance => {
                                                     let width = ((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.).max(200.0);
@@ -1156,6 +1172,7 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::Profile));
         assert!(is_menu_hub_modal(ActiveModal::Appearance));
         assert!(is_menu_hub_modal(ActiveModal::Accessibility));
+        assert!(is_menu_hub_modal(ActiveModal::Vpn));
         assert!(is_menu_hub_modal(ActiveModal::Accounts));
         assert!(is_menu_hub_modal(ActiveModal::Bridges));
         assert!(is_menu_hub_modal(ActiveModal::TodoList));

@@ -314,6 +314,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) running_exe_stamp: Option<orchestrator_runtime::updater::ExecutableStamp>,
     pub(in crate::app) disk_binary_pending_confirm: Option<(u64, std::time::SystemTime)>,
     pub(in crate::app) disk_binary_updated: bool,
+    pub(crate) workspace_saved_for_exit: bool,
     // Optional Cockpit Cloud Session (Supabase Auth) + Privacy-first Telemetry
     pub(in crate::app) cloud_config: orchestrator_runtime::cloud_session::SupabaseConfig,
     pub(in crate::app) cloud_session: Option<orchestrator_runtime::cloud_session::CloudSession>,
@@ -437,6 +438,7 @@ pub struct AgentCockpitApp {
     // App-isolated / Native Proton VPN state
     pub(in crate::app) vpn_info: VpnTunnelInfo,
     pub(in crate::app) vpn_policy: VpnGuardPolicy,
+    pub(in crate::app) vpn_routing: orchestrator_runtime::proton_vpn::VpnRoutingConfig,
     pub(in crate::app) vpn_banner: Option<GuardBanner>,
     pub(in crate::app) vpn_banner_task: Option<Task<()>>,
     pub(in crate::app) _event_bridge_task: Task<()>,

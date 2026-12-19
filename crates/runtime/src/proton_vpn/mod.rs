@@ -8,9 +8,11 @@
 
 mod embedded;
 mod manager;
+mod routing;
 mod system;
 
 #[cfg(test)]
 mod tests;
 
 pub use manager::ProtonVpnManager;
+pub use routing::{VpnRoutingConfig, save_vpn_routing_config, vpn_routing_config};

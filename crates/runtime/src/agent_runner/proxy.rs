@@ -16,10 +16,7 @@ const PROXY_KEYS: [&str; 6] = [
 ];
 
 pub fn uses_cockpit_proxy(kind: AgentKind) -> bool {
-    matches!(
-        kind,
-        AgentKind::ClaudeCode | AgentKind::CodexCli | AgentKind::Antigravity
-    )
+    crate::proton_vpn::vpn_routing_config().allows_agent(kind)
 }
 
 fn is_cockpit_proxy(value: &str) -> bool {

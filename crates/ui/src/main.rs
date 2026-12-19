@@ -321,11 +321,19 @@ fn main() {
                 let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, saved_ws, window, cx));
                 let app_for_quit = app_entity.clone();
                 cx.on_app_quit(move |cx| {
+                    #[cfg(target_os = "windows")]
+                    {
+                        tray::remove_tray_icon();
+                        tray::exit_completely();
+                    }
                     if std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_none() {
                         orchestrator_runtime::incident_inbox::clean_shutdown();
                     }
                     app_for_quit.update(cx, |this, cx| {
-                        this.save_workspace_on_close(cx);
+                        if !this.workspace_saved_for_exit {
+                            this.save_workspace_on_close(cx);
+                            this.workspace_saved_for_exit = true;
+                        }
                         this.release_runtime_resources_on_exit();
                     });
                     orchestrator_runtime::system_audio::stop();
@@ -335,30 +343,49 @@ fn main() {
                 .detach();
                 let app_for_close = app_entity.clone();
                 window.on_window_should_close(cx, move |window, cx| {
-                    app_for_close.read(cx).save_workspace_on_close_with_bounds(Some(window.bounds()), cx);
-                    orchestrator_runtime::system_audio::stop();
-                    macos_glass::cleanup_window_glass(window);
+                    let snap = app_for_close
+                        .read(cx)
+                        .prepare_workspace_snapshot_for_close(Some(window.bounds()), cx);
                     #[cfg(target_os = "windows")]
                     {
                         if tray::allow_close_now() {
+                            let hwnd = windows_shell::apply_windows_taskbar_icon();
+                            tray::hide_to_tray(hwnd);
                             app_for_close.update(cx, |this, _| {
+                                this.workspace_saved_for_exit = true;
                                 this.release_runtime_resources_on_exit();
                             });
+                            orchestrator_runtime::system_audio::stop();
+                            let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
+                                snap,
+                                std::time::Duration::from_millis(1500),
+                            );
                             orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
-                            tray::remove_tray_icon();
+                            tray::exit_completely();
                             true
                         } else {
                             let hwnd = windows_shell::apply_windows_taskbar_icon();
                             tray::init_tray(hwnd);
                             tray::hide_to_tray(hwnd);
+                            orchestrator_runtime::system_audio::stop();
+                            orchestrator_runtime::workspace_state::save_workspace_state_durable_async(
+                                snap,
+                            );
                             false
                         }
                     }
                     #[cfg(not(target_os = "windows"))]
                     {
+                        macos_glass::cleanup_window_glass(window);
                         app_for_close.update(cx, |this, _| {
+                            this.workspace_saved_for_exit = true;
                             this.release_runtime_resources_on_exit();
                         });
+                        orchestrator_runtime::system_audio::stop();
+                        let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
+                            snap,
+                            std::time::Duration::from_millis(1500),
+                        );
                         orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
                         #[cfg(target_os = "linux")]
                         orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
@@ -408,10 +435,14 @@ fn main() {
     });
 
     #[cfg(target_os = "windows")]
-    tray::remove_tray_icon();
+    tray::exit_completely();
 
     #[cfg(target_os = "linux")]
     orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
+
+    drop(runtime);
+    drop(_incident_session);
+    std::process::exit(0);
 }
 
 /// Attaches a minimal unified `NSToolbar` to the native `NSWindow` so macOS
@@ -540,7 +571,14 @@ fn apply_macos_rounded_window_chrome(window: &gpui::Window) {
 /// Registers standard native application menus (including Edit: Undo, Redo, Cut, Copy, Paste,
 /// Select All) so macOS `WKWebView` and all GPUI inputs share native clipboard & edit shortcuts.
 fn install_app_menus(cx: &mut gpui::App) {
-    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    cx.on_action(|_: &QuitApp, cx| {
+        #[cfg(target_os = "windows")]
+        {
+            tray::remove_tray_icon();
+            tray::exit_completely();
+        }
+        cx.quit();
+    });
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-q", QuitApp, None)]);
 

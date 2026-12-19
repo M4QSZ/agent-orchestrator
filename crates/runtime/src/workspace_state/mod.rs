@@ -25,7 +25,8 @@ mod tests;
 mod tests_recovery;
 
 pub use bg_persist::{
-    save_app_settings_async, save_composer_draft_async, save_history_edit_async, save_workspace_state_async,
+    flush_workspace_state_durable, save_app_settings_async, save_composer_draft_async,
+    save_history_edit_async, save_workspace_state_async, save_workspace_state_durable_async,
 };
 pub use cleanup::cleanup_app_data;
 pub use io::{

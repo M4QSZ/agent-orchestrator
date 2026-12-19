@@ -117,6 +117,7 @@ mod win {
             bInitialOwner: i32,
             lpName: *const u16,
         ) -> isize;
+        fn CloseHandle(hObject: isize) -> i32;
         fn GetLastError() -> u32;
     }
 
@@ -293,9 +294,7 @@ mod win {
                             if picked == IDM_SHOW as i32 {
                                 restore_main_window();
                             } else if picked == IDM_EXIT as i32 {
-                                remove_tray_icon();
-                                ALLOW_EXIT.store(true, Ordering::Release);
-                                EXIT_REQUESTED.store(true, Ordering::Release);
+                                exit_completely();
                                 let main_hwnd = MAIN_HWND.load(Ordering::Acquire);
                                 if main_hwnd != 0 {
                                     PostMessageW(main_hwnd, WM_CLOSE, 0, 0);
@@ -458,10 +457,22 @@ mod win {
 
     pub fn exit_completely() {
         orchestrator_runtime::pc_overlay::handle_tray_stop(MAIN_HWND.load(Ordering::Acquire));
+        let tray = TRAY_HWND.load(Ordering::Acquire);
         remove_tray_icon();
+        if tray != 0 {
+            unsafe {
+                PostMessageW(tray, WM_CLOSE, 0, 0);
+            }
+        }
         HIDDEN_IN_TRAY.store(false, Ordering::Release);
         ALLOW_EXIT.store(true, Ordering::Release);
         EXIT_REQUESTED.store(true, Ordering::Release);
+        let mutex = SINGLE_INSTANCE_MUTEX.swap(0, Ordering::AcqRel);
+        if mutex != 0 {
+            unsafe {
+                CloseHandle(mutex);
+            }
+        }
     }
 }
 

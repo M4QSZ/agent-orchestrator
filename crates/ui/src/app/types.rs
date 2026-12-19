@@ -37,6 +37,7 @@ pub(in crate::app) enum ActiveModal {
     Trash,
     Accessibility,
     ComputerControl,
+    Vpn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

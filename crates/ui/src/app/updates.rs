@@ -207,32 +207,57 @@ impl AgentCockpitApp {
         staged: orchestrator_runtime::updater::StagedRelease,
         cx: &mut Context<Self>,
     ) {
-        let lang = self.ui_language;
-        self.save_workspace_on_close(cx);
-        match spawn_release_update_installer(&staged) {
-            Ok(_) => {
-                self.update_check_status = Some(
-                    tr(
-                        lang,
-                        "Installing update and restarting…",
-                        "Instalando actualización y reiniciando…",
-                    )
-                    .into(),
-                );
-                cx.notify();
-                cx.quit();
-            }
-            Err(err) => {
-                orchestrator_runtime::incident_inbox::update_failed();
-                self.staged_update = None;
-                self.active_modal = Some(ActiveModal::WhatsNew);
-                self.update_check_status = Some(format!(
-                    "{}: {err}",
-                    tr(lang, "Could not launch updater", "No se pudo iniciar el actualizador"),
-                ));
-                cx.notify();
-            }
+        if self.update_installing {
+            return;
         }
+        let lang = self.ui_language;
+        self.update_installing = true;
+        self.update_check_status = Some(
+            tr(
+                lang,
+                "Installing update and restarting…",
+                "Instalando actualización y reiniciando…",
+            )
+            .into(),
+        );
+        let snap = self.prepare_workspace_snapshot_for_close(None, cx);
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
+                        snap,
+                        std::time::Duration::from_millis(2000),
+                    );
+                    spawn_release_update_installer(&staged)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| match result {
+                Ok(_) => {
+                    this.workspace_saved_for_exit = true;
+                    #[cfg(target_os = "windows")]
+                    {
+                        crate::tray::remove_tray_icon();
+                        crate::tray::exit_completely();
+                    }
+                    cx.quit();
+                }
+                Err(err) => {
+                    this.update_installing = false;
+                    orchestrator_runtime::incident_inbox::update_failed();
+                    this.staged_update = None;
+                    this.active_modal = Some(ActiveModal::WhatsNew);
+                    this.update_check_status = Some(format!(
+                        "{}: {err}",
+                        tr(this.ui_language, "Could not launch updater", "No se pudo iniciar el actualizador"),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Detecta en segundo plano si el binario de Cockpit en disco fue reemplazado mientras la app corre
@@ -263,32 +288,57 @@ impl AgentCockpitApp {
 
     /// Guarda la sesión actual, lanza un relanzador desacoplado de Cockpit y cierra para reiniciar actualizado.
     pub(in crate::app) fn restart_to_apply_disk_update(&mut self, cx: &mut Context<Self>) {
-        let lang = self.ui_language;
-        self.save_workspace_on_close(cx);
-        match spawn_relaunch_current_app() {
-            Ok(()) => {
-                self.update_check_status = Some(
-                    tr(
-                        lang,
-                        "Restarting Cockpit with the new version…",
-                        "Reiniciando Cockpit con la nueva versión…",
-                    )
-                    .into(),
-                );
-                cx.notify();
-                cx.quit();
-            }
-            Err(err) => {
-                orchestrator_runtime::incident_inbox::update_failed();
-                self.staged_update = None;
-                self.active_modal = Some(ActiveModal::WhatsNew);
-                self.update_check_status = Some(format!(
-                    "{}: {err}",
-                    tr(lang, "Could not restart Cockpit", "No se pudo reiniciar Cockpit"),
-                ));
-                cx.notify();
-            }
+        if self.update_installing {
+            return;
         }
+        let lang = self.ui_language;
+        self.update_installing = true;
+        self.update_check_status = Some(
+            tr(
+                lang,
+                "Restarting Cockpit with the new version…",
+                "Reiniciando Cockpit con la nueva versión…",
+            )
+            .into(),
+        );
+        let snap = self.prepare_workspace_snapshot_for_close(None, cx);
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
+                        snap,
+                        std::time::Duration::from_millis(2000),
+                    );
+                    spawn_relaunch_current_app()
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.workspace_saved_for_exit = true;
+                    #[cfg(target_os = "windows")]
+                    {
+                        crate::tray::remove_tray_icon();
+                        crate::tray::exit_completely();
+                    }
+                    cx.quit();
+                }
+                Err(err) => {
+                    this.update_installing = false;
+                    orchestrator_runtime::incident_inbox::update_failed();
+                    this.staged_update = None;
+                    this.active_modal = Some(ActiveModal::WhatsNew);
+                    this.update_check_status = Some(format!(
+                        "{}: {err}",
+                        tr(this.ui_language, "Could not restart Cockpit", "No se pudo reiniciar Cockpit"),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(in crate::app) fn render_update_banner(

@@ -28,7 +28,13 @@ impl EmbeddedWgTunnel {
         self.http_task.abort();
         self.socks_task.abort();
         if let Some(handle) = self.engine_thread.take() {
-            let _ = handle.join();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+            while !handle.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 }

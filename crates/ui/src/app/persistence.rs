@@ -7,11 +7,11 @@ impl AgentCockpitApp {
         self.save_workspace_on_close_with_bounds(None, cx);
     }
 
-    pub(crate) fn save_workspace_on_close_with_bounds(
+    pub(crate) fn prepare_workspace_snapshot_for_close(
         &self,
         window_bounds: Option<gpui::Bounds<gpui::Pixels>>,
         cx: &gpui::App,
-    ) {
+    ) -> orchestrator_runtime::workspace_state::SavedWorkspaceState {
         let live_draft = self.prompt_input.read(cx).value().to_string();
         self.flush_draft_index(&live_draft);
         let mut snap = self.build_workspace_snapshot();
@@ -37,7 +37,19 @@ impl AgentCockpitApp {
         } else {
             snap.new_chat_draft = live_draft;
         }
-        workspace_state::save_workspace_state_durable(&snap);
+        snap
+    }
+
+    pub(crate) fn save_workspace_on_close_with_bounds(
+        &self,
+        window_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+        cx: &gpui::App,
+    ) {
+        let snap = self.prepare_workspace_snapshot_for_close(window_bounds, cx);
+        let _ = workspace_state::flush_workspace_state_durable(
+            snap,
+            std::time::Duration::from_millis(1500),
+        );
     }
 
     pub(in crate::app) fn build_app_settings_snapshot(

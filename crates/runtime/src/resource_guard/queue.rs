@@ -873,8 +873,28 @@ pub fn reap_all_active_agent_groups() {
         persist_tracked_pgids_for_self(&guard);
         drained
     };
-    for pgid in pgids {
-        let _ = kill_pid_tree(pgid);
+    if pgids.is_empty() {
+        return;
+    }
+    let handles: Vec<_> = pgids
+        .into_iter()
+        .filter_map(|pgid| {
+            std::thread::Builder::new()
+                .name(format!("cockpit-reap-{pgid}"))
+                .spawn(move || {
+                    let _ = kill_pid_tree(pgid);
+                })
+                .ok()
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
+    for handle in handles {
+        while !handle.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
     }
 }
 

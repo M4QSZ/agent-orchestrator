@@ -171,18 +171,22 @@ pub fn spawn_relaunch_current_app() -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         let exe_str = exe.to_string_lossy().replace('\'', "''");
         let script = format!(
-            "while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 150 }}; Start-Sleep -Milliseconds 250; Start-Process -FilePath '{exe_str}'"
+            "$deadline = (Get-Date).AddSeconds(15); while ((Get-Process -Id {pid} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 150 }}; Start-Sleep -Milliseconds 250; Start-Process -FilePath '{exe_str}'"
         );
         let mut cmd = Command::new("powershell");
         cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
-            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        cmd.spawn()
-            .map_err(|e| format!("No se pudo relanzar Cockpit: {e}"))?;
+        if cmd.spawn().is_err() {
+            cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+            cmd.spawn()
+                .map_err(|e| format!("No se pudo relanzar Cockpit: {e}"))?;
+        }
         Ok(())
     }
 

@@ -97,6 +97,7 @@ mod copy_popover;
 mod dispatch_queue;
 mod dispatch_turns;
 mod extras_overlay;
+mod vpn_modal;
 mod failover_timers;
 mod feed_turn_diffs;
 mod feed_turn_header;

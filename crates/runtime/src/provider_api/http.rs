@@ -56,7 +56,8 @@ pub(super) fn https_with_status(
     body: Option<Value>,
     timeout: u32,
 ) -> Result<(u16, Vec<u8>), String> {
-    let proxy = if url.starts_with("https://generativelanguage.googleapis.com/")
+    let proxy = if !crate::proton_vpn::vpn_routing_config().colab_and_apis
+        || url.starts_with("https://generativelanguage.googleapis.com/")
         || url.starts_with("https://openrouter.ai/")
     {
         None

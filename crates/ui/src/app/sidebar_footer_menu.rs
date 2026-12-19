@@ -1050,7 +1050,7 @@ impl AgentCockpitApp {
                                         ))
                                         .child(menu_item(
                                             "opt-vpn-top",
-                                            None,
+                                            Some(ActiveModal::Vpn),
                                             if vpn_app_on {
                                                 LucideIconName::ShieldCheck
                                             } else {
@@ -1058,14 +1058,12 @@ impl AgentCockpitApp {
                                             },
                                             crate::i18n::tr(ui_language, "Proton VPN", "Proton VPN").into(),
                                             if vpn_app_on { "ON".into() } else { "OFF".into() },
-                                            false,
+                                            true,
                                             std::rc::Rc::new(move |_, cx| {
-                                                v_vpn_top.update(cx, |this, _| {
-                                                    if vpn_app_on {
-                                                        this.orchestrator.vpn_disconnect();
-                                                    } else {
-                                                        this.orchestrator.vpn_connect(None);
-                                                    }
+                                                v_vpn_top.update(cx, |this, cx| {
+                                                    this.modal_standalone = false;
+                                                    this.active_modal = Some(ActiveModal::Vpn);
+                                                    cx.notify();
                                                 });
                                             }),
                                         ))

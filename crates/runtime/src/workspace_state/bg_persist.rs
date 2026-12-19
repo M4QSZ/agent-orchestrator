@@ -32,6 +32,7 @@ enum BgPersistJob {
     Draft(String),
     AppSettings(Box<crate::app_settings::AppSettingsSnapshot>),
     Workspace(Box<SavedWorkspaceState>),
+    FlushDurable(Box<SavedWorkspaceState>, Option<flume::Sender<()>>),
     HistoryEdit(Box<SavedWorkspaceState>, String, flume::Sender<Result<(), String>>),
 }
 
@@ -57,6 +58,8 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     let mut latest_settings: Option<Box<crate::app_settings::AppSettingsSnapshot>> =
                         None;
                     let mut latest_ws: Option<Box<SavedWorkspaceState>> = None;
+                    let mut flush_durable = false;
+                    let mut flush_acks: Vec<flume::Sender<()>> = Vec::new();
                     // A confirmed edit is a write barrier. Process all older
                     // snapshots first or supersede them, never coalesce past it.
                     let mut edit = None;
@@ -64,6 +67,13 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         BgPersistJob::Draft(d) => latest_draft = Some(d),
                         BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                         BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                        BgPersistJob::FlushDurable(w, ack) => {
+                            latest_ws = Some(w);
+                            flush_durable = true;
+                            if let Some(tx) = ack {
+                                flush_acks.push(tx);
+                            }
+                        }
                         BgPersistJob::HistoryEdit(w, id, tx) => {
                             latest_ws = Some(w);
                             edit = Some((id, tx));
@@ -80,7 +90,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     };
                     let deadline =
                         std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
-                    while edit.is_none() {
+                    while edit.is_none() && !flush_durable {
                         let Some(rem) = deadline.checked_duration_since(std::time::Instant::now())
                         else {
                             break;
@@ -89,6 +99,13 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             Ok(BgPersistJob::Draft(d)) => latest_draft = Some(d),
                             Ok(BgPersistJob::AppSettings(s)) => latest_settings = Some(s),
                             Ok(BgPersistJob::Workspace(w)) => latest_ws = Some(w),
+                            Ok(BgPersistJob::FlushDurable(w, ack)) => {
+                                latest_ws = Some(w);
+                                flush_durable = true;
+                                if let Some(tx) = ack {
+                                    flush_acks.push(tx);
+                                }
+                            }
                             Ok(BgPersistJob::HistoryEdit(w, id, tx)) => {
                                 latest_ws = Some(w);
                                 edit = Some((id, tx));
@@ -102,6 +119,13 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             BgPersistJob::Draft(d) => latest_draft = Some(d),
                             BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                             BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                            BgPersistJob::FlushDurable(w, ack) => {
+                                latest_ws = Some(w);
+                                flush_durable = true;
+                                if let Some(tx) = ack {
+                                    flush_acks.push(tx);
+                                }
+                            }
                             BgPersistJob::HistoryEdit(w, id, tx) => {
                                 latest_ws = Some(w);
                                 edit = Some((id, tx));
@@ -126,10 +150,11 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     }
                     if let Some(w) = latest_ws {
                         let state_hash = hash_workspace_state(&w);
-                        if edit.is_none() && last_index_hash == Some(state_hash) {
+                        if edit.is_none() && !flush_durable && last_index_hash == Some(state_hash) {
                             continue;
                         }
-                        let durable = edit.is_some()
+                        let durable = flush_durable
+                            || edit.is_some()
                             || last_durable_flush.elapsed() >= std::time::Duration::from_secs(30);
                         let result = save_split_with_edit(
                             &app_data_dir(),
@@ -146,6 +171,9 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         }
                         if let Some((_, tx)) = edit {
                             let _ = tx.send(result);
+                        }
+                        for ack in flush_acks.drain(..) {
+                            let _ = ack.send(());
                         }
 
                         // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s).
@@ -201,6 +229,26 @@ pub fn save_app_settings_async(snapshot: crate::app_settings::AppSettingsSnapsho
 /// Guardado no bloqueante de la instantánea del espacio de trabajo en el hilo de persistencia.
 pub fn save_workspace_state_async(state: SavedWorkspaceState) {
     let _ = bg_persist_sender().send(BgPersistJob::Workspace(Box::new(state)));
+}
+
+/// Guardado duradero inmediato en segundo plano sin bloquear el hilo de UI (p.ej. ocultar a la bandeja).
+pub fn save_workspace_state_durable_async(state: SavedWorkspaceState) {
+    let _ = bg_persist_sender().send(BgPersistJob::FlushDurable(Box::new(state), None));
+}
+
+/// Guardado duradero inmediato reutilizando `thread_turn_cache` con espera acotada para cierre limpio.
+pub fn flush_workspace_state_durable(
+    state: SavedWorkspaceState,
+    timeout: std::time::Duration,
+) -> bool {
+    let (tx, rx) = flume::bounded(1);
+    if let Err(std::sync::mpsc::SendError(BgPersistJob::FlushDurable(w, _))) =
+        bg_persist_sender().send(BgPersistJob::FlushDurable(Box::new(state), Some(tx)))
+    {
+        super::split_store::save_workspace_state_durable(&w);
+        return true;
+    }
+    rx.recv_timeout(timeout).is_ok()
 }
 
 /// Serialize a user-confirmed edit with the normal autosave writer.

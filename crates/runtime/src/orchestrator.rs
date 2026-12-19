@@ -99,17 +99,36 @@ impl OrchestratorHandle {
 
 /// Owns the multi-threaded Tokio runtime driving all agents and the embedded WireGuard VPN monitor.
 pub struct OrchestratorRuntime {
-    tokio_rt: tokio::runtime::Runtime,
+    tokio_rt: Option<tokio::runtime::Runtime>,
     vpn_manager: ProtonVpnManager,
     handle: OrchestratorHandle,
 }
 
 impl Drop for OrchestratorRuntime {
     fn drop(&mut self) {
-        crate::roblox_explorer::shutdown();
-        self.tokio_rt.block_on(async {
-            let _ = self.vpn_manager.disconnect().await;
-        });
+        let roblox_done = std::thread::Builder::new()
+            .name("cockpit-roblox-shutdown".into())
+            .spawn(crate::roblox_explorer::shutdown)
+            .ok();
+        if let Some(rt) = self.tokio_rt.take() {
+            rt.block_on(async {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(600),
+                    self.vpn_manager.disconnect(),
+                )
+                .await;
+            });
+            rt.shutdown_timeout(Duration::from_millis(350));
+        }
+        if let Some(handle) = roblox_done {
+            let deadline = std::time::Instant::now() + Duration::from_millis(200);
+            while !handle.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
+        }
     }
 }
 
@@ -405,7 +424,7 @@ impl OrchestratorRuntime {
         });
 
         Ok(Self {
-            tokio_rt,
+            tokio_rt: Some(tokio_rt),
             vpn_manager,
             handle: OrchestratorHandle {
                 command_tx,
