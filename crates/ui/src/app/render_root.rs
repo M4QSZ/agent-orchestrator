@@ -421,11 +421,15 @@ impl Render for AgentCockpitApp {
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
-            (0.38 + 0.52 * smooth_t).clamp(0.38, 0.90)
+            if is_dark {
+                (0.24 + 0.58 * smooth_t).clamp(0.24, 0.82)
+            } else {
+                (0.28 + 0.56 * smooth_t).clamp(0.28, 0.84)
+            }
         } else if is_dark {
-            (0.36 + 0.54 * full_glass_t).clamp(0.36, 0.90)
+            (0.26 + 0.58 * full_glass_t).clamp(0.26, 0.84)
         } else {
-            (0.44 + 0.48 * full_glass_t).clamp(0.44, 0.92)
+            (0.34 + 0.52 * full_glass_t).clamp(0.34, 0.86)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar and top workspace header flush at `top = 8px` across macOS, Windows,
@@ -522,31 +526,14 @@ impl Render for AgentCockpitApp {
         };
 
         let glass_panel_r = crate::theme::radius::PANEL;
-        let sidebar_panel_hole: Vec<(f32, f32, f32, f32, f32)> =
-            if docked_sidebar_open && !sidebar_sliding {
-                let hw = (sidebar_w - 12.0).max(0.0);
-                let hh = (vp_h - 16.0).max(0.0);
-                if hw >= 2.0 && hh >= 2.0 {
-                    vec![(8.0, 8.0, hw, hh, glass_panel_r)]
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
-        let right_panel_hole: Vec<(f32, f32, f32, f32, f32)> =
-            if self.right_panel_open && !right_panel_sliding {
-                let hx = (vp_w - right_panel_w) + 4.0;
-                let hw = (right_panel_w - 12.0).max(0.0);
-                let hh = (vp_h - right_panel_top_pad - 8.0).max(0.0);
-                if hw >= 2.0 && hh >= 2.0 {
-                    vec![(hx, right_panel_top_pad, hw, hh, glass_panel_r)]
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
+        let live_sidebar_card: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_sidebar_clip: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_right_card: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_right_clip: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
         let chat_pane = v_flex()
             .relative()
             .size_full()
@@ -556,6 +543,8 @@ impl Render for AgentCockpitApp {
             .into_any_element();
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
+        let track_right_clip = std::rc::Rc::clone(&live_right_clip);
+        let track_right_card = std::rc::Rc::clone(&live_right_card);
         let right_panel_slot_base = div()
             .relative()
             .flex()
@@ -564,6 +553,9 @@ impl Render for AgentCockpitApp {
             .h_full()
             .min_h_0()
             .overflow_hidden()
+            .when(chat_translucent && !native_glass && show_right_panel_inner, |slot| {
+                slot.child(preview_panel::track_glass_bounds(track_right_clip))
+            })
             .when(show_right_panel_inner, |slot| {
                 slot.child(
                     div()
@@ -577,7 +569,12 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx)),
+                                .child(self.render_right_panel(
+                                    right_panel_top_pad,
+                                    is_fullscreen,
+                                    (chat_translucent && !native_glass).then_some(track_right_card),
+                                    cx,
+                                )),
                         ),
                 )
             });
@@ -671,6 +668,8 @@ impl Render for AgentCockpitApp {
             );
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
+        let track_sb_clip = std::rc::Rc::clone(&live_sidebar_clip);
+        let track_sb_card = std::rc::Rc::clone(&live_sidebar_card);
         let sidebar_slot_base = div()
             .relative()
             .flex()
@@ -679,6 +678,9 @@ impl Render for AgentCockpitApp {
             .h_full()
             .min_h_0()
             .overflow_hidden()
+            .when(chat_translucent && !native_glass && !sidebar_overlay && show_sidebar_inner, |slot| {
+                slot.child(preview_panel::track_glass_bounds(track_sb_clip))
+            })
             .when(show_sidebar_inner, |slot| {
                 slot.child(
                     div()
@@ -697,7 +699,16 @@ impl Render for AgentCockpitApp {
                                 .pb(ui_px(8.))
                                 .pl(ui_px(8.))
                                 .pr(ui_px(4.))
-                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .min_h_0()
+                                        .when(chat_translucent && !native_glass && !sidebar_overlay, |wrap| {
+                                            wrap.child(preview_panel::track_glass_bounds(track_sb_card))
+                                        })
+                                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                ),
                         ),
                 )
             });
@@ -737,14 +748,31 @@ impl Render for AgentCockpitApp {
             }))
             .when(!native_glass, |d| {
                 if chat_translucent {
-                    // Punch GPU-antialiased rounded holes in the frosted center-chat backdrop
-                    // strictly behind the floating left sidebar & right panel cards (1:1 parity
-                    // with macOS's `CAShapeLayer` mask) so those cards reveal live blurred
-                    // desktop colors without double-compositing the center chat's deeper tint.
-                    let mut panel_holes: Vec<(f32, f32, f32, f32, f32)> = Vec::with_capacity(2);
-                    panel_holes.extend_from_slice(&sidebar_panel_hole);
-                    panel_holes.extend_from_slice(&right_panel_hole);
-                    self.with_glass_cutout_backdrop(d, bg_full_glass.into(), outer_r, panel_holes)
+                    // Punch GPU-antialiased rounded holes using frame-exact prepaint bounds from
+                    // the floating sidebar & right panel cards (intersected with their slide slots)
+                    // so live blurred Acrylic / compositor blur shines cleanly with zero seam or flash.
+                    let mut live_holes: Vec<preview_panel::LiveGlassHole> = Vec::with_capacity(2);
+                    if !sidebar_overlay && show_sidebar_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_sidebar_card),
+                            clip: Some(std::rc::Rc::clone(&live_sidebar_clip)),
+                            radius_logical: glass_panel_r,
+                        });
+                    }
+                    if show_right_panel_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_right_card),
+                            clip: Some(std::rc::Rc::clone(&live_right_clip)),
+                            radius_logical: glass_panel_r,
+                        });
+                    }
+                    self.with_glass_cutout_backdrop_live(
+                        d,
+                        bg_full_glass.into(),
+                        outer_r,
+                        Vec::new(),
+                        live_holes,
+                    )
                 } else {
                     self.with_browser_backdrop(d, bg_opaque.into(), outer_r)
                 }

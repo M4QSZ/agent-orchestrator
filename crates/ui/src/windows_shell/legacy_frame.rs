@@ -427,6 +427,7 @@ unsafe extern "system" fn frame_proc(
                     st.was_minimized.set(true);
                 } else {
                     sync_frame_style(hwnd, st.fullscreen.get(), false);
+                    super::sync_frame_corners(hwnd, st.fullscreen.get());
                     let zoomed = IsZoomed(hwnd) != 0;
                     let zoomed_changed = st.last_zoomed.replace(zoomed) != zoomed;
                     let restored_from_min = st.was_minimized.replace(false);

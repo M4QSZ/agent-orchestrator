@@ -256,18 +256,18 @@ impl ActivePalette {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.22 + 0.32 * u).clamp(0.22, 0.54);
-                    let bot_a = (0.18 + 0.32 * u).clamp(0.18, 0.50);
+                    let top_a = (0.14 + 0.30 * u).clamp(0.14, 0.44);
+                    let bot_a = (0.08 + 0.26 * u).clamp(0.08, 0.34);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.05) },
                     )
                 } else {
-                    let top_a = (0.30 + 0.32 * u).clamp(0.30, 0.62);
-                    let bot_a = (0.26 + 0.30 * u).clamp(0.26, 0.56);
+                    let top_a = (0.22 + 0.30 * u).clamp(0.22, 0.52);
+                    let bot_a = (0.14 + 0.28 * u).clamp(0.14, 0.42);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.62) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.68) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
                     )
                 }
             };
@@ -310,18 +310,18 @@ impl ActivePalette {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.25 + 0.32 * u).clamp(0.25, 0.57);
-                    let bot_a = (0.21 + 0.32 * u).clamp(0.21, 0.53);
+                    let top_a = (0.17 + 0.30 * u).clamp(0.17, 0.47);
+                    let bot_a = (0.11 + 0.26 * u).clamp(0.11, 0.37);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.05) },
                     )
                 } else {
-                    let top_a = (0.33 + 0.32 * u).clamp(0.33, 0.65);
-                    let bot_a = (0.29 + 0.30 * u).clamp(0.29, 0.59);
+                    let top_a = (0.25 + 0.30 * u).clamp(0.25, 0.55);
+                    let bot_a = (0.17 + 0.28 * u).clamp(0.17, 0.45);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.62) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.68) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
                     )
                 }
             };

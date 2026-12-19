@@ -608,6 +608,7 @@ impl AgentCockpitApp {
         &self,
         top_pad: f32,
         is_fullscreen: bool,
+        bounds_tracker: Option<preview_panel::LiveGlassBounds>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
@@ -675,7 +676,9 @@ impl AgentCockpitApp {
             && crate::macos_glass::has_native_glass_view();
         let simulated_glass =
             !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
+        let is_dark = cx.theme().is_dark();
         let panel_r = crate::theme::radius::PANEL;
+        let panel_radius = ui_px(panel_r);
         v_flex()
             .size_full()
             .min_w_0()
@@ -705,16 +708,30 @@ impl AgentCockpitApp {
                             .size_full()
                             .min_w_0()
                             .min_h_0()
-                            .rounded(ui_px(panel_r))
-                            .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
+                            .rounded(panel_radius)
+                            .when(!cfg!(target_os = "windows") && (native_glass || solid_fallback), |card| {
+                                card.rounded_smoothing_ios()
+                            })
                             .map(|card| {
                                 self.with_browser_backdrop(card, card_bg, panel_r)
                             })
                             .when(!native_glass, |card| {
                                 card.border_1().border_color(card_border)
                             })
+                            .when(simulated_glass, |card| {
+                                card.shadow(floating_card_shadow(is_dark, false))
+                            })
                             .overflow_hidden()
-                            .child(inner_el),
+                            .when_some(bounds_tracker, |card, slot| {
+                                card.child(preview_panel::track_glass_bounds(slot))
+                            })
+                            .when(simulated_glass && !showing_browser, |card| {
+                                card.child(crate::theme::controls::liquid_glass_specular_sheen(is_dark))
+                            })
+                            .child(inner_el)
+                            .when(simulated_glass && !showing_browser, |card| {
+                                card.child(crate::theme::controls::liquid_glass_specular_rim(is_dark, panel_radius))
+                            }),
                     ),
             )
             .into_any_element()

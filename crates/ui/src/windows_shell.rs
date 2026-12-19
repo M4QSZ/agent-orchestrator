@@ -319,8 +319,9 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
             (&preference as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        // Unsupported attribute on Windows 10. Never set a GDI region on Windows 11.
-        if hr == 0x80070057u32 as i32 {
+        // Unsupported attribute on Windows 10 (returns E_INVALIDARG or negative HRESULT).
+        // Never set a GDI region on Windows 11 where DWMWA_WINDOW_CORNER_PREFERENCE succeeds.
+        if hr < 0 {
             legacy_frame::clip_legacy_window(hwnd, fullscreen);
         }
     }
@@ -466,9 +467,9 @@ fn apply_windows_backdrop_inner(
 
     let is_fullscreen = LAST_WIN_FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed);
     legacy_frame::install_and_sync(hwnd, is_fullscreen);
-    if force_reapply {
-        sync_frame_corners(hwnd, is_fullscreen);
-    }
+    // Always enforce rounded corners (Win11 DWMWCP_ROUND / Win10 CreateRoundRectRgn) on
+    // startup, theme switch, opacity change, restore, and resize — not just force_reapply.
+    sync_frame_corners(hwnd, is_fullscreen);
 
     let prev_polarity = LAST_WIN_DWM_POLARITY.lock().ok().and_then(|g| *g);
     let polarity_changed = prev_polarity != Some((glass, is_dark));
@@ -528,7 +529,7 @@ fn apply_windows_backdrop_inner(
                 // smoothly across 20%..=95% from genuine clear liquid glass to frosted tint.
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
                 let smooth_t = t * t * (3.0 - 2.0 * t);
-                let wca_alpha = ((24.0 + 136.0 * smooth_t).round() as u32).clamp(0x18, 0xA0);
+                let wca_alpha = ((18.0 + 116.0 * smooth_t).round() as u32).clamp(0x12, 0x86);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
                 apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
             } else {
@@ -567,6 +568,7 @@ pub(crate) fn sync_windows_frame(is_fullscreen: bool) {
     let hwnd = current_main_hwnd();
     if hwnd != 0 {
         legacy_frame::install_and_sync(hwnd, is_fullscreen);
+        sync_frame_corners(hwnd, is_fullscreen);
     }
 }
 
