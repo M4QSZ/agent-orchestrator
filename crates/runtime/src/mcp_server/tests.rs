@@ -374,6 +374,36 @@ fn cockpit_settings_manages_project_config_and_rules() {
     assert!(rm_rule["isError"].is_null());
     assert!(crate::pinned_rules::load_project_learned_rules(&dir).is_empty());
 
+    // Alias tolerance: models in Code Mode often send `text` / `index` instead of `rule`.
+    let add_alias = call_tool(
+        "cockpit_settings",
+        &json!({
+            "action": "rule_add",
+            "project_path": dir_s,
+            "scope": "project",
+            "text": "Usar subagente Astra por defecto"
+        }),
+        false,
+    );
+    assert!(add_alias["isError"].is_null());
+    assert_eq!(
+        crate::pinned_rules::load_project_learned_rules(&dir),
+        vec!["Usar subagente Astra por defecto".to_string()]
+    );
+
+    let rm_alias = call_tool(
+        "cockpit_settings",
+        &json!({
+            "action": "rule_remove",
+            "project_path": dir_s,
+            "scope": "project",
+            "index": 1
+        }),
+        false,
+    );
+    assert!(rm_alias["isError"].is_null());
+    assert!(crate::pinned_rules::load_project_learned_rules(&dir).is_empty());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

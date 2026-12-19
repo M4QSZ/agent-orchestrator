@@ -648,7 +648,7 @@ fn prepare_expanded_prompt(
             append_once(
                 &mut expanded_prompt,
                 "[Progress]",
-                "\n\n[Progress] For requested chat rules use cockpit_settings(action=rule_add,scope=chat), then verify with rule_list. Create/resume cockpit_tasks (get/add/set/update/complete). Add requested tasks to this chat and verify with get. Keep 1 active step, never close a step without running a check/diff/test, mark completed milestones with cockpit_tasks(action:'complete', id, evidence:'...'), and immediately advance to the next step. Preserve unfinished tasks and avoid duplicates.",
+                "\n\n[Progress] For requested chat rules use cockpit_settings(action=rule_add,scope=chat,rule=\"...\"), then verify with rule_list. Create/resume cockpit_tasks (get/add/set/update/complete). Add requested tasks to this chat and verify with get. Keep 1 active step, never close a step without running a check/diff/test, mark completed milestones with cockpit_tasks(action:'complete', id, evidence:'...'), and immediately advance to the next step. Preserve unfinished tasks and avoid duplicates.",
             );
         }
     }

@@ -727,7 +727,15 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             ok_text(lines.join("\n"))
         }
         "rule_add" => {
-            let Some(rule) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            let Some(rule) = ["rule", "text", "content", "value", "instruction"]
+                .iter()
+                .find_map(|k| {
+                    args.get(*k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+            else {
                 return err_text("Missing required `rule` text.".into());
             };
             let res = if chat_scope {
@@ -750,7 +758,19 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             }
         }
         "rule_remove" => {
-            let Some(sel) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            let sel_owned = ["rule", "text", "selector", "query", "content", "value", "index", "id"]
+                .iter()
+                .find_map(|k| {
+                    let v = args.get(*k)?;
+                    if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(s.to_string())
+                    } else if let Some(n) = v.as_u64() {
+                        Some(n.to_string())
+                    } else {
+                        None
+                    }
+                });
+            let Some(sel) = sel_owned.as_deref() else {
                 return err_text("Missing required `rule` selector (index or text).".into());
             };
             let removed = if chat_scope {
