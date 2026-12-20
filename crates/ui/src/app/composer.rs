@@ -463,16 +463,8 @@ impl AgentCockpitApp {
                         .into_iter()
                         .filter(|s| !pinned_sk.iter().any(|p| p.eq_ignore_ascii_case(s)))
                         .collect();
-                    let pill_bg = if is_dark {
-                        rgba(0xffffff0e)
-                    } else {
-                        rgba(0x00000009)
-                    };
-                    let pin_bg = if is_dark {
-                        rgba(0x6366f126)
-                    } else {
-                        rgba(0x6366f118)
-                    };
+                    let pill_bg = active_palette.pill_bg;
+                    let pin_bg = active_palette.accent_tint;
                     col.child(
                         h_flex()
                             .w_full()

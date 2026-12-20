@@ -624,7 +624,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
-                        .child({
+                        .when(view.read(pop_cx).spaces.current().mode.is_programming(), |col| col.child({
                             let (active_toggles, speed_badge): (usize, Option<&'static str>) = {
                                 let app = view.read(pop_cx);
                                 let count = usize::from(app.coordinating())
@@ -723,7 +723,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                         )
                                         .child(picker_chevron(LucideIconName::ChevronRight, muted)),
                                 )
-                        })
+                        }))
                         .into_any_element()
 }
 

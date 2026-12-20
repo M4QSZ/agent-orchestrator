@@ -40,17 +40,17 @@ impl AgentCockpitApp {
             if let Some((_, _, lbl)) = &auto_dec {
                 if crate::i18n::current() == crate::i18n::UiLanguage::En {
                     format!(
-                        "Auto Mode · will use {lbl}\nPicks the best AI you have connected and calls subagents when helpful."
+                        "Auto Mode · will use {lbl}\nPicks the best AI you have connected."
                     )
                 } else {
                     format!(
-                        "Modo Automático · usará {lbl}\nElige la mejor IA que tienes conectada y llama subagentes si conviene."
+                        "Modo Automático · usará {lbl}\nElige la mejor IA que tienes conectada."
                     )
                 }
             } else {
                 crate::i18n::t(
-                    "Auto Mode: picks the best AI you have connected and calls subagents when helpful.",
-                    "Modo Automático: elige la mejor IA que tienes conectada y llama subagentes si conviene.",
+                    "Auto Mode: picks the best AI you have connected.",
+                    "Modo Automático: elige la mejor IA que tienes conectada.",
                 )
                 .into()
             }

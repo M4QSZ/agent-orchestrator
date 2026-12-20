@@ -157,17 +157,22 @@ impl Progress {
 
 impl AgentCockpitApp {
     pub(in crate::app) fn is_thread_persistent(&self, th: &ChatThread) -> bool {
-        th.persistent_mode.unwrap_or_else(|| {
-            self.spaces
-                .get(self.spaces.owner(&th.working_dir))
-                .is_some_and(|s| s.persistent)
-        })
+        let Some(space) = self.spaces.get(self.spaces.owner(&th.working_dir)) else {
+            return false;
+        };
+        if !space.mode.is_programming() {
+            return false;
+        }
+        th.persistent_mode.unwrap_or(space.persistent)
     }
 
     pub(in crate::app) fn current_persistent_mode(&self) -> bool {
         self.active_thread_ref()
             .map(|th| self.is_thread_persistent(th))
-            .unwrap_or_else(|| self.spaces.current().persistent)
+            .unwrap_or_else(|| {
+                let cur = self.spaces.current();
+                cur.mode.is_programming() && cur.persistent
+            })
     }
 
     pub(in crate::app) fn toggle_current_persistent_mode(&mut self, cx: &mut Context<Self>) {

@@ -136,22 +136,27 @@ impl AgentCockpitApp {
                                 .gap_1()
                                 .when(left_traffic_inset, |r| r.pl_1p5())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .size(ui_px(HEADER_CTRL_SIZE))
-                                        .mx(ui_px(2.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            Icon::empty()
-                                                .data(COCKPIT_LOGO_SVG)
-                                                .size(ui_px(HEADER_ICON_SIZE))
-                                                .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
-                                        ),
-                                )
+                                .when(!is_tight, |r| {
+                                    r.child(self.render_brand_space_switcher(2, false, cx))
+                                })
+                                .when(is_tight, |r| {
+                                    r.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .size(ui_px(HEADER_CTRL_SIZE))
+                                            .mx(ui_px(2.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Icon::empty()
+                                                    .data(COCKPIT_LOGO_SVG)
+                                                    .size(ui_px(HEADER_ICON_SIZE))
+                                                    .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
+                                            ),
+                                    )
+                                })
                                 .child(
                                     Button::new("toggle-sidebar-btn")
                                         .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()
@@ -374,10 +379,7 @@ impl AgentCockpitApp {
                             if hub_active {
                                 None
                             } else {
-                                thread.filter(|t| !t.is_assistant_bot).map(|t| t.id).filter(|&tid| {
-                                    let (_, tot) = self.chat_todo_counts(tid);
-                                    tot > 0 || self.chat_tasks_force_open.contains(&tid)
-                                })
+                                thread.filter(|t| !t.is_assistant_bot).map(|t| t.id)
                             },
                             |row, active_tid| {
                                 let lang = self.ui_language;
@@ -483,85 +485,6 @@ impl AgentCockpitApp {
                             },
                         )
                         .when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
-                        .child({
-                            let lang = self.ui_language;
-                            let pal = crate::theme::current_palette();
-                            let row_hover = pal.row_hover;
-                            let fg_now = cx.theme().foreground;
-                            let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
-                            let todo_active = self.active_modal == Some(ActiveModal::TodoList)
-                                || todo_pending_count > 0;
-                            let todo_col = crate::duotone_icons::theme_icon_color(
-                                &pal,
-                                crate::duotone_icons::IconRole::Todo,
-                                todo_active,
-                                fg_now,
-                                muted,
-                            );
-                            let tip = if todo_pending_count > 0 {
-                                if lang == crate::i18n::UiLanguage::En {
-                                    format!("To-Do ({todo_pending_count} pending)")
-                                } else {
-                                    format!("Tareas ({todo_pending_count} pendientes)")
-                                }
-                            } else {
-                                crate::i18n::tr(lang, "To-Do", "Tareas").to_string()
-                            };
-                            cockpit_button::keyboard_button(
-                                h_flex().id("header-todo-list-btn"),
-                                tip.clone(),
-                            )
-                            .flex_shrink_0()
-                            .h(ui_px(HEADER_CTRL_SIZE))
-                            .when(todo_pending_count == 0, |d| d.w(ui_px(HEADER_CTRL_SIZE)).px_0())
-                            .when(todo_pending_count > 0, |d| d.px_2().gap_1())
-                            .rounded_full()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(self.active_modal == Some(ActiveModal::TodoList), |d| {
-                                d.bg(pal.row_active)
-                                    .border_1()
-                                    .border_color(pal.row_active_border)
-                            })
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.active_modal == Some(ActiveModal::TodoList) {
-                                    this.active_modal = None;
-                                    this.modal_standalone = false;
-                                } else {
-                                    this.todo_link_picker_for = None;
-                                    this.todo_selected_chat = None;
-                                    this.modal_standalone = true;
-                                    this.active_modal = Some(ActiveModal::TodoList);
-                                    this.todo_title_input.update(cx, |s, cx| {
-                                        s.focus(window, cx);
-                                    });
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                Icon::empty()
-                                    .data(if todo_active {
-                                        todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG
-                                    } else {
-                                        todo_trash_modals::TODO_CHECK_ICON_SVG
-                                    })
-                                    .size(ui_px(HEADER_ICON_SIZE))
-                                    .flex_shrink_0()
-                                    .text_color(todo_col),
-                            )
-                            .when(todo_pending_count > 0, |pill| {
-                                pill.child(
-                                    div()
-                                        .text_size(ui_px(10.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(todo_col)
-                                        .child(format!("{todo_pending_count}")),
-                                )
-                            })
-                        })
                         .child(
                             Button::new("header-right-panels-btn")
                                 .accessibility_label(crate::i18n::t("Right panel", "Panel derecho"))

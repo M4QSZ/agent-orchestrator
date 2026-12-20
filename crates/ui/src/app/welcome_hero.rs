@@ -24,6 +24,8 @@ impl AgentCockpitApp {
         };
 
 
+        let disp = self.space_display();
+        let is_code = self.spaces.current().mode.is_programming();
         let simple = self.simple_mode;
         let mode_badge = if self.game_mode {
             crate::i18n::t("Game Mode · Remote", "Modo Juego · Remoto").to_string()
@@ -72,6 +74,11 @@ impl AgentCockpitApp {
                                     "Type, attach a file, or speak with your mic. I can also help directly on your PC.",
                                     "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC.",
                                 )
+                            } else if !is_code {
+                                crate::i18n::t(
+                                    "Organize projects, study, documents, and daily work in one place.",
+                                    "Organiza proyectos, estudio, documentos y tareas diarias en un solo lugar.",
+                                )
                             } else {
                                 crate::i18n::t(
                                     "One place to coordinate Claude, Codex, Antigravity, and OpenCode.",
@@ -88,7 +95,9 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .justify_center()
                     .items_center()
-                    .child(self.welcome_project_switcher(project, chat_area_w, cx))
+                    .when(disp.timeline_and_projects, |row| {
+                        row.child(self.welcome_project_switcher(project, chat_area_w, cx))
+                    })
                     .child(
                         h_flex()
                             .gap_1p5()
@@ -359,8 +368,8 @@ impl AgentCockpitApp {
                                 "Switch to Developer mode",
                                 "Cambiar a modo Programador",
                             ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_simple_mode(false, cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.change_space(0, false, window, cx);
                             })),
                     ),
             )

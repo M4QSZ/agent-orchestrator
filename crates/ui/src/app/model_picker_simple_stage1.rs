@@ -71,14 +71,14 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                     match &auto_preview {
                         Some((_, _, lbl)) => {
                             if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                format!("Will use {lbl} · auto subagents")
+                                format!("Will use {lbl}")
                             } else {
-                                format!("Usará {lbl} · subagentes auto")
+                                format!("Usará {lbl}")
                             }
                         }
                         None => crate::i18n::t(
-                            "Picks the best AI and subagents for you",
-                            "Elige la mejor IA y subagentes por ti",
+                            "Picks the best AI for you",
+                            "Elige la mejor IA por ti",
                         )
                         .into(),
                     }
@@ -390,6 +390,5 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                         div().px_2().py_1p5().text_size(ui_px(10.5)).text_color(muted)
                             .child(crate::i18n::t("Fixed effort", "Esfuerzo fijo")),
                     ))
-                    .child(coordinator_toggle(view, pop_cx))
                     .into_any_element()
 }

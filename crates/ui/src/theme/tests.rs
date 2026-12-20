@@ -293,4 +293,19 @@ fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash(
             assert!(light.glass_panel_border().alpha > light.border.alpha);
         }
     }
+
+    // Composer and scroll-to-bottom surfaces preserve each theme's hue across dark and light presets.
+    let tess = ActivePalette::from_preset_full(ThemePreset::SuiteTess, false, false, true, 55);
+    let comp_cockpit = cockpit.glass_composer_bg();
+    let comp_cluster = cluster.glass_composer_bg();
+    let comp_tess = tess.glass_composer_bg();
+    assert!(comp_cockpit.blue > comp_cockpit.green, "SuiteCockpit composer={comp_cockpit:?}");
+    assert!(comp_cluster.green > comp_cluster.red && comp_cluster.blue > comp_cluster.red, "SuiteCluster composer={comp_cluster:?}");
+    assert!(comp_tess.red > comp_tess.green && comp_tess.red > comp_tess.blue, "SuiteTess composer={comp_tess:?}");
+    let scr_cluster = cluster.glass_composer_scrolled_bg();
+    assert!(scr_cluster.green > scr_cluster.red && scr_cluster.blue > scr_cluster.red, "SuiteCluster scrolled={scr_cluster:?}");
+    let tday = ActivePalette::from_preset_full(ThemePreset::TokyoNightDay, false, false, true, 55);
+    let latte = ActivePalette::from_preset_full(ThemePreset::CatppuccinLatte, false, false, true, 55);
+    assert_ne!(tday.glass_composer_bg(), latte.glass_composer_bg());
+    assert_ne!(tday.glass_composer_border(), latte.glass_composer_border());
 }

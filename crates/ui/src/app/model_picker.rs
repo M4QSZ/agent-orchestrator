@@ -193,7 +193,7 @@ impl AgentCockpitApp {
                         app.current_effort(),
                         cur_m,
                         app.model_picker_browse,
-                        app.model_picker_options,
+                        app.model_picker_options && app.spaces.current().mode.is_programming(),
                     )
                 };
                 let search_q = search_input.read(pop_cx).value().trim().to_ascii_lowercase();

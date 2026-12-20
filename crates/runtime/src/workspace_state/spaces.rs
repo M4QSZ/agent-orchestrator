@@ -27,6 +27,10 @@ impl SpaceMode {
         matches!(self, Self::SimpleChat)
     }
 
+    pub fn is_programming(self) -> bool {
+        matches!(self, Self::Programming)
+    }
+
     pub fn default_display(self) -> ResolvedSpaceDisplay {
         match self {
             Self::SimpleChat => ResolvedSpaceDisplay {
@@ -199,7 +203,7 @@ impl Spaces {
             }
             if !self.items.iter().any(|s| s.mode == SpaceMode::Work) {
                 self.create_with_mode(
-                    "Work".into(),
+                    "Work / Study".into(),
                     ":work".into(),
                     SpaceMode::Work,
                     Some(orchestrator_core::PermissionProfile::AcceptEdits),
@@ -452,9 +456,13 @@ mod tests {
         assert!(spaces.core_seeded);
         assert_eq!(spaces.items.len(), 3);
         assert_eq!(spaces.items[0].mode, SpaceMode::SimpleChat);
+        assert!(!spaces.items[0].mode.is_programming());
         assert_eq!(spaces.items[1].mode, SpaceMode::Work);
+        assert_eq!(spaces.items[1].name, "Work / Study");
+        assert!(!spaces.items[1].mode.is_programming());
         assert_eq!(spaces.items[2].id, 0);
         assert_eq!(spaces.items[2].mode, SpaceMode::Programming);
+        assert!(spaces.items[2].mode.is_programming());
         assert_eq!(spaces.active, 0);
 
         let chat_id = spaces.items[0].id;

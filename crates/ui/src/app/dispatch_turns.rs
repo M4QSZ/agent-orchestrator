@@ -27,10 +27,15 @@ impl AgentCockpitApp {
             existing
         } else {
             let id = ThreadId::new();
+            if self.spaces.current().mode.is_simple() && !usable_working_dir(&self.working_dir) {
+                self.working_dir = self.space_chat_dir();
+            }
             let base_dir = self.working_dir.clone();
             self.ensure_project_open(&base_dir);
             self.reveal_project_in_sidebar(&base_dir);
-            let (thread_cwd, thread_wt) = if self.isolate_next_chat_worktree {
+            let (thread_cwd, thread_wt) = if self.isolate_next_chat_worktree
+                && self.spaces.current().mode.is_programming()
+            {
                 match orchestrator_runtime::worktree::create_worktree(&self.working_dir, &user_prompt) {
                     Ok(wt) => {
                         self.worktree_status_msg = Some(format!("Worktree listo: {}", wt.branch));
@@ -112,6 +117,23 @@ impl AgentCockpitApp {
         };
         // Check the target again here. Timers, queued turns and shortcuts bypass the composer.
         // When the provider has no variants, its fixed/default level is the only valid choice.
+        if is_general_chat_dir(&self.threads[t_ix].working_dir)
+            && !usable_working_dir(&self.threads[t_ix].working_dir)
+        {
+            let _ = std::fs::create_dir_all(&self.threads[t_ix].working_dir);
+        }
+        if !usable_working_dir(&self.threads[t_ix].working_dir) {
+            let thread_space_id = self.spaces.owner(&self.threads[t_ix].working_dir);
+            let is_simple_space = self
+                .spaces
+                .get(thread_space_id)
+                .is_some_and(|s| s.mode.is_simple())
+                || self.spaces.current().mode.is_simple();
+            if is_simple_space {
+                let fallback = self.space_chat_dir();
+                self.threads[t_ix].working_dir = fallback;
+            }
+        }
         let effort_override = effort_override.filter(|_| !model.efforts.is_empty());
         let paused_reason = if !usable_working_dir(&self.threads[t_ix].working_dir) {
             Some(unavailable_project(crate::i18n::current()))
@@ -414,13 +436,14 @@ impl AgentCockpitApp {
         };
         let bot_persona_opt = persona.filter(|_| native_resume.is_none());
         // Refresh policy on resume too. Remote and agent-originated work never fans out.
-        let coordinating = coordinator && !is_remote_turn;
+        // Coordinator multi-agent delegation is only active in Code (Programming) spaces.
+        let is_code_space = self
+            .spaces
+            .get(self.spaces.owner(&self.threads[t_ix].working_dir))
+            .is_none_or(|s| s.mode.is_programming());
+        let coordinating = coordinator && is_code_space && !is_remote_turn;
         let coord_ctx_opt = if coordinating {
-            Some(if self.simple_mode {
-                router::simple_coordinator_context()
-            } else {
-                router::coordinator_context()
-            })
+            Some(router::coordinator_context())
         } else {
             None
         };

@@ -51,6 +51,7 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
 
+        let show_projects = self.space_display().timeline_and_projects;
         let pinned_threads: Vec<&ChatThread> = self
             .threads
             .iter()
@@ -68,7 +69,7 @@ impl AgentCockpitApp {
                     && !t.archived
                     && !t.is_trashed()
                     && !t.pinned
-                    && !self.is_project_folder_visible_expanded(&t.working_dir)
+                    && (!show_projects || !self.is_project_folder_visible_expanded(&t.working_dir))
             })
             .collect();
         let archived_threads: Vec<&ChatThread> = self
@@ -87,6 +88,7 @@ impl AgentCockpitApp {
             .filter(|tu| !tu.is_user && tu.starred)
             .count()
             + self.favorite_images.len();
+        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
         let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
             + self.trashed_projects.len();
 
@@ -187,38 +189,9 @@ impl AgentCockpitApp {
                     .when(!left_traffic_inset && !self.sidebar_menu_open, |row| {
                         row.child(
                             h_flex()
-                                .flex_shrink_0()
+                                .min_w_0()
                                 .items_center()
-                                .gap(ui_px(7.))
-                                .child(
-                                    h_flex()
-                                        .flex_shrink_0()
-                                        .items_center()
-                                        .gap(ui_px(ICON_GAP))
-                                        .window_control_area(gpui::WindowControlArea::Drag)
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .size(ui_px(NAV_ICON))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    Icon::empty()
-                                                        .data(COCKPIT_LOGO_SVG)
-                                                        .size(ui_px(NAV_ICON))
-                                                        .flex_shrink_0()
-                                                        .text_color(cx.theme().foreground),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(ui_px(14.))
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(cx.theme().foreground)
-                                                .child("Cockpit"),
-                                        ),
-                                ),
+                                .child(self.render_brand_space_switcher(0, false, cx)),
                         )
                     })
                     .child(
@@ -340,42 +313,18 @@ impl AgentCockpitApp {
             .when(!self.sidebar_menu_open, |sb| {
                 sb.when(left_traffic_inset, |sb| {
                     sb.child(
-                        // #5: Align Cockpit brand icon dead-center on ACTION_CENTER and title on LABEL_X.
+                        // #5: Align Cockpit brand dropdown cleanly with sidebar icon/label columns.
                         h_flex()
                             .id("sidebar-brand-row")
                             .w_full()
                             .flex_shrink_0()
-                            .pl(ui_px(ACTION_CENTER - 22. / 2.))
+                            .pl(ui_px(BODY_INSET))
                             .pr(ui_px(BODY_INSET))
                             .pt_1()
-                            .pb_3()
+                            .pb_2p5()
                             .items_center()
-                            .gap(ui_px(crate::theme::controls::label_gap(22.)))
                             .window_control_area(gpui::WindowControlArea::Drag)
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .size(ui_px(22.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        Icon::empty()
-                                            .data(COCKPIT_LOGO_SVG)
-                                            .size(ui_px(22.))
-                                            .flex_shrink_0()
-                                            .text_color(cx.theme().foreground),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_px(18.5))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(cx.theme().foreground)
-                                    .child("Cockpit"),
-                            ),
+                            .child(self.render_brand_space_switcher(1, true, cx)),
                     )
                 })
                 .when(!left_traffic_inset, |sb| {
@@ -523,11 +472,99 @@ impl AgentCockpitApp {
                                     .child(self.bot_switcher(0, bot_active, true, cx))
                             )
                     })
-                    .child(self.render_space_strip(cx))
+                    .child({
+                        // To-Do row (global/project tasks) shares the same icon and text columns.
+                        let fg_now = cx.theme().foreground;
+                        let count_col = gpui::Hsla { alpha: 0.65, ..muted };
+                        h_flex()
+                            .w_full()
+                            .px(ui_px(BODY_INSET))
+                            .pb_1p5()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .id("sidebar-todo-list-row")
+                                    .w_full()
+                                    .flex_1()
+                                    .h(ui_px(ROW_H))
+                                    .pl(ui_px(ICON_PAD))
+                                    .pr_3()
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover_bg))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.todo_link_picker_for = None;
+                                        this.todo_selected_chat = None;
+                                        this.modal_standalone = true;
+                                        this.active_modal = Some(ActiveModal::TodoList);
+                                        this.todo_title_input.update(cx, |s, cx| {
+                                            s.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap(ui_px(ICON_GAP))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .size(ui_px(NAV_ICON))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child({
+                                                        let theme_pal = crate::theme::current_palette();
+                                                        let todo_active = self.active_modal == Some(ActiveModal::TodoList)
+                                                            || todo_pending_count > 0;
+                                                        let todo_col = crate::duotone_icons::theme_icon_color(
+                                                            &theme_pal,
+                                                            crate::duotone_icons::IconRole::Todo,
+                                                            todo_active,
+                                                            fg_now,
+                                                            muted,
+                                                        );
+                                                        Icon::empty()
+                                                            .data(if todo_active {
+                                                                todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG
+                                                            } else {
+                                                                todo_trash_modals::TODO_CHECK_ICON_SVG
+                                                            })
+                                                            .size(ui_px(NAV_ICON))
+                                                            .flex_shrink_0()
+                                                            .text_color(todo_col)
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(fg_now)
+                                                    .child(crate::i18n::tr(lang, "To-Do", "Tareas")),
+                                            ),
+                                    )
+                                    .when(todo_pending_count > 0, |row| {
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(ui_px(10.))
+                                                .text_color(count_col)
+                                                .child(format!("{todo_pending_count}")),
+                                        )
+                                    }),
+                            )
+                    })
                     .child({
                         let section_label_col = muted;
                         let has_pinned = !pinned_threads.is_empty();
-                        let show_projects = true;
                         let err_col = gpui::rgb_to_hsla(pal.err);
                         let warn_col = gpui::rgb_to_hsla(pal.warn);
                         let ok_col = gpui::rgb_to_hsla(pal.ok);
@@ -1055,11 +1092,15 @@ impl AgentCockpitApp {
                                                                 .text_size(ui_px(10.5))
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(section_label_col)
-                                                                .child(crate::i18n::tr(
-                                                                    lang,
-                                                                    "Recent · Drop here to detach",
-                                                                    "Recientes · Suelta aquí para sacar de proyecto",
-                                                                )),
+                                                                .child(if show_projects {
+                                                                    crate::i18n::tr(
+                                                                        lang,
+                                                                        "Recent · Drop here to detach",
+                                                                        "Recientes · Suelta aquí para sacar de proyecto",
+                                                                    )
+                                                                } else {
+                                                                    crate::i18n::tr(lang, "Chats", "Chats")
+                                                                }),
                                                         ),
                                                 )
                                                 .when(!recents_collapsed, |list| {

@@ -901,25 +901,16 @@ impl AgentCockpitApp {
     }
 
     fn render_scroll_to_bottom_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
         let active_palette = crate::theme::current_palette();
         let btn_bg = active_palette.glass_composer_scrolled_bg();
-        let btn_hover = if is_dark {
-            gpui::Rgba::new(
-                (btn_bg.red + 0.06).min(1.0),
-                (btn_bg.green + 0.06).min(1.0),
-                (btn_bg.blue + 0.06).min(1.0),
-                (btn_bg.alpha + 0.05).min(0.98),
-            )
-        } else {
-            gpui::Rgba::new(
-                (btn_bg.red - 0.04).max(0.0),
-                (btn_bg.green - 0.04).max(0.0),
-                (btn_bg.blue - 0.04).max(0.0),
-                (btn_bg.alpha + 0.04).min(0.98),
-            )
-        };
-        let btn_border = active_palette.glass_border();
+        let p = active_palette.primary;
+        let btn_hover = gpui::Rgba::new(
+            (btn_bg.red * 0.84 + p.red * 0.16).clamp(0.0, 1.0),
+            (btn_bg.green * 0.84 + p.green * 0.16).clamp(0.0, 1.0),
+            (btn_bg.blue * 0.84 + p.blue * 0.16).clamp(0.0, 1.0),
+            (btn_bg.alpha + 0.05).min(0.98),
+        );
+        let btn_border = active_palette.glass_composer_border();
         let btn_hover_border = active_palette.row_active_border;
         let fg = cx.theme().foreground;
 

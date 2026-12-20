@@ -1409,6 +1409,12 @@ impl AgentCockpitApp {
             colab_guide_open: false,
         };
         app.load_space_fields(window, cx);
+        if app.spaces.current().mode.is_simple()
+            && app.active_thread.is_none()
+            && (!is_general_chat_dir(&app.working_dir) || !usable_working_dir(&app.working_dir))
+        {
+            app.working_dir = app.space_chat_dir();
+        }
         app.restore_bot_threads();
         app.restore_companions(window, cx);
         if consumed_pending_relinks {

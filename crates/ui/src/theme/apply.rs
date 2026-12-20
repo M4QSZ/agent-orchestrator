@@ -192,19 +192,30 @@ impl ActivePalette {
         }
     }
 
-    /// Borde especular sutil para el compositor: refleja la luz y el acento del tema.
+    /// Borde especular sutil para el compositor y controles flotantes: refleja el color del tema.
     pub(crate) fn glass_composer_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let p = self.primary;
             if self.is_dark {
-                Rgba::new(
-                    (0.74 + p.red * 0.26).min(1.0),
-                    (0.76 + p.green * 0.24).min(1.0),
-                    (0.82 + p.blue * 0.18).min(1.0),
-                    0.24,
-                )
+                if self.monochrome {
+                    Rgba::new(0.84, 0.85, 0.89, 0.22)
+                } else {
+                    Rgba::new(
+                        (0.45 + p.red * 0.55).min(1.0),
+                        (0.45 + p.green * 0.55).min(1.0),
+                        (0.45 + p.blue * 0.55).min(1.0),
+                        0.28,
+                    )
+                }
+            } else if self.monochrome {
+                Rgba::new(self.fg.red, self.fg.green, self.fg.blue, 0.18)
             } else {
-                Rgba::new(0.0, 0.0, 0.0, 0.16)
+                Rgba::new(
+                    (self.fg.red * 0.45 + p.red * 0.55).min(1.0),
+                    (self.fg.green * 0.45 + p.green * 0.55).min(1.0),
+                    (self.fg.blue * 0.45 + p.blue * 0.55).min(1.0),
+                    0.26,
+                )
             }
         } else {
             self.border
@@ -403,42 +414,49 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante en reposo (cápsula densa de alta legibilidad sobre el chat,
-    /// igualando la limpieza del compositor de macOS sin depender de `backdrop-filter` interno).
+    /// Capa 2: Composer flotante en reposo adaptado al tono `surface_tint` del tema activo.
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.04 } else { 0.20 });
-            let alpha = if self.is_dark {
-                (0.86 + 0.09 * t).clamp(0.86, 0.95)
+            let base = self.surface_tint;
+            let tinted = if self.is_dark {
+                Self::lift_rgba(base, true, 0.02)
             } else {
-                (0.88 + 0.08 * t).clamp(0.88, 0.96)
+                Self::lift_rgba(base, false, 0.08)
             };
-            Rgba { alpha, ..lifted }
-        } else {
+            let alpha = if self.is_dark {
+                (0.68 + 0.18 * t).clamp(0.68, 0.86)
+            } else {
+                (0.76 + 0.14 * t).clamp(0.76, 0.90)
+            };
+            Rgba { alpha, ..tinted }
+        } else if self.high_contrast {
             self.card
+        } else {
+            self.surface_tint
         }
     }
 
-    /// Capa 2b: Composer, barra de cola, aprobaciones y cápsulas cuando flotan sobre contenido.
-    /// Eleva la densidad a `0.95..0.99` para eliminar cualquier fantasma de texto al escribir.
+    /// Capa 2b: Composer, flecha de bajar y cápsulas flotantes cuando hay contenido detrás.
+    /// Conserva el matiz del tema activo mientras sube la densidad para lectura nítida.
     pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
+            let base = self.surface_tint;
             let darkened = if self.is_dark {
-                Self::darken_rgba(self.card, 0.22)
+                Self::darken_rgba(base, 0.10)
             } else {
-                Self::darken_rgba(self.card, 0.05)
+                Self::darken_rgba(base, 0.04)
             };
             let alpha = if self.is_dark {
-                (0.95 + 0.04 * self.glass_t()).clamp(0.95, 0.99)
+                (0.84 + 0.10 * self.glass_t()).clamp(0.84, 0.94)
             } else {
-                (0.96 + 0.03 * self.glass_t()).clamp(0.96, 0.99)
+                (0.88 + 0.07 * self.glass_t()).clamp(0.88, 0.95)
             };
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card
         } else {
-            Self::darken_rgba(self.card, if self.is_dark { 0.14 } else { 0.04 })
+            Self::darken_rgba(self.surface_tint, if self.is_dark { 0.10 } else { 0.04 })
         }
     }
 
@@ -547,7 +565,17 @@ impl ActivePalette {
                 0.28
             },
         );
-        let surface_tint = rgb(blend_hex(s.card, s.primary, if s.is_dark { 0.06 } else { 0.05 }));
+        let surface_tint = rgb(blend_hex(
+            s.card,
+            s.primary,
+            if monochrome_accent {
+                0.03
+            } else if s.is_dark {
+                0.08
+            } else {
+                0.06
+            },
+        ));
         let row_active = if monochrome_accent {
             rgba_with_alpha(ink, ra_a)
         } else {

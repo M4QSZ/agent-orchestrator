@@ -118,11 +118,12 @@ impl AgentCockpitApp {
 
         let chat_rules_count = self.active_chat_pinned_rules().len();
         let active_space_label = spaces::space_display_name(self.spaces.current(), ui_language);
+        let is_code_space = self.spaces.current().mode.is_programming();
         let toggles_on_count = usize::from(enter_newline_now)
             + usize::from(caveman_now)
-            + usize::from(lean_mcp_now)
-            + usize::from(codemode_now)
-            + usize::from(wt_isolate_now)
+            + usize::from(is_code_space && lean_mcp_now)
+            + usize::from(is_code_space && codemode_now)
+            + usize::from(is_code_space && wt_isolate_now)
             + usize::from(game_mode_now)
             + usize::from(is_claude_now && browser_now);
 
@@ -1189,55 +1190,57 @@ impl AgentCockpitApp {
                                                             });
                                                         }),
                                                     ))
-                                                    .child(menu_item(
-                                                        "opt-lean-mcp",
-                                                        None,
-                                                        LucideIconName::Zap,
-                                                        crate::i18n::tr(ui_language, "Lean MCP", "MCP ligero").into(),
-                                                        if lean_mcp_now { "ON".into() } else { "OFF".into() },
-                                                        false,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_lean.update(cx, |this, cx| {
-                                                                this.lean_mcp = !this.lean_mcp;
-                                                                this.save_workspace_snapshot();
-                                                                cx.notify();
-                                                            });
-                                                        }),
-                                                    ))
-                                                    .child(menu_item(
-                                                        "opt-code-mode",
-                                                        None,
-                                                        LucideIconName::Terminal,
-                                                        crate::i18n::tr(ui_language, "Code Mode", "Code Mode").into(),
-                                                        if codemode_now { "ON".into() } else { "OFF".into() },
-                                                        false,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_codemode.update(cx, |this, cx| {
-                                                                this.toggle_codemode(cx);
-                                                            });
-                                                        }),
-                                                    ))
-                                                    .child(menu_item(
-                                                        "opt-worktree",
-                                                        None,
-                                                        LucideIconName::FolderOpen,
-                                                        crate::i18n::tr(
-                                                            ui_language,
-                                                            "Isolate next chat",
-                                                            "Aislar próximo chat",
-                                                        )
-                                                        .into(),
-                                                        if wt_isolate_now { "ON".into() } else { "OFF".into() },
-                                                        false,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_wt.update(cx, |this, cx| {
-                                                                this.isolate_next_chat_worktree =
-                                                                    !this.isolate_next_chat_worktree;
-                                                                this.save_workspace_snapshot();
-                                                                cx.notify();
-                                                            });
-                                                        }),
-                                                    ))
+                                                    .when(is_code_space, |col| {
+                                                        col.child(menu_item(
+                                                            "opt-lean-mcp",
+                                                            None,
+                                                            LucideIconName::Zap,
+                                                            crate::i18n::tr(ui_language, "Lean MCP", "MCP ligero").into(),
+                                                            if lean_mcp_now { "ON".into() } else { "OFF".into() },
+                                                            false,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_lean.update(cx, |this, cx| {
+                                                                    this.lean_mcp = !this.lean_mcp;
+                                                                    this.save_workspace_snapshot();
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
+                                                            "opt-code-mode",
+                                                            None,
+                                                            LucideIconName::Terminal,
+                                                            crate::i18n::tr(ui_language, "Code Mode", "Code Mode").into(),
+                                                            if codemode_now { "ON".into() } else { "OFF".into() },
+                                                            false,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_codemode.update(cx, |this, cx| {
+                                                                    this.toggle_codemode(cx);
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
+                                                            "opt-worktree",
+                                                            None,
+                                                            LucideIconName::FolderOpen,
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Isolate next chat",
+                                                                "Aislar próximo chat",
+                                                            )
+                                                            .into(),
+                                                            if wt_isolate_now { "ON".into() } else { "OFF".into() },
+                                                            false,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_wt.update(cx, |this, cx| {
+                                                                    this.isolate_next_chat_worktree =
+                                                                        !this.isolate_next_chat_worktree;
+                                                                    this.save_workspace_snapshot();
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        ))
+                                                    })
                                                     .child(menu_item(
                                                         "opt-game-mode",
                                                         if has_peer_now {

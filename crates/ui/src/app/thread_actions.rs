@@ -413,7 +413,8 @@ impl AgentCockpitApp {
         self.active_modal = None;
         self.project_hub_dir = None;
         self.store_current_draft_before_switch(cx);
-        if !self.in_space(&self.working_dir)
+        if self.spaces.current().mode.is_simple()
+            || !self.in_space(&self.working_dir)
             || should_redirect_missing_dir_to_general(
                 self.simple_mode,
                 &self.working_dir,
@@ -596,10 +597,31 @@ impl AgentCockpitApp {
             trimmed
         };
         if self.execute_slash(&final_text, window, cx) { return; }
-        if self.active_thread_ref().is_some_and(|t| !usable_working_dir(&t.working_dir)) {
-            self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
-            cx.notify();
-            return;
+        if let Some(tid) = self.active_thread
+            && self.active_thread_ref().is_some_and(|t| !usable_working_dir(&t.working_dir))
+        {
+            let is_simple_space = self.spaces.current().mode.is_simple();
+            let thread_dir = self
+                .active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_default();
+            if is_general_chat_dir(&thread_dir) {
+                let _ = std::fs::create_dir_all(&thread_dir);
+            }
+            let still_unusable = self
+                .active_thread_ref()
+                .is_some_and(|t| !usable_working_dir(&t.working_dir));
+            if still_unusable && is_simple_space {
+                let fallback = self.space_chat_dir();
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
+                    th.working_dir = fallback.clone();
+                }
+                self.working_dir = fallback;
+            } else if still_unusable {
+                self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
+                cx.notify();
+                return;
+            }
         }
         // Modo Juego / Offload: sync persisted toggle (e.g. toggled via MCP or /juego) and route
         // directly to the best paired remote peer so this PC stays 100% free of CPU/RAM/GPU load.
@@ -675,22 +697,29 @@ impl AgentCockpitApp {
         }
         let Some(final_text) = self.with_draft_quotes(final_text, cx) else { return; };
         if self.active_thread.is_none() && !usable_working_dir(&self.working_dir) {
-            if should_redirect_missing_dir_to_general(
-                self.simple_mode,
-                &self.working_dir,
-                &self.open_projects,
-            ) {
-                self.working_dir = self.space_chat_dir();
-            } else if !is_general_chat_dir(&self.working_dir)
-                && self.open_projects.contains(&self.working_dir)
-            {
-                self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
-                cx.notify();
-                return;
-            } else {
-                self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
-                cx.notify();
-                return;
+            if is_general_chat_dir(&self.working_dir) {
+                let _ = std::fs::create_dir_all(&self.working_dir);
+            }
+            if !usable_working_dir(&self.working_dir) {
+                if self.spaces.current().mode.is_simple()
+                    || should_redirect_missing_dir_to_general(
+                        self.simple_mode,
+                        &self.working_dir,
+                        &self.open_projects,
+                    )
+                {
+                    self.working_dir = self.space_chat_dir();
+                } else if !is_general_chat_dir(&self.working_dir)
+                    && self.open_projects.contains(&self.working_dir)
+                {
+                    self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
+                    cx.notify();
+                    return;
+                } else {
+                    self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
+                    cx.notify();
+                    return;
+                }
             }
         }
         self.launch_message(final_text, interrupt, window, cx);
