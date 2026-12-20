@@ -1525,7 +1525,6 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_0p5()
-                            .child(self.right_panel_menu_button("preview-panel-menu", cx))
                             .child(close_btn()),
                     ),
             )
@@ -1981,7 +1980,6 @@ impl AgentCockpitApp {
                                         }
                                     })),
                             ))
-                            .child(self.right_panel_menu_button("cdp-panel-menu", cx))
                             .child(panel_close()),
                     ),
             )

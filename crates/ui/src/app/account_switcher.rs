@@ -581,26 +581,6 @@ impl AgentCockpitApp {
         )
     }
 
-    /// Shared header button inside right-panel views to switch back to the Panels & Tools drawer.
-    pub(in crate::app) fn right_panel_menu_button(
-        &self,
-        id: &'static str,
-        cx: &Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .xsmall()
-            .rounded_full()
-            .ghost()
-            .icon(LucideIconName::SlidersHorizontal)
-            .tooltip(crate::i18n::t("Panels & tools", "Paneles y herramientas"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.right_panel_menu_open = true;
-                this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
-                this.native_browser.hide_all();
-                cx.notify();
-            }))
-    }
-
     // =========================================================================
     // Rendering: Right Panel (Floating Monochrome Cards: Menu, Accounts, Diff, Media, Subagents)
     // =========================================================================

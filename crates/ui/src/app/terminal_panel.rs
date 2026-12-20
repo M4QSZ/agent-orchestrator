@@ -739,7 +739,6 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     })),
                             )
-                            .child(self.right_panel_menu_button("term-panel-menu", cx))
                             .child(panel_close())
                             .map(Self::drawer_actions),
                     ),

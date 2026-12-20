@@ -103,7 +103,6 @@ impl AgentCockpitApp {
                                         this.refresh_all_accounts_telemetry_force(cx);
                                     })),
                             )
-                            .child(self.right_panel_menu_button("rp-account-menu", cx))
                             .child(panel_close())
                             .map(Self::drawer_actions),
                     ),

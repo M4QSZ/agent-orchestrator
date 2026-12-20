@@ -381,7 +381,6 @@ impl AgentCockpitApp {
                                     .tooltip(crate::i18n::t("Copy subagent report", "Copiar reporte del subagente"))
                                     .value(format_subagent_session_report(session)),
                             )
-                            .child(self.right_panel_menu_button("subagent-panel-menu", cx))
                             .child(panel_close())
                             .map(Self::drawer_actions),
                     ),

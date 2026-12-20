@@ -394,7 +394,6 @@ impl AgentCockpitApp {
                                                 cx.notify();
                                             })),
                                     )
-                                    .child(self.right_panel_menu_button("media-panel-menu", cx))
                                     .child(panel_close())
                                     .map(Self::drawer_actions),
                             ),
