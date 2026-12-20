@@ -447,6 +447,10 @@ impl AgentCockpitApp {
             })
             .children(self.skills.iter().enumerate().map(|(ix, s)| {
                 let name = s.name.clone();
+                let pin_name = name.clone();
+                let pinned = self.active_thread_ref().is_some_and(|th| {
+                    th.pinned_skills.iter().any(|n| n.eq_ignore_ascii_case(&name))
+                });
                 div()
                     .id(("m-skill-row", ix))
                     .px_3()
@@ -482,12 +486,25 @@ impl AgentCockpitApp {
                             )
                             .child(menu_pill_badge(
                                 if s.source == "Cockpit" { s.category } else { s.source },
-                                false,
+                                pinned,
                                 false,
                                 is_dark,
                                 fg,
                                 muted,
-                            )),
+                            ))
+                            .when(self.active_thread.is_some() && self.project_hub_dir.is_none(), |row| {
+                                row.child(Button::new(("modal-pin-skill", ix))
+                                    .xsmall().ghost().icon(LucideIconName::Pin)
+                                    .tooltip(if pinned {
+                                        crate::i18n::t("Unpin from chat", "Desfijar del chat")
+                                    } else {
+                                        crate::i18n::t("Pin to chat", "Fijar al chat")
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_pin_skill_in_active_thread(&pin_name, !pinned, cx);
+                                    })))
+                            }),
                     )
             }))
     }

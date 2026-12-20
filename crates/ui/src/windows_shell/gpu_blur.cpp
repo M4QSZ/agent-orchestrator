@@ -30,6 +30,8 @@ namespace
         if (FAILED(expr))                                                                                              \
             return false;                                                                                              \
     } while (0)
+// Normalized client coordinates keep the two panel clips aligned across DPI changes.
+thread_local D2D1_RECT_F panels[2]{};
 struct Backdrop
 {
     RECT bounds{}, desktop{}, clip{};
@@ -44,6 +46,7 @@ struct Backdrop
     ComPtr<ID2D1Bitmap1> source;
     ComPtr<ID3D11Texture2D> crop;
     ComPtr<ID2D1Effect> blur;
+    ComPtr<ID2D1Effect> panelBlur;
     bool visible = false;
     unsigned misses = 0;
     bool init(HWND hwnd, RECT rect)
@@ -121,6 +124,10 @@ struct Backdrop
 
         CHECK(dc->CreateEffect(CLSID_D2D1GaussianBlur, &blur));
         blur->SetInput(0, source.Get());
+        CHECK(dc->CreateEffect(CLSID_D2D1GaussianBlur, &panelBlur));
+        panelBlur->SetInput(0, source.Get());
+        CHECK(panelBlur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 14.f));
+        CHECK(panelBlur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
         // Match macOS NSVisualEffectView's creamy behind-window blur radius so desktop
         // icons and shapes soften into smooth ambient color fields.
         CHECK(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 34.f));
@@ -147,6 +154,18 @@ struct Backdrop
         dc->BeginDraw();
         blur->SetInput(0, source.Get(), TRUE);
         dc->DrawImage(blur.Get());
+        // Reuse the same frame. Restrict the lighter pass to the visible panel bounds.
+        panelBlur->SetInput(0, source.Get(), TRUE);
+        const float w = float(bounds.right - bounds.left);
+        const float h = float(bounds.bottom - bounds.top);
+        for (const auto &p : panels)
+        {
+            if (p.right <= p.left || p.bottom <= p.top)
+                continue;
+            D2D1_RECT_F area{p.left * w, p.top * h, p.right * w, p.bottom * h};
+            D2D1_POINT_2F origin{area.left, area.top};
+            dc->DrawImage(panelBlur.Get(), &origin, &area);
+        }
         CHECK(dc->EndDraw());
         CHECK(swap->Present(0, DXGI_PRESENT_DO_NOT_WAIT));
         if (!visible)
@@ -219,6 +238,14 @@ void CALLBACK tick(HWND hwnd, UINT, UINT_PTR id, DWORD)
         stop();
 }
 } // namespace
+extern "C" void cockpit_blur_panels(const float *rects)
+{
+    for (auto &p : panels)
+    {
+        p = {rects[0], rects[1], rects[2], rects[3]};
+        rects += 4;
+    }
+}
 extern "C" void cockpit_blur_sync(HWND hwnd, int enable)
 {
     if (!enable)

@@ -153,6 +153,8 @@ pub(crate) fn sync_window_glass_panels(window: &gpui::Window, layout: GlassPanel
             bottom_scrim_alpha: layout.bottom_scrim_alpha,
         });
     }
+    #[cfg(target_os = "windows")]
+    crate::windows_shell::sync_blur_panels(layout);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (window, layout);

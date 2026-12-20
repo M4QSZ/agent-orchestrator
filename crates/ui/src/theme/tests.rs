@@ -272,6 +272,9 @@ fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash(
     // and stay noticeably more translucent than the deep center canvas (~0.90 at 72%).
     let cockpit = ActivePalette::from_preset_full(ThemePreset::SuiteCockpit, false, false, true, 72);
     let (c_top, c_bot) = cockpit.simulated_lens_stops(t);
+    // At high opacity the desktop must still contribute to the panel tint.
+    let (top, bottom) = cockpit.simulated_lens_stops(super::apply::glass_opacity_t(92));
+    assert!(top.alpha <= 0.60 && bottom.alpha < top.alpha);
     assert!(c_top.blue > c_top.green && c_top.blue > c_top.red, "SuiteCockpit top={c_top:?}");
     assert!(c_top.red < 0.45 && c_top.green < 0.45 && c_top.alpha <= 0.74, "avoid milky white wash: {c_top:?}");
     assert!(c_bot.alpha < c_top.alpha && c_bot.alpha >= 0.44);

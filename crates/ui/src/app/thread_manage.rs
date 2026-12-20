@@ -4,6 +4,33 @@ use super::*;
 
 use orchestrator_runtime::workspace_state::TodoItem;
 
+fn mention_at_cursor(mut text: String, cursor: usize) -> (String, usize) {
+    let mut at = cursor.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    if extract_trigger_at_cursor(&text, at, '@').is_some() {
+        return (text, at);
+    }
+    let token = if at == 0 || text[..at].ends_with(char::is_whitespace) { "@" } else { " @" };
+    text.insert_str(at, token);
+    (text, at + token.len())
+}
+
+#[test]
+fn mention_keeps_the_draft_and_opens_at_the_caret() {
+    for (draft, offset, expected) in [
+        ("", 0, "@"),
+        ("hola mundo", 4, "hola @ mundo"),
+        ("sí ", 4, "sí @"),
+        ("a @src", 6, "a @src"),
+    ] {
+        let (next, caret) = mention_at_cursor(draft.into(), offset);
+        assert_eq!(next, expected);
+        assert!(extract_trigger_at_cursor(&next, caret, '@').is_some());
+    }
+}
+
 /// Keep just the changed row. Never rewind a whole workspace or a later edit.
 pub(super) struct TodoUndo {
     index: usize,
@@ -1475,26 +1502,10 @@ impl AgentCockpitApp {
         true
     }
 
-    #[allow(dead_code)]
-    pub(in crate::app) fn trigger_symbol(&mut self, sym: char, window: &mut Window, cx: &mut Context<Self>) {
-        self.refresh_workspace_entries(cx);
-        let current = self.prompt_input.read(cx).value().to_string();
-        let needs_new = match (&self.autocomplete, sym) {
-            (Some(AutocompleteKind::AtFiles { .. }), '@')
-            | (Some(AutocompleteKind::SlashSkills { .. }), '/') => false,
-            _ => true,
-        };
-        if needs_new {
-            let next = if current.is_empty() || current.ends_with(char::is_whitespace) {
-                format!("{current}{sym}")
-            } else {
-                format!("{current} {sym}")
-            };
-            let end = next.len();
-            self.set_composer_text_and_cursor(next, end, window, cx);
-        } else {
-            self.prompt_input.update(cx, |input, cx| input.focus(window, cx));
-        }
+    pub(in crate::app) fn trigger_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.prompt_input.read(cx);
+        let (text, caret) = mention_at_cursor(input.value().to_string(), input.cursor());
+        self.set_composer_text_and_cursor(text, caret, window, cx);
         self.refresh_autocomplete(cx);
     }
 

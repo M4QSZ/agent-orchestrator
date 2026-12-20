@@ -8,9 +8,28 @@ mod legacy_frame;
 unsafe extern "C" {
     fn cockpit_blur_sync(hwnd: isize, enable: i32);
     fn cockpit_blur_supported() -> i32;
+    fn cockpit_blur_panels(rects: *const f32);
 }
 
 static GPU_BLUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn sync_blur_panels(layout: crate::macos_glass::GlassPanelLayout) {
+    let mut rects = [0.0_f32; 8];
+    let w = layout.viewport_w.max(1.0);
+    let h = layout.viewport_h.max(1.0);
+    for (slot, panel) in rects.chunks_exact_mut(4).zip([layout.sidebar, layout.right_panel]) {
+        if let Some(p) = panel {
+            slot.copy_from_slice(&[
+                (p.x / w) as f32,
+                (p.y_top / h) as f32,
+                ((p.x + p.w) / w) as f32,
+                ((p.y_top + p.h) / h) as f32,
+            ]);
+        }
+    }
+    // The native layer copies both rectangles synchronously on the UI thread.
+    unsafe { cockpit_blur_panels(rects.as_ptr()) };
+}
 
 pub(crate) fn gpu_blur_supported() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -22,8 +41,13 @@ pub(crate) fn gpu_blur_enabled() -> bool {
 }
 
 pub(crate) fn set_gpu_blur_enabled(enabled: bool) {
-    GPU_BLUR.store(enabled && gpu_blur_supported(), std::sync::atomic::Ordering::Relaxed);
-    reapply_windows_backdrop_for_hwnd(current_main_hwnd());
+    let enabled = enabled && gpu_blur_supported();
+    let changed = GPU_BLUR.swap(enabled, std::sync::atomic::Ordering::Relaxed) != enabled;
+    let hwnd = current_main_hwnd();
+    if changed && hwnd != 0 {
+        legacy_frame::refresh_maximized_client(hwnd);
+    }
+    reapply_windows_backdrop_for_hwnd(hwnd);
 }
 
 /// Registra el AppUserModelID explícito del proceso para agrupar ícono y notificaciones en la barra de tareas.

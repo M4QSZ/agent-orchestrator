@@ -257,6 +257,18 @@ pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
     }
 }
 
+// Recalculate the Acrylic inset when toggling GPU blur while already maximized.
+pub(super) fn refresh_maximized_client(hwnd: isize) {
+    unsafe {
+        if IsZoomed(hwnd) != 0 && IsIconic(hwnd) == 0 {
+            SetWindowPos(
+                hwnd, 0, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
 fn sync_frame_style(hwnd: isize, fullscreen: bool, freshly_installed: bool) {
     unsafe {
         let style = GetWindowLongW(hwnd, GWL_STYLE);
@@ -350,7 +362,11 @@ unsafe extern "system" fn frame_proc(
                     };
                     if GetMonitorInfoW(hmon, &mut mi) != 0 {
                         let mut rect = mi.rc_work;
-                        if rect == mi.rc_monitor && rect.bottom > rect.top + 1 {
+                        // The GPU surface does not use Acrylic. Keep its last row.
+                        if !super::gpu_blur_enabled()
+                            && rect == mi.rc_monitor
+                            && rect.bottom > rect.top + 1
+                        {
                             rect.bottom -= 1;
                         }
                         let params = &mut *(lparam as *mut NcCalcSizeParams);

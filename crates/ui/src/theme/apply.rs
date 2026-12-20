@@ -249,15 +249,15 @@ impl ActivePalette {
             t
         };
         if self.is_dark {
-            let top_a = (0.50 + 0.24 * u).clamp(0.50, 0.74);
-            let bot_a = (0.44 + 0.24 * u).clamp(0.44, 0.68);
+            let top_a = (0.42 + 0.17 * u).clamp(0.42, 0.59);
+            let bot_a = (0.36 + 0.17 * u).clamp(0.36, 0.53);
             (
                 Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.08) },
                 Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
             )
         } else {
-            let top_a = (0.56 + 0.26 * u).clamp(0.56, 0.82);
-            let bot_a = (0.48 + 0.26 * u).clamp(0.48, 0.74);
+            let top_a = (0.48 + 0.20 * u).clamp(0.48, 0.68);
+            let bot_a = (0.42 + 0.20 * u).clamp(0.42, 0.62);
             (
                 Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
                 Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.50) },

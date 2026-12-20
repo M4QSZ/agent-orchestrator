@@ -797,13 +797,14 @@ impl AgentCockpitApp {
                     .gap_y_1p5()
                     .child({
                         let disp = self.space_display();
-                        // Left: Model selector (simple or advanced by space mode/override) + optional permissions & skills
+                        // Keep the actions menu first in both model picker modes.
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .flex_wrap()
                             .items_center()
                             .gap(if compact { ui_px(2.) } else { ui_px(6.) })
+                            .child(self.render_chat_actions(cx))
                             .child(if disp.advanced_model_picker {
                                 self.render_model_popover(&model, dot, compact, tight, cx)
                             } else {
@@ -812,49 +813,16 @@ impl AgentCockpitApp {
                             })
                             .when(disp.permissions_and_skills, |row| {
                                 row.child(self.render_permissions_popover(tight, cx))
-                                    .child(self.render_skills_popover(tight, cx))
                             })
                             .into_any_element()
                     })
                     .child(
-                        // Right: Uniform 26x26 circular actions (Attach · Dictate · Adaptive Send/Steer/Stop/Voice)
+                        // Right: Uniform 26x26 circular actions (Dictate · Adaptive Send/Steer/Stop/Voice)
                         h_flex()
                             .flex_shrink_0()
                             .ml_auto()
                             .items_center()
                             .gap_1p5()
-                            .child({
-                                let row_hover = pal.row_hover;
-                                let fg = cx.theme().foreground;
-                                let attach_tip: String = if cfg!(target_os = "macos") {
-                                    crate::i18n::t(
-                                        "Attach files or screenshots\nPhotos, PDFs, or text (also ⌘V or drag & drop)",
-                                        "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)",
-                                    )
-                                    .into()
-                                } else {
-                                    crate::i18n::t(
-                                        "Attach files or screenshots\nPhotos, PDFs, or text (also Ctrl+V or drag & drop)",
-                                        "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)",
-                                    )
-                                    .into()
-                                };
-                                composer_action("comp-attach-btn", &attach_tip, false)
-                                    .flex_shrink_0()
-                                    .size(ui_px(26.))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_color(muted)
-                                    .hover(move |s| s.bg(row_hover).text_color(fg))
-                                    .tooltip(move |w, cx| make_wrapped_tooltip(attach_tip.clone(), w, cx))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.attach_files_dialog(cx);
-                                    }))
-                                    .child(Icon::new(LucideIconName::Paperclip).size(ui_px(14.)))
-                            })
                             .child({
                                 let row_hover = pal.row_hover;
                                 let fg = cx.theme().foreground;

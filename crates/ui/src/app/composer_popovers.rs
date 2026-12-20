@@ -4,6 +4,97 @@ use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
+    pub(super) fn render_chat_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::i18n::t;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Action { Attach, Mention, Tasks, Skills, Rules }
+        let view = cx.entity().clone();
+        let chat = self.active_thread_ref().filter(|th| !th.is_assistant_bot).map(|th| th.id);
+        let progress = chat.map(|id| self.chat_todo_counts(id));
+        let tip = t("Chat actions", "Acciones del chat");
+        style_menu_popover(
+            Popover::new("chat-actions").anchor(Anchor::BottomLeft),
+            cx.theme().is_dark(),
+        )
+        .trigger(
+            Button::new("chat-actions-trigger")
+                .xsmall()
+                .ghost()
+                .rounded_full()
+                .size(ui_px(28.))
+                .px_0()
+                .accessibility_label(tip)
+                .tooltip(tip)
+                .child(Icon::new(LucideIconName::Plus).size(ui_px(17.))),
+        )
+        .content(move |_, window, pop_cx| {
+            let hover = crate::theme::current_palette().row_hover;
+            let muted = pop_cx.theme().muted_foreground;
+            let items = [
+                (Action::Attach, Some(LucideIconName::Paperclip), t("Attach files or images", "Adjuntar archivos o imágenes")),
+                (Action::Mention, None, t("Mention", "Mencionar")),
+                (Action::Tasks, Some(LucideIconName::List), t("Tasks", "Tareas")),
+                (Action::Skills, Some(LucideIconName::Sparkles), "Skills"),
+                (Action::Rules, Some(LucideIconName::Pin), t("Chat rules", "Reglas del chat")),
+            ];
+            v_flex()
+                .w(clamped_popover_w(240., window))
+                .gap(ui_px(2.))
+                .children(items.into_iter().enumerate().filter_map(|(ix, (action, icon, label))| {
+                    if action == Action::Tasks && chat.is_none() {
+                        return None;
+                    }
+                    let owner = view.clone();
+                    let glyph = match icon {
+                        Some(icon) => Icon::new(icon).size(ui_px(15.)).text_color(muted).into_any_element(),
+                        None => div().text_color(muted).child("@").into_any_element(),
+                    };
+                    Some(cockpit_button::keyboard_button(h_flex().id(("chat-action", ix)), label)
+                        .w_full().px_2().h(ui_px(32.)).gap_2().items_center()
+                        .rounded(crate::theme::radius::control())
+                        .cursor_pointer().hover(move |s| s.bg(hover))
+                        .child(h_flex().w(ui_px(18.)).justify_center().child(glyph))
+                        .child(div().text_xs().child(label))
+                        .when(action == Action::Tasks, |row| {
+                            row.when_some(progress.filter(|&(_, total)| total > 0), |row, (done, total)| {
+                                row.child(div().ml_auto().text_xs().text_color(muted).child(format!("{done}/{total}")))
+                            })
+                        })
+                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                            pop.dismiss(window, cx);
+                            owner.update(cx, |this, cx| {
+                                match action {
+                                    Action::Attach => this.attach_files_dialog(cx),
+                                    Action::Mention => this.trigger_mention(window, cx),
+                                    Action::Rules => this.open_chat_rules_modal(true, window, cx),
+                                    Action::Skills => {
+                                        this.modal_standalone = true;
+                                        this.active_modal = Some(ActiveModal::Skills);
+                                    }
+                                    Action::Tasks => {
+                                        let Some(id) = chat else { return };
+                                        let (_, total) = this.chat_todo_counts(id);
+                                        let open = (total > 0 && !this.chat_tasks_collapsed.contains(&id))
+                                            || this.chat_tasks_force_open.contains(&id);
+                                        if open {
+                                            this.chat_tasks_collapsed.insert(id);
+                                            this.chat_tasks_force_open.remove(&id);
+                                        } else {
+                                            this.chat_tasks_collapsed.remove(&id);
+                                            this.chat_tasks_force_open.insert(id);
+                                            if total == 0 {
+                                                this.chat_todo_input.update(cx, |i, cx| i.focus(window, cx));
+                                            }
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        })))
+                }))
+        })
+    }
+
     pub(in crate::app) fn render_permissions_popover(
         &self,
         icon_only: bool,
