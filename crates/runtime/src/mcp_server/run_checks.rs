@@ -510,10 +510,11 @@ mod tests {
     fn runs_multiple_commands_concurrently_collapses_ok_and_injects_ci() {
         let dir = std::env::temp_dir().join(format!("cockpit_run_checks_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+        let expected_ci = std::env::var("CI").unwrap_or_else(|_| "1".to_string());
         let ci_cmd = if cfg!(target_os = "windows") {
-            "if \"%CI%\"==\"1\" (exit 0) else (echo NO_CI && exit 1)"
+            format!("if \"%CI%\"==\"{expected_ci}\" (exit 0) else (echo NO_CI && exit 1)")
         } else {
-            "[ \"$CI\" = \"1\" ]"
+            format!("[ \"$CI\" = \"{expected_ci}\" ]")
         };
         let args = json!({
             "working_dir": dir.to_string_lossy(),
