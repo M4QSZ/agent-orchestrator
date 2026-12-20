@@ -2,10 +2,11 @@ use super::*;
 use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
 
 pub(super) const LABEL: &str = "Persistent · Continuar";
-const LIMIT: u8 = 8;
-const WAIT_BACKOFF_SECS: u64 = 20;
+const LIMIT: u8 = 6;
+const WAIT_BACKOFF_SECS: u64 = 45;
 const STALL_BACKOFF_SECS: u64 = 30;
-const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan. For a real blocker end with [WORK_BLOCKED].";
+const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
+const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Resume silently from the last verified step; wait for builds/tests/subagents inside this turn. Record progress only in the task plan; emit visible chat text ONLY when all tasks are done (final summary) or on a real blocker ([WORK_BLOCKED]).";
 
 pub(super) struct Progress {
     run: AgentId,
@@ -78,17 +79,25 @@ fn looks_like_wait_only(text: &str, has_file_changes: bool) -> bool {
     [
         "esperando ",
         "en espera",
+        "en cola",
+        "en ejecución",
+        "en ejecucion",
         "compilando ",
-        "terminando cargo",
-        "terminando la compilación",
-        "terminando la compilacion",
+        "re-compilando",
+        "recompilando",
+        "terminando ",
         "compilación en curso",
         "compilacion en curso",
         "ejecutando --verify",
         "ejecutando --build",
+        "ejecutando captura",
+        "ejecutando target/",
         "waiting for",
         "still running",
         "still compiling",
+        "running tests",
+        "in queue",
+        "queued ",
         "polling ",
         "checking status",
         "corriendo verificación",
@@ -179,6 +188,7 @@ impl AgentCockpitApp {
         remote: bool,
         continuing: bool,
         read_once: bool,
+        is_fresh_turn: bool,
     ) -> String {
         let previous = self.persistent_runs.remove(&id);
         let Some(th) = self.threads.iter().find(|t| t.id == id) else {
@@ -193,12 +203,16 @@ impl AgentCockpitApp {
             return String::new();
         };
         let mut context = String::new();
-        if !space.rules.trim().is_empty() {
+        if (is_fresh_turn || !continuing) && !space.rules.trim().is_empty() {
             context.push_str("\n\n[Space instructions]\n");
             context.push_str(space.rules.trim());
         }
         if !read_once && persistent_enabled && !marathon_active {
-            context.push_str(INSTRUCTIONS);
+            if !is_fresh_turn && continuing {
+                context.push_str(INSTRUCTIONS_CONTINUATION);
+            } else {
+                context.push_str(INSTRUCTIONS);
+            }
             let mut state = previous.filter(|_| continuing).unwrap_or(Progress {
                 run,
                 steps: 0,
@@ -256,9 +270,9 @@ impl AgentCockpitApp {
         let model = self.thread_model(id);
         let effort = routing::thread_effort(th);
         let prompt_text = if delay_secs > 0 {
-            "Continue the current request from the last verified step. Wait for any running builds, tests, or subagents inside this turn (e.g., delegate_status with wait_secs) instead of ending early with [CONTINUE_WORK]. Finish pending work within the original scope, verify results and update the plan. Stop if complete or blocked."
+            "Continue silently from the last verified step. Wait for any running builds, tests, or subagents inside this turn (e.g., delegate_status with wait_secs) instead of ending early. Record progress only in the task plan; emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]."
         } else {
-            "Continue the current request from the last verified step. Finish pending work within the original scope, verify results and update the plan. Stop if complete or blocked."
+            "Continue silently from the last verified step. Finish pending work within scope, verify results and update the task plan. Emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]."
         };
         let th = self.threads.iter_mut().find(|t| t.id == id).unwrap();
         if delay_secs > 0 {
@@ -347,5 +361,26 @@ mod tests {
             "Fase 1 lista.\nCorregidos 2 detalles; terminando la compilación.\nEjecutando --verify."
         );
         assert!(looks_like_wait_only(multi, true));
+    }
+
+    #[test]
+    fn wait_only_detects_queue_and_recompile_chatter() {
+        assert!(looks_like_wait_only(
+            "En cola: target/b2-repeat-tests.log.",
+            false
+        ));
+        assert!(looks_like_wait_only(
+            "Bloque 2 re-compilando con inertia-ir actualizado.",
+            true
+        ));
+        assert!(looks_like_wait_only(
+            "qa_sculpt_repeat.py multiproc en ejecución.",
+            false
+        ));
+        assert!(!looks_like_wait_only(
+            "Bloque 2 OK · 8/8 Rust · E2E 4.01x.",
+            true
+        ));
+        assert!(INSTRUCTIONS_CONTINUATION.len() < INSTRUCTIONS.len() / 2);
     }
 }

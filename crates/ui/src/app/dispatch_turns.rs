@@ -532,7 +532,14 @@ impl AgentCockpitApp {
         let thread_access = if read_once { PermissionProfile::SafeReadOnly }
             else { self.threads[t_ix].permission_profile };
         let run_id = AgentId::new();
-        let space_context = self.local_space_context(thread_id, run_id, from_remote, continuing, read_once);
+        let space_context = self.local_space_context(
+            thread_id,
+            run_id,
+            from_remote,
+            continuing,
+            read_once,
+            native_resume.is_none(),
+        );
         let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         base_env.push(("COCKPIT_COORDINATOR".into(), if coordinating { "1" } else { "0" }.into()));
