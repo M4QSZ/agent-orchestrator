@@ -769,10 +769,23 @@ fn parse_execute_op(
                 .is_some_and(|act| matches!(act, "get" | "delegate_status"));
             has_bg_id || is_task_action
         });
+        let looks_like_app_status = !looks_like_bg_task
+            && nested_args.is_some_and(|a| {
+                a.get("ops").is_none()
+                    && a.get("steps").is_none()
+                    && (a
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .is_some_and(|act| act.eq_ignore_ascii_case("status"))
+                        || a.get("detail").and_then(Value::as_bool).is_some()
+                        || a.get("include_live_usage").is_some())
+            });
         let hint = if looks_like_bg_task {
             " Hint: to poll background jobs (`bg-*`) or task checklists, use `tool: \"cockpit_tasks\"`."
+        } else if looks_like_app_status {
+            " Hint: to inspect Cockpit accounts, quotas or models, use `tool: \"cockpit_app_status\"` (e.g. `{\"tool\":\"cockpit_app_status\",\"args\":{\"detail\":true}}`)."
         } else {
-            ""
+            " Hint: pass the target operation name directly in `tool` (e.g. `cockpit_app_status`, `cockpit_tasks`, `fs_read_range`) instead of nesting `cockpit_execute`."
         };
         return Err(format!(
             "Recursion blocked: nested `{tool}` is forbidden inside `cockpit_execute` (op #{idx}).{hint}"
@@ -1089,6 +1102,16 @@ mod codemode_tests {
         let rec_bg_txt = rec_bg_hint["content"][0]["text"].as_str().unwrap();
         assert!(rec_bg_txt.contains("Recursion blocked"));
         assert!(rec_bg_txt.contains("cockpit_tasks"));
+
+        let rec_status_hint = call_tool(
+            "cockpit_execute",
+            &json!({ "tool": "cockpit_execute", "args": { "action": "status", "detail": true } }),
+            false,
+        );
+        assert_eq!(rec_status_hint["isError"], true);
+        let rec_status_txt = rec_status_hint["content"][0]["text"].as_str().unwrap();
+        assert!(rec_status_txt.contains("Recursion blocked"));
+        assert!(rec_status_txt.contains("cockpit_app_status"));
 
         // Error handling: default stops on first error; continue_on_error:true runs remaining ops.
         let missing = dir.path().join("nope.txt");

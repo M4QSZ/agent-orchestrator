@@ -124,7 +124,7 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "tool": {"type": "string"},
+                    "tool": {"type": "string", "description": "Op name (never cockpit_execute)"},
                     "args": {"type": "object", "additionalProperties": true},
                     "ops": {
                         "type": "array",

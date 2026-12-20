@@ -725,3 +725,45 @@ fn codex_workspace_routing_and_gateway_errors_humanize_as_network() {
         assert_eq!(summary.tag, "Red / Conexión", "{msg}");
     }
 }
+
+#[test]
+fn codemode_recursion_and_windows_missing_window_recover_and_classify_cleanly() {
+    let mut rec = sample_entry();
+    rec.category = Category::Agent;
+    rec.tool = Some("cockpit/cockpit_execute".into());
+    rec.message =
+        "Recursion blocked: nested `cockpit_execute` is forbidden inside `cockpit_execute` (op #0)."
+            .into();
+    assert_eq!(reclassify(&rec), Some(Category::Agent));
+    assert_eq!(recovery::for_entry(&rec), Some(recovery::Recovery::CodeModeRecursion));
+    let rec_summary = humanize_entry(&rec);
+    assert_eq!(rec_summary.tag, "Code Mode · Recursión");
+    assert!(rec_summary.hint.contains("cockpit_app_status"));
+    assert!(format_compact_report(&[rec]).contains("cockpit_app_status"));
+
+    let mut win_miss = sample_entry();
+    win_miss.category = Category::Agent;
+    win_miss.tool = Some("cockpit/cockpit_execute".into());
+    win_miss.message = "idx\tid\ttool\tstatus\tchars\tpreview\n0\t-\tpc_ui_tree\terr\t270\tNo matching visible window for 'Cockpit Demo'. Open windows: [Herramienta Recortes]".into();
+    assert_eq!(reclassify(&win_miss), None);
+    assert_eq!(recovery::for_entry(&win_miss), Some(recovery::Recovery::DesktopWindow));
+    assert_eq!(humanize_entry(&win_miss).tag, "Escritorio · Ventana");
+
+    // Action failures (`pc_act`) and real UIA/COM/permission failures remain visible.
+    assert_eq!(
+        classify(
+            "cockpit",
+            "pc_act",
+            "No matching visible window for 'Cockpit Demo'."
+        ),
+        Some(Category::Agent)
+    );
+    assert_eq!(
+        classify(
+            "cockpit",
+            "pc_ui_tree",
+            "No se pudo crear IUIAutomation COM: E_FAIL"
+        ),
+        Some(Category::Agent)
+    );
+}

@@ -687,9 +687,25 @@ pub(super) fn focus_window(query: &str) -> Result<String, String> {
     crate::pc_overlay::begin_pc_action(&format!("Enfocando {}", query.trim()))?;
     let wins = list_windows();
     let target = wins
-        .into_iter()
+        .iter()
         .find(|w| w.title.to_ascii_lowercase().contains(&q))
-        .ok_or_else(|| format!("No visible window matching `{query}`"))?;
+        .cloned()
+        .ok_or_else(|| {
+            let open_sample: Vec<&str> = wins
+                .iter()
+                .map(|w| w.title.as_str())
+                .filter(|t| !t.trim().is_empty())
+                .take(8)
+                .collect();
+            if open_sample.is_empty() {
+                format!("No visible window matching `{query}` (no visible windows found).")
+            } else {
+                format!(
+                    "No visible window matching `{query}`. Open windows: [{}]. Pass a matching substring or call `pc_list_windows`.",
+                    open_sample.join(" | ")
+                )
+            }
+        })?;
     unsafe {
         let hwnd = target.hwnd as *mut c_void;
         if target.minimized {

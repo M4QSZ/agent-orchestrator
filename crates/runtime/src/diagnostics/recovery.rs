@@ -13,6 +13,7 @@ pub(crate) enum Recovery {
     DriveItem,
     ConnectorApproval,
     BrowserHost,
+    CodeModeRecursion,
     DesktopWindow,
     ImageQuota,
     OpenCodeSession,
@@ -85,11 +86,22 @@ impl Recovery {
         if tool == "cua_repl/js" && cause.contains("browser access host is unavailable") {
             return Some(Self::BrowserHost);
         }
+        if matches!(tool, "cockpit/cockpit_execute" | "cockpit/cockpit_batch")
+            && cause.contains("recursion blocked")
+        {
+            return Some(Self::CodeModeRecursion);
+        }
         if matches!(
             tool,
-            "cockpit/pc_focus_window" | "cockpit/pc_ui_tree" | "cockpit/pc_act"
+            "cockpit/pc_focus_window"
+                | "cockpit/pc_ui_tree"
+                | "cockpit/pc_act"
+                | "cockpit/cockpit_execute"
+                | "cockpit/cockpit_batch"
         ) && (cause.contains("no se encontró la ventana")
-            || cause.contains("no se pudo activar la aplicación"))
+            || cause.contains("no se pudo activar la aplicación")
+            || cause.contains("no matching visible window")
+            || cause.contains("no visible window matching"))
         {
             return Some(Self::DesktopWindow);
         }
@@ -274,6 +286,11 @@ impl Recovery {
                 "Computer Use · Conexión",
                 "El servicio de acceso al navegador no está disponible",
                 "Verifica la conexión antes de recuperar la pestaña y leer su estado. No reintentes el canal desde node_repl. Para una ventana local autorizada usa pc_ui_tree.",
+            ),
+            Self::CodeModeRecursion => (
+                "Code Mode · Recursión",
+                "Se intentó anidar cockpit_execute dentro de sí mismo",
+                "Pasa la operación real directamente en `tool` (p. ej. `cockpit_app_status`, `cockpit_tasks`, `fs_read_range`) sin volver a envolverla en `cockpit_execute`.",
             ),
             Self::DesktopWindow => (
                 "Escritorio · Ventana",
@@ -524,6 +541,7 @@ pub(crate) fn append_recovery(result: &mut serde_json::Value, pc: bool) {
                     | Recovery::ConnectorApproval
                     | Recovery::ImageQuota
                     | Recovery::Canva(_)
+                    | Recovery::CodeModeRecursion
                     | Recovery::OpenCodeSession
                     | Recovery::BrowserPath
                     | Recovery::BrowserFileProtocol

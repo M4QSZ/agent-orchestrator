@@ -308,6 +308,16 @@ fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> b
     {
         return true;
     }
+    if matches!(
+        tool_lc.as_str(),
+        "pc_ui_tree" | "pc_focus_window" | "cockpit_execute" | "cockpit_batch"
+    ) && !contains(message, "\tpc_act\t")
+        && (contains(message, "no matching visible window")
+            || contains(message, "no visible window matching")
+            || contains(message, "no se encontró la ventana solicitada"))
+    {
+        return true;
+    }
     let is_cockpit_fs_or_exec = matches!(
         tool_lc.as_str(),
         "fs_read_range"

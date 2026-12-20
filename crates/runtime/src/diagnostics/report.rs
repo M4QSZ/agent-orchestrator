@@ -509,6 +509,8 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
         ));
         if g.tag.starts_with("Computer Use ·")
             || g.tag.starts_with("Canva ·")
+            || g.tag.starts_with("Code Mode ·")
+            || g.tag.starts_with("Escritorio ·")
             || g.tag.starts_with("Navegador ·")
             || g.tag.starts_with("GitHub ·")
             || matches!(
