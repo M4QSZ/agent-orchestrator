@@ -227,6 +227,32 @@ impl ActivePalette {
         }
     }
 
+    /// Shared Liquid Glass lens for both floating side panels on Windows & Linux: a gentle
+    /// luminous lift over the SAME continuous window backdrop used by the chat (no cutouts),
+    /// so left sidebar and right drawer read as identical glass with a crisp specular rim.
+    fn simulated_lens_stops(&self, t: f32) -> (Rgba, Rgba) {
+        let u = if cfg!(target_os = "windows") {
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            t
+        };
+        if self.is_dark {
+            let top_a = (0.07 + 0.07 * u).clamp(0.07, 0.14);
+            let bot_a = (0.02 + 0.04 * u).clamp(0.02, 0.06);
+            (
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.55) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.30) },
+            )
+        } else {
+            let top_a = (0.16 + 0.12 * u).clamp(0.16, 0.28);
+            let bot_a = (0.06 + 0.08 * u).clamp(0.06, 0.14);
+            (
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.90) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.60) },
+            )
+        }
+    }
+
     /// Material de vidrio líquido para la barra lateral izquierda flotante:
     /// combina el desenfoque nativo del SO con un brillo especular superior sutil en todo `20%..=95%`.
     pub(crate) fn glass_sidebar_bg(&self) -> Background {
@@ -250,28 +276,7 @@ impl ActivePalette {
                     )
                 }
             } else {
-                // Punched-out Liquid Glass lens over live Acrylic/compositor blur (1:1 macOS depth):
-                // bright, crystal-clear floating glass contrasting with the deeper chat canvas.
-                let u = if cfg!(target_os = "windows") {
-                    t * t * (3.0 - 2.0 * t)
-                } else {
-                    t
-                };
-                if self.is_dark {
-                    let top_a = (0.10 + 0.24 * u).clamp(0.10, 0.34);
-                    let bot_a = (0.04 + 0.20 * u).clamp(0.04, 0.24);
-                    (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.06) },
-                    )
-                } else {
-                    let top_a = (0.20 + 0.26 * u).clamp(0.20, 0.46);
-                    let bot_a = (0.10 + 0.24 * u).clamp(0.10, 0.34);
-                    (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.36) },
-                    )
-                }
+                self.simulated_lens_stops(t)
             };
             linear_gradient(
                 165.,
@@ -306,27 +311,7 @@ impl ActivePalette {
                     )
                 }
             } else {
-                // Punched-out Liquid Glass lens for right panels (+0.03 alpha over sidebar for crisp code/diff).
-                let u = if cfg!(target_os = "windows") {
-                    t * t * (3.0 - 2.0 * t)
-                } else {
-                    t
-                };
-                if self.is_dark {
-                    let top_a = (0.13 + 0.24 * u).clamp(0.13, 0.37);
-                    let bot_a = (0.07 + 0.20 * u).clamp(0.07, 0.27);
-                    (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.06) },
-                    )
-                } else {
-                    let top_a = (0.24 + 0.26 * u).clamp(0.24, 0.50);
-                    let bot_a = (0.14 + 0.24 * u).clamp(0.14, 0.38);
-                    (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.36) },
-                    )
-                }
+                self.simulated_lens_stops(t)
             };
             linear_gradient(
                 165.,

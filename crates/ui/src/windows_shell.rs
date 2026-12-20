@@ -297,13 +297,10 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
-fn is_windows_glass_enabled() -> bool {
-    LAST_WIN_GLASS_CFG
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .is_some_and(|(glass, _, _, _, _)| glass)
-}
+/// True on Windows 10 where DWM has no native corner preference and Cockpit rounds the
+/// window through a GDI region.
+static LEGACY_ROUNDED_CORNERS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
     #[link(name = "dwmapi")]
@@ -329,12 +326,13 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
         );
         // Unsupported attribute on Windows 10 (returns E_INVALIDARG or negative HRESULT).
         // Never set a GDI region on Windows 11 where DWMWA_WINDOW_CORNER_PREFERENCE succeeds.
-        // Also never set a GDI `SetWindowRgn` on Windows 10 while WCA Acrylic glass is active:
-        // Windows 10's `ACCENT_ENABLE_ACRYLICBLURBEHIND` ignores `SetWindowRgn` and paints its
-        // translucent blur across the full rectangular HWND, exposing 4 square glass triangles
-        // outside the rounded GDI clip.
-        if hr < 0 {
-            legacy_frame::clip_legacy_window(hwnd, fullscreen || is_windows_glass_enabled());
+        // Windows 10 always keeps the rounded GDI `SetWindowRgn` clip; its glass uses
+        // `ACCENT_ENABLE_BLURBEHIND` (which honours the window region) instead of Acrylic
+        // (which ignores it and leaves 4 square translucent corner wedges).
+        let legacy = hr < 0;
+        LEGACY_ROUNDED_CORNERS.store(legacy, std::sync::atomic::Ordering::Relaxed);
+        if legacy {
+            legacy_frame::clip_legacy_window(hwnd, fullscreen);
         }
     }
 }
@@ -431,7 +429,9 @@ fn apply_windows_backdrop_inner(
     const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Official Win11 22621+ Desktop Acrylic backdrop
     const WCA_ACCENT_POLICY: u32 = 19;
     const ACCENT_DISABLED: u32 = 0;
+    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    const ACCENT_FLAG_GRADIENT_TINT: u32 = 2;
 
     let dark_val: u32 = u32::from(is_dark);
     let border_default: u32 = DWMWA_COLOR_DEFAULT;
@@ -543,7 +543,12 @@ fn apply_windows_backdrop_inner(
                 let smooth_t = t * t * (3.0 - 2.0 * t);
                 let wca_alpha = ((14.0 + 82.0 * smooth_t).round() as u32).clamp(0x0E, 0x60);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
-                apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
+                if LEGACY_ROUNDED_CORNERS.load(std::sync::atomic::Ordering::Relaxed) {
+                    // Win10: Gaussian blur-behind is clipped by the rounded window region.
+                    apply_wca(ACCENT_ENABLE_BLURBEHIND, ACCENT_FLAG_GRADIENT_TINT, abgr);
+                } else {
+                    apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
+                }
             } else {
                 apply_wca(ACCENT_DISABLED, 0, 0);
             }

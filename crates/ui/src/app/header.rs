@@ -81,7 +81,9 @@ impl AgentCockpitApp {
 
         let active_chat_title = thread
             .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
-            .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
+            .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat")
+            .map(|t| short_header_title(&t))
+            .filter(|t| !t.is_empty());
 
         let pal = crate::theme::current_palette();
         let is_compact = chat_area_w < 540.0;
@@ -196,7 +198,7 @@ impl AgentCockpitApp {
                         let breadcrumb_cap = if is_compact {
                             (chat_area_w * 0.44).clamp(110.0, 200.0)
                         } else {
-                            (chat_area_w * 0.56).clamp(180.0, 420.0)
+                            (chat_area_w * 0.40).clamp(180.0, 320.0)
                         };
                         row.child(
                             h_flex()
@@ -259,8 +261,9 @@ impl AgentCockpitApp {
                                         )
                                         .child(
                                             div()
-                                                .flex_1()
+                                                .flex_shrink_0()
                                                 .min_w_0()
+                                                .max_w(ui_px(160.))
                                                 .truncate()
                                                 .text_color(gpui::Hsla { alpha: 0.88, ..cx.theme().foreground })
                                                 .child(title),
@@ -595,4 +598,55 @@ impl AgentCockpitApp {
             .into_any_element()
     }
 
+}
+
+/// Compact 2-3 word header label for the active chat (e.g. "ademas de esto…") so the floating
+/// titlebar breadcrumb never spills over the conversation with a full sentence.
+pub(in crate::app) fn short_header_title(title: &str) -> String {
+    const MAX_WORDS: usize = 3;
+    const MAX_CHARS: usize = 24;
+    let words: Vec<&str> = title
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut out = String::new();
+    let mut taken = 0;
+    for w in &words {
+        if taken == MAX_WORDS {
+            break;
+        }
+        let extra = if out.is_empty() { 0 } else { 1 } + w.chars().count();
+        if taken > 0 && out.chars().count() + extra > MAX_CHARS {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+        taken += 1;
+    }
+    if out.chars().count() > MAX_CHARS {
+        out = out.chars().take(MAX_CHARS).collect();
+    }
+    if taken < words.len() || out.chars().count() < words.first().map_or(0, |w| w.chars().count()) {
+        out.push('…');
+    }
+    out
+}
+
+#[cfg(test)]
+mod short_title_tests {
+    use super::short_header_title;
+
+    #[test]
+    fn header_title_is_compact() {
+        assert_eq!(
+            short_header_title("ademas de esto () veo que las conversaciones se estan perdiendo"),
+            "ademas de esto…"
+        );
+        assert_eq!(short_header_title("Bases estructurales"), "Bases estructurales");
+        assert_eq!(short_header_title("  ()  "), "");
+        assert!(short_header_title("Supercalifragilisticoespialidoso extra").chars().count() <= 25);
+    }
 }

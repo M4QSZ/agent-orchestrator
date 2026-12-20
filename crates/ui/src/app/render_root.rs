@@ -520,7 +520,6 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
         };
 
-        let glass_panel_r = crate::theme::radius::PANEL;
         let live_sidebar_card: preview_panel::LiveGlassBounds =
             std::rc::Rc::new(std::cell::Cell::new(None));
         let live_sidebar_clip: preview_panel::LiveGlassBounds =
@@ -744,24 +743,10 @@ impl Render for AgentCockpitApp {
             }))
             .when(!native_glass, |d| {
                 if chat_translucent {
-                    // Punch frame-exact GPU-antialiased rounded holes behind floating sidebar &
-                    // right panel cards (1:1 parity with macOS `CAShapeLayer`) so live Acrylic /
-                    // compositor blur shines unobstructed through their luminous Liquid Glass lenses.
-                    let mut live_holes: Vec<preview_panel::LiveGlassHole> = Vec::with_capacity(2);
-                    if !sidebar_overlay && show_sidebar_inner {
-                        live_holes.push(preview_panel::LiveGlassHole {
-                            card: std::rc::Rc::clone(&live_sidebar_card),
-                            clip: Some(std::rc::Rc::clone(&live_sidebar_clip)),
-                            radius_logical: glass_panel_r,
-                        });
-                    }
-                    if show_right_panel_inner {
-                        live_holes.push(preview_panel::LiveGlassHole {
-                            card: std::rc::Rc::clone(&live_right_card),
-                            clip: Some(std::rc::Rc::clone(&live_right_clip)),
-                            radius_logical: glass_panel_r,
-                        });
-                    }
+                    // One continuous translucent canvas behind chat AND floating panels (no punched
+                    // holes) so sidebars and the right drawer share the exact same backdrop tint;
+                    // their Liquid Glass lens (lift + sheen + rim) is layered on top of it.
+                    let live_holes: Vec<preview_panel::LiveGlassHole> = Vec::new();
                     self.with_glass_cutout_backdrop_live(
                         d,
                         bg_full_glass.into(),

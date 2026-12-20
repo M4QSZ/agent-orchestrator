@@ -129,14 +129,28 @@ pub(crate) fn liquid_glass_specular_rim(
     is_dark: bool,
     outer_radius_logical: f32,
 ) -> gpui::Div {
-    use gpui::{ParentElement as _, Styled as _, canvas, div, px, rgba};
+    use gpui::{ParentElement as _, Styled as _, canvas, div, linear_color_stop, linear_gradient, px, rgba};
     let inner_r = concentric_radius(outer_radius_logical, 1.0);
-    let inner_bevel = if is_dark { rgba(0xffffff1a) } else { rgba(0xffffff58) };
-    let top_stroke = if is_dark { rgba(0xffffff6c) } else { rgba(0xffffffe0) };
-    let bot_stroke = if is_dark { rgba(0xffffff28) } else { rgba(0xffffff84) };
+    let inner_bevel = if is_dark { rgba(0xffffff22) } else { rgba(0xffffff70) };
+    let top_stroke = if is_dark { rgba(0xffffff8c) } else { rgba(0xfffffff0) };
+    let bot_stroke = if is_dark { rgba(0xffffff30) } else { rgba(0xffffff90) };
+    let corner_glint = if is_dark { rgba(0xffffff14) } else { rgba(0xffffff4c) };
+    let clear = rgba(0x00000000);
     div()
         .absolute()
         .inset_0()
+        // Diagonal top-left specular glint (macOS Liquid Glass light source), fading by 40%.
+        .child(
+            div()
+                .absolute()
+                .inset(px(1.))
+                .rounded(inner_r)
+                .bg(linear_gradient(
+                    135.,
+                    linear_color_stop(corner_glint, 0.0),
+                    linear_color_stop(clear, 0.4),
+                )),
+        )
         // Soft luminous inner bevel (1px inset) rounded concentrically to match the card
         .child(
             div()
