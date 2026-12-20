@@ -44,126 +44,23 @@ pub(crate) fn settings_surface(card: gpui::Div) -> gpui::Div {
     )
 }
 
-/// GPU-rendered top specular lens sheen for Liquid Glass floating cards on Windows 10/11 & Linux.
-/// Placed behind card content (non-interactive) to replicate the subtle curved-glass catch-light
-/// of macOS `NSGlassEffectView` without obscuring text or blocking pointer events.
+/// GPU-rendered subtle top specular lens sheen for Liquid Glass floating cards on Windows & Linux.
+/// Placed behind card content (non-interactive) to add gentle depth without hard borders or seams.
 pub(crate) fn liquid_glass_specular_sheen(is_dark: bool) -> gpui::Div {
-    use gpui::{ParentElement as _, Styled as _, div, linear_color_stop, linear_gradient, rgba};
-    let top = if is_dark { rgba(0xffffff1a) } else { rgba(0xffffff62) };
-    let mid = if is_dark { rgba(0xffffff06) } else { rgba(0xffffff1c) };
+    use gpui::{Styled as _, div, linear_color_stop, linear_gradient, rgba};
+    let top = if is_dark { rgba(0xffffff10) } else { rgba(0xffffff48) };
     let clear = rgba(0x00000000);
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .h(crate::readability::ui_px(56.))
+        .h(crate::readability::ui_px(48.))
         .bg(linear_gradient(
             180.,
             linear_color_stop(top, 0.0),
             linear_color_stop(clear, 1.0),
         ))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(crate::readability::ui_px(24.))
-                .bg(linear_gradient(
-                    135.,
-                    linear_color_stop(mid, 0.0),
-                    linear_color_stop(clear, 1.0),
-                )),
-        )
-}
-
-/// GPU-rendered refractive rim & inner bevel for Liquid Glass floating cards on Windows 10/11 & Linux.
-/// Non-interactive (zero hitboxes) so all clicks and drags pass through unimpeded.
-pub(crate) fn liquid_glass_specular_rim(is_dark: bool, radius: gpui::Pixels) -> gpui::Div {
-    use gpui::{ParentElement as _, Styled as _, div, linear_color_stop, linear_gradient, px, rgba};
-    let clear = rgba(0x00000000);
-    let top_peak = if is_dark { rgba(0xffffff74) } else { rgba(0xffffffd8) };
-    let top_edge = if is_dark { rgba(0xffffff18) } else { rgba(0xffffff44) };
-    let bot_peak = if is_dark { rgba(0xffffff2c) } else { rgba(0xffffff84) };
-    let side_peak = if is_dark { rgba(0xffffff30) } else { rgba(0xffffff70) };
-    let inner_bevel = if is_dark { rgba(0xffffff18) } else { rgba(0xffffff4c) };
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(radius)
-        .overflow_hidden()
-        // Soft luminous inner bevel (1px inset) for physical glass thickness
-        .child(
-            div()
-                .absolute()
-                .inset(px(1.))
-                .rounded((radius - px(1.)).max(px(0.)))
-                .border_1()
-                .border_color(inner_bevel),
-        )
-        // Bright top specular catch-light bar (two mirrored halves peaking near top-center-left)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(1.))
-                .flex()
-                .child(
-                    div().w_1_2().h_full().bg(linear_gradient(
-                        90.,
-                        linear_color_stop(top_edge, 0.0),
-                        linear_color_stop(top_peak, 1.0),
-                    )),
-                )
-                .child(
-                    div().w_1_2().h_full().bg(linear_gradient(
-                        90.,
-                        linear_color_stop(top_peak, 0.0),
-                        linear_color_stop(top_edge, 1.0),
-                    )),
-                ),
-        )
-        // Subtle left-edge refractive catch-light fading smoothly down the card
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .bottom_0()
-                .w(px(1.))
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(side_peak, 0.0),
-                    linear_color_stop(clear, 0.65),
-                )),
-        )
-        // Soft bottom caustic reflection rim
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .h(px(1.))
-                .flex()
-                .child(
-                    div().w_1_2().h_full().bg(linear_gradient(
-                        90.,
-                        linear_color_stop(clear, 0.0),
-                        linear_color_stop(bot_peak, 1.0),
-                    )),
-                )
-                .child(
-                    div().w_1_2().h_full().bg(linear_gradient(
-                        90.,
-                        linear_color_stop(bot_peak, 0.0),
-                        linear_color_stop(clear, 1.0),
-                    )),
-                ),
-        )
 }
 
 pub(crate) const HEADER_INSET: f32 = 14.;

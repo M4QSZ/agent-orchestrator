@@ -105,7 +105,7 @@ impl AgentCockpitApp {
             .pl(ui_px(left_gutter))
             .pr(ui_px(right_gutter))
             .when(turn_ix == 0, |row| {
-                row.pt(ui_px(if has_top_tasks_bar { 10. } else { 62. }))
+                row.pt(ui_px(if has_top_tasks_bar { 8. } else { 14. }))
             })
             .when(turn_ix + 1 < total_turns, |row| {
                 let base = match (crate::readability::compact(), turn.is_user) {

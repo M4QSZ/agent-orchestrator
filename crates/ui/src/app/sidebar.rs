@@ -159,9 +159,6 @@ impl AgentCockpitApp {
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
-            .when(simulated_glass, |card| {
-                card.shadow(floating_card_shadow(is_dark, false))
-            })
             .overflow_hidden()
             .when(simulated_glass, |card| {
                 card.child(crate::theme::controls::liquid_glass_specular_sheen(is_dark))
@@ -186,30 +183,37 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap(ui_px(ICON_GAP))
-                                .window_control_area(gpui::WindowControlArea::Drag)
+                                .gap(ui_px(7.))
                                 .child(
-                                    div()
+                                    h_flex()
                                         .flex_shrink_0()
-                                        .size(ui_px(NAV_ICON))
-                                        .flex()
                                         .items_center()
-                                        .justify_center()
+                                        .gap(ui_px(ICON_GAP))
+                                        .window_control_area(gpui::WindowControlArea::Drag)
                                         .child(
-                                            Icon::empty()
-                                                .data(COCKPIT_LOGO_SVG)
-                                                .size(ui_px(NAV_ICON))
+                                            div()
                                                 .flex_shrink_0()
-                                                .text_color(cx.theme().foreground),
+                                                .size(ui_px(NAV_ICON))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    Icon::empty()
+                                                        .data(COCKPIT_LOGO_SVG)
+                                                        .size(ui_px(NAV_ICON))
+                                                        .flex_shrink_0()
+                                                        .text_color(cx.theme().foreground),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(14.))
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(cx.theme().foreground)
+                                                .child("Cockpit"),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(14.))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(cx.theme().foreground)
-                                        .child("Cockpit"),
-                                ),
+                                .child(self.render_space_switcher(cx)),
                         )
                     })
                     .child(
@@ -366,7 +370,9 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(cx.theme().foreground)
                                     .child("Cockpit"),
-                            ),
+                            )
+                            .child(div().flex_1())
+                            .child(self.render_space_switcher(cx)),
                     )
                 })
                 .when(!left_traffic_inset, |sb| {
@@ -377,15 +383,6 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(
-                        // Active Space switcher at the top of the sidebar (parent of projects & chats)
-                        h_flex()
-                            .w_full()
-                            .px(ui_px(BODY_INSET))
-                            .pb(ui_px(PILL_GAP))
-                            .items_center()
-                            .child(self.render_space_switcher(cx)),
-                    )
                     .child(
                         // New chat
                         h_flex()
@@ -1471,9 +1468,6 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.render_sidebar_footer(is_fullscreen, cx))
-            })
-            .when(simulated_glass, |card| {
-                card.child(crate::theme::controls::liquid_glass_specular_rim(is_dark, panel_radius))
             })
     }
 

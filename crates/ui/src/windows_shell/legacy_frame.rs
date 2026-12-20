@@ -156,7 +156,8 @@ pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
             return;
         }
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        let diameter = ((GetDpiForWindow(hwnd).max(96) * 16 + 48) / 96) as i32;
+        // Concentric 24px radius (48px ellipse diameter at 96 DPI) matching floating PANEL = 20px + 8px margin.
+        let diameter = ((GetDpiForWindow(hwnd).max(96) * 48 + 48) / 96) as i32;
         if w <= 0 || h <= 0 || cache.get() == Some((w, h, diameter)) {
             return;
         }

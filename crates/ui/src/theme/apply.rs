@@ -250,24 +250,26 @@ impl ActivePalette {
                     )
                 }
             } else {
+                // Elevated frosted glass layer over the continuous window backdrop (no cutouts):
+                // gentle translucent lift so the blurred desktop remains seamless across the whole window.
                 let u = if cfg!(target_os = "windows") {
                     t * t * (3.0 - 2.0 * t)
                 } else {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.14 + 0.30 * u).clamp(0.14, 0.44);
-                    let bot_a = (0.08 + 0.26 * u).clamp(0.08, 0.34);
+                    let top_a = (0.07 + 0.15 * u).clamp(0.07, 0.22);
+                    let bot_a = (0.04 + 0.11 * u).clamp(0.04, 0.15);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.05) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.26) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
                     )
                 } else {
-                    let top_a = (0.22 + 0.30 * u).clamp(0.22, 0.52);
-                    let bot_a = (0.14 + 0.28 * u).clamp(0.14, 0.42);
+                    let top_a = (0.20 + 0.26 * u).clamp(0.20, 0.46);
+                    let bot_a = (0.12 + 0.22 * u).clamp(0.12, 0.34);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.68) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
                     )
                 }
             };
@@ -304,24 +306,25 @@ impl ActivePalette {
                     )
                 }
             } else {
+                // Elevated frosted glass layer over the continuous window backdrop (+0.02 alpha over sidebar).
                 let u = if cfg!(target_os = "windows") {
                     t * t * (3.0 - 2.0 * t)
                 } else {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.17 + 0.30 * u).clamp(0.17, 0.47);
-                    let bot_a = (0.11 + 0.26 * u).clamp(0.11, 0.37);
+                    let top_a = (0.09 + 0.16 * u).clamp(0.09, 0.25);
+                    let bot_a = (0.06 + 0.12 * u).clamp(0.06, 0.18);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.05) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.26) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
                     )
                 } else {
-                    let top_a = (0.25 + 0.30 * u).clamp(0.25, 0.55);
-                    let bot_a = (0.17 + 0.28 * u).clamp(0.17, 0.45);
+                    let top_a = (0.23 + 0.26 * u).clamp(0.23, 0.49);
+                    let bot_a = (0.15 + 0.22 * u).clamp(0.15, 0.37);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.68) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
                     )
                 }
             };

@@ -580,7 +580,7 @@ impl AgentCockpitApp {
                 d.bg(cx.theme().background)
             })
             .items_stretch()
-            .when(split_peer.is_some(), |row| row.pt(ui_px(45.)))
+            .when(split_peer.is_some(), |row| row.pt(ui_px(4.)))
             .when_some(split_peer, |row, peer| {
                 row.child(self.render_split_companion_pane(peer, cx))
             })
@@ -674,8 +674,8 @@ impl AgentCockpitApp {
                                             .relative()
                                             .w_full()
                                             .flex_shrink_0()
-                                            // Keep the perched pet banner cleanly below the title bar fade.
-                                            .pt(ui_px(if split_peer.is_some() { 4. } else { 56. }))
+                                            // Keep the perched pet banner cleanly below the top header.
+                                            .pt(ui_px(if split_peer.is_some() { 4. } else { 12. }))
                                             .child(self.render_assistant_open_header(
                                                 thread,
                                                 chat_area_width < 520.,
@@ -747,7 +747,7 @@ impl AgentCockpitApp {
                                             .min_h_full()
                                             .items_center()
                                             .px(dock_px)
-                                            .pt(ui_px(if chat_area_width < 520. { 48. } else { 56. }))
+                                            .pt(ui_px(if chat_area_width < 520. { 12. } else { 16. }))
                                             .pb(ui_px(if chat_area_width < 520. { 24. } else { 40. }))
                                             .child(div().flex_1().min_h(ui_px(12.)))
                                             .child(
@@ -1136,7 +1136,7 @@ impl AgentCockpitApp {
             .justify_center()
             .pl(ui_px(left_gutter))
             .pr(ui_px(right_gutter))
-            .pt(ui_px(if in_split { 8. } else { 48. }))
+            .pt(ui_px(if in_split { 6. } else { 8. }))
             .pb(ui_px(6.))
             .child(
                 v_flex()

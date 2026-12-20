@@ -371,93 +371,56 @@ impl AgentCockpitApp {
             format!("{label}: {title} · {}", crate::i18n::tr(lang, "Organize Work, Study & Projects", "Organiza Trabajo, Estudio y Proyectos"))
         };
         let pill_bg: gpui::Background = if is_custom_space {
-            primary.opacity(0.11).into()
-        } else {
-            cx.theme().secondary.opacity(0.42).into()
-        };
-        let pill_border: gpui::Hsla = if is_custom_space {
-            primary.opacity(0.28)
-        } else {
-            cx.theme().border.opacity(0.7)
-        };
-        let badge_bg: gpui::Background = if is_custom_space {
-            primary.opacity(0.16).into()
+            primary.opacity(0.14).into()
         } else {
             pal.row_hover.into()
         };
+        let pill_border: gpui::Hsla = if is_custom_space {
+            primary.opacity(0.32)
+        } else {
+            gpui::rgb_to_hsla(pal.hairline)
+        };
+        let tip_with_shortcut = if !current_shortcut.is_empty() {
+            format!("{tip} ({current_shortcut})")
+        } else {
+            tip
+        };
 
         style_menu_popover(Popover::new("spaces").anchor(Anchor::TopLeft), cx.theme().is_dark())
-            .trigger_style(gpui::StyleRefinement::default().w_full().min_w_0())
             .trigger(
                 Button::new("spaces-toggle")
-                    .w_full()
-                    .h(ui_px(crate::theme::controls::PILL_H))
+                    .h(ui_px(24.))
                     .px_0()
                     .ghost()
-                    .rounded(crate::theme::radius::control())
-                    .accessibility_label(tip.clone())
-                    .tooltip(tip)
+                    .rounded_full()
+                    .accessibility_label(tip_with_shortcut.clone())
+                    .tooltip(tip_with_shortcut)
                     .child(
                         h_flex()
-                            .w_full()
                             .h_full()
-                            .min_w_0()
-                            .pl(ui_px(crate::theme::controls::PILL_ICON_PAD - 2.))
-                            .pr(ui_px(10.))
-                            .gap_2()
+                            .max_w(ui_px(108.))
+                            .pl(ui_px(7.))
+                            .pr(ui_px(6.))
+                            .gap(ui_px(5.))
                             .items_center()
-                            .justify_between()
-                            .rounded(crate::theme::radius::control())
+                            .rounded_full()
                             .bg(pill_bg)
                             .border_1()
                             .border_color(pill_border)
+                            .child(space_mark(&current.icon, &current.name, 12.5, icon_color))
                             .child(
-                                h_flex()
-                                    .flex_1()
+                                div()
                                     .min_w_0()
-                                    .items_center()
-                                    .gap(ui_px(crate::theme::controls::ICON_GAP))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .size(ui_px(22.))
-                                            .rounded(ui_px(6.))
-                                            .bg(badge_bg)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(space_mark(&current.icon, &current.name, 14.5, icon_color)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(title),
-                                    ),
+                                    .truncate()
+                                    .text_size(ui_px(11.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(title),
                             )
                             .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .when(!current_shortcut.is_empty(), |r| {
-                                        r.child(
-                                            div()
-                                                .font_family(crate::theme::SHORTCUT_FONT)
-                                                .text_size(ui_px(10.))
-                                                .text_color(muted)
-                                                .child(current_shortcut),
-                                        )
-                                    })
-                                    .child(
-                                        Icon::new(LucideIconName::ChevronDown)
-                                            .size(ui_px(13.))
-                                            .text_color(muted),
-                                    ),
+                                Icon::new(LucideIconName::ChevronDown)
+                                    .size(ui_px(11.))
+                                    .text_color(muted),
                             ),
                     ),
             )

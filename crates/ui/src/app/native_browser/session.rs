@@ -106,6 +106,8 @@ pub(in crate::app) struct BrowserSessions {
     // A pending snapshot holds only a weak reference. Dropping this grant
     // invalidates replies even when a WebView is still evaluating the script.
     pub reader: Option<Arc<ThreadId>>,
+    /// Set when the user explicitly pauses AI on an auth/payment/captcha page.
+    pub manual_paused: bool,
 }
 
 impl Default for BrowserSessions {
@@ -119,6 +121,7 @@ impl Default for BrowserSessions {
             reset_inputs: false,
             show_sign_in_hint: false,
             reader: None,
+            manual_paused: false,
         }
     }
 }
@@ -157,6 +160,7 @@ impl BrowserSessions {
 
     pub fn close(&mut self) {
         self.reader = None;
+        self.manual_paused = false;
         self.epoch = self.epoch.wrapping_add(1);
         self.open = false;
         self.thread = None;

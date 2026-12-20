@@ -529,7 +529,7 @@ fn apply_windows_backdrop_inner(
                 // smoothly across 20%..=95% from genuine clear liquid glass to frosted tint.
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
                 let smooth_t = t * t * (3.0 - 2.0 * t);
-                let wca_alpha = ((18.0 + 116.0 * smooth_t).round() as u32).clamp(0x12, 0x86);
+                let wca_alpha = ((14.0 + 82.0 * smooth_t).round() as u32).clamp(0x0E, 0x60);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
                 apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
             } else {
