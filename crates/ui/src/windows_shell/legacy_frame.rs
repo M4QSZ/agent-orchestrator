@@ -110,7 +110,7 @@ unsafe extern "system" {
     fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
     fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
-    fn IsZoomed(hwnd: isize) -> i32;
+    pub(super) fn IsZoomed(hwnd: isize) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
     fn SetWindowPos(
         hwnd: isize,
@@ -126,8 +126,7 @@ unsafe extern "system" {
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
-// Only used on Windows 10 when DWM has no native corner preference (glass there uses
-// region-clipped `ACCENT_ENABLE_BLURBEHIND`, never Acrylic, so no square blur corners).
+// Only used on Windows 10 when DWM has no native corner preference.
 // Cache physical dimensions before SetWindowRgn because it synchronously sends
 // window-position messages.
 pub(super) fn clip_legacy_window(hwnd: isize, disable_rounding: bool) {
@@ -147,27 +146,37 @@ pub(super) fn clip_legacy_window(hwnd: isize, disable_rounding: bool) {
             return;
         }
         let cache = &(*(data as *const FrameState)).legacy_clip;
+        if IsIconic(hwnd) != 0 {
+            return;
+        }
         if disable_rounding || IsZoomed(hwnd) != 0 {
-            if cache.take().is_some() {
-                SetWindowRgn(hwnd, 0, 1);
+            if let Some(previous) = cache.take()
+                && SetWindowRgn(hwnd, 0, 1) == 0
+            {
+                cache.set(Some(previous));
             }
             return;
         }
         let mut rect = Rect::default();
-        if IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+        if GetWindowRect(hwnd, &mut rect) == 0 {
             return;
         }
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        // Concentric 24px radius (48px ellipse diameter at 96 DPI) matching floating PANEL = 20px + 8px margin.
-        let diameter = ((GetDpiForWindow(hwnd).max(96) * 48 + 48) / 96) as i32;
-        if w <= 0 || h <= 0 || cache.get() == Some((w, h, diameter)) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        // Window coordinates are physical pixels. GDI takes ellipse diameters in pixels.
+        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let diameter = ((crate::theme::radius::WINDOW * 2.0 * scale).round() as i32)
+            .clamp(1, w.min(h));
+        if cache.get() == Some((w, h, diameter)) {
             return;
         }
         let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
         if region != 0 {
-            cache.set(Some((w, h, diameter)));
+            let previous = cache.replace(Some((w, h, diameter)));
             if SetWindowRgn(hwnd, region, 1) == 0 {
-                cache.set(None);
+                cache.set(previous);
                 DeleteObject(region);
             }
         }
@@ -303,6 +312,7 @@ unsafe extern "system" fn frame_proc(
     unsafe {
         let state = data as *mut FrameState;
         if msg == WM_NCDESTROY {
+            super::cockpit_blur_sync(hwnd, 0);
             RemoveWindowSubclass(hwnd, frame_proc, id);
             drop(Box::from_raw(state));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
@@ -429,11 +439,16 @@ unsafe extern "system" fn frame_proc(
                 if iconic {
                     st.was_minimized.set(true);
                 } else {
-                    sync_frame_style(hwnd, st.fullscreen.get(), false);
-                    super::sync_frame_corners(hwnd, st.fullscreen.get());
+                    // Record transitions before SetWindowRgn can re-enter WM_WINDOWPOSCHANGED.
                     let zoomed = IsZoomed(hwnd) != 0;
                     let zoomed_changed = st.last_zoomed.replace(zoomed) != zoomed;
                     let restored_from_min = st.was_minimized.replace(false);
+                    let fullscreen = st.fullscreen.get();
+                    if !zoomed && !fullscreen && (zoomed_changed || restored_from_min) {
+                        st.legacy_clip.set(None);
+                    }
+                    sync_frame_style(hwnd, fullscreen, false);
+                    super::sync_frame_corners(hwnd, fullscreen);
                     let size_state_transition =
                         msg == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED);
                     if zoomed_changed || restored_from_min || size_state_transition || msg == WM_DPICHANGED {

@@ -105,6 +105,18 @@ fn main() {
         return;
     }
 
+    const GPU_BLUR: &str = "src/windows_shell/gpu_blur.cpp";
+    println!("cargo:rerun-if-changed={GPU_BLUR}");
+    cc::Build::new()
+        .cpp(true)
+        .std("c++17")
+        .file(GPU_BLUR)
+        .compile("gpu_blur");
+
+    for lib in ["d3d11", "dxgi", "d2d1", "dwmapi", "user32", "gdi32"] {
+        println!("cargo:rustc-link-lib={lib}");
+    }
+
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let ico_src = manifest_dir.join("assets").join("cockpit.ico");
     if !ico_src.is_file() {

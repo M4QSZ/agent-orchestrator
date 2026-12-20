@@ -5,6 +5,27 @@
 
 mod legacy_frame;
 
+unsafe extern "C" {
+    fn cockpit_blur_sync(hwnd: isize, enable: i32);
+    fn cockpit_blur_supported() -> i32;
+}
+
+static GPU_BLUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn gpu_blur_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| unsafe { cockpit_blur_supported() != 0 })
+}
+
+pub(crate) fn gpu_blur_enabled() -> bool {
+    GPU_BLUR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_gpu_blur_enabled(enabled: bool) {
+    GPU_BLUR.store(enabled && gpu_blur_supported(), std::sync::atomic::Ordering::Relaxed);
+    reapply_windows_backdrop_for_hwnd(current_main_hwnd());
+}
+
 /// Registra el AppUserModelID explícito del proceso para agrupar ícono y notificaciones en la barra de tareas.
 pub(crate) fn set_windows_app_user_model_id() {
     #[link(name = "shell32")]
@@ -297,12 +318,8 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
-/// True on Windows 10 where DWM has no native corner preference and Cockpit rounds the
-/// window through a GDI region.
-static LEGACY_ROUNDED_CORNERS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
+/// Returns whether this HWND uses a GDI region instead of native DWM corners.
+fn sync_frame_corners(hwnd: isize, fullscreen: bool) -> bool {
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -315,7 +332,6 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWCP_ROUND: u32 = 2;
-    // Only DWM clips the swapchain AND its backdrop. Never add a second GPUI mask.
     let preference = if fullscreen { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
     unsafe {
         let hr = DwmSetWindowAttribute(
@@ -326,14 +342,12 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
         );
         // Unsupported attribute on Windows 10 (returns E_INVALIDARG or negative HRESULT).
         // Never set a GDI region on Windows 11 where DWMWA_WINDOW_CORNER_PREFERENCE succeeds.
-        // Windows 10 always keeps the rounded GDI `SetWindowRgn` clip; its glass uses
-        // `ACCENT_ENABLE_BLURBEHIND` (which honours the window region) instead of Acrylic
-        // (which ignores it and leaves 4 square translucent corner wedges).
+        // Windows 10 clips the client surface, but its accent effect stays rectangular.
         let legacy = hr < 0;
-        LEGACY_ROUNDED_CORNERS.store(legacy, std::sync::atomic::Ordering::Relaxed);
         if legacy {
             legacy_frame::clip_legacy_window(hwnd, fullscreen);
         }
+        legacy
     }
 }
 
@@ -343,8 +357,7 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
 /// - **Windows 11 (`build >= 22621`)**: official `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`
 ///   Acrylic backdrop (hardware-composited across windowed, maximized, and restore transitions) with
 ///   legacy WCA explicitly cleared (`ACCENT_DISABLED`) so GPUI's `Transparent` WCA never conflicts.
-/// - **Windows 10 / Win11 21H2 (`build < 22621`)**: `SetWindowCompositionAttribute` Acrylic modulated
-///   by `glass_opacity_pct`.
+/// - Windows 10 uses native blur only with square corners. Windows 11 21H2 uses WCA Acrylic.
 pub(crate) fn apply_windows_glass(
     glass: bool,
     glass_opacity_pct: u8,
@@ -481,7 +494,7 @@ fn apply_windows_backdrop_inner(
     legacy_frame::install_and_sync(hwnd, is_fullscreen);
     // Always enforce rounded corners (Win11 DWMWCP_ROUND / Win10 CreateRoundRectRgn) on
     // startup, theme switch, opacity change, restore, and resize — not just force_reapply.
-    sync_frame_corners(hwnd, is_fullscreen);
+    let legacy = sync_frame_corners(hwnd, is_fullscreen);
 
     let prev_polarity = LAST_WIN_DWM_POLARITY.lock().ok().and_then(|g| *g);
     let polarity_changed = prev_polarity != Some((glass, is_dark));
@@ -505,7 +518,9 @@ fn apply_windows_backdrop_inner(
             (&border_default as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        let native_dwm_backdrop_ok = if force_reapply || polarity_changed {
+        let native_dwm_backdrop_ok = if legacy {
+            false
+        } else if force_reapply || polarity_changed {
             if dark_flipped {
                 // Pulse DWMSBT_NONE -> DWMSBT_TRANSIENTWINDOW so DWM immediately rebuilds its
                 // dark/light Desktop Acrylic brush when switching themes instead of dropping blur.
@@ -536,15 +551,19 @@ fn apply_windows_backdrop_inner(
         };
 
         if !native_dwm_backdrop_ok {
-            if glass {
-                // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur scaling
-                // smoothly across 20%..=95% from genuine clear liquid glass to frosted tint.
+            // On Win10 both accent blur modes sample outside SetWindowRgn. Leave
+            // the rounded window's transparency and tint to the GPUI surface.
+            let rounded = legacy && !is_fullscreen && legacy_frame::IsZoomed(hwnd) == 0;
+            // Only rounded Win10 windows lack a usable native backdrop.
+            if legacy {
+                cockpit_blur_sync(hwnd, i32::from(glass && rounded && gpu_blur_enabled()));
+            }
+            if glass && !rounded {
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
                 let smooth_t = t * t * (3.0 - 2.0 * t);
                 let wca_alpha = ((14.0 + 82.0 * smooth_t).round() as u32).clamp(0x0E, 0x60);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
-                if LEGACY_ROUNDED_CORNERS.load(std::sync::atomic::Ordering::Relaxed) {
-                    // Win10: Gaussian blur-behind is clipped by the rounded window region.
+                if legacy {
                     apply_wca(ACCENT_ENABLE_BLURBEHIND, ACCENT_FLAG_GRADIENT_TINT, abgr);
                 } else {
                     apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);

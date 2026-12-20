@@ -236,7 +236,13 @@ impl ActivePalette {
         } else {
             t
         };
-        if self.is_dark {
+        if cfg!(target_os = "windows") && self.is_dark {
+            let white = rgba(0xffffffff);
+            (
+                Rgba { alpha: 0.10 + 0.08 * u, ..white },
+                Rgba { alpha: 0.05 + 0.05 * u, ..white },
+            )
+        } else if self.is_dark {
             let top_a = (0.07 + 0.07 * u).clamp(0.07, 0.14);
             let bot_a = (0.02 + 0.04 * u).clamp(0.02, 0.06);
             (

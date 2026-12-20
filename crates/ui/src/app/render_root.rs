@@ -414,15 +414,13 @@ impl Render for AgentCockpitApp {
             && (!is_fullscreen || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // Consistent 2-depth Liquid Glass hierarchy across Windows & Linux:
-        // - Center chat + 8px outer gutters: airy translucent theme canvas across 20%..=95%.
-        // - Floating left sidebar & right panel: punched cleanly out of `body` (matching macOS's
-        //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their liquid glass cards.
+        // Paint one tint across the whole window. The panels add light above it,
+        // so opening a drawer never changes the backdrop underneath.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
-                (0.30 + 0.52 * smooth_t).clamp(0.30, 0.82)
+                0.48 + 0.42 * smooth_t
             } else {
                 (0.36 + 0.48 * smooth_t).clamp(0.36, 0.84)
             }

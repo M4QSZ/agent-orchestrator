@@ -577,49 +577,104 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 h_flex()
-                                    .id("theme-glass-balanced-reset")
-                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Balanced (55%)", "Equilibrado (55%)")))
-                                    .aria_toggled((current_pct == default_pct).into())
-                                    .flex_shrink_0()
                                     .items_center()
-                                    .gap_1p5()
-                                    .px_2p5()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(pal.accent_tint)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(
+                                    .gap_2()
+                                    .map(|row| {
+                                        #[cfg(target_os = "windows")]
+                                        if self.effective_glass_active() && crate::windows_shell::gpu_blur_supported() {
+                                            let enabled = crate::windows_shell::gpu_blur_enabled();
+                                            let label = crate::i18n::tr(
                                                 lang,
-                                                "Click to reset to Balanced (55%)",
-                                                "Clic para volver a Equilibrado (55%)",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
+                                                "Experimental GPU blur",
+                                                "Desenfoque GPU experimental",
+                                            );
+                                            let warning = crate::i18n::tr(
+                                                lang,
+                                                "Hides Cockpit from screen captures",
+                                                "Oculta Cockpit de las capturas de pantalla",
+                                            );
+                                            return row.flex_wrap().child(
+                                                h_flex()
+                                                    .id("theme-gpu-blur-toggle")
+                                                    .map(|b| cockpit_button::keyboard_button(b, label))
+                                                    .aria_toggled(enabled.into())
+                                                    .aria_description(warning)
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                        crate::windows_shell::set_gpu_blur_enabled(!enabled);
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_shrink_0()
+                                                            .items_center()
+                                                            .w(ui_px(26.))
+                                                            .h(ui_px(14.))
+                                                            .px(ui_px(2.))
+                                                            .rounded_full()
+                                                            .bg(if enabled { accent } else { gpui::rgb_to_hsla(pal.hairline) })
+                                                            .when(enabled, |el| el.justify_end())
+                                                            .child(div().size(ui_px(10.)).rounded_full().bg(thumb_bg)),
+                                                    )
+                                                    .child(
+                                                        v_flex()
+                                                            .text_xs()
+                                                            .text_color(fg)
+                                                            .child(label)
+                                                            .child(div().text_color(muted).child(warning)),
+                                                    ),
+                                            );
+                                        }
+                                        row
                                     })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.set_theme_full(
-                                            this.theme_preset,
-                                            this.theme_monochrome_accent,
-                                            this.theme_high_contrast,
-                                            true,
-                                            default_pct,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(div().size(ui_px(6.)).rounded_full().bg(accent))
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!("{current_pct}%")),
+                                        h_flex()
+                                            .id("theme-glass-balanced-reset")
+                                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Balanced (55%)", "Equilibrado (55%)")))
+                                            .aria_toggled((current_pct == default_pct).into())
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .px_2p5()
+                                            .py_0p5()
+                                            .rounded_full()
+                                            .bg(pal.accent_tint)
+                                            .border_1()
+                                            .border_color(pal.accent_border)
+                                            .cursor_pointer()
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "Click to reset to Balanced (55%)",
+                                                        "Clic para volver a Equilibrado (55%)",
+                                                    )
+                                                    .into(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_theme_full(
+                                                    this.theme_preset,
+                                                    this.theme_monochrome_accent,
+                                                    this.theme_high_contrast,
+                                                    true,
+                                                    default_pct,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(div().size(ui_px(6.)).rounded_full().bg(accent))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(format!("{current_pct}%")),
+                                            ),
                                     ),
                             ),
                     )
