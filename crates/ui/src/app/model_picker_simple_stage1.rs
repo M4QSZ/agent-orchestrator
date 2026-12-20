@@ -130,7 +130,6 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                 };
                 let dot_filled = gpui::Hsla { alpha: 0.72, ..primary };
                 let dot_empty = gpui::rgb_to_hsla(pal.border);
-                let is_full = pace_ix >= 2;
 
                 let v_pinned = view.clone();
                 v_flex()
@@ -301,81 +300,89 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                             )
                             .child(
                                 div()
-                                    .relative()
                                     .w_full()
                                     .h(ui_px(36.))
-                                    .rounded(crate::theme::radius::control())
+                                    .p(ui_px(2.5))
+                                    .rounded_full()
                                     .bg(cc_track_bg)
                                     .border_1()
                                     .border_color(hairline)
-                                    .overflow_hidden()
                                     .child(
                                         div()
-                                            .absolute()
-                                            .top_0()
-                                            .bottom_0()
-                                            .left_0()
-                                            .w(gpui::relative(fill_frac))
-                                            .rounded(crate::theme::radius::control())
-                                            .bg(fill_bg)
-                                            .when(!is_full, |d| d.border_r_1().border_color(fill_edge)),
-                                    )
-                                    .child(
-                                        h_flex()
                                             .relative()
                                             .size_full()
-                                            .items_center()
-                                            .children(pace_steps.into_iter().enumerate().map(|(s_ix, (lbl, tip))| {
-                                                let is_cur = s_ix == pace_ix;
-                                                let is_filled = s_ix < pace_ix;
-                                                let vs_down = view.clone();
-                                                let vs_drag = view.clone();
+                                            .rounded_full()
+                                            .overflow_hidden()
+                                            .child(
                                                 div()
-                                                    .id(("simple-pace-stop", s_ix))
-                                                    .flex_1()
-                                                    .h_full()
-                                                    .flex()
+                                                    .absolute()
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .left_0()
+                                                    .w(gpui::relative(fill_frac))
+                                                    .rounded_full()
+                                                    .bg(fill_bg)
+                                                    .border_1()
+                                                    .border_color(fill_edge),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .relative()
+                                                    .size_full()
                                                     .items_center()
-                                                    .justify_center()
-                                                    .cursor_pointer()
-                                                    .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
-                                                    .tooltip(move |w, cx| {
-                                                        make_wrapped_tooltip(format!("{lbl} — {tip}"), w, cx)
-                                                    })
-                                                    .on_mouse_down(MouseButton::Left, pop_cx.listener(move |_, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        vs_down.update(cx, |this, cx| {
-                                                            if this.simple_pace_index() != s_ix {
-                                                                this.set_simple_pace(s_ix);
-                                                                cx.notify();
-                                                            }
-                                                        });
-                                                    }))
-                                                    .on_mouse_move(pop_cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
-                                                        if ev.pressed_button == Some(MouseButton::Left) {
-                                                            vs_drag.update(cx, |this, cx| {
-                                                                if this.simple_pace_index() != s_ix {
-                                                                    this.set_simple_pace(s_ix);
-                                                                    cx.notify();
-                                                                }
-                                                            });
-                                                        }
-                                                    }))
-                                                    .child(if is_cur {
+                                                    .children(pace_steps.into_iter().enumerate().map(|(s_ix, (lbl, tip))| {
+                                                        let is_cur = s_ix == pace_ix;
+                                                        let is_filled = s_ix < pace_ix;
+                                                        let vs_down = view.clone();
+                                                        let vs_drag = view.clone();
                                                         div()
-                                                            .text_size(ui_px(11.5))
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(fg)
-                                                            .child(lbl)
-                                                            .into_any_element()
-                                                    } else {
-                                                        div()
-                                                            .size(ui_px(3.5))
+                                                            .id(("simple-pace-stop", s_ix))
+                                                            .flex_1()
+                                                            .h_full()
                                                             .rounded_full()
-                                                            .bg(if is_filled { dot_filled } else { dot_empty })
-                                                            .into_any_element()
-                                                    })
-                                            })),
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
+                                                            .tooltip(move |w, cx| {
+                                                                make_wrapped_tooltip(format!("{lbl} — {tip}"), w, cx)
+                                                            })
+                                                            .on_mouse_down(MouseButton::Left, pop_cx.listener(move |_, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                vs_down.update(cx, |this, cx| {
+                                                                    if this.simple_pace_index() != s_ix {
+                                                                        this.set_simple_pace(s_ix);
+                                                                        cx.notify();
+                                                                    }
+                                                                });
+                                                            }))
+                                                            .on_mouse_move(pop_cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
+                                                                if ev.pressed_button == Some(MouseButton::Left) {
+                                                                    vs_drag.update(cx, |this, cx| {
+                                                                        if this.simple_pace_index() != s_ix {
+                                                                            this.set_simple_pace(s_ix);
+                                                                            cx.notify();
+                                                                        }
+                                                                    });
+                                                                }
+                                                            }))
+                                                            .child(if is_cur {
+                                                                div()
+                                                                    .text_size(ui_px(11.5))
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(fg)
+                                                                    .child(lbl)
+                                                                    .into_any_element()
+                                                            } else {
+                                                                div()
+                                                                    .size(ui_px(3.5))
+                                                                    .rounded_full()
+                                                                    .bg(if is_filled { dot_filled } else { dot_empty })
+                                                                    .into_any_element()
+                                                            })
+                                                    })),
+                                            ),
                                     ),
                             ),
                     ))

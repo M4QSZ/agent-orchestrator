@@ -385,6 +385,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) palette_input: Entity<InputState>,
     pub(in crate::app) model_provider_tab: Option<&'static str>,
     pub(in crate::app) model_picker_browse: bool,
+    pub(in crate::app) model_picker_options: bool,
     pub(in crate::app) model_specialty_filter: Option<&'static str>,
     pub(in crate::app) model_notice: Option<String>,
     pub(in crate::app) skills: Vec<SkillInfo>,

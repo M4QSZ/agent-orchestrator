@@ -98,8 +98,9 @@ impl AgentCockpitApp {
                 .rounded_full()
                 .tooltip(current_hover)
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    if this.model_picker_browse {
+                    if this.model_picker_browse || this.model_picker_options {
                         this.model_picker_browse = false;
+                        this.model_picker_options = false;
                         cx.notify();
                     }
                 }))

@@ -1268,6 +1268,7 @@ impl AgentCockpitApp {
             palette_input,
             model_provider_tab: None,
             model_picker_browse: false,
+            model_picker_options: false,
             model_specialty_filter: None,
             model_notice: None,
             skills: skills_list,

@@ -44,15 +44,9 @@ pub(in crate::app) fn coordinator_toggle<V: 'static>(
             .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
                 .child(crate::i18n::t("Coordinator", "Coordinador")))
             .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
-        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
-            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
-                crate::i18n::t("On", "Sí")
-            } else {
-                crate::i18n::t("Off", "No")
-            }))
-            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
-                .items_center().when(enabled, |row| row.justify_end())
-                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
+        .child(h_flex().flex_shrink_0().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+            .items_center().when(enabled, |row| row.justify_end())
+            .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background)))
         .into_any_element()
 }
 
@@ -96,15 +90,9 @@ pub(in crate::app) fn codemode_toggle<V: 'static>(
             .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
                 .child("Code Mode"))
             .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
-        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
-            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
-                crate::i18n::t("On", "Sí")
-            } else {
-                crate::i18n::t("Off", "No")
-            }))
-            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
-                .items_center().when(enabled, |row| row.justify_end())
-                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
+        .child(h_flex().flex_shrink_0().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+            .items_center().when(enabled, |row| row.justify_end())
+            .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background)))
         .into_any_element()
 }
 
@@ -148,15 +136,9 @@ pub(in crate::app) fn persistent_mode_toggle<V: 'static>(
             .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
                 .child(crate::i18n::t("Persistent mode", "Modo persistente")))
             .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
-        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
-            .child(div().text_size(ui_px(11.)).text_color(track).child(if enabled {
-                crate::i18n::t("On", "Sí")
-            } else {
-                crate::i18n::t("Off", "No")
-            }))
-            .child(h_flex().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
-                .items_center().when(enabled, |row| row.justify_end())
-                .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background))))
+        .child(h_flex().flex_shrink_0().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+            .items_center().when(enabled, |row| row.justify_end())
+            .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background)))
         .into_any_element()
 }
 
@@ -232,10 +214,10 @@ pub(in crate::app) fn speed_tier_selector<V: 'static>(
             .child(
                 h_flex()
                     .w_full()
-                    .h(ui_px(32.))
-                    .p(ui_px(2.))
+                    .h(ui_px(34.))
+                    .p(ui_px(2.5))
                     .gap(ui_px(2.))
-                    .rounded(crate::theme::radius::control())
+                    .rounded_full()
                     .bg(cc_track_bg)
                     .border_1()
                     .border_color(hairline)
@@ -251,7 +233,7 @@ pub(in crate::app) fn speed_tier_selector<V: 'static>(
                             .gap_1()
                             .items_center()
                             .justify_center()
-                            .rounded(ui_px(6.))
+                            .rounded_full()
                             .cursor_pointer()
                             .when(is_cur, |d| {
                                 d.bg(active_bg).border_1().border_color(active_edge)
@@ -414,6 +396,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                 .on_click(pop_cx.listener(move |_, _, _, cx| {
                                     view_browse.update(cx, |this, cx| {
                                         this.model_picker_browse = true;
+                                        this.model_picker_options = false;
                                         cx.notify();
                                     });
                                 }))
@@ -506,7 +489,6 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                             };
                             let dot_filled = gpui::Hsla { alpha: 0.72, ..primary };
                             let dot_empty = gpui::rgb_to_hsla(pal.border);
-                            let is_full = active_ix + 1 >= count;
                             col.child(
                                 v_flex()
                                     .w_full()
@@ -551,72 +533,80 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                         // Select a level only on the clicked stop. Pointer motion is not a selection.
                                         // only shows the active stop's name; inactive stops show subtle dots.
                                         div()
-                                            .relative()
                                             .w_full()
                                             .h(ui_px(36.))
-                                            .rounded(crate::theme::radius::control())
+                                            .p(ui_px(2.5))
+                                            .rounded_full()
                                             .bg(cc_track_bg)
                                             .border_1()
                                             .border_color(hairline)
-                                            .overflow_hidden()
                                             .child(
                                                 div()
-                                                    .absolute()
-                                                    .top_0()
-                                                    .bottom_0()
-                                                    .left_0()
-                                                    .w(gpui::relative(fill_frac))
-                                                    .rounded(crate::theme::radius::control())
-                                                    .bg(fill_bg)
-                                                    .when(!is_full, |d| d.border_r_1().border_color(fill_edge)),
-                                            )
-                                            .child(
-                                                h_flex()
                                                     .relative()
                                                     .size_full()
-                                                    .items_center()
-                                                    .children(steps.into_iter().enumerate().map(|(s_ix, (val, lbl, tip))| {
-                                                        let is_cur = s_ix == active_ix;
-                                                        let is_filled = s_ix < active_ix;
-                                                        let vs_down = view.clone();
-                                                        let stop_id = val.unwrap_or("auto");
+                                                    .rounded_full()
+                                                    .overflow_hidden()
+                                                    .child(
                                                         div()
-                                                            .id(gpui::SharedString::from(format!("stage1-effort-{stop_id}")))
-                                                            .flex_1()
-                                                            .h_full()
-                                                            .flex()
+                                                            .absolute()
+                                                            .top_0()
+                                                            .bottom_0()
+                                                            .left_0()
+                                                            .w(gpui::relative(fill_frac))
+                                                            .rounded_full()
+                                                            .bg(fill_bg)
+                                                            .border_1()
+                                                            .border_color(fill_edge),
+                                                    )
+                                                    .child(
+                                                        h_flex()
+                                                            .relative()
+                                                            .size_full()
                                                             .items_center()
-                                                            .justify_center()
-                                                            .cursor_pointer()
-                                                            .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
-                                                            .tooltip(move |w, cx| {
-                                                                make_wrapped_tooltip(tip.clone(), w, cx)
-                                                            })
-                                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                vs_down.update(cx, |this, cx| {
-                                                                    if this.current_effort() != val {
-                                                                        this.set_model_selection(None, this.automatic_model(), val);
-                                                                        cx.notify();
-                                                                    }
-                                                                });
-                                                                cx.notify();
-                                                            }))
-                                                            .child(if is_cur {
+                                                            .children(steps.into_iter().enumerate().map(|(s_ix, (val, lbl, tip))| {
+                                                                let is_cur = s_ix == active_ix;
+                                                                let is_filled = s_ix < active_ix;
+                                                                let vs_down = view.clone();
+                                                                let stop_id = val.unwrap_or("auto");
                                                                 div()
-                                                                    .text_size(ui_px(11.5))
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                    .text_color(fg)
-                                                                    .child(lbl)
-                                                                    .into_any_element()
-                                                            } else {
-                                                                div()
-                                                                    .size(ui_px(3.5))
+                                                                    .id(gpui::SharedString::from(format!("stage1-effort-{stop_id}")))
+                                                                    .flex_1()
+                                                                    .h_full()
                                                                     .rounded_full()
-                                                                    .bg(if is_filled { dot_filled } else { dot_empty })
-                                                                    .into_any_element()
-                                                            })
-                                                    })),
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .cursor_pointer()
+                                                                    .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
+                                                                    .tooltip(move |w, cx| {
+                                                                        make_wrapped_tooltip(tip.clone(), w, cx)
+                                                                    })
+                                                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        vs_down.update(cx, |this, cx| {
+                                                                            if this.current_effort() != val {
+                                                                                this.set_model_selection(None, this.automatic_model(), val);
+                                                                                cx.notify();
+                                                                            }
+                                                                        });
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child(if is_cur {
+                                                                        div()
+                                                                            .text_size(ui_px(11.5))
+                                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                            .text_color(fg)
+                                                                            .child(lbl)
+                                                                            .into_any_element()
+                                                                    } else {
+                                                                        div()
+                                                                            .size(ui_px(3.5))
+                                                                            .rounded_full()
+                                                                            .bg(if is_filled { dot_filled } else { dot_empty })
+                                                                            .into_any_element()
+                                                                    })
+                                                            })),
+                                                    ),
                                             ),
                                     ),
                             )
@@ -634,22 +624,191 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
-                        .when_some(
-                            speed_tier_selector(
-                                view.clone(),
-                                cur_m.kind,
-                                is_dark,
-                                muted,
-                                fg,
-                                hairline,
-                                hover_bg,
-                                cc_track_bg,
-                                pop_cx,
-                            ),
-                            |col, bar| col.child(bar),
-                        )
-                        .child(coordinator_toggle(view.clone(), pop_cx))
-                        .child(persistent_mode_toggle(view.clone(), pop_cx))
-                        .child(codemode_toggle(view, pop_cx))
+                        .child({
+                            let (active_toggles, speed_badge): (usize, Option<&'static str>) = {
+                                let app = view.read(pop_cx);
+                                let count = usize::from(app.coordinating())
+                                    + usize::from(app.current_persistent_mode())
+                                    + usize::from(app.is_codemode_enabled());
+                                let speed = app.current_speed_tier().and_then(|tier| {
+                                    routing::supported_speed_tiers(cur_m.kind)
+                                        .iter()
+                                        .find(|&&(k, _, _)| k == tier)
+                                        .map(|&(_, en, es)| crate::i18n::t(en, es))
+                                });
+                                (count, speed)
+                            };
+                            let primary = pop_cx.theme().primary;
+                            let v_opts = view.clone();
+                            h_flex()
+                                .id("stage1-options-drilldown")
+                                .w_full()
+                                .px_2()
+                                .py_1p5()
+                                .rounded(crate::theme::radius::control())
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .tooltip(|w, cx| {
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t(
+                                            "Speed, Coordinator, Persistent mode & Code Mode",
+                                            "Velocidad, Coordinador, Modo persistente y Code Mode",
+                                        )
+                                        .into(),
+                                        w,
+                                        cx,
+                                    )
+                                })
+                                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    v_opts.update(cx, |this, cx| {
+                                        this.model_picker_options = true;
+                                        this.model_picker_browse = false;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(LucideIconName::SlidersHorizontal)
+                                                .size(ui_px(13.5))
+                                                .text_color(muted),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(12.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .child(crate::i18n::t("Options", "Opciones")),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when_some(speed_badge, |row, lbl| {
+                                            row.child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_0p5()
+                                                    .px_1p5()
+                                                    .py(ui_px(1.))
+                                                    .rounded_full()
+                                                    .bg(surface_subtle)
+                                                    .child(
+                                                        Icon::new(LucideIconName::Zap)
+                                                            .size(ui_px(10.))
+                                                            .text_color(primary),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(ui_px(10.))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(primary)
+                                                            .child(lbl),
+                                                    ),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(format!("{active_toggles}/3")),
+                                        )
+                                        .child(picker_chevron(LucideIconName::ChevronRight, muted)),
+                                )
+                        })
                         .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn render_model_picker_options<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    kind: AgentKind,
+    is_dark: bool,
+    muted: gpui::Hsla,
+    fg: gpui::Hsla,
+    hairline: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    cc_track_bg: gpui::Rgba,
+    pop_w: gpui::Pixels,
+    pop_max_h: gpui::Pixels,
+    pop_cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let view_back = view.clone();
+    v_flex()
+        .id("model-options-scroll")
+        .w(pop_w)
+        .max_h(pop_max_h)
+        .overflow_y_scroll()
+        .p(ui_px(2.))
+        .gap_2()
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_1p5()
+                .px_1()
+                .pb_0p5()
+                .child(
+                    div()
+                        .id("model-options-back")
+                        .flex_shrink_0()
+                        .size(ui_px(24.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(muted)
+                        .hover(move |s| s.bg(hover_bg).text_color(fg))
+                        .tooltip(|w, cx| {
+                            make_wrapped_tooltip(
+                                crate::i18n::t("Back to model settings", "Volver a ajustes del modelo").into(),
+                                w,
+                                cx,
+                            )
+                        })
+                        .on_click(pop_cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            view_back.update(cx, |this, cx| {
+                                this.model_picker_options = false;
+                                cx.notify();
+                            });
+                        }))
+                        .child(Icon::new(LucideIconName::ChevronLeft).size(ui_px(14.))),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(12.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(crate::i18n::t("Options", "Opciones")),
+                ),
+        )
+        .child(div().w_full().h(ui_px(1.)).bg(hairline))
+        .when_some(
+            speed_tier_selector(
+                view.clone(),
+                kind,
+                is_dark,
+                muted,
+                fg,
+                hairline,
+                hover_bg,
+                cc_track_bg,
+                pop_cx,
+            ),
+            |col, bar| col.child(bar),
+        )
+        .child(coordinator_toggle(view.clone(), pop_cx))
+        .child(persistent_mode_toggle(view.clone(), pop_cx))
+        .child(codemode_toggle(view, pop_cx))
+        .into_any_element()
 }

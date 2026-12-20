@@ -188,6 +188,20 @@ pub(super) fn handle_bg_delegate_lookup(
     ok_text(json!({ "ok": true, "background_delegates": jobs }).to_string())
 }
 
+fn value_as_task_id(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        let t = s.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    } else if let Some(n) = v.as_u64() {
+        return Some(n.to_string());
+    } else if let Some(n) = v.as_i64() {
+        return Some(n.to_string());
+    }
+    None
+}
+
 // Validate the entire addition before merging anything into the existing journal.
 fn append_batch(
     plan: &mut orchestrator_core::TaskPlan,
@@ -206,12 +220,7 @@ fn append_batch(
                 return Err("Each task in add requires a title.");
             }
             let id = match task.get("id") {
-                Some(v) => v
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("Expected a non-empty task ID.")?
-                    .to_string(),
+                Some(v) => value_as_task_id(v).ok_or("Expected a non-empty task ID.")?,
                 None => loop {
                     *next += 1;
                     let candidate = format!("task-{next}");
@@ -259,18 +268,12 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
         .and_then(Value::as_str)
         .unwrap_or(if args.get("tasks").is_some() { "set" } else { "update" })
         .to_ascii_lowercase();
-    let req_id = args.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let req_id_owned = args.get("id").and_then(value_as_task_id);
+    let req_id = req_id_owned.as_deref();
     let req_ids: Vec<String> = args
         .get("ids")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(value_as_task_id).collect())
         .unwrap_or_default();
     let wait_secs = args.get("wait_secs").and_then(Value::as_u64).unwrap_or(0);
 
@@ -353,11 +356,11 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     match action.as_str() {
         "get" => {}
         "complete" => {
-            let target = args
-                .get("id")
-                .or_else(|| args.get("title"))
-                .and_then(Value::as_str)
+            let target_owned = req_id_owned
+                .clone()
+                .or_else(|| args.get("title").and_then(Value::as_str).map(|s| s.trim().to_string()))
                 .unwrap_or_default();
+            let target = target_owned.as_str();
             let resolved_id = plan.resolve_task_id(target);
             if !plan.complete_and_advance(target) {
                 return err_text("Task not found. Read the plan with cockpit_tasks(get).".into());
@@ -375,7 +378,8 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             made_progress = true;
         }
         "add" if args.get("tasks").is_some() => {
-            let parent = args.get("parent_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            let parent_owned = args.get("parent_id").and_then(value_as_task_id);
+            let parent = parent_owned.as_deref();
             if parent.is_some_and(|id| !plan.contains_id(id)) {
                 return err_text("Unknown parent task ID.".into());
             }
@@ -388,8 +392,9 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             }
         }
         "add" => {
-            let parent_id = args.get("parent_id").and_then(Value::as_str);
-            if parent_id.is_some_and(|id| !id.trim().is_empty() && !plan.contains_id(id)) {
+            let parent_owned = args.get("parent_id").and_then(value_as_task_id);
+            let parent_id = parent_owned.as_deref();
+            if parent_id.is_some_and(|id| !plan.contains_id(id)) {
                 return err_text("Unknown parent task ID.".into());
             }
             let title = args
@@ -402,11 +407,7 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             if title.is_empty() {
                 return err_text("cockpit_tasks(add) requires `title`.".into());
             }
-            let id = args
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let id = req_id_owned.clone().unwrap_or_default();
             let status = args
                 .get("status")
                 .and_then(Value::as_str)
@@ -419,11 +420,7 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
             let blocked_by = args
                 .get("blocked_by")
                 .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
-                        .collect::<Vec<_>>()
-                })
+                .map(|arr| arr.iter().filter_map(value_as_task_id).collect::<Vec<_>>())
                 .unwrap_or_default();
             plan.upsert_child(
                 parent_id,
@@ -447,11 +444,11 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
                     .and_then(Value::as_str)
                     .is_some_and(|s| TaskStatus::from_str_loose(s) == TaskStatus::Completed);
             if status_completed {
-                let target = args
-                    .get("id")
-                    .or_else(|| args.get("title"))
-                    .and_then(Value::as_str)
+                let target_owned = req_id_owned
+                    .clone()
+                    .or_else(|| args.get("title").and_then(Value::as_str).map(|s| s.trim().to_string()))
                     .unwrap_or_default();
+                let target = target_owned.as_str();
                 let resolved_id = plan.resolve_task_id(target);
                 if !plan.complete_and_advance(target) {
                     return err_text("Task not found. Read the plan with cockpit_tasks(get).".into());
@@ -732,6 +729,30 @@ mod plan_tests {
                     "alias {alias} should not error: {res}"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn tasks_accepts_numeric_ids_for_complete_and_update() {
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            let send = |args: Value| -> Value {
+                let r = dispatch_tool_with_depth("cockpit_tasks", &args, false, 0);
+                assert_ne!(r.get("isError").and_then(Value::as_bool), Some(true), "unexpected error: {r}");
+                serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+            };
+            send(json!({
+                "action": "set",
+                "tasks": [
+                    {"id": 1, "title": "First", "status": "in_progress"},
+                    {"id": 2, "title": "Second", "status": "pending"}
+                ]
+            }));
+            let done1 = send(json!({"action": "complete", "id": 1, "evidence": "ok"}));
+            assert_eq!(done1["done"], 1);
+            assert_eq!(done1["next_active_id"], "2");
+            let done2 = send(json!({"action": "update", "id": 2, "status": "completed", "evidence": "ok2"}));
+            assert_eq!(done2["done"], 2);
+            assert_eq!(done2["remaining_pending"], 0);
         });
     }
 }

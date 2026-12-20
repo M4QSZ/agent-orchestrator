@@ -115,8 +115,9 @@ impl AgentCockpitApp {
                         })
                     })
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        if this.model_picker_browse {
+                        if this.model_picker_browse || this.model_picker_options {
                             this.model_picker_browse = false;
+                            this.model_picker_options = false;
                             cx.notify();
                         }
                     }))
@@ -160,7 +161,7 @@ impl AgentCockpitApp {
                     ),
             )
             .content(move |_, window, pop_cx| {
-                let (models_list, selected_ix, model_tips, telemetry_snap, active_provider, active_filter, auto_mode, pop_effort, cur_m, browse_models): (
+                let (models_list, selected_ix, model_tips, telemetry_snap, active_provider, active_filter, auto_mode, pop_effort, cur_m, browse_models, show_options): (
                     Vec<ActiveModel>,
                     Option<usize>,
                     Vec<String>,
@@ -170,6 +171,7 @@ impl AgentCockpitApp {
                     bool,
                     Option<&'static str>,
                     ActiveModel,
+                    bool,
                     bool,
                 ) = {
                     let app = view.read(pop_cx);
@@ -191,6 +193,7 @@ impl AgentCockpitApp {
                         app.current_effort(),
                         cur_m,
                         app.model_picker_browse,
+                        app.model_picker_options,
                     )
                 };
                 let search_q = search_input.read(pop_cx).value().trim().to_ascii_lowercase();
@@ -219,33 +222,7 @@ impl AgentCockpitApp {
                 let pop_max_h = clamped_popover_max_h(POPOVER_MENU_MAX_H, window);
                 // Stage 1: clean model hero + tactile effort bar
                 let _ = &tint;
-                let (anim_id, content) = if !browse_models {
-                    (
-                        "model-picker-stage1-in",
-                        render_model_picker_stage1(
-                            view.clone(),
-                            view_browse,
-                            cur_m,
-                            selected_ix,
-                            auto_mode,
-                            pop_effort,
-                            &telemetry_snap,
-                            is_dark,
-                            muted,
-                            fg,
-                            hairline,
-                            hairline_strong,
-                            surface_subtle,
-                            surface_elevated,
-                            hover_bg,
-                            cc_track_bg,
-                            pop_w,
-                            pop_max_h,
-                            |pop, w, cx| pop.dismiss(w, cx),
-                            pop_cx,
-                        ),
-                    )
-                } else {
+                let (anim_id, content) = if browse_models {
                     (
                         "model-picker-stage2-in",
                         render_model_picker_stage2(
@@ -274,6 +251,49 @@ impl AgentCockpitApp {
                             surface_elevated,
                             hover_bg,
                             rail_bg,
+                            pop_w,
+                            pop_max_h,
+                            |pop, w, cx| pop.dismiss(w, cx),
+                            pop_cx,
+                        ),
+                    )
+                } else if show_options {
+                    (
+                        "model-picker-options-in",
+                        render_model_picker_options(
+                            view.clone(),
+                            cur_m.kind,
+                            is_dark,
+                            muted,
+                            fg,
+                            hairline,
+                            hover_bg,
+                            cc_track_bg,
+                            pop_w,
+                            pop_max_h,
+                            pop_cx,
+                        ),
+                    )
+                } else {
+                    (
+                        "model-picker-stage1-in",
+                        render_model_picker_stage1(
+                            view.clone(),
+                            view_browse,
+                            cur_m,
+                            selected_ix,
+                            auto_mode,
+                            pop_effort,
+                            &telemetry_snap,
+                            is_dark,
+                            muted,
+                            fg,
+                            hairline,
+                            hairline_strong,
+                            surface_subtle,
+                            surface_elevated,
+                            hover_bg,
+                            cc_track_bg,
                             pop_w,
                             pop_max_h,
                             |pop, w, cx| pop.dismiss(w, cx),
