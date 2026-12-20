@@ -442,7 +442,6 @@ fn apply_windows_backdrop_inner(
     const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Official Win11 22621+ Desktop Acrylic backdrop
     const WCA_ACCENT_POLICY: u32 = 19;
     const ACCENT_DISABLED: u32 = 0;
-    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
     const ACCENT_FLAG_GRADIENT_TINT: u32 = 2;
 
@@ -551,20 +550,26 @@ fn apply_windows_backdrop_inner(
         };
 
         if !native_dwm_backdrop_ok {
-            // On Win10 both accent blur modes sample outside SetWindowRgn. Leave
-            // the rounded window's transparency and tint to the GPUI surface.
+            // On Win10 both WCA accent blur modes sample outside SetWindowRgn in windowed mode.
+            // When opt-in GPU blur is enabled, run it across BOTH windowed and maximized states
+            // so the creamy macOS-like blur never drops when maximizing/restoring.
             let rounded = legacy && !is_fullscreen && legacy_frame::IsZoomed(hwnd) == 0;
-            // Only rounded Win10 windows lack a usable native backdrop.
+            let want_gpu_blur = legacy && glass && !is_fullscreen && gpu_blur_enabled();
             if legacy {
-                cockpit_blur_sync(hwnd, i32::from(glass && rounded && gpu_blur_enabled()));
+                cockpit_blur_sync(hwnd, i32::from(want_gpu_blur));
             }
-            if glass && !rounded {
+            if want_gpu_blur {
+                apply_wca(ACCENT_DISABLED, 0, 0);
+            } else if glass && !rounded {
+                // Maximized Win10 (no SetWindowRgn active, zero drag lag) or Win11 21H2:
+                // use Acrylic blur behind so the backdrop stays heavily blurred AND capturable,
+                // keeping WCA tint alpha restrained so GPUI's 2-depth surface owns exact color.
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
                 let smooth_t = t * t * (3.0 - 2.0 * t);
-                let wca_alpha = ((14.0 + 82.0 * smooth_t).round() as u32).clamp(0x0E, 0x60);
+                let wca_alpha = ((16.0 + 36.0 * smooth_t).round() as u32).clamp(0x10, 0x34);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
                 if legacy {
-                    apply_wca(ACCENT_ENABLE_BLURBEHIND, ACCENT_FLAG_GRADIENT_TINT, abgr);
+                    apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, ACCENT_FLAG_GRADIENT_TINT, abgr);
                 } else {
                     apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
                 }

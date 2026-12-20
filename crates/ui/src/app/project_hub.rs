@@ -893,7 +893,6 @@ impl AgentCockpitApp {
                                     ))
                                     .child(self.render_permissions_popover(hub_tight, cx))
                                     .child(self.render_skills_popover(hub_tight, cx))
-                                    .child(self.render_chat_rules_button(hub_tight, cx))
                                     .into_any_element(),
                             )
                             .child(

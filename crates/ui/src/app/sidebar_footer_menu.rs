@@ -116,8 +116,9 @@ impl AgentCockpitApp {
             )
         };
 
-        let toggles_on_count = usize::from(simple_mode_now)
-            + usize::from(enter_newline_now)
+        let chat_rules_count = self.active_chat_pinned_rules().len();
+        let active_space_label = spaces::space_display_name(self.spaces.current(), ui_language);
+        let toggles_on_count = usize::from(enter_newline_now)
             + usize::from(caveman_now)
             + usize::from(lean_mcp_now)
             + usize::from(codemode_now)
@@ -398,7 +399,8 @@ impl AgentCockpitApp {
         let v_proj = view.clone();
         let v_eq = view.clone();
         let v_cli = view.clone();
-        let v_simple = view.clone();
+        let v_spaces = view.clone();
+        let v_chat_rules = view.clone();
         let v_enter = view.clone();
         let v_onboard = view.clone();
         let v_cav = view.clone();
@@ -969,6 +971,23 @@ impl AgentCockpitApp {
                                                 });
                                             }),
                                         ))
+                                        .child(menu_item(
+                                            "opt-chat-rules",
+                                            Some(ActiveModal::ChatRules),
+                                            LucideIconName::Pin,
+                                            crate::i18n::tr(ui_language, "Chat rules", "Reglas del chat").into(),
+                                            if chat_rules_count > 0 {
+                                                format!("{chat_rules_count}")
+                                            } else {
+                                                "".into()
+                                            },
+                                            true,
+                                            std::rc::Rc::new(move |window, cx| {
+                                                v_chat_rules.update(cx, |this, cx| {
+                                                    this.open_chat_rules_modal(false, window, cx);
+                                                });
+                                            }),
+                                        ))
                                         .when(!simple_mode_now, |sub| {
                                             let git = view.clone();
                                             sub.child(menu_item(
@@ -1114,15 +1133,20 @@ impl AgentCockpitApp {
                                             sub.child(
                                                 inset_group_box()
                                                     .child(menu_item(
-                                                        "opt-simple-mode",
-                                                        None,
-                                                        LucideIconName::Sparkles,
-                                                        crate::i18n::tr(ui_language, "Simple mode", "Modo simple").into(),
-                                                        if simple_mode_now { "ON".into() } else { "OFF".into() },
-                                                        false,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_simple.update(cx, |this, cx| {
-                                                                this.set_simple_mode(!this.simple_mode, cx);
+                                                        "opt-spaces-modes",
+                                                        Some(ActiveModal::Spaces),
+                                                        LucideIconName::SlidersHorizontal,
+                                                        crate::i18n::tr(
+                                                            ui_language,
+                                                            "Modes & spaces",
+                                                            "Modos y espacios",
+                                                        )
+                                                        .into(),
+                                                        active_space_label,
+                                                        true,
+                                                        std::rc::Rc::new(move |window, cx| {
+                                                            v_spaces.update(cx, |this, cx| {
+                                                                this.open_spaces_modal(window, cx);
                                                             });
                                                         }),
                                                     ))

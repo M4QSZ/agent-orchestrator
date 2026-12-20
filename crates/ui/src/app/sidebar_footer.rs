@@ -10,7 +10,6 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let (identity, subtitle, initial, avatar_path) = self.resolved_user_identity();
         let has_avatar = avatar_path.is_some();
-        let simple_mode_now = self.simple_mode;
         let pal = crate::theme::current_palette();
         let avatar_bg = pal.pill_active_bg;
         let avatar_border = pal.border;
@@ -29,6 +28,8 @@ impl AgentCockpitApp {
             .flex_shrink_0()
             .px(ui_px(BODY_INSET))
             .py_2()
+            .border_t_1()
+            .border_color(pal.hairline)
             .items_center()
             .gap_1p5()
             .child(
@@ -118,18 +119,21 @@ impl AgentCockpitApp {
                                             .truncate()
                                             .text_size(ui_px(10.5))
                                             .text_color(muted)
-                                            .child(if simple_mode_now {
-                                                crate::i18n::t("Simple mode", "Modo sencillo").to_string()
-                                            } else {
-                                                subtitle.clone()
-                                            }),
+                                            .child(subtitle.clone()),
                                     ),
                             ),
                     )
                     .child(
-                        Icon::new(LucideIconName::ChevronRight)
-                            .size(ui_px(12.))
-                            .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .child(self.render_footer_quota_rings(cx))
+                            .child(
+                                Icon::new(LucideIconName::ChevronRight)
+                                    .size(ui_px(12.))
+                                    .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
+                            ),
                     ),
             )
     }

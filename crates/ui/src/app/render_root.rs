@@ -424,9 +424,9 @@ impl Render for AgentCockpitApp {
         let full_glass_alpha = if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
-                (0.64 + 0.30 * smooth_t).clamp(0.64, 0.94)
+                (0.76 + 0.19 * smooth_t).clamp(0.76, 0.95)
             } else {
-                (0.68 + 0.26 * smooth_t).clamp(0.68, 0.94)
+                (0.78 + 0.17 * smooth_t).clamp(0.78, 0.95)
             }
         } else if is_dark {
             (0.30 + 0.54 * full_glass_t).clamp(0.30, 0.84)
@@ -451,6 +451,17 @@ impl Render for AgentCockpitApp {
                 .active_thread_ref()
                 .is_some_and(|t| !t.turns.is_empty());
         let chat_scrolled_up = has_chat_bottom_fade && self.chat_is_scrolled_up();
+        let chat_scrolled_from_top = has_chat_bottom_fade
+            && self.split_thread.is_none()
+            && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.);
+        let top_fade_alpha = if !chat_scrolled_from_top {
+            0.0
+        } else if chat_translucent {
+            0.72
+        } else {
+            0.96
+        };
+
         let (bottom_fade_h, bottom_fade_max) =
             self.chat_bottom_fade_params(chat_translucent, chat_scrolled_up, cx);
         let chat_area_w = layout.chat_area_w;
@@ -643,6 +654,11 @@ impl Render for AgentCockpitApp {
                     })
                     .child(right_panel_slot),
             )
+            // Workspace-wide top fade spanning chat AND the strip above the right panel so
+            // scrolled messages dissolve smoothly under the floating header with zero vertical seam.
+            .when(top_fade_alpha > 0.001, |ws| {
+                ws.child(main_chat::chat_scrim(bg_opaque, top_fade_alpha, 48., true))
+            })
             // Floating transparent titlebar overlay spanning the full workspace width (chat +
             // right drawer) so chat scrolls seamlessly behind it with a soft top fade while
             // header actions stay anchored on the right and the right panel starts below it.
@@ -749,10 +765,24 @@ impl Render for AgentCockpitApp {
             }))
             .when(!native_glass, |d| {
                 if chat_translucent {
-                    // One continuous translucent canvas behind chat AND floating panels (no punched
-                    // holes) so sidebars and the right drawer share the exact same backdrop tint;
-                    // their Liquid Glass lens (lift + sheen + rim) is layered on top of it.
-                    let live_holes: Vec<preview_panel::LiveGlassHole> = Vec::new();
+                    // Punch frame-exact rounded cutouts behind floating side panels (matching
+                    // macOS's `CAShapeLayer` mask) so the center stays deep and calm while the
+                    // sidebar and right panel render their own lighter, more translucent glass.
+                    let mut live_holes: Vec<preview_panel::LiveGlassHole> = Vec::new();
+                    if !sidebar_overlay && show_sidebar_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_sidebar_card),
+                            clip: Some(std::rc::Rc::clone(&live_sidebar_clip)),
+                            radius_logical: crate::theme::radius::PANEL,
+                        });
+                    }
+                    if show_right_panel_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_right_card),
+                            clip: Some(std::rc::Rc::clone(&live_right_clip)),
+                            radius_logical: crate::theme::radius::PANEL,
+                        });
+                    }
                     self.with_glass_cutout_backdrop_live(
                         d,
                         bg_full_glass.into(),

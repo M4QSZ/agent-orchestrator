@@ -77,6 +77,7 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                 }
             }
         }));
+        tools.push(run_checks_schema());
         tools.push(json!({
             "name": "cockpit_retrace",
             "description": "RETRACE blind bidirectional diff verification at $0: sends ONLY `git diff` + `goal` (no chat history) to a free reviewer model to catch regressions and edge cases.",

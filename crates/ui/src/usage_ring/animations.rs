@@ -332,3 +332,90 @@ pub fn mini_ring(remaining_pct: Option<f32>, size: f32) -> gpui::Div {
         .size_full(),
     )
 }
+
+/// Indicador concéntrico de cuota (anillo exterior = ventana diaria / 5h, anillo interior = semanal 7d).
+/// Si no existe ventana diaria/5h, renderiza únicamente el anillo semanal en el radio exterior.
+pub fn quota_rings(
+    daily_5h_remaining: Option<f32>,
+    weekly_remaining: Option<f32>,
+    size: f32,
+) -> gpui::Div {
+    div().flex_shrink_0().size(ui_px(size)).child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let pal = crate::theme::current_palette();
+                let fg = pal.fg;
+                let half = size * 0.5;
+                let outer_stroke = (size * 0.135).clamp(2.2, 3.2);
+                let outer_radius = (half - outer_stroke * 0.5 - 0.5).max(2.0);
+                let inner_stroke = (size * 0.115).clamp(1.9, 2.7);
+                let gap = (size * 0.085).max(1.4);
+                let inner_radius = (outer_radius - outer_stroke * 0.5 - inner_stroke * 0.5 - gap).max(1.8);
+
+                let paint_ring = |window: &mut Window,
+                                  radius: f32,
+                                  stroke: f32,
+                                  pct: Option<f32>,
+                                  track_alpha: f32,
+                                  healthy_alpha: f32| {
+                    let track_ink = gpui::Rgba { alpha: track_alpha, ..fg };
+                    let mut layers: Vec<(f32, gpui::Rgba)> = vec![(1.0, track_ink)];
+                    if let Some(rem) = pct {
+                        let clamped = rem.clamp(0.0, 100.0);
+                        if clamped > 0.0 {
+                            let ink = if clamped < 15.0 {
+                                pal.err
+                            } else if clamped < 30.0 {
+                                pal.warn
+                            } else {
+                                gpui::Rgba { alpha: healthy_alpha, ..fg }
+                            };
+                            layers.push((clamped / 100.0, ink));
+                        }
+                    }
+                    const STEPS: usize = 64;
+                    for (fraction, ink) in layers {
+                        let mut path = gpui::PathBuilder::stroke(ui_px(stroke));
+                        let segs = ((STEPS as f32 * fraction).ceil() as usize).max(2);
+                        for step in 0..=segs {
+                            let angle = -std::f32::consts::FRAC_PI_2
+                                + std::f32::consts::TAU * fraction * step as f32 / segs as f32;
+                            let point = gpui::point(
+                                bounds.origin.x + ui_px(half + radius * angle.cos()),
+                                bounds.origin.y + ui_px(half + radius * angle.sin()),
+                            );
+                            if step == 0 {
+                                path.move_to(point);
+                            } else {
+                                path.line_to(point);
+                            }
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, ink);
+                        }
+                    }
+                };
+
+                match (daily_5h_remaining, weekly_remaining) {
+                    (Some(daily), Some(weekly)) => {
+                        // Outer: 5h / daily quota (bright). Inner: weekly quota (softer concentric ring).
+                        paint_ring(window, outer_radius, outer_stroke, Some(daily), 0.16, 0.94);
+                        paint_ring(window, inner_radius, inner_stroke, Some(weekly), 0.12, 0.56);
+                    }
+                    (None, Some(weekly)) => {
+                        // No daily/5h quota: display only the single weekly ring.
+                        paint_ring(window, outer_radius, outer_stroke, Some(weekly), 0.16, 0.92);
+                    }
+                    (Some(daily), None) => {
+                        paint_ring(window, outer_radius, outer_stroke, Some(daily), 0.16, 0.94);
+                    }
+                    (None, None) => {
+                        paint_ring(window, outer_radius, outer_stroke, None, 0.22, 0.92);
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
+}

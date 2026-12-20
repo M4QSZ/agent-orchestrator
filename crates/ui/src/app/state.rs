@@ -131,6 +131,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) theme_high_contrast: bool,
     pub(in crate::app) theme_glass: bool,
     pub(in crate::app) theme_glass_opacity_pct: u8,
+    pub(in crate::app) theme_gpu_blur: bool,
     pub(in crate::app) glass_slider_track_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32)>>>,
     pub(in crate::app) glass_slider_dragging: bool,
     pub(in crate::app) applied_window_glass: Option<(bool, u8)>,

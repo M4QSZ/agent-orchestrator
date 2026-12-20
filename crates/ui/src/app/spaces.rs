@@ -6,7 +6,7 @@ use crate::duotone_icons::{
     SPACE_ROCKET_DUOTONE_SVG, SPACE_STUDY_DUOTONE_SVG, SPACE_WORK_DUOTONE_SVG,
 };
 use crate::readability::ui_px;
-use workspace_state::spaces::{Appearance, Spaces};
+use workspace_state::spaces::{Appearance, SpaceMode, Spaces};
 
 struct SpaceIconDef {
     key: &'static str,
@@ -30,12 +30,59 @@ const SPACE_ICONS: &[SpaceIconDef] = &[
     SpaceIconDef { key: "rocket", en: "Projects", es: "Proyectos", svg: SPACE_ROCKET_DUOTONE_SVG },
 ];
 
-const QUICK_SPACE_TEMPLATES: &[(&str, &str, &str)] = &[
-    ("work", "Work", "Trabajo"),
-    ("study", "Study", "Estudio"),
-    ("code", "Code", "Código"),
-    ("personal", "Personal", "Personal"),
+const QUICK_SPACE_TEMPLATES: &[(&str, &str, &str, SpaceMode)] = &[
+    ("study", "Study", "Estudio", SpaceMode::Work),
+    ("personal", "Personal", "Personal", SpaceMode::SimpleChat),
+    ("creative", "Creative", "Creativo", SpaceMode::Work),
+    ("research", "Research", "Investigación", SpaceMode::Work),
+    ("finance", "Finance", "Finanzas", SpaceMode::Work),
 ];
+
+pub(super) fn space_display_name(
+    item: &workspace_state::spaces::Space,
+    lang: crate::i18n::UiLanguage,
+) -> String {
+    let trimmed = item.name.trim();
+    if item.id == 0
+        && (trimmed.eq_ignore_ascii_case("General")
+            || trimmed.eq_ignore_ascii_case("Code")
+            || trimmed.eq_ignore_ascii_case("Código")
+            || trimmed.eq_ignore_ascii_case("Codigo"))
+    {
+        return crate::i18n::tr(lang, "Code", "Código").to_owned();
+    }
+    match item.mode {
+        SpaceMode::SimpleChat
+            if trimmed.eq_ignore_ascii_case("Chat")
+                || trimmed.eq_ignore_ascii_case("Simple chat")
+                || trimmed.eq_ignore_ascii_case("Chat sencillo") =>
+        {
+            crate::i18n::tr(lang, "Chat", "Chat").to_owned()
+        }
+        SpaceMode::Work
+            if trimmed.eq_ignore_ascii_case("Work")
+                || trimmed.eq_ignore_ascii_case("Trabajo") =>
+        {
+            crate::i18n::tr(lang, "Work", "Trabajo").to_owned()
+        }
+        SpaceMode::Programming
+            if trimmed.eq_ignore_ascii_case("Code")
+                || trimmed.eq_ignore_ascii_case("Código")
+                || trimmed.eq_ignore_ascii_case("Codigo") =>
+        {
+            crate::i18n::tr(lang, "Code", "Código").to_owned()
+        }
+        _ => item.name.clone(),
+    }
+}
+
+fn default_icon_key_for_mode(mode: SpaceMode) -> &'static str {
+    match mode {
+        SpaceMode::SimpleChat => "personal",
+        SpaceMode::Work => "work",
+        SpaceMode::Programming => "code",
+    }
+}
 
 const ICONS: &[(&str, LucideIconName)] = &[
     ("hash", LucideIconName::Hash),
@@ -93,17 +140,37 @@ fn infer_space_icon_key(name: &str) -> &'static str {
     }
 }
 
-fn resolved_space_icon_key<'a>(icon: &'a str, name: &str) -> Option<&'a str> {
+fn resolved_space_icon_key<'a>(icon: &'a str, name: &str, mode: Option<SpaceMode>) -> Option<&'a str> {
     let trimmed = icon.trim();
     if trimmed.is_empty() || trimmed == "◈" {
+        if let Some(m) = mode {
+            let inferred = infer_space_icon_key(name);
+            if inferred == "general" {
+                return Some(default_icon_key_for_mode(m));
+            }
+            return Some(inferred);
+        }
         Some(infer_space_icon_key(name))
+    } else if trimmed == ":general" && mode == Some(SpaceMode::Programming)
+        && (name.trim().eq_ignore_ascii_case("General")
+            || name.trim().eq_ignore_ascii_case("Code")
+            || name.trim().eq_ignore_ascii_case("Código")
+            || name.trim().eq_ignore_ascii_case("Codigo"))
+    {
+        Some("code")
     } else {
         trimmed.strip_prefix(':')
     }
 }
 
-fn space_mark(value: &str, name: &str, size: f32, color: gpui::Hsla) -> gpui::AnyElement {
-    if let Some(key) = resolved_space_icon_key(value, name) {
+fn space_mark(
+    value: &str,
+    name: &str,
+    mode: Option<SpaceMode>,
+    size: f32,
+    color: gpui::Hsla,
+) -> gpui::AnyElement {
+    if let Some(key) = resolved_space_icon_key(value, name, mode) {
         if let Some(svg) = space_icon_svg(key) {
             return Icon::empty()
                 .data(svg)
@@ -139,6 +206,12 @@ pub(super) fn space_shortcut_label(index: usize) -> Option<String> {
 }
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn space_display(
+        &self,
+    ) -> workspace_state::spaces::ResolvedSpaceDisplay {
+        self.spaces.current().resolved_display()
+    }
+
     pub(super) fn in_space(&self, path: &Path) -> bool {
         self.spaces.owner(path) == self.spaces.active
     }
@@ -182,12 +255,23 @@ impl AgentCockpitApp {
 
     pub(super) fn load_space_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
         let space = self.spaces.current();
+        let display = space_display_name(space, self.ui_language);
         self.space_name
-            .update(cx, |i, cx| i.set_value(space.name.clone(), window, cx));
+            .update(cx, |i, cx| i.set_value(display, window, cx));
+        let icon_val = resolved_space_icon_key(&space.icon, &space.name, Some(space.mode))
+            .map(|k| format!(":{k}"))
+            .unwrap_or_else(|| space.icon.clone());
         self.space_icon
-            .update(cx, |i, cx| i.set_value(space.icon.clone(), window, cx));
+            .update(cx, |i, cx| i.set_value(icon_val, window, cx));
         self.space_rules
             .update(cx, |i, cx| i.set_value(space.rules.clone(), window, cx));
+    }
+
+    pub(in crate::app) fn open_spaces_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_space_fields(window, cx);
+        self.modal_standalone = false;
+        self.active_modal = Some(ActiveModal::Spaces);
+        cx.notify();
     }
 
     fn save_space_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,7 +295,8 @@ impl AgentCockpitApp {
             .chars()
             .take(12)
             .collect::<String>();
-        s.icon = if icon.is_empty() { ":general".into() } else { icon };
+        let fallback_icon = format!(":{}", default_icon_key_for_mode(s.mode));
+        s.icon = if icon.is_empty() { fallback_icon } else { icon };
         s.rules = self.space_rules.read(cx).value().trim().to_owned();
         self.load_space_fields(window, cx);
         self.save_workspace_snapshot();
@@ -222,6 +307,17 @@ impl AgentCockpitApp {
         &mut self,
         id: u64,
         take_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_space_internal(id, take_current, false, window, cx);
+    }
+
+    fn change_space_internal(
+        &mut self,
+        id: u64,
+        take_current: bool,
+        keep_modal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -256,7 +352,13 @@ impl AgentCockpitApp {
         }
         self.spaces.active = id;
         self.project_hub_dir = None;
-        self.active_modal = None;
+        if !keep_modal {
+            self.active_modal = None;
+        }
+        self.simple_mode = dest.mode.is_simple();
+        if let Some(perm) = dest.default_permission {
+            self.default_access = perm;
+        }
         if !take_current {
             let last = dest
                 .last_chat
@@ -338,369 +440,987 @@ impl AgentCockpitApp {
         self.switch_space_by_index(next_ix, window, cx)
     }
 
-    pub(super) fn render_space_switcher(
+    /// Horizontal 1-line space & mode switcher placed below the assistant row in the sidebar.
+    /// Shows visible spaces (by default: Chat, Trabajo, Código) in a clean full-width pill slider.
+    /// Space customization lives internally in the main menu (`ActiveModal::Spaces`).
+    pub(super) fn render_space_strip(
         &self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let view = cx.entity().clone();
+        use crate::theme::controls::BODY_INSET;
+
         let lang = self.ui_language;
-        let label = crate::i18n::tr(lang, "Spaces", "Espacios");
-        let current = self.spaces.current();
-        let active_ix = self
-            .spaces
-            .items
-            .iter()
-            .position(|s| s.id == self.spaces.active)
-            .unwrap_or(0);
-        let current_shortcut = space_shortcut_label(active_ix).unwrap_or_default();
-        let is_custom_space = self.spaces.active != 0;
-        let title = current.name.clone();
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
-        let icon_color = if is_custom_space { primary } else { fg };
-        let shortcut_hint = if cfg!(target_os = "macos") {
-            crate::i18n::tr(lang, "⌥1–9 switch · ⌥PgUp/PgDn cycle", "⌥1–9 cambiar · ⌥RePág/AvPág ciclar")
-        } else {
-            crate::i18n::tr(lang, "Alt+1–9 switch · Alt+PgUp/PgDn cycle", "Alt+1–9 cambiar · Alt+RePág/AvPág ciclar")
+        let row_hover = pal.row_hover;
+        let active_id = self.spaces.active;
+        let visible_items: Vec<(usize, workspace_state::spaces::Space)> = self
+            .spaces
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.show_in_slider || s.id == active_id)
+            .map(|(ix, s)| (ix, s.clone()))
+            .collect();
+        let compact_inactive = visible_items.len() > 3;
+
+        let mode_tag = |m: SpaceMode| -> &'static str {
+            match m {
+                SpaceMode::SimpleChat => crate::i18n::tr(lang, "Chat", "Chat"),
+                SpaceMode::Work => crate::i18n::tr(lang, "Work", "Trabajo"),
+                SpaceMode::Programming => crate::i18n::tr(lang, "Code", "Código"),
+            }
         };
-        let tip = if self.spaces.items.len() > 1 {
-            format!("{label}: {title} · {shortcut_hint}")
-        } else {
-            format!("{label}: {title} · {}", crate::i18n::tr(lang, "Organize Work, Study & Projects", "Organiza Trabajo, Estudio y Proyectos"))
-        };
-        let pill_bg: gpui::Background = if is_custom_space {
-            primary.opacity(0.14).into()
-        } else {
-            pal.row_hover.into()
-        };
-        let pill_border: gpui::Hsla = if is_custom_space {
-            primary.opacity(0.32)
-        } else {
-            gpui::rgb_to_hsla(pal.hairline)
-        };
-        let tip_with_shortcut = if !current_shortcut.is_empty() {
-            format!("{tip} ({current_shortcut})")
-        } else {
-            tip
+        let perm_tag = |p: Option<orchestrator_core::PermissionProfile>| -> &'static str {
+            match p {
+                None => crate::i18n::tr(lang, "Global permissions", "Permisos globales"),
+                Some(orchestrator_core::PermissionProfile::SafeReadOnly) => {
+                    crate::i18n::tr(lang, "Ask / Read-only", "Preguntar / Solo lectura")
+                }
+                Some(orchestrator_core::PermissionProfile::AcceptEdits) => {
+                    crate::i18n::tr(lang, "Edit", "Editar")
+                }
+                Some(orchestrator_core::PermissionProfile::FullAutoBypass) => "Turbo",
+            }
         };
 
-        style_menu_popover(Popover::new("spaces").anchor(Anchor::TopLeft), cx.theme().is_dark())
-            .trigger(
-                Button::new("spaces-toggle")
-                    .h(ui_px(24.))
-                    .px_0()
-                    .ghost()
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px(ui_px(BODY_INSET))
+            .pb_1p5()
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h(ui_px(28.))
+                    .p(ui_px(2.))
+                    .gap(ui_px(2.))
+                    .items_center()
                     .rounded_full()
-                    .accessibility_label(tip_with_shortcut.clone())
-                    .tooltip(tip_with_shortcut)
-                    .child(
+                    .bg(pal.pill_bg)
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .overflow_hidden()
+                    .children(visible_items.into_iter().enumerate().map(|(slot_ix, (item_ix, item))| {
+                        let id = item.id;
+                        let is_active = id == active_id;
+                        let label = space_display_name(&item, lang);
+                        let shortcut = space_shortcut_label(item_ix)
+                            .map(|s| format!(" ({s})"))
+                            .unwrap_or_default();
+                        let tip = format!(
+                            "{label}{shortcut}\n{} · {}",
+                            mode_tag(item.mode),
+                            perm_tag(item.default_permission),
+                        );
+                        let icon_col = if is_active { primary } else { muted };
+                        let show_label = is_active || !compact_inactive;
                         h_flex()
+                            .id(("space-strip-item", slot_ix))
+                            .when(show_label, |el| el.flex_1().min_w_0())
+                            .when(!show_label, |el| el.flex_shrink_0().w(ui_px(26.)))
                             .h_full()
-                            .max_w(ui_px(108.))
-                            .pl(ui_px(7.))
-                            .pr(ui_px(6.))
-                            .gap(ui_px(5.))
+                            .px(if show_label { ui_px(6.) } else { ui_px(0.) })
+                            .gap(ui_px(4.))
                             .items_center()
+                            .justify_center()
                             .rounded_full()
-                            .bg(pill_bg)
-                            .border_1()
-                            .border_color(pill_border)
-                            .child(space_mark(&current.icon, &current.name, 12.5, icon_color))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_px(11.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(fg)
-                                    .child(title),
-                            )
-                            .child(
-                                Icon::new(LucideIconName::ChevronDown)
-                                    .size(ui_px(11.))
-                                    .text_color(muted),
-                            ),
-                    ),
+                            .cursor_pointer()
+                            .when(is_active, |el| {
+                                el.bg(pal.row_active)
+                                    .border_1()
+                                    .border_color(pal.row_active_border)
+                            })
+                            .hover(move |s| s.bg(row_hover))
+                            .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.change_space(id, false, window, cx);
+                            }))
+                            .child(space_mark(&item.icon, &item.name, Some(item.mode), 11.5, icon_col))
+                            .when(show_label, |el| {
+                                el.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ui_px(10.5))
+                                        .font_weight(if is_active {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::MEDIUM
+                                        })
+                                        .text_color(if is_active { fg } else { muted })
+                                        .child(label),
+                                )
+                            })
+                    })),
             )
-            .content(move |_, window, pop_cx| {
-                let muted = pop_cx.theme().muted_foreground;
-                let fg = pop_cx.theme().foreground;
-                let primary = pop_cx.theme().primary;
-                let hover = floating_palette(pop_cx.theme().is_dark()).row_hover;
-                let app = view.read(pop_cx);
-                let active = app.spaces.active;
-                let items = app.spaces.items.clone();
-                let general = is_general_chat_dir(&app.working_dir);
-                let movable = !app.active_thread_ref().is_some_and(|t| t.is_assistant_bot)
-                    && (!general || app.active_thread_ref().is_some_and(|t| !t.is_running()));
-                let (name, icon, rules) = (app.space_name.clone(), app.space_icon.clone(), app.space_rules.clone());
-                let project = app.working_dir.to_string_lossy().into_owned();
+    }
 
-                let space_selected = resolved_space_icon_key(
-                    &icon.read(pop_cx).value(),
-                    &app.spaces.current().name,
-                )
-                .unwrap_or("")
-                .to_owned();
-                let space_picker = h_flex().flex_wrap().gap_1p5().children(
-                    SPACE_ICONS.iter().enumerate().map(|(i, def)| {
-                        let key = def.key;
-                        let update = view.clone();
-                        let field = icon.clone();
-                        let picked = space_selected == key;
-                        let tip = crate::i18n::tr(lang, def.en, def.es);
-                        let choice_bg: gpui::Background = if picked {
-                            primary.opacity(0.16).into()
+    /// Internal settings page (`ActiveModal::Spaces`) for configuring what appears in the
+    /// sidebar slider (visibility, order, add/delete) and each space's mode, default permissions,
+    /// icon, project icon, and rules.
+    pub(in crate::app) fn render_spaces_modal(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui_language;
+        let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let primary = cx.theme().primary;
+        let hover = floating_palette(is_dark).row_hover;
+        let card_bg = pal.pill_bg;
+        let card_border = pal.hairline;
+
+        let active = self.spaces.active;
+        let items = self.spaces.items.clone();
+        let visible_count = items.iter().filter(|s| s.show_in_slider).count();
+        let current = self.spaces.current().clone();
+        let current_name = space_display_name(&current, lang);
+        let general = is_general_chat_dir(&self.working_dir);
+        let movable = !self.active_thread_ref().is_some_and(|t| t.is_assistant_bot)
+            && (!general || self.active_thread_ref().is_some_and(|t| !t.is_running()));
+        let (name_field, icon_field, rules_field) = (
+            self.space_name.clone(),
+            self.space_icon.clone(),
+            self.space_rules.clone(),
+        );
+        let project = self.working_dir.to_string_lossy().into_owned();
+        let shortcut_hint = if cfg!(target_os = "macos") {
+            crate::i18n::tr(
+                lang,
+                "⌥1–9 switch · ⌥PgUp/PgDn cycle",
+                "⌥1–9 cambiar · ⌥RePág/AvPág ciclar",
+            )
+        } else {
+            crate::i18n::tr(
+                lang,
+                "Alt+1–9 switch · Alt+PgUp/PgDn cycle",
+                "Alt+1–9 cambiar · Alt+RePág/AvPág ciclar",
+            )
+        };
+
+        let mode_label = |m: SpaceMode| -> &'static str {
+            match m {
+                SpaceMode::SimpleChat => crate::i18n::tr(lang, "Chat", "Chat"),
+                SpaceMode::Work => crate::i18n::tr(lang, "Work", "Trabajo"),
+                SpaceMode::Programming => crate::i18n::tr(lang, "Code", "Código"),
+            }
+        };
+        let mode_desc = |m: SpaceMode| -> &'static str {
+            match m {
+                SpaceMode::SimpleChat => crate::i18n::tr(
+                    lang,
+                    "Clean everyday chat without terminal, Git, or developer clutter.",
+                    "Interfaz limpia para conversar sin terminal, Git ni controles técnicos.",
+                ),
+                SpaceMode::Work => crate::i18n::tr(
+                    lang,
+                    "Focused workspace for documents, projects, research, and daily workflows.",
+                    "Entorno enfocado en proyectos, documentos, investigación y tareas de trabajo.",
+                ),
+                SpaceMode::Programming => crate::i18n::tr(
+                    lang,
+                    "Full developer environment with terminal, diffs, Git, and MCP tools.",
+                    "Entorno completo de desarrollo con terminal, diffs, Git y herramientas MCP.",
+                ),
+            }
+        };
+
+        let space_selected = resolved_space_icon_key(
+            &icon_field.read(cx).value(),
+            &current.name,
+            Some(current.mode),
+        )
+        .unwrap_or("")
+        .to_owned();
+        let space_picker = h_flex().flex_wrap().gap_1p5().children(
+            SPACE_ICONS.iter().enumerate().map(|(i, def)| {
+                let key = def.key;
+                let field = icon_field.clone();
+                let picked = space_selected == key;
+                let tip = crate::i18n::tr(lang, def.en, def.es);
+                let choice_bg: gpui::Background = if picked {
+                    primary.opacity(0.16).into()
+                } else {
+                    hover.into()
+                };
+                div()
+                    .id(("space-icon-choice", i))
+                    .size(ui_px(30.))
+                    .rounded(ui_px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(choice_bg)
+                    .border_1()
+                    .border_color(if picked { primary } else { muted.opacity(0.18) })
+                    .text_color(if picked { primary } else { muted })
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| make_wrapped_tooltip(tip.into(), window, cx))
+                    .hover(move |s| s.border_color(primary).text_color(primary))
+                    .child(Icon::empty().data(def.svg).size(ui_px(16.)))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        let value = format!(":{key}");
+                        field.update(cx, |inp, cx| inp.set_value(value.clone(), w, cx));
+                        this.spaces.current_mut().icon = value;
+                        this.save_workspace_snapshot();
+                        cx.notify();
+                    }))
+            }),
+        );
+
+        let project_selected = self
+            .spaces
+            .project_icons
+            .get(&project)
+            .cloned()
+            .unwrap_or_default();
+        let project_picker = h_flex().flex_wrap().gap_1p5().children(
+            ICONS.iter().enumerate().map(|(i, (key, glyph))| {
+                let key = *key;
+                let path = project.clone();
+                let picked = project_selected == key;
+                div()
+                    .id(("icon-choice", i + 16))
+                    .size(ui_px(30.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(hover)
+                    .border_1()
+                    .border_color(if picked { primary } else { muted.opacity(0.18) })
+                    .text_color(if picked { primary } else { muted })
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(primary).text_color(primary))
+                    .child(Icon::new(glyph.clone()).size(ui_px(15.)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this
+                            .spaces
+                            .project_icons
+                            .get(&path)
+                            .is_some_and(|value| value == key)
+                        {
+                            this.spaces.project_icons.remove(&path);
                         } else {
-                            hover.into()
-                        };
-                        div()
-                            .id(("space-icon-choice", i))
-                            .size(ui_px(30.))
-                            .rounded(ui_px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(choice_bg)
-                            .border_1()
-                            .border_color(if picked { primary } else { muted.opacity(0.18) })
-                            .text_color(if picked { primary } else { muted })
-                            .cursor_pointer()
-                            .tooltip(move |window, cx| make_wrapped_tooltip(tip.into(), window, cx))
-                            .hover(move |s| s.border_color(primary).text_color(primary))
-                            .child(Icon::empty().data(def.svg).size(ui_px(16.)))
-                            .on_click(move |_, w, cx| {
-                                update.update(cx, |a, cx| {
-                                    let value = format!(":{key}");
-                                    field.update(cx, |i, cx| i.set_value(value.clone(), w, cx));
-                                    a.spaces.current_mut().icon = value;
-                                    a.save_workspace_snapshot();
-                                    cx.notify();
-                                });
-                            })
-                    }),
-                );
+                            this.spaces.project_icons.insert(path.clone(), key.into());
+                        }
+                        this.save_workspace_snapshot();
+                        cx.notify();
+                    }))
+            }),
+        );
 
-                let project_selected = app.spaces.project_icons.get(&project).cloned().unwrap_or_default();
-                let project_picker = h_flex().flex_wrap().gap_1p5().children(
-                    ICONS.iter().enumerate().map(|(i, (key, glyph))| {
-                        let key = *key;
-                        let update = view.clone();
-                        let path = project.clone();
-                        let picked = project_selected == key;
-                        div()
-                            .id(("icon-choice", i + 16))
-                            .size(ui_px(30.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(hover)
-                            .border_1()
-                            .border_color(if picked { primary } else { muted.opacity(0.18) })
-                            .text_color(if picked { primary } else { muted })
-                            .cursor_pointer()
-                            .hover(move |s| s.border_color(primary).text_color(primary))
-                            .child(Icon::new(glyph.clone()).size(ui_px(15.)))
-                            .on_click(move |_, _, cx| {
-                                update.update(cx, |a, cx| {
-                                    if a.spaces.project_icons.get(&path).is_some_and(|value| value == key) {
-                                        a.spaces.project_icons.remove(&path);
-                                    } else {
-                                        a.spaces.project_icons.insert(path.clone(), key.into());
-                                    }
-                                    a.save_workspace_snapshot();
-                                    cx.notify();
-                                });
-                            })
-                    }),
-                );
-
-                let missing_templates: Vec<(&'static str, &'static str, &'static str)> = QUICK_SPACE_TEMPLATES
-                    .iter()
-                    .copied()
-                    .filter(|(_, en, es)| {
-                        !items.iter().any(|s| {
-                            s.name.eq_ignore_ascii_case(en) || s.name.eq_ignore_ascii_case(es)
-                        })
+        let missing_templates: Vec<(&'static str, &'static str, &'static str, SpaceMode)> =
+            QUICK_SPACE_TEMPLATES
+                .iter()
+                .copied()
+                .filter(|(_, en, es, _)| {
+                    !items.iter().any(|s| {
+                        s.name.eq_ignore_ascii_case(en) || s.name.eq_ignore_ascii_case(es)
                     })
-                    .collect();
+                })
+                .collect();
 
-                let create = view.clone();
-                let save = view.clone();
+        let active_mode = current.mode;
+        let active_perm = current.default_permission;
+        let active_display_prefs = current.display.clone();
+        let active_display = current.resolved_display();
+        let has_display_overrides = active_display_prefs.has_overrides();
+        let can_delete_active = active != 0;
+        let mode_picker = h_flex().gap_1p5().children(
+            [
+                (SpaceMode::SimpleChat, crate::i18n::tr(lang, "Chat", "Chat")),
+                (SpaceMode::Work, crate::i18n::tr(lang, "Work", "Trabajo")),
+                (SpaceMode::Programming, crate::i18n::tr(lang, "Code", "Código")),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (m, lbl))| {
+                let picked = active_mode == m;
+                h_flex()
+                    .id(("space-mode-choice", ix))
+                    .flex_1()
+                    .h(ui_px(30.))
+                    .px_2p5()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if picked {
+                        gpui::Background::from(primary.opacity(0.16))
+                    } else {
+                        gpui::Background::from(hover)
+                    })
+                    .border_1()
+                    .border_color(if picked { primary } else { muted.opacity(0.18) })
+                    .text_size(ui_px(11.5))
+                    .font_weight(if picked {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(if picked { primary } else { muted })
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(primary).text_color(fg))
+                    .child(lbl)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.spaces.current_mut().mode = m;
+                        this.simple_mode = m.is_simple();
+                        this.save_workspace_snapshot();
+                        cx.notify();
+                    }))
+            }),
+        );
+
+        let perm_picker = h_flex().gap_1p5().children(
+            [
+                (None, crate::i18n::tr(lang, "Global", "Global")),
+                (
+                    Some(orchestrator_core::PermissionProfile::SafeReadOnly),
+                    crate::i18n::tr(lang, "Ask", "Preguntar"),
+                ),
+                (
+                    Some(orchestrator_core::PermissionProfile::AcceptEdits),
+                    crate::i18n::tr(lang, "Edit", "Editar"),
+                ),
+                (Some(orchestrator_core::PermissionProfile::FullAutoBypass), "Turbo"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (p, lbl))| {
+                let picked = active_perm == p;
+                h_flex()
+                    .id(("space-perm-choice", ix))
+                    .flex_1()
+                    .h(ui_px(28.))
+                    .px_2()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if picked {
+                        gpui::Background::from(primary.opacity(0.16))
+                    } else {
+                        gpui::Background::from(hover)
+                    })
+                    .border_1()
+                    .border_color(if picked { primary } else { muted.opacity(0.18) })
+                    .text_size(ui_px(11.))
+                    .font_weight(if picked {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(if picked { primary } else { muted })
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(primary).text_color(fg))
+                    .child(lbl)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.spaces.current_mut().default_permission = p;
+                        if let Some(profile) = p {
+                            this.default_access = profile;
+                        }
+                        this.save_workspace_snapshot();
+                        cx.notify();
+                    }))
+            }),
+        );
+
+        let item_count = items.len();
+        v_flex()
+            .w_full()
+            .gap_4()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .whitespace_normal()
+                    .child(crate::i18n::tr(
+                        lang,
+                        "Choose which spaces appear in the sidebar slider (Chat, Work, Code, or custom), reorder them, and configure each space's mode, default permissions, icon, and rules.",
+                        "Elige qué espacios aparecen en el selector de la barra lateral (Chat, Trabajo, Código o personalizados), ordénalos y configura el modo, permisos, icono y reglas de cada uno.",
+                    )),
+            )
+            // Card 1: Sidebar slider items (visibility, order, switch, create)
+            .child(
                 v_flex()
-                    .id("spaces-scroll")
-                    .w(clamped_popover_w(348., window))
-                    .max_h(clamped_popover_max_h(560., window))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .gap_2()
+                    .w_full()
+                    .p_3()
+                    .gap_2p5()
+                    .rounded(crate::theme::radius::surface())
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
                     .child(
                         h_flex()
-                            .justify_between()
+                            .w_full()
                             .items_center()
-                            .child(menu_section_header(label, muted))
+                            .justify_between()
+                            .gap_2()
+                            .child(menu_section_header(
+                                crate::i18n::tr(
+                                    lang,
+                                    "SIDEBAR SLIDER & SPACES",
+                                    "SELECTOR LATERAL Y ESPACIOS",
+                                ),
+                                muted,
+                            ))
                             .child(
                                 Button::new("add-space")
                                     .small()
                                     .ghost()
+                                    .rounded_full()
                                     .icon(LucideIconName::Plus)
                                     .label(crate::i18n::tr(lang, "New space", "Nuevo espacio"))
-                                    .on_click(pop_cx.listener(move |pop, _, w, cx| {
-                                        create.update(cx, |a, cx| {
-                                            let name = format!(
-                                                "{} {}",
-                                                crate::i18n::tr(lang, "Space", "Espacio"),
-                                                a.spaces.items.len() + 1
-                                            );
-                                            let id = a.spaces.create(name);
-                                            if let Some(sp) = a.spaces.items.iter_mut().find(|s| s.id == id) {
-                                                sp.icon = ":rocket".into();
-                                            }
-                                            a.change_space(id, false, w, cx);
-                                        });
-                                        pop.dismiss(w, cx);
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        let name = format!(
+                                            "{} {}",
+                                            crate::i18n::tr(this.ui_language, "Space", "Espacio"),
+                                            this.spaces.items.len() + 1
+                                        );
+                                        let id = this.spaces.create(name);
+                                        if let Some(sp) =
+                                            this.spaces.items.iter_mut().find(|s| s.id == id)
+                                        {
+                                            sp.icon = ":rocket".into();
+                                        }
+                                        this.change_space_internal(id, false, true, w, cx);
                                     })),
                             ),
                     )
-                    .children(items.into_iter().enumerate().map(|(ix, item)| {
-                        let id = item.id;
-                        let is_active = active == id;
-                        let select = view.clone();
-                        let transfer = view.clone();
-                        let shortcut = space_shortcut_label(ix);
-                        let row_icon_color = if is_active { primary } else { muted };
-                        h_flex()
-                            .items_center()
-                            .gap_1()
+                    .child(
+                        v_flex()
                             .w_full()
-                            .child(
+                            .gap_1()
+                            .children(items.into_iter().enumerate().map(|(ix, item)| {
+                                let id = item.id;
+                                let is_active = active == id;
+                                let shown = item.show_in_slider;
+                                let can_hide = !shown || visible_count > 1;
+                                let label = space_display_name(&item, lang);
+                                let shortcut = space_shortcut_label(ix);
+                                let row_icon_color = if is_active { primary } else { muted };
+                                let mode_lbl = mode_label(item.mode);
+                                let toggle_tip = if !can_hide {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "At least one space must stay visible in the slider",
+                                        "Debe quedar al menos un espacio visible en el selector",
+                                    )
+                                } else if shown {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Hide from sidebar slider",
+                                        "Ocultar del selector lateral",
+                                    )
+                                } else {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Show in sidebar slider",
+                                        "Mostrar en el selector lateral",
+                                    )
+                                };
                                 h_flex()
-                                    .id(("switch-space", ix))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .py_1p5()
-                                    .gap_2()
+                                    .w_full()
                                     .items_center()
-                                    .rounded(crate::theme::radius::control())
-                                    .cursor_pointer()
-                                    .when(is_active, |r| r.bg(primary.opacity(0.11)))
-                                    .hover(move |s| s.bg(hover))
-                                    .text_xs()
+                                    .gap_1p5()
                                     .child(
-                                        div()
+                                        h_flex()
+                                            .id(("switch-space", ix))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .gap_2()
+                                            .items_center()
+                                            .rounded(crate::theme::radius::control())
+                                            .cursor_pointer()
+                                            .when(is_active, |r| {
+                                                r.bg(primary.opacity(0.12))
+                                                    .border_1()
+                                                    .border_color(primary.opacity(0.32))
+                                            })
+                                            .when(!is_active, |r| {
+                                                r.border_1().border_color(rgba(0x00000000))
+                                            })
+                                            .hover(move |s| s.bg(hover))
+                                            .text_xs()
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .size(ui_px(26.))
+                                                    .rounded(ui_px(7.))
+                                                    .bg(if is_active {
+                                                        gpui::Background::from(primary.opacity(0.16))
+                                                    } else {
+                                                        gpui::Background::from(hover)
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(space_mark(
+                                                        &item.icon,
+                                                        &item.name,
+                                                        Some(item.mode),
+                                                        14.5,
+                                                        row_icon_color,
+                                                    )),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .font_weight(if is_active {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::MEDIUM
+                                                            })
+                                                            .text_color(fg)
+                                                            .child(label),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(ui_px(10.))
+                                                            .text_color(muted)
+                                                            .child(mode_lbl),
+                                                    ),
+                                            )
+                                            .when_some(shortcut, |r, key| {
+                                                r.child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .font_family(crate::theme::SHORTCUT_FONT)
+                                                        .text_size(ui_px(10.))
+                                                        .text_color(if is_active {
+                                                            primary
+                                                        } else {
+                                                            muted
+                                                        })
+                                                        .child(key),
+                                                )
+                                            })
+                                            .when(is_active, |r| {
+                                                r.child(
+                                                    Icon::new(LucideIconName::Check)
+                                                        .xsmall()
+                                                        .text_color(primary),
+                                                )
+                                            })
+                                            .on_click(cx.listener(move |this, _, w, cx| {
+                                                this.change_space_internal(id, false, true, w, cx);
+                                            })),
+                                    )
+                                    .when(item_count > 1, |r| {
+                                        r.child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap(ui_px(2.))
+                                                .child(
+                                                    Button::new(("space-up", ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .rounded_full()
+                                                        .size(ui_px(24.))
+                                                        .px_0()
+                                                        .disabled(ix == 0)
+                                                        .icon(LucideIconName::ChevronUp)
+                                                        .tooltip(crate::i18n::tr(
+                                                            lang,
+                                                            "Move left in slider",
+                                                            "Mover antes en el selector",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            if this.spaces.move_item(id, -1) {
+                                                                this.save_workspace_snapshot();
+                                                                cx.notify();
+                                                            }
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new(("space-down", ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .rounded_full()
+                                                        .size(ui_px(24.))
+                                                        .px_0()
+                                                        .disabled(ix + 1 >= item_count)
+                                                        .icon(LucideIconName::ChevronDown)
+                                                        .tooltip(crate::i18n::tr(
+                                                            lang,
+                                                            "Move right in slider",
+                                                            "Mover después en el selector",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            if this.spaces.move_item(id, 1) {
+                                                                this.save_workspace_snapshot();
+                                                                cx.notify();
+                                                            }
+                                                        })),
+                                                ),
+                                        )
+                                    })
+                                    .child(
+                                        h_flex()
+                                            .id(("space-slider-vis", ix))
                                             .flex_shrink_0()
-                                            .size(ui_px(24.))
-                                            .rounded(ui_px(6.))
-                                            .bg(if is_active {
-                                                gpui::Background::from(primary.opacity(0.16))
+                                            .h(ui_px(24.))
+                                            .px_2()
+                                            .gap_1()
+                                            .items_center()
+                                            .rounded_full()
+                                            .bg(if shown {
+                                                gpui::Background::from(primary.opacity(0.14))
                                             } else {
                                                 gpui::Background::from(hover)
                                             })
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(space_mark(&item.icon, &item.name, 14.5, row_icon_color)),
+                                            .border_1()
+                                            .border_color(if shown {
+                                                primary.opacity(0.45)
+                                            } else {
+                                                muted.opacity(0.22)
+                                            })
+                                            .when(can_hide, |el| {
+                                                el.cursor_pointer()
+                                                    .hover(move |s| s.border_color(primary))
+                                            })
+                                            .when(!can_hide, |el| el.opacity(0.55))
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(toggle_tip.into(), w, cx)
+                                            })
+                                            .child(
+                                                Icon::new(LucideIconName::Eye)
+                                                    .size(ui_px(11.5))
+                                                    .text_color(if shown { primary } else { muted }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(10.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(if shown { primary } else { muted })
+                                                    .child(if shown {
+                                                        crate::i18n::tr(lang, "Shown", "En barra")
+                                                    } else {
+                                                        crate::i18n::tr(lang, "Hidden", "Oculto")
+                                                    }),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.spaces.set_show_in_slider(id, !shown) {
+                                                    this.save_workspace_snapshot();
+                                                    cx.notify();
+                                                }
+                                            })),
                                     )
+                                    .when(movable && !is_active, |r| {
+                                        r.child(
+                                            Button::new(("move-space", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .rounded_full()
+                                                .label(if general {
+                                                    crate::i18n::tr(lang, "Move chat", "Mover chat")
+                                                } else {
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "Move project",
+                                                        "Mover proyecto",
+                                                    )
+                                                })
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    this.change_space_internal(
+                                                        id, true, true, w, cx,
+                                                    );
+                                                })),
+                                        )
+                                    })
+                            })),
+                    )
+                    .when(!missing_templates.is_empty(), |v| {
+                        v.child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .pt_1()
+                                .children(missing_templates.into_iter().enumerate().map(
+                                    |(ix, (key, en, es, tpl_mode))| {
+                                        let label = crate::i18n::tr(lang, en, es);
+                                        let svg =
+                                            space_icon_svg(key).unwrap_or(SPACE_GENERAL_DUOTONE_SVG);
+                                        h_flex()
+                                            .id(("quick-space-tpl", ix))
+                                            .px_2p5()
+                                            .py_1()
+                                            .gap_1()
+                                            .items_center()
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(muted.opacity(0.22))
+                                            .cursor_pointer()
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .hover(move |s| {
+                                                s.bg(hover).border_color(primary).text_color(fg)
+                                            })
+                                            .child(
+                                                Icon::empty()
+                                                    .data(svg)
+                                                    .size(ui_px(13.))
+                                                    .text_color(primary),
+                                            )
+                                            .child(format!("+ {label}"))
+                                            .on_click(cx.listener(move |this, _, w, cx| {
+                                                let id = this.spaces.create_with_mode(
+                                                    label.to_string(),
+                                                    format!(":{key}"),
+                                                    tpl_mode,
+                                                    None,
+                                                );
+                                                this.change_space_internal(id, false, true, w, cx);
+                                            }))
+                                    },
+                                )),
+                        )
+                    }),
+            )
+            // Card 2: Current space configuration
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_3()
+                    .gap_2p5()
+                    .rounded(crate::theme::radius::surface())
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
+                    .child(menu_section_header(
+                        &format!(
+                            "{}: {current_name}",
+                            crate::i18n::tr(lang, "ACTIVE SPACE", "ESPACIO ACTIVO")
+                        ),
+                        muted,
+                    ))
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "Interface mode", "Modo de interfaz"),
+                        muted,
+                    ))
+                    .child(mode_picker)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(mode_desc(active_mode)),
+                    )
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "Default permissions", "Permisos por defecto"),
+                        muted,
+                    ))
+                    .child(perm_picker)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(menu_section_header(
+                                crate::i18n::tr(
+                                    lang,
+                                    "Visible elements in this mode",
+                                    "Qué mostrar en este modo",
+                                ),
+                                muted,
+                            ))
+                            .when(has_display_overrides, |row| {
+                                row.child(
+                                    Button::new("reset-space-display")
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .label(crate::i18n::tr(
+                                            lang,
+                                            "Reset defaults",
+                                            "Restaurar por defecto",
+                                        ))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.spaces.current_mut().display.reset();
+                                            this.save_workspace_snapshot();
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(
+                        v_flex().w_full().gap_1().children(
+                            [
+                                (
+                                    0usize,
+                                    active_display.advanced_model_picker,
+                                    active_display_prefs.advanced_model_picker.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Advanced model selector (Auto / effort / coordinator)",
+                                        "Selector avanzado de modelo (Auto / esfuerzo / coord.)",
+                                    ),
+                                ),
+                                (
+                                    1usize,
+                                    active_display.permissions_and_skills,
+                                    active_display_prefs.permissions_and_skills.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Permissions & Skills in composer",
+                                        "Permisos y Skills en el composer",
+                                    ),
+                                ),
+                                (
+                                    2usize,
+                                    active_display.tool_activity_and_subagents,
+                                    active_display_prefs.tool_activity_and_subagents.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Tool activity & subagents in turns",
+                                        "Actividad de herramientas y subagentes",
+                                    ),
+                                ),
+                                (
+                                    3usize,
+                                    active_display.analyzed_and_diffs,
+                                    active_display_prefs.analyzed_and_diffs.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Analyzed files & edited file badges",
+                                        "Archivos analizados y editados",
+                                    ),
+                                ),
+                                (
+                                    4usize,
+                                    active_display.raw_console_and_tech_errors,
+                                    active_display_prefs.raw_console_and_tech_errors.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "RAW console, process logs & technical error details",
+                                        "Consola RAW, logs y detalles técnicos de error",
+                                    ),
+                                ),
+                                (
+                                    5usize,
+                                    active_display.dev_panels_and_bugs,
+                                    active_display_prefs.dev_panels_and_bugs.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Dev panels & tools (Terminal, Diff, Git, Bugs, Worktree)",
+                                        "Paneles dev (Terminal, Diff, Git, Bugs, Worktree)",
+                                    ),
+                                ),
+                                (
+                                    6usize,
+                                    active_display.timeline_and_projects,
+                                    active_display_prefs.timeline_and_projects.is_some(),
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Side timeline & project header breadcrumb",
+                                        "Línea temporal lateral y cabecera de proyecto",
+                                    ),
+                                ),
+                            ]
+                            .into_iter()
+                            .map(|(ix, enabled_now, is_custom, lbl)| {
+                                h_flex()
+                                    .id(("space-disp-toggle", ix))
+                                    .w_full()
+                                    .px_2()
+                                    .py_1()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .rounded(crate::theme::radius::control())
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let next = !enabled_now;
+                                        let d = &mut this.spaces.current_mut().display;
+                                        match ix {
+                                            0 => d.advanced_model_picker = Some(next),
+                                            1 => d.permissions_and_skills = Some(next),
+                                            2 => d.tool_activity_and_subagents = Some(next),
+                                            3 => d.analyzed_and_diffs = Some(next),
+                                            4 => d.raw_console_and_tech_errors = Some(next),
+                                            5 => d.dev_panels_and_bugs = Some(next),
+                                            _ => d.timeline_and_projects = Some(next),
+                                        }
+                                        this.save_workspace_snapshot();
+                                        cx.notify();
+                                    }))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .font_weight(if is_active {
-                                                gpui::FontWeight::SEMIBOLD
-                                            } else {
-                                                gpui::FontWeight::NORMAL
-                                            })
-                                            .text_color(fg)
-                                            .child(item.name),
+                                            .text_size(ui_px(11.5))
+                                            .text_color(if enabled_now { fg } else { muted })
+                                            .child(lbl),
                                     )
-                                    .when_some(shortcut, |r, key| {
-                                        r.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .font_family(crate::theme::SHORTCUT_FONT)
-                                                .text_size(ui_px(10.))
-                                                .text_color(if is_active { primary } else { muted })
-                                                .child(key),
-                                        )
-                                    })
-                                    .when(is_active, |r| {
-                                        r.child(Icon::new(LucideIconName::Check).xsmall().text_color(primary))
-                                    })
-                                    .on_click(pop_cx.listener(move |pop, _, w, cx| {
-                                        select.update(cx, |a, cx| a.change_space(id, false, w, cx));
-                                        pop.dismiss(w, cx);
-                                    })),
-                            )
-                            .when(movable && !is_active, |r| {
-                                r.child(
-                                    Button::new(("move-space", ix))
-                                        .xsmall()
-                                        .ghost()
-                                        .label(if general {
-                                            crate::i18n::tr(lang, "Move chat", "Mover chat")
-                                        } else {
-                                            crate::i18n::tr(lang, "Move project", "Mover proyecto")
-                                        })
-                                        .on_click(pop_cx.listener(move |pop, _, w, cx| {
-                                            transfer.update(cx, |a, cx| a.change_space(id, true, w, cx));
-                                            pop.dismiss(w, cx);
-                                        })),
-                                )
-                            })
-                    }))
-                    .when(!missing_templates.is_empty(), |v| {
-                        v.child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .pt_0p5()
-                                .children(missing_templates.into_iter().enumerate().map(|(ix, (key, en, es))| {
-                                    let quick_create = view.clone();
-                                    let label = crate::i18n::tr(lang, en, es);
-                                    let svg = space_icon_svg(key).unwrap_or(SPACE_GENERAL_DUOTONE_SVG);
-                                    h_flex()
-                                        .id(("quick-space-tpl", ix))
-                                        .px_2()
-                                        .py_1()
-                                        .gap_1()
-                                        .items_center()
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(muted.opacity(0.22))
-                                        .cursor_pointer()
-                                        .text_size(ui_px(11.))
-                                        .text_color(muted)
-                                        .hover(move |s| s.bg(hover).border_color(primary).text_color(fg))
-                                        .child(Icon::empty().data(svg).size(ui_px(13.)).text_color(primary))
-                                        .child(format!("+ {label}"))
-                                        .on_click(pop_cx.listener(move |pop, _, w, cx| {
-                                            quick_create.update(cx, |a, cx| {
-                                                let id = a.spaces.create(label.to_string());
-                                                if let Some(sp) = a.spaces.items.iter_mut().find(|s| s.id == id) {
-                                                    sp.icon = format!(":{key}");
-                                                }
-                                                a.change_space(id, false, w, cx);
-                                            });
-                                            pop.dismiss(w, cx);
-                                        }))
-                                })),
-                        )
-                    })
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1()
+                                            .when(is_custom, |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_size(ui_px(9.5))
+                                                        .text_color(primary)
+                                                        .child("•"),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .px_2()
+                                                    .py(ui_px(1.5))
+                                                    .rounded_full()
+                                                    .text_size(ui_px(10.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .bg(if enabled_now {
+                                                        gpui::Background::from(primary.opacity(0.16))
+                                                    } else {
+                                                        gpui::Background::from(hover)
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if enabled_now {
+                                                        primary.opacity(0.45)
+                                                    } else {
+                                                        muted.opacity(0.22)
+                                                    })
+                                                    .text_color(if enabled_now {
+                                                        primary
+                                                    } else {
+                                                        muted
+                                                    })
+                                                    .child(if enabled_now { "ON" } else { "OFF" }),
+                                            ),
+                                    )
+                            }),
+                        ),
+                    )
                     .child(menu_section_header(
-                        crate::i18n::tr(lang, "Current space", "Espacio actual"),
+                        crate::i18n::tr(lang, "Icon & name", "Icono y nombre"),
                         muted,
                     ))
                     .child(space_picker)
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().w(ui_px(90.)).child(Input::new(&icon).small()))
-                            .child(div().flex_1().child(Input::new(&name).small())),
+                            .child(div().w(ui_px(96.)).child(Input::new(&icon_field).small()))
+                            .child(div().flex_1().child(Input::new(&name_field).small())),
                     )
                     .when(!general && movable, |v| {
                         v.child(menu_section_header(
@@ -713,7 +1433,16 @@ impl AgentCockpitApp {
                         ))
                         .child(project_picker)
                     })
-                    .child(div().w_full().h(ui_px(82.)).child(Textarea::new(&rules).w_full().h_full()))
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "Space rules", "Reglas del espacio"),
+                        muted,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(ui_px(90.))
+                            .child(Textarea::new(&rules_field).w_full().h_full()),
+                    )
                     .child(
                         div()
                             .text_xs()
@@ -724,25 +1453,48 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(
                                     lang,
                                     "Theme & rules stay per space. Assistants are shared.",
-                                    "Tema y reglas se guardan aquí. Asistentes globales."
+                                    "Tema y reglas se guardan por espacio. Los asistentes son globales."
                                 )
                             )),
                     )
                     .child(
                         h_flex()
-                            .justify_end()
+                            .justify_between()
                             .items_center()
+                            .pt_1()
+                            .child(div().when(can_delete_active, |slot| {
+                                slot.child(
+                                    Button::new("delete-space")
+                                        .small()
+                                        .ghost()
+                                        .rounded_full()
+                                        .label(crate::i18n::tr(lang, "Delete space", "Eliminar espacio"))
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            let del_id = this.spaces.active;
+                                            if this.spaces.delete(del_id) {
+                                                let cur = this.spaces.current().clone();
+                                                this.simple_mode = cur.mode.is_simple();
+                                                if let Some(p) = cur.default_permission {
+                                                    this.default_access = p;
+                                                }
+                                                this.load_space_fields(w, cx);
+                                                this.save_workspace_snapshot();
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            }))
                             .child(
                                 Button::new("save-space")
                                     .small()
                                     .primary()
+                                    .rounded_full()
                                     .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                                    .on_click(pop_cx.listener(move |pop, _, w, cx| {
-                                        save.update(cx, |a, cx| a.save_space_fields(w, cx));
-                                        pop.dismiss(w, cx);
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.save_space_fields(w, cx);
                                     })),
                             ),
-                    )
-            })
+                    ),
+            )
     }
 }

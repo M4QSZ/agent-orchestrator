@@ -32,7 +32,7 @@ namespace
     } while (0)
 struct Backdrop
 {
-    RECT bounds{}, desktop{};
+    RECT bounds{}, desktop{}, clip{};
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<IDXGIOutputDuplication> dup;
@@ -66,9 +66,8 @@ struct Backdrop
                 if (d.AttachedToDesktop && d.Monitor == monitor)
                 {
                     desktop = d.DesktopCoordinates;
-                    RECT clipped{};
-                    if (d.Rotation != DXGI_MODE_ROTATION_IDENTITY || !IntersectRect(&clipped, &desktop, &rect) ||
-                        !EqualRect(&clipped, &rect))
+                    if (d.Rotation != DXGI_MODE_ROTATION_IDENTITY || !IntersectRect(&clip, &desktop, &rect) ||
+                        IsRectEmpty(&clip))
                         return false;
                     CHECK(o.As(&output));
                     break;
@@ -122,7 +121,9 @@ struct Backdrop
 
         CHECK(dc->CreateEffect(CLSID_D2D1GaussianBlur, &blur));
         blur->SetInput(0, source.Get());
-        CHECK(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 12.f));
+        // Match macOS NSVisualEffectView's creamy behind-window blur radius so desktop
+        // icons and shapes soften into smooth ambient color fields.
+        CHECK(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 34.f));
         CHECK(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
 
         return true;
@@ -137,9 +138,11 @@ struct Backdrop
         CHECK(hr);
         ComPtr<ID3D11Texture2D> frame;
         CHECK(resource.As(&frame));
-        D3D11_BOX region{UINT(bounds.left - desktop.left),  UINT(bounds.top - desktop.top),    0,
-                         UINT(bounds.right - desktop.left), UINT(bounds.bottom - desktop.top), 1};
-        ctx->CopySubresourceRegion(crop.Get(), 0, 0, 0, 0, frame.Get(), 0, &region);
+        D3D11_BOX region{UINT(clip.left - desktop.left),  UINT(clip.top - desktop.top),    0,
+                         UINT(clip.right - desktop.left), UINT(clip.bottom - desktop.top), 1};
+        UINT dstX = UINT(clip.left - bounds.left);
+        UINT dstY = UINT(clip.top - bounds.top);
+        ctx->CopySubresourceRegion(crop.Get(), 0, dstX, dstY, 0, frame.Get(), 0, &region);
         CHECK(dup->ReleaseFrame());
         dc->BeginDraw();
         blur->SetInput(0, source.Get(), TRUE);

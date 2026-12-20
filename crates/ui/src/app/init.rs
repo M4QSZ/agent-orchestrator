@@ -755,6 +755,7 @@ impl AgentCockpitApp {
             theme_high_contrast,
             theme_glass,
             theme_glass_opacity_pct,
+            theme_gpu_blur,
             ui_language,
             todos,
             trashed_projects,
@@ -770,6 +771,8 @@ impl AgentCockpitApp {
             right_panel_width,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
         crate::i18n::set_current(ui_language);
+        #[cfg(target_os = "windows")]
+        crate::windows_shell::set_gpu_blur_enabled(theme_gpu_blur);
         let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
         let initial_eff_glass = theme_glass && !initial_game_mode && !theme_high_contrast;
         crate::theme::apply_theme_preset_full(
@@ -994,6 +997,7 @@ impl AgentCockpitApp {
             theme_high_contrast,
             theme_glass,
             theme_glass_opacity_pct,
+            theme_gpu_blur,
             glass_slider_track_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             glass_slider_dragging: false,
             applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),

@@ -584,6 +584,39 @@ pub(super) fn handle_benchmark_models(args: &Value, depth: u32) -> Value {
         let report = crate::telemetry::analyze_behavioral_fingerprints(&traces);
         return ok_text(serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()));
     }
+    if action == "audit_sessions" {
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(10) as usize;
+        let since = args
+            .get("since")
+            .and_then(Value::as_str)
+            .and_then(router::parse_timestamp_secs);
+        let before_since = args
+            .get("before_since")
+            .and_then(Value::as_str)
+            .and_then(router::parse_timestamp_secs);
+        let after_since = args
+            .get("after_since")
+            .and_then(Value::as_str)
+            .and_then(router::parse_timestamp_secs);
+        let format = args
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("tsv");
+        let report = router::audit_local_sessions(&router::SessionAuditOptions {
+            limit,
+            since_epoch_secs: since,
+            before_since_epoch_secs: before_since,
+            after_since_epoch_secs: after_since,
+            custom_roots: None,
+        });
+        if format.eq_ignore_ascii_case("json") {
+            return ok_text(serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()));
+        }
+        return ok_text(router::format_audit_report_tsv(&report));
+    }
     if action == "run" {
         if depth > 0 {
             return err_text("Benchmark run blocked in nested subagent (COCKPIT_DELEGATE_DEPTH > 0).".into());

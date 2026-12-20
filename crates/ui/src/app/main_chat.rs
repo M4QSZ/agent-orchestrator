@@ -3,6 +3,51 @@
 use crate::readability::ui_px;
 use super::*;
 
+// Taper the scrim in the gutters so scrolling leaves no line beside the glass.
+pub(super) fn chat_scrim(
+    background: gpui::Hsla,
+    alpha: f32,
+    height: f32,
+    top: bool,
+) -> gpui::AnyElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let width = f32::from(bounds.size.width);
+            let edge = f32::from(ui_px(24.)).min(width * 0.5).floor();
+            let mut paint = |x: f32, w: f32, strength: f32| {
+                let mut strip = bounds;
+                strip.origin.x += px(x);
+                strip.size.width = px(w);
+                let tint = gpui::Hsla { alpha: alpha * strength, ..background };
+                let clear = gpui::Hsla { alpha: 0., ..background };
+                let (start, end) = if top { (tint, clear) } else { (clear, tint) };
+                window.paint_quad(gpui::PaintQuad::new(strip).background(gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(start, 0.),
+                    gpui::linear_color_stop(end, 1.),
+                )));
+            };
+            if width > 2. * edge {
+                paint(edge, width - 2. * edge, 1.);
+            }
+            for i in 0..edge as usize {
+                let x = i as f32;
+                let t = (x + 0.5) / edge;
+                let strength = t * t * (3. - 2. * t);
+                paint(x, 1., strength);
+                paint(width - x - 1., 1., strength);
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .h(ui_px(height))
+    .map(|el| if top { el.top_0() } else { el.bottom_0() })
+    .into_any_element()
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn fork_active_thread(&mut self, cx: &mut Context<Self>) {
         let Some(orig_id) = self.active_thread else {
@@ -542,7 +587,8 @@ impl AgentCockpitApp {
             .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
 
         let personal = active.is_some_and(|thread| thread.is_assistant_bot);
-        let show_timeline = if self.simple_mode || split_peer.is_some()
+        let disp = self.space_display();
+        let show_timeline = if !disp.timeline_and_projects || split_peer.is_some()
             || chat_area_width < chat_timeline::MIN_CHAT_WIDTH
         {
             None
@@ -627,40 +673,9 @@ impl AgentCockpitApp {
                         let bg_opaque = gpui::Hsla { alpha: 1.0, ..cx.theme().background };
                         let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
-                        let scrolled_from_top = has_turns
-                            && split_peer.is_none()
-                            && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.);
-                        let top_fade_alpha = if !scrolled_from_top {
-                            0.0
-                        } else if chat_translucent {
-                            0.46
-                        } else {
-                            0.94
-                        };
-                        let top_fade = gpui::linear_gradient(
-                            180.,
-                            gpui::linear_color_stop(
-                                gpui::Hsla {
-                                    alpha: top_fade_alpha,
-                                    ..bg_opaque
-                                },
-                                0.0,
-                            ),
-                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
-                        );
                         let (bottom_fade_h, bottom_fade_alpha) =
                             self.chat_bottom_fade_params(chat_translucent, scrolled_up, cx);
-                        let bottom_fade = gpui::linear_gradient(
-                            180.,
-                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
-                            gpui::linear_color_stop(
-                                gpui::Hsla {
-                                    alpha: bottom_fade_alpha,
-                                    ..bg_opaque
-                                },
-                                1.0,
-                            ),
-                        );
+
                         let animate_dock_settle = !cx.reduce_motion() && self.window_active && has_turns
                             && active.is_some_and(|thread| thread.turns.len() <= 2)
                             && self
@@ -829,30 +844,11 @@ impl AgentCockpitApp {
                                         .id("chat-scrollbar")
                                         .mode(ScrollbarMode::Hover),
                                 )
-                                // Soft top fade beneath the floating titlebar so scrolled messages
-                                // dissolve continuously upward instead of hard-clipping at a bar.
-                                .when(top_fade_alpha > 0.001, |v| {
-                                    v.child(
-                                        div()
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .right_0()
-                                            .h(ui_px(56.))
-                                            .bg(top_fade),
-                                    )
-                                })
                                 // Soft bottom scrim beneath the floating composer so scrolled chat
                                 // content glides smoothly underneath instead of hard-clipping at the dock.
                                 .when(bottom_fade_alpha > 0.001, |v| {
                                     v.child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .right_0()
-                                            .bottom_0()
-                                            .h(ui_px(bottom_fade_h))
-                                            .bg(bottom_fade),
+                                        chat_scrim(bg_opaque, bottom_fade_alpha, bottom_fade_h, false),
                                     )
                                 })
                                 .child(dock_el)
@@ -875,7 +871,7 @@ impl AgentCockpitApp {
     ) -> (f32, f32) {
         let h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
         let alpha = if chat_translucent {
-            if scrolled_up { 0.56 } else { 0.0 }
+            if scrolled_up { 0.72 } else { 0.24 }
         } else {
             0.98
         };

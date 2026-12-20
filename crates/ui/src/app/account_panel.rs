@@ -35,7 +35,7 @@ impl AgentCockpitApp {
         let _ = (all_cost, has_cost);
 
         let pal = crate::theme::current_palette();
-        let rp_card_bg = pal.glass_card_bg();
+        let rp_card_bg = pal.glass_panel_card_bg();
         let rp_card_border = pal.glass_border();
         let panel_close = || {
             Button::new("rp-account-close")

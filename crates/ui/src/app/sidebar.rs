@@ -87,7 +87,6 @@ impl AgentCockpitApp {
             .filter(|tu| !tu.is_user && tu.starred)
             .count()
             + self.favorite_images.len();
-        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
         let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
             + self.trashed_projects.len();
 
@@ -219,8 +218,7 @@ impl AgentCockpitApp {
                                                 .text_color(cx.theme().foreground)
                                                 .child("Cockpit"),
                                         ),
-                                )
-                                .child(self.render_space_switcher(cx)),
+                                ),
                         )
                     })
                     .child(
@@ -377,9 +375,7 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(cx.theme().foreground)
                                     .child("Cockpit"),
-                            )
-                            .child(div().flex_1())
-                            .child(self.render_space_switcher(cx)),
+                            ),
                     )
                 })
                 .when(!left_traffic_inset, |sb| {
@@ -527,96 +523,7 @@ impl AgentCockpitApp {
                                     .child(self.bot_switcher(0, bot_active, true, cx))
                             )
                     })
-                    .child({
-                        // To-Do row shares the same icon and text columns.
-                        let fg_now = cx.theme().foreground;
-                        let count_col = gpui::Hsla { alpha: 0.65, ..muted };
-                        h_flex()
-                            .w_full()
-                            .px(ui_px(BODY_INSET))
-                            .pb_1p5()
-                            .items_center()
-                            .child(
-                                h_flex()
-                                    .id("sidebar-todo-list-row")
-                                    .w_full()
-                                    .flex_1()
-                                    .h(ui_px(ROW_H))
-                                    .pl(ui_px(ICON_PAD))
-                                    .pr_3()
-                                    .rounded_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover_bg))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.todo_link_picker_for = None;
-                                        this.todo_selected_chat = None;
-                                        this.modal_standalone = true;
-                                        this.active_modal = Some(ActiveModal::TodoList);
-                                        this.todo_title_input.update(cx, |s, cx| {
-                                            s.focus(window, cx);
-                                        });
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap(ui_px(ICON_GAP))
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .size(ui_px(NAV_ICON))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child({
-                                                        let theme_pal = crate::theme::current_palette();
-                                                        let todo_active = self.active_modal == Some(ActiveModal::TodoList)
-                                                            || todo_pending_count > 0;
-                                                        let todo_col = crate::duotone_icons::theme_icon_color(
-                                                            &theme_pal,
-                                                            crate::duotone_icons::IconRole::Todo,
-                                                            todo_active,
-                                                            fg_now,
-                                                            muted,
-                                                        );
-                                                        Icon::empty()
-                                                            .data(if todo_active {
-                                                                todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG
-                                                            } else {
-                                                                todo_trash_modals::TODO_CHECK_ICON_SVG
-                                                            })
-                                                            .size(ui_px(NAV_ICON))
-                                                            .flex_shrink_0()
-                                                            .text_color(todo_col)
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(fg_now)
-                                                    .child(crate::i18n::tr(lang, "To-Do", "Tareas")),
-                                            ),
-                                    )
-                                    .when(todo_pending_count > 0, |row| {
-                                        row.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(ui_px(10.))
-                                                .text_color(count_col)
-                                                .child(format!("{todo_pending_count}")),
-                                        )
-                                    }),
-                            )
-                    })
+                    .child(self.render_space_strip(cx))
                     .child({
                         let section_label_col = muted;
                         let has_pinned = !pinned_threads.is_empty();
@@ -684,7 +591,8 @@ impl AgentCockpitApp {
                             .min_h_0()
                             .overflow_y_scroll()
                             .px(ui_px(BODY_INSET))
-                            .py_1()
+                            .pt_1()
+                            .pb(ui_px(16.))
                             .child(
                                 v_flex()
                                     .gap(ui_px(12.))
@@ -1475,12 +1383,6 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.render_sidebar_footer(is_fullscreen, cx))
-            })
-            .when(simulated_glass, |card| {
-                card.child(crate::theme::controls::liquid_glass_specular_rim(
-                    is_dark,
-                    crate::theme::radius::PANEL,
-                ))
             })
     }
 

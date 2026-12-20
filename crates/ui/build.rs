@@ -116,6 +116,13 @@ fn main() {
     for lib in ["d3d11", "dxgi", "d2d1", "dwmapi", "user32", "gdi32"] {
         println!("cargo:rustc-link-lib={lib}");
     }
+    // Match macOS/Linux's 8 MB main-thread stack so large GPUI element trees & debug builds
+    // never overflow Windows's 1 MB default stack.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg=/STACK:8388608");
+    } else {
+        println!("cargo:rustc-link-arg=-Wl,--stack,8388608");
+    }
 
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let ico_src = manifest_dir.join("assets").join("cockpit.ico");

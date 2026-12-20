@@ -227,10 +227,10 @@ impl ActivePalette {
         }
     }
 
-    /// Shared Liquid Glass lens for both floating side panels on Windows & Linux: a restrained,
-    /// theme-tinted frosted lift over the continuous window backdrop (matching macOS's
-    /// `NSGlassEffectView` luminance delta across dark and light presets without white washout),
-    /// so left sidebar and right drawer read as identical glass with a delicate specular rim.
+    /// Shared Liquid Glass lens for floating side panels on Windows & Linux (rendered inside
+    /// rounded cutouts punched out of the deeper center backdrop, matching macOS's `CAShapeLayer`
+    /// + `NSGlassEffectView` 2-depth hierarchy): noticeably more translucent than the center so
+    /// the sidebar and right panel pick up the blurred wallpaper hue while staying theme-tinted.
     pub(super) fn simulated_lens_stops(&self, t: f32) -> (Rgba, Rgba) {
         let u = if cfg!(target_os = "windows") {
             t * t * (3.0 - 2.0 * t)
@@ -238,18 +238,18 @@ impl ActivePalette {
             t
         };
         if self.is_dark {
-            let top_a = (0.18 + 0.06 * u).clamp(0.18, 0.24);
-            let bot_a = (0.14 + 0.05 * u).clamp(0.14, 0.19);
+            let top_a = (0.50 + 0.24 * u).clamp(0.50, 0.74);
+            let bot_a = (0.44 + 0.24 * u).clamp(0.44, 0.68);
             (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.08) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
             )
         } else {
-            let top_a = (0.30 + 0.16 * u).clamp(0.30, 0.46);
-            let bot_a = (0.22 + 0.14 * u).clamp(0.22, 0.36);
+            let top_a = (0.56 + 0.26 * u).clamp(0.56, 0.82);
+            let bot_a = (0.48 + 0.26 * u).clamp(0.48, 0.74);
             (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.72) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.46) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.50) },
             )
         }
     }
@@ -328,8 +328,8 @@ impl ActivePalette {
     pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let floor_a = (min_alpha - 0.20).clamp(0.62, 0.80);
-            let ceil_a = (min_alpha - 0.04).clamp(0.82, 0.94);
+            let floor_a = (min_alpha + 0.01).clamp(0.86, 0.94);
+            let ceil_a = (min_alpha + 0.08).clamp(0.95, 0.98);
             let lifted = Self::lift_rgba(color, self.is_dark, if self.is_dark { 0.05 } else { 0.16 });
             Rgba {
                 alpha: (floor_a + (ceil_a - floor_a).max(0.0) * t).clamp(0.0, 1.0),
@@ -338,6 +338,15 @@ impl ActivePalette {
         } else {
             color
         }
+    }
+
+    /// Cards inside an already tinted side panel need less fill than chat cards.
+    pub(crate) fn glass_panel_card_bg(&self) -> Rgba {
+        let mut color = self.glass_card_bg();
+        if self.glass && !self.high_contrast {
+            color.alpha *= if self.is_dark { 0.34 } else { 0.42 };
+        }
+        color
     }
 
     /// Capa 1: Tarjetas integradas en el feed (Lista de tareas, pasos, timeline).
@@ -394,15 +403,16 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante en reposo (cápsula de vidrio líquido sobre el chat).
+    /// Capa 2: Composer flotante en reposo (cápsula densa de alta legibilidad sobre el chat,
+    /// igualando la limpieza del compositor de macOS sin depender de `backdrop-filter` interno).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.24 });
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.04 } else { 0.20 });
             let alpha = if self.is_dark {
-                (0.46 + 0.34 * t).clamp(0.46, 0.80)
+                (0.86 + 0.09 * t).clamp(0.86, 0.95)
             } else {
-                (0.54 + 0.30 * t).clamp(0.54, 0.84)
+                (0.88 + 0.08 * t).clamp(0.88, 0.96)
             };
             Rgba { alpha, ..lifted }
         } else {
@@ -411,15 +421,19 @@ impl ActivePalette {
     }
 
     /// Capa 2b: Composer, barra de cola, aprobaciones y cápsulas cuando flotan sobre contenido.
-    /// Se oscurece y eleva la densidad (`0.72..0.92`) manteniendo profundidad de vidrio líquido.
+    /// Eleva la densidad a `0.95..0.99` para eliminar cualquier fantasma de texto al escribir.
     pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let darkened = if self.is_dark {
-                Self::darken_rgba(self.card, 0.28)
+                Self::darken_rgba(self.card, 0.22)
             } else {
-                Self::darken_rgba(self.card, 0.06)
+                Self::darken_rgba(self.card, 0.05)
             };
-            let alpha = (0.72 + 0.20 * self.glass_t()).clamp(0.72, 0.92);
+            let alpha = if self.is_dark {
+                (0.95 + 0.04 * self.glass_t()).clamp(0.95, 0.99)
+            } else {
+                (0.96 + 0.03 * self.glass_t()).clamp(0.96, 0.99)
+            };
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card

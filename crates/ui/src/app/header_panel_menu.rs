@@ -60,7 +60,8 @@ impl AgentCockpitApp {
             .or_else(|| self.delegated.last())
             .map(|s| s.run_id.clone());
         let subagent_count = self.delegated.len();
-        let timeline_open = !self.simple_mode && self.chat_timeline_open;
+        let disp = self.space_display();
+        let timeline_open = disp.timeline_and_projects && self.chat_timeline_open;
         let wt_isolate = self.isolate_next_chat_worktree;
         let wt_drawer_open = self.worktree_diff_open;
         let cloud_no_mcp = self.cloud_no_mcp;
@@ -253,18 +254,20 @@ impl AgentCockpitApp {
                                     v15.update(cx, |this, cx| this.open_preview_panel(cx));
                                 }),
                             ))
-                            .child(panel_row(
-                                "rp-menu-diff",
-                                LucideIconName::FileText,
-                                crate::i18n::t("Code review (Diff)", "Revisión de código (Diff)")
-                                    .into(),
-                                None,
-                                changes_active,
-                                std::rc::Rc::new(move |_, cx| {
-                                    v1.update(cx, |this, cx| this.open_changes_diff(cx));
-                                }),
-                            ))
-                            .when(!simple_mode, |col| {
+                            .when(disp.dev_panels_and_bugs, |col| {
+                                col.child(panel_row(
+                                    "rp-menu-diff",
+                                    LucideIconName::FileText,
+                                    crate::i18n::t("Code review (Diff)", "Revisión de código (Diff)")
+                                        .into(),
+                                    None,
+                                    changes_active,
+                                    std::rc::Rc::new(move |_, cx| {
+                                        v1.update(cx, |this, cx| this.open_changes_diff(cx));
+                                    }),
+                                ))
+                            })
+                            .when(disp.dev_panels_and_bugs, |col| {
                                 col.child(panel_row(
                                     "rp-menu-terminal",
                                     LucideIconName::Terminal,
@@ -280,7 +283,7 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .when(!simple_mode, |col| {
+                            .when(disp.timeline_and_projects, |col| {
                                 col.child(panel_row(
                                     "rp-menu-timeline",
                                     LucideIconName::List,
@@ -289,7 +292,7 @@ impl AgentCockpitApp {
                                     timeline_open,
                                     std::rc::Rc::new(move |_, cx| {
                                         v2.update(cx, |this, cx| {
-                                            if this.simple_mode {
+                                            if !this.space_display().timeline_and_projects {
                                                 return;
                                             }
                                             this.reset_timeline_selection();
@@ -299,7 +302,7 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .when(show_roblox_explorer, |col| {
+                            .when(show_roblox_explorer && (disp.timeline_and_projects || disp.dev_panels_and_bugs), |col| {
                                 col.child(panel_row(
                                     "rp-menu-files",
                                     LucideIconName::FolderOpen,
@@ -316,21 +319,23 @@ impl AgentCockpitApp {
                                         });
                                     }),
                                 ))
-                                .child(panel_row(
-                                    "rp-menu-roblox-explorer",
-                                    LucideIconName::Gamepad2,
-                                    "Roblox Studio".into(),
-                                    roblox_studio_live.then(|| "LIVE".into()),
-                                    roblox_active,
-                                    std::rc::Rc::new(move |_, cx| {
-                                        studio_view.update(cx, |this, cx| {
-                                            this.toggle_explorer_panel(
-                                                roblox_explorer_view::ExplorerMode::Roblox,
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                                ))
+                                .when(disp.dev_panels_and_bugs, |c| {
+                                    c.child(panel_row(
+                                        "rp-menu-roblox-explorer",
+                                        LucideIconName::Gamepad2,
+                                        "Roblox Studio".into(),
+                                        roblox_studio_live.then(|| "LIVE".into()),
+                                        roblox_active,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            studio_view.update(cx, |this, cx| {
+                                                this.toggle_explorer_panel(
+                                                    roblox_explorer_view::ExplorerMode::Roblox,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                    ))
+                                })
                             })
                             .when(media_count > 0, |col| {
                                 col.child(panel_row(
@@ -363,7 +368,7 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .when_some(latest_subagent_id, |col, sid| {
+                            .when_some(latest_subagent_id.filter(|_| disp.tool_activity_and_subagents), |col, sid| {
                                 col.child(panel_row(
                                     "rp-menu-subagents",
                                     LucideIconName::Bot,
@@ -441,22 +446,24 @@ impl AgentCockpitApp {
                                     });
                                 }),
                             ))
-                            .child(panel_row(
-                                "rp-menu-git-publish",
-                                LucideIconName::FileText,
-                                crate::i18n::t(
-                                    "Git Publish (Commit / PR)",
-                                    "Publicar en Git (Commit / PR)",
-                                )
-                                .into(),
-                                None,
-                                false,
-                                std::rc::Rc::new(move |window, cx| {
-                                    v13.update(cx, |this, cx| {
-                                        this.open_git_publish_modal(window, cx);
-                                    });
-                                }),
-                            ))
+                            .when(disp.dev_panels_and_bugs, |col| {
+                                col.child(panel_row(
+                                    "rp-menu-git-publish",
+                                    LucideIconName::FileText,
+                                    crate::i18n::t(
+                                        "Git Publish (Commit / PR)",
+                                        "Publicar en Git (Commit / PR)",
+                                    )
+                                    .into(),
+                                    None,
+                                    false,
+                                    std::rc::Rc::new(move |window, cx| {
+                                        v13.update(cx, |this, cx| {
+                                            this.open_git_publish_modal(window, cx);
+                                        });
+                                    }),
+                                ))
+                            })
                             .when_some(clear_thread.filter(|_| !simple_mode), |col, id| {
                                 col.child(panel_row(
                                     "rp-menu-clear-chat",
@@ -533,49 +540,51 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .child(panel_row(
-                                "rp-menu-cloud-no-mcp",
-                                LucideIconName::Globe,
-                                crate::i18n::t(
-                                    "Work in cloud (no MCP)",
-                                    "Trabajar en la nube (sin MCP)",
-                                )
-                                .into(),
-                                Some(if cloud_no_mcp {
-                                    "ON".into()
-                                } else {
-                                    "OFF".into()
-                                }),
-                                cloud_no_mcp,
-                                std::rc::Rc::new(move |_, cx| {
-                                    v_cloud.update(cx, |this, cx| {
-                                        this.cloud_no_mcp = !this.cloud_no_mcp;
-                                        cx.notify();
-                                    });
-                                }),
-                            ))
-                            .child(panel_row(
-                                "rp-menu-wt-toggle",
-                                LucideIconName::FolderOpen,
-                                crate::i18n::t(
-                                    "Isolate next chat (Worktree)",
-                                    "Aislar próximo chat (Worktree)",
-                                )
-                                .into(),
-                                Some(if wt_isolate {
-                                    "ON".into()
-                                } else {
-                                    "OFF".into()
-                                }),
-                                wt_isolate,
-                                std::rc::Rc::new(move |_, cx| {
-                                    v5.update(cx, |this, cx| {
-                                        this.isolate_next_chat_worktree =
-                                            !this.isolate_next_chat_worktree;
-                                        cx.notify();
-                                    });
-                                }),
-                            ))
+                            .when(disp.dev_panels_and_bugs, |col| {
+                                col.child(panel_row(
+                                    "rp-menu-cloud-no-mcp",
+                                    LucideIconName::Globe,
+                                    crate::i18n::t(
+                                        "Work in cloud (no MCP)",
+                                        "Trabajar en la nube (sin MCP)",
+                                    )
+                                    .into(),
+                                    Some(if cloud_no_mcp {
+                                        "ON".into()
+                                    } else {
+                                        "OFF".into()
+                                    }),
+                                    cloud_no_mcp,
+                                    std::rc::Rc::new(move |_, cx| {
+                                        v_cloud.update(cx, |this, cx| {
+                                            this.cloud_no_mcp = !this.cloud_no_mcp;
+                                            cx.notify();
+                                        });
+                                    }),
+                                ))
+                                .child(panel_row(
+                                    "rp-menu-wt-toggle",
+                                    LucideIconName::FolderOpen,
+                                    crate::i18n::t(
+                                        "Isolate next chat (Worktree)",
+                                        "Aislar próximo chat (Worktree)",
+                                    )
+                                    .into(),
+                                    Some(if wt_isolate {
+                                        "ON".into()
+                                    } else {
+                                        "OFF".into()
+                                    }),
+                                    wt_isolate,
+                                    std::rc::Rc::new(move |_, cx| {
+                                        v5.update(cx, |this, cx| {
+                                            this.isolate_next_chat_worktree =
+                                                !this.isolate_next_chat_worktree;
+                                            cx.notify();
+                                        });
+                                    }),
+                                ))
+                            })
                             .when_some(active_wt, |col, wt| {
                                 let short_branch: String = wt
                                     .branch

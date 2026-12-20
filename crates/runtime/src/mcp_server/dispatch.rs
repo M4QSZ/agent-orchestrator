@@ -212,7 +212,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
                 .is_some_and(|s| !s.is_empty());
             is_ro && !has_verify
         }
-        "cockpit_benchmark_models" => matches!(act.as_str(), "" | "status" | "traces"),
+        "cockpit_benchmark_models" => matches!(act.as_str(), "" | "status" | "traces" | "audit_sessions"),
         "cockpit_tasks" => matches!(
             act.as_str(),
             "" | "list"
@@ -309,6 +309,7 @@ fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
             let test_cmd = args.get("test_cmd").and_then(Value::as_str).unwrap_or("");
             Some(format!("cockpit_git_bisect {test_cmd}"))
         }
+        "cockpit_run_checks" => run_checks_high_risk_command(args),
         "cockpit_evolve" => {
             let action = args.get("action").and_then(Value::as_str).unwrap_or("best");
             if is_evolve_code_exec_action(action) {
@@ -414,7 +415,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
     if coordinator_tool(name) && !coordination_allowed(depth) {
         let status_only = match name {
             "cockpit_offload" => args["action"].as_str() == Some("status"),
-            "cockpit_benchmark_models" => matches!(args["action"].as_str(), Some("status" | "traces")),
+            "cockpit_benchmark_models" => matches!(args["action"].as_str(), Some("status" | "traces" | "audit_sessions")),
             "cockpit_decide" => args["provider"].as_str().unwrap_or("local") == "local",
             _ => false,
         };
@@ -661,6 +662,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "fs_patch" => handle_fs_patch(args),
         "cockpit_lsp" => handle_lsp(args),
         "cockpit_rts" => handle_rts(args),
+        "cockpit_run_checks" => handle_run_checks(args),
         "cockpit_retrace" => handle_retrace(args),
         "cockpit_compiled_flow" => handle_compiled_flow(args),
         "cockpit_cartridge" => handle_cartridge(args),

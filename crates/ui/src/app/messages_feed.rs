@@ -137,15 +137,25 @@ impl AgentCockpitApp {
                                 cx,
                             )
                         } else {
+                            let disp = self.space_display();
                             let real_tool_count = turn.tools.iter().filter(|(k, _)| k != STEER_TOOL_KEY).count();
                             let has_steers = turn.tools.iter().any(|(k, _)| k == STEER_TOOL_KEY);
-                            let has_activity_entries =
-                                !turn.tools.is_empty() || (!self.simple_mode && !turn.process_logs.is_empty());
-                            let analyzed_count = turn.analyzed_files.len();
-                            let modified_count = turn.modified_files.len();
+                            let has_activity_entries = disp.tool_activity_and_subagents
+                                && (!turn.tools.is_empty()
+                                    || (disp.raw_console_and_tech_errors && !turn.process_logs.is_empty()));
+                            let analyzed_count = if disp.analyzed_and_diffs {
+                                turn.analyzed_files.len()
+                            } else {
+                                0
+                            };
+                            let modified_count = if disp.analyzed_and_diffs {
+                                turn.modified_files.len()
+                            } else {
+                                0
+                            };
                             let has_thought = !turn.thinking_text.trim().is_empty();
                             let show_tools = turn.show_tools;
-                            let delegated = if self.delegated.is_empty() {
+                            let delegated = if !disp.tool_activity_and_subagents || self.delegated.is_empty() {
                                 Vec::new()
                             } else {
                                 self.delegated
@@ -157,9 +167,11 @@ impl AgentCockpitApp {
                                     .collect::<Vec<_>>()
                             };
                             let show_thinking = turn.show_thinking;
-                            let show_analyzed = turn.show_analyzed;
-                            let show_diffs = turn.show_diffs;
-                            let show_raw = !self.simple_mode && turn.show_raw && !turn.ansi_lines.is_empty();
+                            let show_analyzed = disp.analyzed_and_diffs && turn.show_analyzed;
+                            let show_diffs = disp.analyzed_and_diffs && turn.show_diffs;
+                            let show_raw = disp.raw_console_and_tech_errors
+                                && turn.show_raw
+                                && !turn.ansi_lines.is_empty();
                             let open_table_link = Self::chat_link_opener(cx);
                             let has_ansi = !turn.ansi_lines.is_empty();
                             let is_active = turn.status.is_active();
@@ -313,7 +325,7 @@ impl AgentCockpitApp {
                                     |col, (tool, detail)| {
                                         let name = tool.trim_start_matches("⚠ ");
                                         let prefix = crate::i18n::t("Tool failed", "Falló la herramienta");
-                                        let summary = if self.simple_mode {
+                                        let summary = if !disp.raw_console_and_tech_errors {
                                             format!("{prefix} · {name}")
                                         } else {
                                             format!("{prefix} · {name} · {detail}")

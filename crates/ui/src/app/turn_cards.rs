@@ -466,15 +466,16 @@ impl AgentCockpitApp {
             .find(|l| !l.is_empty())
             .map(|l| clip_chars(l, 130))
             .unwrap_or_default();
+        let show_tech_err = self.space_display().raw_console_and_tech_errors;
         let inline_summary = if error.to_ascii_lowercase().contains("failed to drain session") {
             crate::i18n::t("The provider did not finish the session. Retry or change models.",
                 "El proveedor no terminó la sesión. Reintenta o cambia de modelo.").to_string()
-        } else if !self.simple_mode && !first_line.is_empty() {
+        } else if show_tech_err && !first_line.is_empty() {
             first_line.clone()
         } else {
             help.to_string()
         };
-        let console_tail: Vec<String> = if self.simple_mode { Vec::new() } else {
+        let console_tail: Vec<String> = if !show_tech_err { Vec::new() } else {
             collect_turn_ansi_tail(&turn.ansi_lines, 18)
         }
             .into_iter()

@@ -4,51 +4,21 @@ use super::*;
 use crate::i18n::t;
 
 impl AgentCockpitApp {
-    pub(super) fn render_chat_rules_button(
-        &self,
-        tight: bool,
+    pub(in crate::app) fn open_chat_rules_modal(
+        &mut self,
+        standalone: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let count = self.active_chat_pinned_rules().len();
-        let label = t("Chat rules", "Reglas del chat");
-        let tip = format!("{label} ({count}) · /pin");
-        let color = if count > 0 {
-            cx.theme().primary
-        } else {
-            cx.theme().muted_foreground
-        };
-        Button::new("composer-pinned-rules-trigger")
-            .xsmall()
-            .ghost()
-            .rounded_full()
-            .flex_shrink_0()
-            .accessibility_label(tip.clone())
-            .tooltip(tip)
-            .when(tight || count == 0, |b| b.size(ui_px(26.)).px_0())
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .child(
-                        Icon::new(LucideIconName::SlidersHorizontal)
-                            .size(ui_px(13.5))
-                            .text_color(color),
-                    )
-                    .when(!tight && count > 0, |r| {
-                        r.child(div().text_xs().text_color(color).child(count.to_string()))
-                    }),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.pin_editor_owner = Some(this.rule_owner());
-                this.pin_rule_notice = None;
-                this.active_modal = Some(ActiveModal::ChatRules);
-                this.pin_rule_input.update(cx, |input, cx| {
-                    input.set_value("", window, cx);
-                    input.focus(window, cx);
-                });
-                cx.notify();
-            }))
+    ) {
+        self.pin_editor_owner = Some(self.rule_owner());
+        self.pin_rule_notice = None;
+        self.modal_standalone = standalone;
+        self.active_modal = Some(ActiveModal::ChatRules);
+        self.pin_rule_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
     }
 
     pub(super) fn render_chat_rules(&self, cx: &mut Context<Self>) -> impl IntoElement {

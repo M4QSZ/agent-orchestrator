@@ -40,6 +40,7 @@ fn classify_tool_category(name: &str) -> &'static str {
         "brain"
     } else if name.contains("lsp")
         || name.contains("rts")
+        || name.contains("run_checks")
         || name.contains("retrace")
         || name.contains("diff_radar")
         || name.contains("debug_probes")

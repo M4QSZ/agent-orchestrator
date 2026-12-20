@@ -28,6 +28,7 @@ pub(in crate::app) enum ActiveModal {
     LiveVoice,
     Projects,
     ProjectSettings,
+    Spaces,
     ChatRules,
     AssistantBot,
     WhatsNew,

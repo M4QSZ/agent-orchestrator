@@ -697,6 +697,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                     | "cockpit_preset"
                     | "cockpit_evolve"
                     | "cockpit_rts"
+                    | "cockpit_run_checks"
             )
         });
         if let Some(settings) = tools.iter_mut().find(|t| t["name"] == "cockpit_settings") {

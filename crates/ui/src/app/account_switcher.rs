@@ -712,13 +712,7 @@ impl AgentCockpitApp {
                                     panel_inner,
                                 ))
                             })
-                            .child(inner_el)
-                            .when(simulated_glass && !showing_browser, |card| {
-                                card.child(crate::theme::controls::liquid_glass_specular_rim(
-                                    is_dark,
-                                    panel_r,
-                                ))
-                            }),
+                            .child(inner_el),
                     ),
             )
             .into_any_element()

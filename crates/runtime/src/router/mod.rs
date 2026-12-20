@@ -12,6 +12,7 @@ mod heuristics;
 mod live_bench;
 mod prompt_structurer;
 mod prompt_tools;
+mod session_audit;
 mod subagents;
 mod types;
 
@@ -52,6 +53,11 @@ pub use prompt_tools::{
     build_blind_diff_review_prompt, build_prompt_optimizer_instruction, clean_ai_optimized_prompt,
     coordinator_context, detect_multi_task_signals, optimize_prompt_with_ai, recommend_topology,
     simple_coordinator_context,
+};
+pub use session_audit::{
+    AbComparison, AggregateMetrics, SessionAuditOptions, SessionAuditReport, SessionMetrics,
+    audit_local_sessions, format_audit_report_tsv, parse_timestamp_secs, parse_transcript_file,
+    parse_transcript_str,
 };
 pub use subagents::{pick_auto_subagent, pick_auto_subagent_for, recommend_subagent_matrix};
 pub use types::{

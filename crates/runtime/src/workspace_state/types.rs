@@ -377,6 +377,8 @@ pub struct SavedWorkspaceState {
     #[serde(default = "crate::app_settings::default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
     #[serde(default)]
+    pub theme_gpu_blur: bool,
+    #[serde(default)]
     pub ui_language: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<TodoItem>,
@@ -426,6 +428,7 @@ impl Default for SavedWorkspaceState {
             theme_high_contrast: false,
             theme_glass: true,
             theme_glass_opacity_pct: crate::app_settings::DEFAULT_GLASS_OPACITY_PCT,
+            theme_gpu_blur: false,
             ui_language: String::new(),
             todos: Vec::new(),
             trashed_projects: Vec::new(),

@@ -590,8 +590,8 @@ impl AgentCockpitApp {
                                             );
                                             let warning = crate::i18n::tr(
                                                 lang,
-                                                "Hides Cockpit from screen captures",
-                                                "Oculta Cockpit de las capturas de pantalla",
+                                                "Windowed & maximized · hides Cockpit from screen captures",
+                                                "Ventana y maximizada · oculta Cockpit de las capturas",
                                             );
                                             return row.flex_wrap().child(
                                                 h_flex()
@@ -602,8 +602,11 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap_1p5()
                                                     .cursor_pointer()
-                                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                                        crate::windows_shell::set_gpu_blur_enabled(!enabled);
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        let next = !enabled;
+                                                        this.theme_gpu_blur = next;
+                                                        crate::windows_shell::set_gpu_blur_enabled(next);
+                                                        this.save_workspace_snapshot();
                                                         cx.notify();
                                                     }))
                                                     .child(

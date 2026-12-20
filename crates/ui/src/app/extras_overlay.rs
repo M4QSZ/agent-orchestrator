@@ -26,7 +26,6 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
         ActiveModal::QuickSearch
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
-            | ActiveModal::ChatRules
     )
 }
 
@@ -312,6 +311,10 @@ impl AgentCockpitApp {
                 LucideIconName::FolderOpen,
                 crate::i18n::tr(lang, "Projects & Rules", "Proyectos y reglas").into(),
             ),
+            ActiveModal::Spaces => (
+                LucideIconName::SlidersHorizontal,
+                crate::i18n::tr(lang, "Modes & Spaces", "Modos y espacios").into(),
+            ),
             ActiveModal::ProjectSettings => {
                 let dir = self.current_modal_project_dir();
                 let pname = dir
@@ -362,7 +365,7 @@ impl AgentCockpitApp {
         let compact_hub = show_hub_sidebar && self.last_viewport_w < HUB_INLINE_WIDTH;
         let menu_visible = compact_hub && self.compact_modal_menu_open;
         let rail = inline_rail_width(show_hub_sidebar, self.last_viewport_w, self.modal_rail_collapsed);
-        let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules {
+        let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules && !show_hub_sidebar {
             let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
             (540.0, 218.0 + rows * 52.0)
         } else if modal == ActiveModal::Drafts && !show_hub_sidebar {
@@ -722,6 +725,9 @@ impl AgentCockpitApp {
                                                 }
                                                 ActiveModal::Projects => {
                                                     self.render_projects_modal(true, cx).into_any_element()
+                                                }
+                                                ActiveModal::Spaces => {
+                                                    self.render_spaces_modal(cx).into_any_element()
                                                 }
                                                 ActiveModal::ChatRules => self.render_chat_rules(cx).into_any_element(),
                                                 ActiveModal::ProjectSettings => {
@@ -1190,9 +1196,12 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::BlindCompare));
         assert!(is_menu_hub_modal(ActiveModal::Presets));
         assert!(is_menu_hub_modal(ActiveModal::Projects));
+        assert!(is_menu_hub_modal(ActiveModal::Spaces));
         assert!(is_menu_hub_modal(ActiveModal::TriageInbox));
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
-        assert!(!is_menu_hub_modal(ActiveModal::ChatRules));
+        assert!(is_menu_hub_modal(ActiveModal::ChatRules));
+        assert!(should_show_hub_sidebar(ActiveModal::ChatRules, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::ChatRules, true));
         assert!(is_menu_hub_modal(ActiveModal::BugReport));
         assert!(is_menu_hub_modal(ActiveModal::Drafts));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));

@@ -30,6 +30,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let _ = (has_thought, show_thinking, fg);
+        let disp = self.space_display();
         let personal = self.active_thread_ref().is_some_and(|t| t.id == thread_id && t.is_assistant_bot);
                                     // Calm minimalist turn header: brand mark + model name + quiet summary triggers
                                     h_flex()
@@ -257,36 +258,38 @@ impl AgentCockpitApp {
                                                                     crate::i18n::t("edited", "editados")
                                                                 )),
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .id(("review-diffs-right", turn.id))
-                                                                .px_1p5()
-                                                                .py(ui_px(2.))
-                                                                .rounded(crate::theme::radius::compact())
-                                                                .cursor_pointer()
-                                                                .text_size(ui_px(10.5))
-                                                                .text_color(muted)
-                                                                .hover(move |s| s.bg(header_hover).text_color(fg))
-                                                                .tooltip(|w, cx| {
-                                                                    make_wrapped_tooltip(
-                                                                        crate::i18n::t(
-                                                                            "Open changes in right panel for code review",
-                                                                            "Abrir cambios en el panel derecho para code review",
+                                                        .when(disp.dev_panels_and_bugs, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .id(("review-diffs-right", turn.id))
+                                                                    .px_1p5()
+                                                                    .py(ui_px(2.))
+                                                                    .rounded(crate::theme::radius::compact())
+                                                                    .cursor_pointer()
+                                                                    .text_size(ui_px(10.5))
+                                                                    .text_color(muted)
+                                                                    .hover(move |s| s.bg(header_hover).text_color(fg))
+                                                                    .tooltip(|w, cx| {
+                                                                        make_wrapped_tooltip(
+                                                                            crate::i18n::t(
+                                                                                "Open changes in right panel for code review",
+                                                                                "Abrir cambios en el panel derecho para code review",
+                                                                            )
+                                                                            .into(),
+                                                                            w,
+                                                                            cx,
                                                                         )
-                                                                        .into(),
-                                                                        w,
-                                                                        cx,
-                                                                    )
-                                                                })
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        this.open_file_in_changes_panel(first_mod.clone(), cx);
-                                                                    },
-                                                                ))
-                                                                .child(crate::i18n::t("Review", "Revisar")),
-                                                        )
+                                                                    })
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.open_file_in_changes_panel(first_mod.clone(), cx);
+                                                                        },
+                                                                    ))
+                                                                    .child(crate::i18n::t("Review", "Revisar")),
+                                                            )
+                                                        })
                                                     })
-                                                    .when(!self.simple_mode && has_ansi, |row| {
+                                                    .when(disp.raw_console_and_tech_errors && has_ansi, |row| {
                                                         row.child(
                                                             div()
                                                                 .id(("toggle-raw", turn.id))

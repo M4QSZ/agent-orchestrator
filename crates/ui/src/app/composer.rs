@@ -803,20 +803,27 @@ impl AgentCockpitApp {
                     .justify_between()
                     .gap_x(if compact { ui_px(4.) } else { ui_px(8.) })
                     .gap_y_1p5()
-                    .child(
-                        // Left: Clean borderless model selector + permissions + user skills selector
+                    .child({
+                        let disp = self.space_display();
+                        // Left: Model selector (simple or advanced by space mode/override) + optional permissions & skills
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .flex_wrap()
                             .items_center()
                             .gap(if compact { ui_px(2.) } else { ui_px(6.) })
-                            .child(self.render_model_popover(&model, dot, compact, tight, cx))
-                            .child(self.render_permissions_popover(tight, cx))
-                            .child(self.render_skills_popover(tight, cx))
-                            .child(self.render_chat_rules_button(tight, cx))
-                            .into_any_element(),
-                    )
+                            .child(if disp.advanced_model_picker {
+                                self.render_model_popover(&model, dot, compact, tight, cx)
+                            } else {
+                                self.render_simple_model_popover(&model, dot, compact, tight, cx)
+                                    .into_any_element()
+                            })
+                            .when(disp.permissions_and_skills, |row| {
+                                row.child(self.render_permissions_popover(tight, cx))
+                                    .child(self.render_skills_popover(tight, cx))
+                            })
+                            .into_any_element()
+                    })
                     .child(
                         // Right: Uniform 26x26 circular actions (Attach · Dictate · Adaptive Send/Steer/Stop/Voice)
                         h_flex()

@@ -316,6 +316,8 @@ fn should_emit_full_preamble(dedup_scope: Option<&str>, is_fresh: bool, fingerpr
     true
 }
 
+pub(crate) const MULTIMODAL_HYGIENE_HINT: &str = "[Media Hygiene] <150k ctx: 1-2 direct images ok; /compact before long refactors. >=150k ctx or bulk screenshots: delegate visual checks via cockpit_delegate_agent (text-only findings) to keep cache/TTFT fast.";
+
 fn append_once(prompt: &mut String, marker: &str, block: &str) {
     if !prompt.contains(marker) {
         prompt.push_str(block);
@@ -436,6 +438,31 @@ fn prepare_expanded_prompt(
     {
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&hint);
+    }
+    if is_fresh
+        && !is_subagent
+        && !spec.cloud_no_mcp
+        && bridge_allows("cockpit")
+    {
+        append_once(
+            &mut expanded_prompt,
+            "[Media Hygiene]",
+            &format!("\n\n{MULTIMODAL_HYGIENE_HINT}"),
+        );
+    }
+    if is_fresh
+        && !is_subagent
+        && let Some(snap) = crate::code_intel::build_turn1_workspace_snapshot(
+            &spec.working_dir,
+            crate::code_intel::DEFAULT_MAX_SNAPSHOT_BYTES,
+            crate::code_intel::DEFAULT_SNAPSHOT_TIMEOUT,
+        )
+    {
+        append_once(
+            &mut expanded_prompt,
+            "[Workspace Snapshot]",
+            &format!("\n\n{snap}"),
+        );
     }
     if !strip_offline_roblox && bridge_allows("roblox-studio")
         && (has_bridge_filter || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
@@ -718,4 +745,63 @@ fn format_redacted_display_cmd(exe_name: &str, args: &[String]) -> String {
         shown.push(a.clone());
     }
     format!("{exe_name} {}", shown.join(" "))
+}
+
+#[cfg(test)]
+mod turn1_hygiene_tests {
+    use super::*;
+
+    #[test]
+    fn multimodal_hygiene_hint_is_compact_and_injected_only_on_fresh_turn() {
+        assert!(
+            MULTIMODAL_HYGIENE_HINT.chars().count() <= 220,
+            "hint too long: {} chars",
+            MULTIMODAL_HYGIENE_HINT.chars().count()
+        );
+        assert!(MULTIMODAL_HYGIENE_HINT.contains("150k"));
+        assert!(MULTIMODAL_HYGIENE_HINT.contains("cockpit_delegate_agent"));
+
+        let dir = std::env::temp_dir().join(format!(
+            "cockpit_inv_snap_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+        let bridge_state = crate::bridges::State::default();
+        let allow_all = |_: &str| true;
+        let fresh_spec = AgentLaunchSpec::new(AgentKind::Antigravity, "hello", dir.clone());
+        let (fresh_prompt, _) = prepare_expanded_prompt(
+            &fresh_spec,
+            &bridge_state,
+            &allow_all,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(fresh_prompt.contains("[Media Hygiene]"));
+        assert!(fresh_prompt.contains("[Workspace Snapshot]"));
+        assert!(fresh_prompt.contains("Cargo(pkg=demo)"));
+
+        let mut resumed_spec = AgentLaunchSpec::new(AgentKind::Antigravity, "next", dir.clone());
+        resumed_spec.resume_id = Some("sess-123".into());
+        let (resumed_prompt, _) = prepare_expanded_prompt(
+            &resumed_spec,
+            &bridge_state,
+            &allow_all,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(!resumed_prompt.contains("[Media Hygiene]"));
+        assert!(!resumed_prompt.contains("[Workspace Snapshot]"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

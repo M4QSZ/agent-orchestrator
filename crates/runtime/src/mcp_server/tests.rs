@@ -459,9 +459,17 @@ fn mcp_read_only_profile_blocks_mutations_and_hides_mutating_tools() {
         // Strict allowlist blocks mutating tools/sub-actions in SafeReadOnly.
         assert!(!names.contains(&"cockpit_evolve"));
         assert!(!names.contains(&"cockpit_rts"));
+        assert!(!names.contains(&"cockpit_run_checks"));
+        let allowed_audit = call_tool(
+            "cockpit_benchmark_models",
+            &json!({ "action": "audit_sessions", "limit": 1 }),
+            true,
+        );
+        assert!(allowed_audit["isError"].is_null());
         for (tool, args) in [
             ("cockpit_evolve", json!({ "action": "math_solve", "code": "print(1)" })),
             ("cockpit_rts", json!({ "run": true })),
+            ("cockpit_run_checks", json!({ "commands": [{ "cmd": "echo hi" }] })),
             ("cockpit_doc", json!({ "action": "export_xlsx", "path": "out.xlsx" })),
             ("cockpit_memory", json!({ "action": "remember", "title": "t", "content": "c" })),
             ("cockpit_memory", json!({ "action": "forget", "id": 1 })),

@@ -321,7 +321,32 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn render_usage_bubble(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn model_quota_ring_values(
+        telemetry: &[Option<accounts::AccountTelemetry>; 4],
+        kind: AgentKind,
+        model_id: &str,
+    ) -> (Option<f32>, Option<f32>) {
+        let Some(t) = telemetry[kind_slot(kind)].as_ref() else {
+            return (None, None);
+        };
+        let windows: Vec<&accounts::PlanQuotaWindow> = match kind {
+            AgentKind::Antigravity => accounts::agy_quota_windows_for_model(&t.windows, model_id).collect(),
+            AgentKind::ClaudeCode => accounts::claude_quota_windows_for_model(&t.windows, model_id).collect(),
+            AgentKind::OpenCode => {
+                if model_id.starts_with("github-copilot/") {
+                    t.windows.iter().collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            AgentKind::CodexCli => t.windows.iter().collect(),
+        };
+        classify_quota_ring_windows(&windows)
+    }
+
+    /// Indicador concéntrico de cuota en la tarjeta de perfil del pie lateral:
+    /// anillo exterior = 5h / diaria, anillo interior = semanal (solo semanal si no hay diaria).
+    pub(in crate::app) fn render_footer_quota_rings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let (active_kind, active_model_id) = if self.automatic_model() {
             let draft_txt = self.prompt_input.read(cx).value().to_string();
@@ -336,55 +361,40 @@ impl AgentCockpitApp {
             let cur = self.current_model();
             (cur.kind, cur.id)
         };
-        let min_free_pct: Option<f32> =
-            Self::model_remaining_pct(&self.account_telemetry, active_kind, &active_model_id);
+        let (daily_5h, weekly) =
+            Self::model_quota_ring_values(&self.account_telemetry, active_kind, &active_model_id);
         let pal = floating_palette(is_dark);
         let row_hover = pal.row_hover;
-        let rail_bg = pal.pill_active_bg;
         let hover_telemetry = self.account_telemetry.clone();
 
-        div()
-            .id("usage-rich-hover")
-            .flex_shrink_0()
-            .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
-            .px(ui_px(7.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(row_hover))
-            .tooltip(move |w, cx| crate::usage_ring::tooltip(hover_telemetry.clone(), w, cx))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.active_modal == Some(ActiveModal::Usage) {
-                    this.active_modal = None;
-                    this.modal_standalone = false;
-                } else {
-                    this.modal_standalone = true;
-                    this.active_modal = Some(ActiveModal::Usage);
-                    this.refresh_all_accounts_telemetry(cx);
-                    this.refresh_colab_status_async(cx);
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .w(ui_px(30.))
-                    .h(ui_px(4.))
-                    .rounded_full()
-                    .bg(rail_bg)
-                    .overflow_hidden()
-                    .when_some(min_free_pct, |track, rem| {
-                        let clamped = rem.clamp(0., 100.);
-                        track.child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(clamped / 100.))
-                                .rounded_full()
-                                .bg(crate::usage_ring::remaining_color(clamped)),
-                        )
-                    }),
-            )
+        cockpit_button::keyboard_button(
+            div().id("sidebar-footer-quota-rings"),
+            crate::i18n::t("Quota & Usage", "Cuota y usos").to_string(),
+        )
+        .flex_shrink_0()
+        .size(ui_px(26.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(row_hover))
+        .tooltip(move |w, cx| crate::usage_ring::tooltip(hover_telemetry.clone(), w, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            if this.active_modal == Some(ActiveModal::Usage) {
+                this.active_modal = None;
+                this.modal_standalone = false;
+            } else {
+                this.modal_standalone = true;
+                this.active_modal = Some(ActiveModal::Usage);
+                this.refresh_all_accounts_telemetry(cx);
+                this.refresh_colab_status_async(cx);
+            }
+            cx.notify();
+        }))
+        .child(crate::usage_ring::quota_rings(daily_5h, weekly, 20.))
     }
 
     pub(in crate::app) fn render_model_value_ranking(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -552,4 +562,105 @@ impl AgentCockpitApp {
             })
     }
 
+}
+
+/// Clasifica las ventanas de cuota de un proveedor en `(diaria_5h_libre, semanal_libre)`:
+/// - Exterior (`daily_5h`): ventanas `<= 24h` (5h / diaria / sesión).
+/// - Interior (`weekly`): ventanas `> 24h` (7d / semanal / mensual) o ventana única sin duración.
+pub(in crate::app) fn classify_quota_ring_windows(
+    windows: &[&accounts::PlanQuotaWindow],
+) -> (Option<f32>, Option<f32>) {
+    let mut daily_5h: Option<f32> = None;
+    let mut weekly: Option<f32> = None;
+    let mut untagged: Option<f32> = None;
+
+    for w in windows {
+        let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
+        let low = w.label.to_ascii_lowercase();
+        let is_short = match w.window_minutes {
+            Some(m) if m > 0 => m <= 1_440,
+            _ => {
+                (low.contains("5h")
+                    || low.contains("5 hora")
+                    || low.contains("five hour")
+                    || low.contains("5-hour")
+                    || low.contains("diari")
+                    || low.contains("daily")
+                    || low.contains("24h")
+                    || low.contains("1d")
+                    || low.contains("session"))
+                    && !low.contains("7d")
+                    && !low.contains("7 día")
+                    && !low.contains("7 dia")
+                    && !low.contains("week")
+                    && !low.contains("seman")
+                    && !low.contains("month")
+                    && !low.contains("mes")
+            }
+        };
+        let is_long = match w.window_minutes {
+            Some(m) => m > 1_440,
+            None => {
+                low.contains("7d")
+                    || low.contains("7 día")
+                    || low.contains("7 dia")
+                    || low.contains("week")
+                    || low.contains("seman")
+                    || low.contains("month")
+                    || low.contains("mes")
+                    || low.contains("30d")
+            }
+        };
+
+        if is_short {
+            daily_5h = Some(daily_5h.map_or(rem, |cur| cur.min(rem)));
+        } else if is_long {
+            weekly = Some(weekly.map_or(rem, |cur| cur.min(rem)));
+        } else {
+            untagged = Some(untagged.map_or(rem, |cur| cur.min(rem)));
+        }
+    }
+
+    if weekly.is_none() && untagged.is_some() {
+        weekly = untagged;
+    }
+    (daily_5h, weekly)
+}
+
+#[cfg(test)]
+mod quota_ring_tests {
+    use super::classify_quota_ring_windows;
+    use orchestrator_runtime::accounts::PlanQuotaWindow;
+
+    fn win(label: &str, used_percent: f32, window_minutes: Option<u32>) -> PlanQuotaWindow {
+        PlanQuotaWindow {
+            label: label.to_string(),
+            used_percent,
+            reset_label: None,
+            reset_at_epoch: None,
+            window_minutes,
+        }
+    }
+
+    #[test]
+    fn classifies_daily_5h_outer_and_weekly_inner_or_weekly_only() {
+        let w5 = win("Five Hour Limit", 30.0, Some(300));
+        let w7 = win("Weekly Limit", 60.0, Some(10_080));
+        assert_eq!(classify_quota_ring_windows(&[&w5, &w7]), (Some(70.0), Some(40.0)));
+
+        // Weekly only (no 5h/daily): outer daily slot must be None so only single weekly ring shows.
+        assert_eq!(classify_quota_ring_windows(&[&w7]), (None, Some(40.0)));
+
+        // Label fallback when window_minutes is None.
+        let w5_lbl = win("Ventana 5h", 15.0, None);
+        let w7_lbl = win("Límite semanal 7d", 45.0, None);
+        assert_eq!(
+            classify_quota_ring_windows(&[&w5_lbl, &w7_lbl]),
+            (Some(85.0), Some(55.0))
+        );
+
+        // Untagged single model-group quota maps to weekly-only single ring.
+        let group = win("Gemini 4 Neon", 20.0, None);
+        assert_eq!(classify_quota_ring_windows(&[&group]), (None, Some(80.0)));
+    }
 }

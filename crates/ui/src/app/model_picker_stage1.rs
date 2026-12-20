@@ -675,7 +675,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                         .items_center()
                                         .gap_2()
                                         .child(
-                                            Icon::new(LucideIconName::SlidersHorizontal)
+                                            Icon::new(LucideIconName::Settings)
                                                 .size(ui_px(13.5))
                                                 .text_color(muted),
                                         )

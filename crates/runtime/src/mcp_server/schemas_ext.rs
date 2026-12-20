@@ -482,12 +482,17 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "cockpit_benchmark_models",
-            "description": "Inspect real empirical comparative benchmarks (`action:\"status\"`), analyze sanitized black-box behavioral trajectory traces (`action:\"traces\"`), or execute a live timed comparison (`action:\"run\"`) across Claude, Codex, Antigravity, OpenCode Free, and Copilot Free models.",
+            "description": "Inspect real empirical comparative benchmarks (`action:\"status\"`), analyze sanitized black-box behavioral trajectory traces (`action:\"traces\"`), audit local session efficiency offline from transcript.jsonl (`action:\"audit_sessions\"`), or execute a live timed comparison (`action:\"run\"`) across Claude, Codex, Antigravity, OpenCode Free, and Copilot Free models.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["status", "run", "traces"], "description": "'status' returns recorded benchmarks + subagent ranking; 'traces' analyzes traces/trace_log.jsonl behavioral fingerprints; 'run' executes real probes." },
+                    "action": { "type": "string", "enum": ["status", "run", "traces", "audit_sessions"], "description": "'status' returns recorded benchmarks + subagent ranking; 'traces' analyzes traces/trace_log.jsonl; 'audit_sessions' audits local agy/Claude/Codex session logs offline (cache hit rate, turns/10 actions, tool bytes, spills, optional A/B); 'run' executes real probes." },
                     "include_live_usage": { "type": "boolean", "description": "For status, query current account quotas (default true). Set false for an offline ranking." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "For audit_sessions: max recent sessions to scan (default 10)." },
+                    "since": { "type": "string", "description": "For audit_sessions: optional ISO-8601 or epoch-seconds lower bound." },
+                    "before_since": { "type": "string", "description": "For audit_sessions A/B: cutoff timestamp for the 'before' bucket." },
+                    "after_since": { "type": "string", "description": "For audit_sessions A/B: cutoff timestamp for the 'after' bucket." },
+                    "format": { "type": "string", "enum": ["tsv", "json"], "description": "For audit_sessions: compact 'tsv' (default) or 'json'." },
                     "models": {
                         "type": "array",
                         "description": "Optional list of `engine/model` strings to benchmark when action='run' (defaults to a representative cross-engine set).",
