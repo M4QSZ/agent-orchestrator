@@ -126,9 +126,11 @@ unsafe extern "system" {
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
-// Only used when DWM has no native corner preference. Cache physical dimensions
-// before SetWindowRgn because it synchronously sends window-position messages.
-pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
+// Only used on Windows 10 when DWM has no native corner preference and WCA Acrylic
+// is inactive (WCA Acrylic ignores `SetWindowRgn` and would leave square blur corners).
+// Cache physical dimensions before SetWindowRgn because it synchronously sends
+// window-position messages.
+pub(super) fn clip_legacy_window(hwnd: isize, disable_rounding: bool) {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
@@ -145,7 +147,7 @@ pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
             return;
         }
         let cache = &(*(data as *const FrameState)).legacy_clip;
-        if fullscreen || IsZoomed(hwnd) != 0 {
+        if disable_rounding || IsZoomed(hwnd) != 0 {
             if cache.take().is_some() {
                 SetWindowRgn(hwnd, 0, 1);
             }
@@ -156,8 +158,8 @@ pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
             return;
         }
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        // Concentric 24px radius (48px ellipse diameter at 96 DPI) matching floating PANEL = 20px + 8px margin.
-        let diameter = ((GetDpiForWindow(hwnd).max(96) * 48 + 48) / 96) as i32;
+        // Subtle 8px Fluent radius (16px ellipse diameter at 96 DPI) for opaque Win10 frames.
+        let diameter = ((GetDpiForWindow(hwnd).max(96) * 16 + 48) / 96) as i32;
         if w <= 0 || h <= 0 || cache.get() == Some((w, h, diameter)) {
             return;
         }

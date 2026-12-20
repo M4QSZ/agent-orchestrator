@@ -219,8 +219,8 @@ impl ActivePalette {
             let native = crate::macos_glass::has_native_glass_view();
             match (self.is_dark, native) {
                 (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff3c),
-                (false, false) => rgba(0x00000022),
+                (true, false) => rgba(0xffffff44),
+                (false, false) => rgba(0x00000024),
             }
         } else {
             self.border
@@ -250,26 +250,26 @@ impl ActivePalette {
                     )
                 }
             } else {
-                // Elevated frosted glass layer over the continuous window backdrop (no cutouts):
-                // gentle translucent lift so the blurred desktop remains seamless across the whole window.
+                // Punched-out Liquid Glass lens over live Acrylic/compositor blur (1:1 macOS depth):
+                // bright, crystal-clear floating glass contrasting with the deeper chat canvas.
                 let u = if cfg!(target_os = "windows") {
                     t * t * (3.0 - 2.0 * t)
                 } else {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.07 + 0.15 * u).clamp(0.07, 0.22);
-                    let bot_a = (0.04 + 0.11 * u).clamp(0.04, 0.15);
+                    let top_a = (0.10 + 0.24 * u).clamp(0.10, 0.34);
+                    let bot_a = (0.04 + 0.20 * u).clamp(0.04, 0.24);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.26) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.06) },
                     )
                 } else {
                     let top_a = (0.20 + 0.26 * u).clamp(0.20, 0.46);
-                    let bot_a = (0.12 + 0.22 * u).clamp(0.12, 0.34);
+                    let bot_a = (0.10 + 0.24 * u).clamp(0.10, 0.34);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.36) },
                     )
                 }
             };
@@ -306,25 +306,25 @@ impl ActivePalette {
                     )
                 }
             } else {
-                // Elevated frosted glass layer over the continuous window backdrop (+0.02 alpha over sidebar).
+                // Punched-out Liquid Glass lens for right panels (+0.03 alpha over sidebar for crisp code/diff).
                 let u = if cfg!(target_os = "windows") {
                     t * t * (3.0 - 2.0 * t)
                 } else {
                     t
                 };
                 if self.is_dark {
-                    let top_a = (0.09 + 0.16 * u).clamp(0.09, 0.25);
-                    let bot_a = (0.06 + 0.12 * u).clamp(0.06, 0.18);
+                    let top_a = (0.13 + 0.24 * u).clamp(0.13, 0.37);
+                    let bot_a = (0.07 + 0.20 * u).clamp(0.07, 0.27);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.26) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.06) },
                     )
                 } else {
-                    let top_a = (0.23 + 0.26 * u).clamp(0.23, 0.49);
-                    let bot_a = (0.15 + 0.22 * u).clamp(0.15, 0.37);
+                    let top_a = (0.24 + 0.26 * u).clamp(0.24, 0.50);
+                    let bot_a = (0.14 + 0.24 * u).clamp(0.14, 0.38);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.36) },
                     )
                 }
             };

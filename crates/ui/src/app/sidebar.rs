@@ -145,6 +145,7 @@ impl AgentCockpitApp {
             sidebar_card_border
         };
         let panel_radius = crate::theme::radius::panel();
+        let panel_inner = crate::theme::radius::panel_inner();
         v_flex()
             .relative()
             .size_full()
@@ -159,9 +160,15 @@ impl AgentCockpitApp {
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
+            .when(simulated_glass, |card| {
+                card.shadow(floating_card_shadow(is_dark, false))
+            })
             .overflow_hidden()
             .when(simulated_glass, |card| {
-                card.child(crate::theme::controls::liquid_glass_specular_sheen(is_dark))
+                card.child(crate::theme::controls::liquid_glass_specular_sheen(
+                    is_dark,
+                    panel_inner,
+                ))
             })
             .child(
                 // Top utility row inside the floating card: in windowed macOS, traffic lights
@@ -1468,6 +1475,12 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.render_sidebar_footer(is_fullscreen, cx))
+            })
+            .when(simulated_glass, |card| {
+                card.child(crate::theme::controls::liquid_glass_specular_rim(
+                    is_dark,
+                    crate::theme::radius::PANEL,
+                ))
             })
     }
 

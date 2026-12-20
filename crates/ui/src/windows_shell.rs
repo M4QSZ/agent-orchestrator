@@ -297,6 +297,14 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
+fn is_windows_glass_enabled() -> bool {
+    LAST_WIN_GLASS_CFG
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|(glass, _, _, _, _)| glass)
+}
+
 fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
     #[link(name = "dwmapi")]
     unsafe extern "system" {
@@ -321,8 +329,12 @@ fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
         );
         // Unsupported attribute on Windows 10 (returns E_INVALIDARG or negative HRESULT).
         // Never set a GDI region on Windows 11 where DWMWA_WINDOW_CORNER_PREFERENCE succeeds.
+        // Also never set a GDI `SetWindowRgn` on Windows 10 while WCA Acrylic glass is active:
+        // Windows 10's `ACCENT_ENABLE_ACRYLICBLURBEHIND` ignores `SetWindowRgn` and paints its
+        // translucent blur across the full rectangular HWND, exposing 4 square glass triangles
+        // outside the rounded GDI clip.
         if hr < 0 {
-            legacy_frame::clip_legacy_window(hwnd, fullscreen);
+            legacy_frame::clip_legacy_window(hwnd, fullscreen || is_windows_glass_enabled());
         }
     }
 }

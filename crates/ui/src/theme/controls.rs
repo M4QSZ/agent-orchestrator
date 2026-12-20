@@ -44,23 +44,126 @@ pub(crate) fn settings_surface(card: gpui::Div) -> gpui::Div {
     )
 }
 
-/// GPU-rendered subtle top specular lens sheen for Liquid Glass floating cards on Windows & Linux.
-/// Placed behind card content (non-interactive) to add gentle depth without hard borders or seams.
-pub(crate) fn liquid_glass_specular_sheen(is_dark: bool) -> gpui::Div {
-    use gpui::{Styled as _, div, linear_color_stop, linear_gradient, rgba};
-    let top = if is_dark { rgba(0xffffff10) } else { rgba(0xffffff48) };
+/// GPU-rendered top specular lens sheen for Liquid Glass floating cards on Windows & Linux.
+/// Explicitly rounds both top corners (`inner_radius`) and insets 1px inside the card border so
+/// zero square pixels ever bleed outside GPUI's rectangular `overflow_hidden` mask.
+pub(crate) fn liquid_glass_specular_sheen(
+    is_dark: bool,
+    inner_radius: gpui::Pixels,
+) -> gpui::Div {
+    use gpui::{Styled as _, div, linear_color_stop, linear_gradient, px, rgba};
+    let top = if is_dark { rgba(0xffffff1a) } else { rgba(0xffffff64) };
     let clear = rgba(0x00000000);
     div()
         .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
+        .top(px(1.))
+        .left(px(1.))
+        .right(px(1.))
         .h(crate::readability::ui_px(48.))
+        .rounded_t(inner_radius)
         .bg(linear_gradient(
             180.,
             linear_color_stop(top, 0.0),
             linear_color_stop(clear, 1.0),
         ))
+}
+
+/// Builds the top and bottom curved refractive catch-light stroke paths for a Liquid Glass card
+/// of outer `bounds` and logical corner radius `radius_px`, inset cleanly inside the 1px border.
+pub(crate) fn build_liquid_glass_rim_arcs(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    radius_px: f32,
+) -> (Option<gpui::Path<gpui::Pixels>>, Option<gpui::Path<gpui::Pixels>>) {
+    use gpui::{PathBuilder, point, px};
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w < 8.0 || h < 8.0 {
+        return (None, None);
+    }
+    let inset = 0.75_f32;
+    let x0 = f32::from(bounds.origin.x) + inset;
+    let y0 = f32::from(bounds.origin.y) + inset;
+    let x1 = f32::from(bounds.bottom_right().x) - inset;
+    let y1 = f32::from(bounds.bottom_right().y) - inset;
+    let max_r = ((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+    let r = (radius_px - inset).clamp(0.0, max_r);
+    const K: f32 = 0.552_284_75_f32;
+    let k = K * r;
+    let pt = |x: f32, y: f32| point(px(x), px(y));
+
+    let top_arc = {
+        let mut b = PathBuilder::stroke(px(1.25));
+        if r > 0.25 {
+            b.move_to(pt(x0, y0 + r));
+            b.cubic_bezier_to(pt(x0 + r, y0), pt(x0, y0 + r - k), pt(x0 + r - k, y0));
+            b.line_to(pt(x1 - r, y0));
+            b.cubic_bezier_to(pt(x1, y0 + r), pt(x1 - r + k, y0), pt(x1, y0 + r - k));
+        } else {
+            b.move_to(pt(x0, y0));
+            b.line_to(pt(x1, y0));
+        }
+        b.build().ok()
+    };
+
+    let bot_arc = {
+        let mut b = PathBuilder::stroke(px(1.0));
+        if r > 0.25 {
+            b.move_to(pt(x0, y1 - r));
+            b.cubic_bezier_to(pt(x0 + r, y1), pt(x0, y1 - r + k), pt(x0 + r - k, y1));
+            b.line_to(pt(x1 - r, y1));
+            b.cubic_bezier_to(pt(x1, y1 - r), pt(x1 - r + k, y1), pt(x1, y1 - r + k));
+        } else {
+            b.move_to(pt(x0, y1));
+            b.line_to(pt(x1, y1));
+        }
+        b.build().ok()
+    };
+
+    (top_arc, bot_arc)
+}
+
+/// GPU-rendered macOS-parity refractive rim & inner bevel for Liquid Glass floating cards on
+/// Windows 10/11 & Linux. Uses a concentrically rounded inner bevel and curved Bézier stroke arcs
+/// (zero unrounded rectangular edge bars) so corners stay razor-clean at every DPI and zoom.
+pub(crate) fn liquid_glass_specular_rim(
+    is_dark: bool,
+    outer_radius_logical: f32,
+) -> gpui::Div {
+    use gpui::{ParentElement as _, Styled as _, canvas, div, px, rgba};
+    let inner_r = concentric_radius(outer_radius_logical, 1.0);
+    let inner_bevel = if is_dark { rgba(0xffffff1a) } else { rgba(0xffffff58) };
+    let top_stroke = if is_dark { rgba(0xffffff6c) } else { rgba(0xffffffe0) };
+    let bot_stroke = if is_dark { rgba(0xffffff28) } else { rgba(0xffffff84) };
+    div()
+        .absolute()
+        .inset_0()
+        // Soft luminous inner bevel (1px inset) rounded concentrically to match the card
+        .child(
+            div()
+                .absolute()
+                .inset(px(1.))
+                .rounded(inner_r)
+                .border_1()
+                .border_color(inner_bevel),
+        )
+        // Curved top refractive catch-light & bottom caustic reflection following the rounded corners
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let radius_px = f32::from(crate::readability::ui_px(outer_radius_logical));
+                    let (top_arc, bot_arc) = build_liquid_glass_rim_arcs(bounds, radius_px);
+                    if let Some(path) = top_arc {
+                        window.paint_path(path, top_stroke);
+                    }
+                    if let Some(path) = bot_arc {
+                        window.paint_path(path, bot_stroke);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 pub(crate) const HEADER_INSET: f32 = 14.;
@@ -274,5 +377,27 @@ mod tests {
             (hc_bd.red, hc_bd.green, hc_bd.blue, hc_bd.alpha),
             (p.border.red, p.border.green, p.border.blue, p.border.alpha)
         );
+    }
+
+    #[test]
+    fn liquid_glass_specular_sheen_and_rim_arcs_stay_concentrically_rounded() {
+        use gpui::{Bounds, Styled as _, point, px, size};
+
+        let inner_r = super::super::radius::panel_inner();
+        for is_dark in [true, false] {
+            let mut sheen = liquid_glass_specular_sheen(is_dark, inner_r);
+            let corners = &sheen.style().corner_radii;
+            assert_eq!(corners.top_left, Some(inner_r.into()));
+            assert_eq!(corners.top_right, Some(inner_r.into()));
+        }
+
+        let panel = Bounds::new(point(px(8.), px(8.)), size(px(280.), px(780.)));
+        let (top_arc, bot_arc) = build_liquid_glass_rim_arcs(panel, super::super::radius::PANEL);
+        assert!(top_arc.is_some(), "expected curved top catch-light arc");
+        assert!(bot_arc.is_some(), "expected curved bottom caustic arc");
+
+        let tiny = Bounds::new(point(px(0.), px(0.)), size(px(4.), px(4.)));
+        let (no_top, no_bot) = build_liquid_glass_rim_arcs(tiny, super::super::radius::PANEL);
+        assert!(no_top.is_none() && no_bot.is_none());
     }
 }

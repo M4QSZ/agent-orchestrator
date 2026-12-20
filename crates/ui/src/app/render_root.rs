@@ -422,14 +422,14 @@ impl Render for AgentCockpitApp {
         let full_glass_alpha = if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
-                (0.18 + 0.54 * smooth_t).clamp(0.18, 0.72)
+                (0.30 + 0.52 * smooth_t).clamp(0.30, 0.82)
             } else {
-                (0.22 + 0.52 * smooth_t).clamp(0.22, 0.74)
+                (0.36 + 0.48 * smooth_t).clamp(0.36, 0.84)
             }
         } else if is_dark {
-            (0.20 + 0.54 * full_glass_t).clamp(0.20, 0.74)
+            (0.30 + 0.54 * full_glass_t).clamp(0.30, 0.84)
         } else {
-            (0.26 + 0.50 * full_glass_t).clamp(0.26, 0.76)
+            (0.38 + 0.48 * full_glass_t).clamp(0.38, 0.86)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar and top workspace header flush at `top = 8px` across macOS, Windows,
@@ -451,11 +451,6 @@ impl Render for AgentCockpitApp {
         let chat_scrolled_up = has_chat_bottom_fade && self.chat_is_scrolled_up();
         let (bottom_fade_h, bottom_fade_max) =
             self.chat_bottom_fade_params(chat_translucent, chat_scrolled_up, cx);
-        let bottom_fade = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
-            gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_opaque }, 1.0),
-        );
         let chat_area_w = layout.chat_area_w;
         if (!self.timeline_selection.is_empty() || self.timeline_hover_slot.is_some())
             && (chat_area_w < chat_timeline::MIN_CHAT_WIDTH
@@ -525,6 +520,15 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
         };
 
+        let glass_panel_r = crate::theme::radius::PANEL;
+        let live_sidebar_card: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_sidebar_clip: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_right_card: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_right_clip: preview_panel::LiveGlassBounds =
+            std::rc::Rc::new(std::cell::Cell::new(None));
         let chat_pane = v_flex()
             .relative()
             .size_full()
@@ -534,6 +538,8 @@ impl Render for AgentCockpitApp {
             .into_any_element();
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
+        let track_right_clip = std::rc::Rc::clone(&live_right_clip);
+        let track_right_card = std::rc::Rc::clone(&live_right_card);
         let right_panel_slot_base = div()
             .relative()
             .flex()
@@ -542,6 +548,9 @@ impl Render for AgentCockpitApp {
             .h_full()
             .min_h_0()
             .overflow_hidden()
+            .when(chat_translucent && !native_glass && show_right_panel_inner, |slot| {
+                slot.child(preview_panel::track_glass_bounds(track_right_clip))
+            })
             .when(show_right_panel_inner, |slot| {
                 slot.child(
                     div()
@@ -556,8 +565,9 @@ impl Render for AgentCockpitApp {
                                 .size_full()
                                 .min_h_0()
                                 .child(self.render_right_panel(
-                                    0.0,
+                                    right_panel_top_pad,
                                     is_fullscreen,
+                                    (chat_translucent && !native_glass).then_some(track_right_card),
                                     cx,
                                 )),
                         ),
@@ -580,28 +590,11 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // Non-overlapping top titlebar spanning the full workspace width (chat + right drawer)
-            // so scrolled chat content never collides with header titles or actions.
             .child(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .pt(header_top_inset)
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .child(self.render_header(
-                        is_fullscreen,
-                        left_traffic_inset,
-                        has_right_win_controls,
-                        docked_sidebar_open,
-                        layout.workspace_w,
-                        cx,
-                    )),
-            )
-            .child(
-                // Smooth physics-spring right panel split with NO idle vertical line beside the floating card.
+                // Smooth physics-spring right panel split with continuous full-height chat flow
+                // underneath the floating top header (no hard horizontal clip bar).
                 h_flex()
-                    .flex_1()
-                    .w_full()
+                    .size_full()
                     .min_w_0()
                     .min_h_0()
                     .child(
@@ -618,6 +611,7 @@ impl Render for AgentCockpitApp {
                                 .w(ui_px(6.))
                                 .ml(ui_px(-3.))
                                 .mr(ui_px(-3.))
+                                .pt(ui_px(right_panel_top_pad))
                                 .h_full()
                                 .flex_shrink_0()
                                 .cursor_col_resize()
@@ -647,9 +641,31 @@ impl Render for AgentCockpitApp {
                         )
                     })
                     .child(right_panel_slot),
+            )
+            // Floating transparent titlebar overlay spanning the full workspace width (chat +
+            // right drawer) so chat scrolls seamlessly behind it with a soft top fade while
+            // header actions stay anchored on the right and the right panel starts below it.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .pt(header_top_inset)
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .child(self.render_header(
+                        is_fullscreen,
+                        left_traffic_inset,
+                        has_right_win_controls,
+                        docked_sidebar_open,
+                        layout.workspace_w,
+                        cx,
+                    )),
             );
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
+        let track_sb_clip = std::rc::Rc::clone(&live_sidebar_clip);
+        let track_sb_card = std::rc::Rc::clone(&live_sidebar_card);
         let sidebar_slot_base = div()
             .relative()
             .flex()
@@ -658,6 +674,9 @@ impl Render for AgentCockpitApp {
             .h_full()
             .min_h_0()
             .overflow_hidden()
+            .when(chat_translucent && !native_glass && !sidebar_overlay && show_sidebar_inner, |slot| {
+                slot.child(preview_panel::track_glass_bounds(track_sb_clip))
+            })
             .when(show_sidebar_inner, |slot| {
                 slot.child(
                     div()
@@ -676,7 +695,16 @@ impl Render for AgentCockpitApp {
                                 .pb(ui_px(8.))
                                 .pl(ui_px(8.))
                                 .pr(ui_px(4.))
-                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .min_h_0()
+                                        .when(chat_translucent && !native_glass && !sidebar_overlay, |wrap| {
+                                            wrap.child(preview_panel::track_glass_bounds(track_sb_card))
+                                        })
+                                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                ),
                         ),
                 )
             });
@@ -716,10 +744,31 @@ impl Render for AgentCockpitApp {
             }))
             .when(!native_glass, |d| {
                 if chat_translucent {
-                    // Continuous unbroken Liquid Glass backdrop across the entire window (only
-                    // punching the native WebView2 viewport rect when the browser is visible).
-                    // Floating sidebar & right panel sit on top as soft elevated glass layers.
-                    self.with_browser_backdrop(d, bg_full_glass.into(), outer_r)
+                    // Punch frame-exact GPU-antialiased rounded holes behind floating sidebar &
+                    // right panel cards (1:1 parity with macOS `CAShapeLayer`) so live Acrylic /
+                    // compositor blur shines unobstructed through their luminous Liquid Glass lenses.
+                    let mut live_holes: Vec<preview_panel::LiveGlassHole> = Vec::with_capacity(2);
+                    if !sidebar_overlay && show_sidebar_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_sidebar_card),
+                            clip: Some(std::rc::Rc::clone(&live_sidebar_clip)),
+                            radius_logical: glass_panel_r,
+                        });
+                    }
+                    if show_right_panel_inner {
+                        live_holes.push(preview_panel::LiveGlassHole {
+                            card: std::rc::Rc::clone(&live_right_card),
+                            clip: Some(std::rc::Rc::clone(&live_right_clip)),
+                            radius_logical: glass_panel_r,
+                        });
+                    }
+                    self.with_glass_cutout_backdrop_live(
+                        d,
+                        bg_full_glass.into(),
+                        outer_r,
+                        Vec::new(),
+                        live_holes,
+                    )
                 } else {
                     self.with_browser_backdrop(d, bg_opaque.into(), outer_r)
                 }

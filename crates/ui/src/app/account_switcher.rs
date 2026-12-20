@@ -588,6 +588,7 @@ impl AgentCockpitApp {
         &self,
         top_pad: f32,
         is_fullscreen: bool,
+        bounds_tracker: Option<preview_panel::LiveGlassBounds>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
@@ -658,6 +659,7 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let panel_r = crate::theme::radius::PANEL;
         let panel_radius = ui_px(panel_r);
+        let panel_inner = crate::theme::radius::panel_inner();
         v_flex()
             .size_full()
             .min_w_0()
@@ -697,11 +699,26 @@ impl AgentCockpitApp {
                             .when(!native_glass, |card| {
                                 card.border_1().border_color(card_border)
                             })
-                            .overflow_hidden()
-                            .when(simulated_glass && !showing_browser, |card| {
-                                card.child(crate::theme::controls::liquid_glass_specular_sheen(is_dark))
+                            .when(simulated_glass, |card| {
+                                card.shadow(floating_card_shadow(is_dark, false))
                             })
-                            .child(inner_el),
+                            .overflow_hidden()
+                            .when_some(bounds_tracker, |card, slot| {
+                                card.child(preview_panel::track_glass_bounds(slot))
+                            })
+                            .when(simulated_glass && !showing_browser, |card| {
+                                card.child(crate::theme::controls::liquid_glass_specular_sheen(
+                                    is_dark,
+                                    panel_inner,
+                                ))
+                            })
+                            .child(inner_el)
+                            .when(simulated_glass && !showing_browser, |card| {
+                                card.child(crate::theme::controls::liquid_glass_specular_rim(
+                                    is_dark,
+                                    panel_r,
+                                ))
+                            }),
                     ),
             )
             .into_any_element()
