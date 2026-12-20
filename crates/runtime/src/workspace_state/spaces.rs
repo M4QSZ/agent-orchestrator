@@ -203,7 +203,7 @@ impl Spaces {
             }
             if !self.items.iter().any(|s| s.mode == SpaceMode::Work) {
                 self.create_with_mode(
-                    "Work / Study".into(),
+                    "Work".into(),
                     ":work".into(),
                     SpaceMode::Work,
                     Some(orchestrator_core::PermissionProfile::AcceptEdits),
@@ -228,6 +228,19 @@ impl Spaces {
             }
             ordered.append(&mut self.items);
             self.items = ordered;
+        }
+        // Migrate legacy combined "Work / Study" default name to standalone "Work".
+        for item in &mut self.items {
+            if item.mode == SpaceMode::Work {
+                let t = item.name.trim();
+                if t.eq_ignore_ascii_case("Work / Study")
+                    || t.eq_ignore_ascii_case("Trabajo / Estudio")
+                    || t.eq_ignore_ascii_case("Work & Study")
+                    || t.eq_ignore_ascii_case("Trabajo y Estudio")
+                {
+                    item.name = "Work".into();
+                }
+            }
         }
         if self.get(self.active).is_none() {
             self.active = 0;
@@ -458,8 +471,14 @@ mod tests {
         assert_eq!(spaces.items[0].mode, SpaceMode::SimpleChat);
         assert!(!spaces.items[0].mode.is_programming());
         assert_eq!(spaces.items[1].mode, SpaceMode::Work);
-        assert_eq!(spaces.items[1].name, "Work / Study");
+        assert_eq!(spaces.items[1].name, "Work");
         assert!(!spaces.items[1].mode.is_programming());
+
+        // Legacy saved "Work / Study" name migrates cleanly to "Work" on restore.
+        let mut legacy = spaces.clone();
+        legacy.items[1].name = "Work / Study".into();
+        let migrated = legacy.restore();
+        assert_eq!(migrated.items[1].name, "Work");
         assert_eq!(spaces.items[2].id, 0);
         assert_eq!(spaces.items[2].mode, SpaceMode::Programming);
         assert!(spaces.items[2].mode.is_programming());

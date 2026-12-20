@@ -6,11 +6,12 @@
 mod win {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
     static SINGLE_INSTANCE_MUTEX: AtomicIsize = AtomicIsize::new(0);
+    static LAST_ATTENTION_COUNT: AtomicUsize = AtomicUsize::new(usize::MAX);
     static ALLOW_EXIT: AtomicBool = AtomicBool::new(false);
     static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
     static HIDDEN_IN_TRAY: AtomicBool = AtomicBool::new(false);
@@ -21,8 +22,15 @@ mod win {
     const WM_APP: u32 = 0x8000;
     const WM_TRAY_CB: u32 = WM_APP + 101;
     const WM_SHOW_EXISTING: u32 = WM_APP + 102;
+    const WM_SET_ATTENTION_BADGE: u32 = WM_APP + 107;
     const WM_PC_CONTROL_PULSE: u32 = orchestrator_runtime::pc_overlay::WM_PC_CONTROL_PULSE;
     const WM_PC_CONTROL_STOP: u32 = orchestrator_runtime::pc_overlay::WM_PC_CONTROL_STOP;
+    const _: () = assert!(
+        WM_SET_ATTENTION_BADGE != WM_TRAY_CB
+            && WM_SET_ATTENTION_BADGE != WM_SHOW_EXISTING
+            && WM_SET_ATTENTION_BADGE != WM_PC_CONTROL_PULSE
+            && WM_SET_ATTENTION_BADGE != WM_PC_CONTROL_STOP
+    );
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const ASFW_ANY: u32 = 0xFFFF_FFFF;
     const WM_LBUTTONUP: u32 = 0x0202;
@@ -309,6 +317,24 @@ mod win {
                     restore_main_window();
                     0
                 }
+                WM_SET_ATTENTION_BADGE => {
+                    let count = w_param;
+                    let mut nid = make_nid(hwnd, 0);
+                    nid.u_flags = NIF_TIP;
+                    nid.sz_tip = [0; 128];
+                    let label = if count == 0 {
+                        "Cockpit — Trabajando en segundo plano\0".to_string()
+                    } else if count == 1 {
+                        "Cockpit — 1 chat requiere tu atención\0".to_string()
+                    } else {
+                        format!("Cockpit — {count} chats requieren tu atención\0")
+                    };
+                    let tip: Vec<u16> = label.encode_utf16().collect();
+                    let copy_len = tip.len().min(nid.sz_tip.len());
+                    nid.sz_tip[..copy_len].copy_from_slice(&tip[..copy_len]);
+                    Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    0
+                }
                 WM_PC_CONTROL_PULSE => {
                     orchestrator_runtime::pc_overlay::handle_tray_pulse(
                         MAIN_HWND.load(Ordering::Acquire),
@@ -437,21 +463,12 @@ mod win {
         if tray_hwnd == 0 {
             return;
         }
-        let mut nid = make_nid(tray_hwnd, 0);
-        nid.u_flags = NIF_TIP;
-        nid.sz_tip = [0; 128];
-        let label = if count == 0 {
-            "Cockpit — Trabajando en segundo plano\0".to_string()
-        } else if count == 1 {
-            "Cockpit — 1 chat requiere tu atención\0".to_string()
-        } else {
-            format!("Cockpit — {count} chats requieren tu atención\0")
-        };
-        let tip: Vec<u16> = label.encode_utf16().collect();
-        let copy_len = tip.len().min(nid.sz_tip.len());
-        nid.sz_tip[..copy_len].copy_from_slice(&tip[..copy_len]);
+        if LAST_ATTENTION_COUNT.swap(count, Ordering::AcqRel) == count {
+            return;
+        }
+        // Dispatch to the dedicated tray thread so Shell_NotifyIconW never stalls GPUI's UI thread.
         unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
+            PostMessageW(tray_hwnd, WM_SET_ATTENTION_BADGE, count, 0);
         }
     }
 

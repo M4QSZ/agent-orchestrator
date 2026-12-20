@@ -81,11 +81,9 @@ impl AgentCockpitApp {
             raw_tail,
         };
         if run_thread.is_some() {
-            orchestrator_runtime::diagnostics::queue_recovery(agent_id, &diag);
+            orchestrator_runtime::diagnostics::queue_recovery_async(agent_id, diag.clone());
         }
-        if let Err(error) = orchestrator_runtime::diagnostics::append(&diag) {
-            self.bug_notice = Some(crate::i18n::format_text!("Could not save the diagnostic report. {error}", "No se pudo guardar el diagnóstico: {error}"));
-        }
+        orchestrator_runtime::diagnostics::append_async(diag.clone());
         let id = self.alloc_turn_id();
         self.bug_logs.insert(0, BugReportEntry { id, kind: Some(kind), diag });
         if self.bug_logs.len() > 80 {

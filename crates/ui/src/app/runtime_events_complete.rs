@@ -48,7 +48,7 @@ impl AgentCockpitApp {
         exit_code: Option<i32>,
         cx: &mut Context<Self>,
     ) -> bool {
-                orchestrator_runtime::diagnostics::clear_recovery(agent_id);
+                orchestrator_runtime::diagnostics::clear_recovery_async(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
                     self.finish_usage(agent_id, false);
                     self.turn_started_at.remove(&agent_id);
@@ -325,7 +325,7 @@ impl AgentCockpitApp {
                 )) = meta
                 {
                     self.finish_usage(agent_id, turn_ok);
-                    self.sync_thread_plan_from_tasks_jsonl(t_id);
+                    self.sync_thread_plan_from_tasks_jsonl_async(t_id, cx);
                     let is_active = self.active_thread == Some(t_id);
                     let started_opt = self.turn_started_at.remove(&agent_id);
                     let first_delta_opt = self.first_delta_at.remove(&agent_id);
@@ -533,8 +533,16 @@ impl AgentCockpitApp {
                     // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
                     // note at the front so the correction is NEVER silently dropped.
                     if !manually_stopped && !scheduled_resume && !failed_over && !retried_oc {
-                        let steers = self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
-                            .map(turn_steer_fork::take_steers).unwrap_or_default();
+                        let might_have_steer = self.remote.is_some()
+                            || self.pending_steer_attachments.contains_key(&t_id)
+                            || self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                                .is_some_and(|t| t.turns.iter().any(turn_steer_fork::pending_steer));
+                        let steers = if might_have_steer {
+                            self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                                .map(turn_steer_fork::take_steers).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
                         if !steers.is_empty() {
                             let combined = steers.join("\n");
                             let steer_model = self.thread_model(t_id);
@@ -777,7 +785,7 @@ impl AgentCockpitApp {
         message: String,
         cx: &mut Context<Self>,
     ) -> bool {
-                orchestrator_runtime::diagnostics::clear_recovery(agent_id);
+                orchestrator_runtime::diagnostics::clear_recovery_async(agent_id);
                 if self.watchdog_killed_runs.remove(&agent_id) {
                     self.finish_usage(agent_id, false);
                     self.turn_started_at.remove(&agent_id);

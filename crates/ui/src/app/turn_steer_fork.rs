@@ -231,55 +231,63 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn poll_steer_receipts(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn pending_steer_thread_ids(&self) -> Vec<ThreadId> {
+        self.threads
+            .iter()
+            .filter(|th| {
+                th.turns.iter().any(|t| {
+                    t.tools
+                        .iter()
+                        .any(|(k, v)| k == STEER_TOOL_KEY && v.starts_with("pending|"))
+                        || (t.is_user
+                            && t.status_reason
+                                .as_deref()
+                                .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
+                })
+            })
+            .map(|th| th.id)
+            .collect()
+    }
+
+    pub(in crate::app) fn apply_steer_receipts(
+        &mut self,
+        receipts: Vec<(ThreadId, orchestrator_runtime::coordination::SteerReceipt)>,
+        cx: &mut Context<Self>,
+    ) {
+        if receipts.is_empty() {
+            return;
+        }
         let mut changed = false;
-        let mut seen_tids: Vec<ThreadId> = Vec::new();
-        for th in &mut self.threads {
-            let has_pending = th.turns.iter().any(|t| {
-                t.tools
-                    .iter()
-                    .any(|(k, v)| k == STEER_TOOL_KEY && v.starts_with("pending|"))
-                    || (t.is_user
-                        && t.status_reason
-                            .as_deref()
-                            .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
-            });
-            if !has_pending {
+        for (tid, receipt) in receipts {
+            self.pending_steer_attachments.remove(&tid);
+            let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) else {
                 continue;
-            }
-            let tid_str = th.id.to_string();
-            if let Some(receipt) = orchestrator_runtime::coordination::take_steer_receipt(&tid_str)
-            {
-                seen_tids.push(th.id);
-                let seen_hm = chrono::DateTime::from_timestamp(receipt.seen_at, 0)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
-                    .unwrap_or_else(|| chrono::Local::now().format("%H:%M:%S").to_string());
-                for turn in &mut th.turns {
-                    for (k, v) in &mut turn.tools {
-                        if k == STEER_TOOL_KEY && v.starts_with("pending|") {
-                            let (_, _, _, txt) = parse_steer_entry(v);
-                            let owned_txt = txt.to_string();
-                            *v = format!("seen|{seen_hm}|{}|{owned_txt}", receipt.via);
-                            changed = true;
-                        }
-                    }
-                    if turn.is_user
-                        && turn
-                            .status_reason
-                            .as_deref()
-                            .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳'))
-                    {
-                        turn.status_reason = Some(format!(
-                            "Guiar · Visto por la IA a las {seen_hm} (en vivo · {})",
-                            receipt.via
-                        ));
+            };
+            let seen_hm = chrono::DateTime::from_timestamp(receipt.seen_at, 0)
+                .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+                .unwrap_or_else(|| chrono::Local::now().format("%H:%M:%S").to_string());
+            for turn in &mut th.turns {
+                for (k, v) in &mut turn.tools {
+                    if k == STEER_TOOL_KEY && v.starts_with("pending|") {
+                        let (_, _, _, txt) = parse_steer_entry(v);
+                        let owned_txt = txt.to_string();
+                        *v = format!("seen|{seen_hm}|{}|{owned_txt}", receipt.via);
                         changed = true;
                     }
                 }
+                if turn.is_user
+                    && turn
+                        .status_reason
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳'))
+                {
+                    turn.status_reason = Some(format!(
+                        "Guiar · Visto por la IA a las {seen_hm} (en vivo · {})",
+                        receipt.via
+                    ));
+                    changed = true;
+                }
             }
-        }
-        for tid in seen_tids {
-            self.pending_steer_attachments.remove(&tid);
         }
         if changed {
             self.save_workspace_snapshot();
@@ -300,36 +308,48 @@ impl AgentCockpitApp {
         }
         let att_count = self.attachments.len();
         let payload = steer_payload(&draft, &self.attachments);
-        match orchestrator_runtime::coordination::send_peer_message(
-            "user",
-            &tid.to_string(),
-            "steer",
-            &payload,
-        ) {
-            Ok(_) => {
-                let taken_atts = std::mem::take(&mut self.attachments);
-                self.schedule_draft_write(true, cx);
-                let bubble_atts = taken_atts.clone();
-                if !taken_atts.is_empty() {
-                    self.pending_steer_attachments
-                        .entry(tid)
-                        .or_default()
-                        .extend(taken_atts);
-                }
-                self.prompt_input.update(cx, |s, cx| s.set_value("", window, cx));
-                self.draft_was_empty = true;
-                let bubble_txt = if draft.is_empty() && att_count > 0 {
-                    format!("{att_count} adj.")
-                } else {
-                    draft
-                };
-                self.push_steer_chat_bubble(tid, bubble_txt, bubble_atts, false, cx);
-                self.prompt_opt_notice = None;
-            }
-            Err(e) => {
-                self.prompt_opt_notice = Some(crate::i18n::format_text!("Could not send the live correction. {e}", "No se pudo enviar corrección en vivo: {e}"));
-            }
+        let taken_atts = std::mem::take(&mut self.attachments);
+        self.schedule_draft_write(true, cx);
+        let bubble_atts = taken_atts.clone();
+        if !taken_atts.is_empty() {
+            self.pending_steer_attachments
+                .entry(tid)
+                .or_default()
+                .extend(taken_atts);
         }
+        self.prompt_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.draft_was_empty = true;
+        let bubble_txt = if draft.is_empty() && att_count > 0 {
+            format!("{att_count} adj.")
+        } else {
+            draft
+        };
+        self.push_steer_chat_bubble(tid, bubble_txt, bubble_atts, false, cx);
+        self.prompt_opt_notice = None;
+        let tid_str = tid.to_string();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::coordination::send_peer_message(
+                        "user",
+                        &tid_str,
+                        "steer",
+                        &payload,
+                    )
+                })
+                .await;
+            if let Err(e) = res {
+                let _ = weak.update(cx, |this, cx| {
+                    this.prompt_opt_notice = Some(crate::i18n::format_text!(
+                        "Could not send the live correction. {e}",
+                        "No se pudo enviar corrección en vivo: {e}"
+                    ));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 

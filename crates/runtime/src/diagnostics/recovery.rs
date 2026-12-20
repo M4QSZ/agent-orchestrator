@@ -14,6 +14,7 @@ pub(crate) enum Recovery {
     ConnectorApproval,
     BrowserHost,
     CodeModeRecursion,
+    AgyMcpSchema,
     DesktopWindow,
     ImageQuota,
     OpenCodeSession,
@@ -90,6 +91,12 @@ impl Recovery {
             && cause.contains("recursion blocked")
         {
             return Some(Self::CodeModeRecursion);
+        }
+        if tool.contains("call_mcp_tool")
+            && (cause.contains("servername") || cause.contains("toolname"))
+            && cause.contains("missing properties")
+        {
+            return Some(Self::AgyMcpSchema);
         }
         if matches!(
             tool,
@@ -292,6 +299,11 @@ impl Recovery {
                 "Se intentó anidar cockpit_execute dentro de sí mismo",
                 "Pasa la operación real directamente en `tool` (p. ej. `cockpit_app_status`, `cockpit_tasks`, `fs_read_range`) sin volver a envolverla en `cockpit_execute`.",
             ),
+            Self::AgyMcpSchema => (
+                "Antigravity · Esquema MCP",
+                "call_mcp_tool omitió ServerName o ToolName",
+                "Usa siempre call_mcp_tool con los 3 campos exactos: ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"<op>\", args:{...}}.",
+            ),
             Self::DesktopWindow => (
                 "Escritorio · Ventana",
                 "La ventana solicitada no está disponible",
@@ -468,7 +480,9 @@ pub(super) fn for_entry(entry: &super::Entry) -> Option<Recovery> {
     if entry.category == super::Category::Permission
         && !matches!(
             code,
-            Recovery::Canva(super::canva::CanvaIssue::FolderDenied) | Recovery::ConnectorApproval
+            Recovery::Canva(super::canva::CanvaIssue::FolderDenied)
+                | Recovery::ConnectorApproval
+                | Recovery::AgyMcpSchema
         )
     {
         return None;

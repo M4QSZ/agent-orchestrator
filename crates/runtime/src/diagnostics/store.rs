@@ -1,7 +1,7 @@
 //! Persistencia atómica del registro `diagnostics.jsonl` en el directorio de datos de Cockpit.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::skills::app_data_dir;
 
@@ -10,6 +10,50 @@ use super::{Entry, reclassify, redact_entry};
 const FILE: &str = "diagnostics.jsonl";
 const KEEP: usize = 200;
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+enum DiagIoJob {
+    Append(Box<Entry>),
+    QueueRecovery(orchestrator_core::AgentId, Box<Entry>),
+    ClearRecovery(orchestrator_core::AgentId),
+}
+
+fn diag_io_sender() -> &'static std::sync::mpsc::Sender<DiagIoJob> {
+    static TX: OnceLock<std::sync::mpsc::Sender<DiagIoJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<DiagIoJob>();
+        let _ = std::thread::Builder::new()
+            .name("cockpit-diag-io".into())
+            .spawn(move || {
+                for job in rx {
+                    match job {
+                        DiagIoJob::Append(entry) => {
+                            let _ = append(&entry);
+                        }
+                        DiagIoJob::QueueRecovery(id, entry) => {
+                            super::recovery::queue_recovery(id, &entry);
+                        }
+                        DiagIoJob::ClearRecovery(id) => {
+                            super::recovery::clear_recovery(id);
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+/// Persiste una entrada de diagnóstico en segundo plano sin bloquear el hilo de UI.
+pub fn append_async(entry: Entry) {
+    let _ = diag_io_sender().send(DiagIoJob::Append(Box::new(entry)));
+}
+
+pub fn queue_recovery_async(id: orchestrator_core::AgentId, entry: Entry) {
+    let _ = diag_io_sender().send(DiagIoJob::QueueRecovery(id, Box::new(entry)));
+}
+
+pub fn clear_recovery_async(id: orchestrator_core::AgentId) {
+    let _ = diag_io_sender().send(DiagIoJob::ClearRecovery(id));
+}
 
 /// Añade una entrada saneada al final del archivo manteniendo un máximo de `KEEP` registros.
 pub fn append(entry: &Entry) -> Result<(), String> {

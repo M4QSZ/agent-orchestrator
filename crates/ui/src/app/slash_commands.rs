@@ -10,7 +10,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn execute_slash(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((command, args)) = orchestrator_runtime::slash::parse(text) else { return false; };
         self.autocomplete_usage.record_slash(command);
-        self.autocomplete_usage.save();
+        self.autocomplete_usage.save_async();
         self.prompt_input.update(cx, |input, cx| input.set_value("", window, cx));
         self.autocomplete = None;
         match command {

@@ -262,7 +262,10 @@ impl AgentCockpitApp {
                 {
                     let slot = kind_slot(kind);
                     thread.cli_sessions[slot] = Some(session_id);
-                    self.save_workspace_snapshot();
+                    if self.last_stream_save.elapsed().as_secs() >= 4 {
+                        self.last_stream_save = std::time::Instant::now();
+                        self.save_workspace_snapshot();
+                    }
                 }
                 false
             }
@@ -565,7 +568,10 @@ impl AgentCockpitApp {
                     }
                     let plan_for_cluster = thread_plan.clone();
                     super::turn_plan::sync_plan_with_cluster(None, &plan_for_cluster);
-                    self.save_workspace_snapshot();
+                    if self.last_stream_save.elapsed().as_secs() >= 4 {
+                        self.last_stream_save = std::time::Instant::now();
+                        self.save_workspace_snapshot();
+                    }
                     return self.active_thread == Some(t_id);
                 }
                 false

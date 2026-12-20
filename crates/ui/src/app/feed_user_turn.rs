@@ -3,6 +3,30 @@
 use crate::readability::ui_px;
 use super::*;
 
+fn cached_attachment_image_exists(path: &Path) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const TTL: Duration = Duration::from_secs(30);
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = OnceLock::new();
+    let now = Instant::now();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some((ts, exists)) = map.get(path)
+        && now.saturating_duration_since(*ts) < TTL
+    {
+        return *exists;
+    }
+    let exists = path.is_file();
+    if let Ok(mut map) = cache.lock() {
+        if map.len() >= 256 && !map.contains_key(path) {
+            map.clear();
+        }
+        map.insert(path.to_path_buf(), (now, exists));
+    }
+    exists
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_feed_user_turn(
         &self,
@@ -114,7 +138,7 @@ impl AgentCockpitApp {
                                                             let dl_path = att.path.clone();
                                                             let fav_path = att.path.clone();
                                                             let is_fav = att.is_image && self.is_image_favorited(&att.path);
-                                                            let img_exists = !att.is_image || att.path.is_file();
+                                                            let img_exists = !att.is_image || cached_attachment_image_exists(&att.path);
                                                             let caption = composer_banners::compact_attachment_label(&att.name, index);
                                                             v_flex()
                                                                 .id(("sent-attachment", turn.id * 100 + index))

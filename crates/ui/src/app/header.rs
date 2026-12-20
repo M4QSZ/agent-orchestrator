@@ -136,27 +136,22 @@ impl AgentCockpitApp {
                                 .gap_1()
                                 .when(left_traffic_inset, |r| r.pl_1p5())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .when(!is_tight, |r| {
-                                    r.child(self.render_brand_space_switcher(2, false, cx))
-                                })
-                                .when(is_tight, |r| {
-                                    r.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .size(ui_px(HEADER_CTRL_SIZE))
-                                            .mx(ui_px(2.))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                Icon::empty()
-                                                    .data(COCKPIT_LOGO_SVG)
-                                                    .size(ui_px(HEADER_ICON_SIZE))
-                                                    .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
-                                            ),
-                                    )
-                                })
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .size(ui_px(HEADER_CTRL_SIZE))
+                                        .mx(ui_px(2.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::empty()
+                                                .data(COCKPIT_LOGO_SVG)
+                                                .size(ui_px(HEADER_ICON_SIZE))
+                                                .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
+                                        ),
+                                )
                                 .child(
                                     Button::new("toggle-sidebar-btn")
                                         .xsmall().size(ui_px(HEADER_CTRL_SIZE)).px_0()

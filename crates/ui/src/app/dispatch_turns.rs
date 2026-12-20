@@ -185,14 +185,6 @@ impl AgentCockpitApp {
             th.cli_sessions = [None, None, None, None];
             th.compact_pending = !th.turns.is_empty();
         }
-        // MCP may have updated the on-disk file since our last desktop tick.
-        // Never replay stale cached rules over it when dispatching a turn.
-        let thread = &mut self.threads[t_ix];
-        if let Ok(latest) = orchestrator_runtime::pinned_rules::restore_thread_rules_in(
-            &skills::app_data_dir(), &thread_id.to_string(), &thread.pinned_rules,
-        ) {
-            thread.pinned_rules = latest;
-        }
         if !user_prompt.trim_start().starts_with("[Stop-Gate") {
             self.turn_verify_auto_retries.remove(&thread_id);
             let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();
@@ -211,7 +203,7 @@ impl AgentCockpitApp {
                     self.autocomplete_usage.record_file(file);
                 }
             }
-            self.autocomplete_usage.save();
+            self.autocomplete_usage.save_async();
         }
 
         // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or context rot ("dumb zone").
@@ -626,6 +618,7 @@ impl AgentCockpitApp {
         self.threads[t_ix].last_model_label = model.label.to_string();
         self.run_to_thread.insert(run_id, (thread_id, assistant_turn_ix));
 
+        self.last_stream_save = std::time::Instant::now();
         self.save_workspace_snapshot();
         if self.active_thread == Some(thread_id) {
             self.scroll_chat_to_bottom();
@@ -640,6 +633,7 @@ impl AgentCockpitApp {
             "{thread_id_str}:{slot}:{}",
             self.threads[t_ix].cli_epoch_start[slot]
         );
+        let cached_pinned_rules = self.threads[t_ix].pinned_rules.clone();
         let mut pinned_skills = self.threads[t_ix].pinned_skills.clone();
         let muted_skills = self.threads[t_ix].muted_skills.clone();
         let bg_cwd = cwd.clone();
@@ -651,9 +645,17 @@ impl AgentCockpitApp {
                 activated_skills,
                 proj_lean_override,
                 proj_allowed_bridges,
+                latest_pinned_rules,
             ) = cx
                 .background_executor()
                 .spawn(async move {
+                    let latest_pinned_rules =
+                        orchestrator_runtime::pinned_rules::restore_thread_rules_in(
+                            &skills::app_data_dir(),
+                            &thread_id_str,
+                            &cached_pinned_rules,
+                        )
+                        .ok();
                     let proj_cfg = if is_general_chat_dir(&bg_cwd) {
                         orchestrator_runtime::project_config::ProjectConfig::default()
                     } else {
@@ -815,6 +817,7 @@ impl AgentCockpitApp {
                         activated_skills,
                         proj_lean_override,
                         proj_allowed_bridges,
+                        latest_pinned_rules,
                     )
                 })
                 .await;
@@ -823,6 +826,9 @@ impl AgentCockpitApp {
                 let Some(t_ix) = this.threads.iter().position(|t| t.id == thread_id) else {
                     return;
                 };
+                if let Some(latest_rules) = latest_pinned_rules {
+                    this.threads[t_ix].pinned_rules = latest_rules;
+                }
                 if this.threads[t_ix].active_run_id != Some(run_id) || this.threads[t_ix].interrupting
                 {
                     return;

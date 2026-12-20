@@ -565,7 +565,7 @@ impl AgentCockpitApp {
                     || self.active_thread_ref().is_some_and(|th| {
                         th.turns.iter().any(turn_steer_fork::pending_steer)
                     })
-                    || orchestrator_runtime::hooks::check_workspace_trust(
+                    || orchestrator_runtime::hooks::check_workspace_trust_cached(
                         self.active_thread_ref()
                             .map(|t| t.working_dir.as_path())
                             .unwrap_or(self.working_dir.as_path()),

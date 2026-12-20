@@ -371,6 +371,11 @@ fn prepare_expanded_prompt(
             );
             expanded_prompt.push_str("\n\n[Cockpit tools] ");
             expanded_prompt.push_str(&guide);
+            if spec.kind == AgentKind::Antigravity && guide.contains("cockpit_execute(") {
+                expanded_prompt.push_str(
+                    "\nAntigravity MCP format: call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"<op>\", args:{...}}) — always pass ServerName, ToolName, and Arguments.",
+                );
+            }
         }
         if spec.pc_control && spec.env.iter().any(|(k, v)| k == "COCKPIT_BROWSER_READER" && v == "1") {
             append_once(

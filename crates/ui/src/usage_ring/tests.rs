@@ -147,3 +147,46 @@ fn all_provider_svgs_parse_and_rasterize_cleanly_in_gpui() {
         );
     }
 }
+
+#[test]
+fn quota_rings_rasterize_unclipped_symmetric_circles_at_1x_and_2x() {
+    let fg = gpui::Rgba::new(0.95, 0.95, 0.97, 1.0);
+    let warn = gpui::Rgba::new(0.96, 0.62, 0.04, 1.0);
+    let err = gpui::Rgba::new(0.94, 0.27, 0.27, 1.0);
+
+    for pixels in [20u32, 40u32] {
+        let img = super::animations::rasterize_quota_rings_image(
+            Some(72.0),
+            Some(64.0),
+            20.0,
+            pixels,
+            fg,
+            warn,
+            err,
+        );
+        let bytes = img.as_bytes(0).expect("quota ring bytes");
+        let side = pixels as usize;
+        assert_eq!(bytes.len(), side * side * 4);
+        let alpha = |x: usize, y: usize| -> u8 { bytes[(y * side + x) * 4 + 3] };
+
+        // All 4 perimeter border rows/cols must remain transparent (zero clipping).
+        for i in 0..side {
+            assert_eq!(alpha(i, 0), 0, "top edge clipped at x={i} (size={pixels})");
+            assert_eq!(alpha(i, side - 1), 0, "bottom edge clipped at x={i} (size={pixels})");
+            assert_eq!(alpha(0, i), 0, "left edge clipped at y={i} (size={pixels})");
+            assert_eq!(alpha(side - 1, i), 0, "right edge clipped at y={i} (size={pixels})");
+        }
+
+        // Outer ring must have visible antialiased pixels symmetrically inside the bitmap.
+        let mid = side / 2;
+        let has_top = (1..mid).any(|y| alpha(mid, y) > 120);
+        let has_right = (mid..side - 1).any(|x| alpha(x, mid) > 120);
+        let has_bottom = (mid..side - 1).any(|y| alpha(mid, y) > 120);
+        assert!(
+            has_top && has_right && has_bottom,
+            "expected continuous outer arc at top/right/bottom (size={pixels})"
+        );
+        // Center hole stays open (transparent).
+        assert_eq!(alpha(mid, mid), 0, "center hole must stay transparent (size={pixels})");
+    }
+}

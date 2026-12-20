@@ -118,8 +118,8 @@ pub(super) fn antigravity_session_settings_payload_for_profile(
     if read_only {
         append_readonly_rules(home_dir, &normalized_bridges, &mut allow, &mut deny);
     } else if edit_mode {
+        append_edit_mode_allow_rules(home_dir, &mut allow);
         append_edit_mode_deny_rules(home_dir, &mut deny);
-        allow.push("mcp(cockpit/*)".into());
     }
 
     if !normalized_bridges.is_empty() || lean_deny_external {
@@ -345,6 +345,42 @@ fn append_readonly_rules(
     deny.extend(RO_DENY.iter().map(|s| (*s).to_string()));
 }
 
+/// Allow project edits and safe local inspection/dev commands in headless `AcceptEdits` mode
+/// so Antigravity does not abort on non-destructive `Bash`/`run_command` steps; high-risk
+/// destructive commands and sensitive paths remain blocked by `append_edit_mode_deny_rules`.
+fn append_edit_mode_allow_rules(home_dir: Option<&Path>, allow: &mut Vec<String>) {
+    allow.push("mcp(cockpit/*)".into());
+    allow.push("read_file(*)".into());
+    allow.push("write_file(*)".into());
+    if let Some(home) = home_dir {
+        let mcp_dir = normalize_agy_permission_path(
+            &home.join(".gemini").join("antigravity-cli").join("mcp"),
+        );
+        if !mcp_dir.is_empty() {
+            allow.push(format!("read_file({mcp_dir})"));
+        }
+    }
+    const EDIT_SAFE_CMD_PREFIXES: &[&str] = &[
+        "Get-ChildItem", "gci", "dir", "Get-Content", "gc", "Select-String", "sls",
+        "Test-Path", "Get-Item", "Resolve-Path", "findstr", "where", "ls", "rg", "grep",
+        "find", "cat", "head", "tail", "wc", "tree", "pwd", "which", "stat", "file",
+        "git", "cargo", "rustc", "rustfmt", "npm", "npx", "pnpm", "yarn", "node",
+        "python", "python3", "pytest", "uv", "go", "dotnet", "cmake", "make",
+        "echo", "mkdir", "cp", "mv", "touch",
+    ];
+    for cmd in EDIT_SAFE_CMD_PREFIXES {
+        allow.push(format!("command({cmd})"));
+        allow.push(format!("unsandboxed({cmd})"));
+    }
+    const EDIT_SAFE_CMD_REGEXES: &[&str] = &[
+        "regex:(?i)(Get-ChildItem|gci|dir|Get-Content|gc|Select-String|sls|Test-Path|Get-Item|Resolve-Path|findstr|where|ls|rg|grep|find|cat|head|tail|wc|tree|pwd|which|stat|file|git|cargo|rustc|rustfmt|npm|npx|pnpm|yarn|node|python3?|pytest|uv|go|dotnet|cmake|make|echo|mkdir|cp|mv|touch)(\\s.*)?",
+    ];
+    for rx in EDIT_SAFE_CMD_REGEXES {
+        allow.push(format!("command({rx})"));
+        allow.push(format!("unsandboxed({rx})"));
+    }
+}
+
 /// Allow project edits while denying destructive operations and sensitive paths.
 fn append_edit_mode_deny_rules(home_dir: Option<&Path>, deny: &mut Vec<String>) {
     const EDIT_HIGH_RISK_DENY: &[&str] = &[
@@ -374,6 +410,7 @@ fn append_edit_mode_deny_rules(home_dir: Option<&Path>, deny: &mut Vec<String>) 
         for sensitive in [".ssh", ".aws", ".gnupg"] {
             let p = normalize_agy_permission_path(&home.join(sensitive));
             if !p.is_empty() {
+                deny.push(format!("read_file({p})"));
                 deny.push(format!("write_file({p})"));
             }
         }

@@ -176,7 +176,12 @@ pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fre
     if fresh {
         let scope = CatalogScope { read_only, remote:false, allow_pc_control:pc && !read_only,
             coordinator, delegated:false, gmail:std::env::var_os("COCKPIT_GMAIL_ACCESS_TOKEN").is_some() };
-        let names = build_catalog(scope).into_iter().filter_map(|v| v["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let codemode = is_codemode_profile(&mode);
+        let names = build_catalog(scope)
+            .into_iter()
+            .filter_map(|v| v["name"].as_str().map(str::to_owned))
+            .filter(|name| !codemode || !matches!(name.as_str(), "cockpit_batch" | "cockpit_tool_search"))
+            .collect::<Vec<_>>();
         guide.push_str("\nOperations: ");
         guide.push_str(&names.join(", "));
     }

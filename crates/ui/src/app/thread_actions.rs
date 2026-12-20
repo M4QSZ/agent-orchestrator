@@ -354,59 +354,69 @@ impl AgentCockpitApp {
             }
         }
         self.ensure_thread_images_indexed_async(tid, cx);
-        self.sync_thread_plan_from_tasks_jsonl(tid);
+        self.sync_thread_plan_from_tasks_jsonl_async(tid, cx);
         self.sync_tray_attention_badge();
         self.restore_draft_into_input(window, cx);
         self.save_workspace_snapshot();
         cx.notify();
     }
 
-    /// Syncs a thread's living floating Action Plan from `<working_dir>/.cockpit/tasks.jsonl`
-    /// whenever the file's mtime changed (zero per-frame disk I/O).
-    pub(in crate::app) fn sync_thread_plan_from_tasks_jsonl(&mut self, tid: ThreadId) -> bool {
-        let Some(working_dir) = self
-            .threads
-            .iter()
-            .find(|t| t.id == tid)
-            .map(|t| t.working_dir.clone())
-        else {
-            return false;
-        };
-        if self.threads.iter().any(|t| t.id == tid && t.permission_profile == PermissionProfile::SafeReadOnly) {
-            return false;
-        }
-        let path = working_dir.join(".cockpit").join("tasks.jsonl");
-        let Ok(meta) = std::fs::metadata(&path) else {
-            return false;
-        };
-        let Ok(mtime) = meta.modified() else {
-            return false;
-        };
-        let key = (tid, path);
-        if self.tasks_jsonl_mtimes.get(&key).copied() == Some(mtime)
-            && self
-                .threads
-                .iter()
-                .find(|t| t.id == tid)
-                .is_some_and(|t| t.action_plan.as_ref().is_some_and(|p| !p.is_empty()))
-        {
-            return false;
-        }
-        self.tasks_jsonl_mtimes.insert(key, mtime);
-        let Some(disk_plan) = read_tasks_jsonl_for_thread(&working_dir, tid) else {
-            return false;
-        };
-        if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
-            let had_plan = th.action_plan.as_ref().is_some_and(|p| !p.is_empty());
-            if th.action_plan.as_ref() != Some(&disk_plan) {
-                th.action_plan = Some(disk_plan);
-                if !had_plan {
-                    th.action_plan_collapsed = false;
-                }
-                return true;
+    /// Offloads `.cockpit/tasks.jsonl` metadata + parse off the UI thread so switching threads,
+    /// tool activity bursts, and turn completions never stall GPUI on disk I/O.
+    pub(in crate::app) fn sync_thread_plan_from_tasks_jsonl_async(
+        &mut self,
+        tid: ThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((working_dir, has_plan)) = self.threads.iter().find(|t| t.id == tid).and_then(|t| {
+            if t.permission_profile == PermissionProfile::SafeReadOnly {
+                return None;
             }
-        }
-        false
+            Some((
+                t.working_dir.clone(),
+                t.action_plan.as_ref().is_some_and(|p| !p.is_empty()),
+            ))
+        }) else {
+            return;
+        };
+        let path = working_dir.join(".cockpit").join("tasks.jsonl");
+        let cached_mtime = self.tasks_jsonl_mtimes.get(&(tid, path.clone())).copied();
+        cx.spawn(async move |weak, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    let meta = std::fs::metadata(&path).ok()?;
+                    let mtime = meta.modified().ok()?;
+                    if cached_mtime == Some(mtime) && has_plan {
+                        return None;
+                    }
+                    let disk_plan = read_tasks_jsonl_for_thread(&working_dir, tid);
+                    Some((path, mtime, disk_plan))
+                })
+                .await;
+            let Some((path, mtime, disk_plan)) = loaded else {
+                return;
+            };
+            let _ = weak.update(cx, |this, cx| {
+                this.tasks_jsonl_mtimes.insert((tid, path), mtime);
+                let Some(disk_plan) = disk_plan else {
+                    return;
+                };
+                if let Some(th) = this.threads.iter_mut().find(|t| t.id == tid) {
+                    let had_plan = th.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+                    if th.action_plan.as_ref() != Some(&disk_plan) {
+                        th.action_plan = Some(disk_plan);
+                        if !had_plan {
+                            th.action_plan_collapsed = false;
+                        }
+                        if this.active_thread == Some(tid) {
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub(in crate::app) fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -623,12 +633,8 @@ impl AgentCockpitApp {
                 return;
             }
         }
-        // Modo Juego / Offload: sync persisted toggle (e.g. toggled via MCP or /juego) and route
-        // directly to the best paired remote peer so this PC stays 100% free of CPU/RAM/GPU load.
-        let persisted_game_mode = orchestrator_runtime::offload::is_game_mode();
-        if persisted_game_mode != self.game_mode {
-            self.game_mode = persisted_game_mode;
-        }
+        // Modo Juego / Offload: `self.game_mode` stays synced via `/juego`, settings IPC, and
+        // background ticks (no synchronous disk read on the UI thread when sending a prompt).
         if self.game_mode && self.coordinating()
             && let Some(peer) = self
                 .peers

@@ -152,11 +152,17 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     wants_quota_tick,
                     unfocused_idle,
                     silent_probes,
+                    pending_steer_tids,
                 ) = weak_self
                     .read_with(cx, |this, _| {
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
                         let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
                         let unfocused_idle = !this.window_active && !running;
+                        let pending_steer_tids = if running || !(hidden_after || unfocused_idle) {
+                            this.pending_steer_thread_ids()
+                        } else {
+                            Vec::new()
+                        };
                         let silent_probes: Vec<orchestrator_runtime::long_run::NativeLivenessProbe> =
                             if running {
                                 this.threads
@@ -207,6 +213,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 false,
                                 unfocused_idle,
                                 silent_probes,
+                                pending_steer_tids,
                             );
                         }
                         let ws = this
@@ -234,9 +241,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             wants_quota,
                             false,
                             silent_probes,
+                            pending_steer_tids,
                         )
                     })
-                    .unwrap_or((None, None, false, false, false, false, false, false, Vec::new()));
+                    .unwrap_or((None, None, false, false, false, false, false, false, Vec::new(), Vec::new()));
                 let bg_throttled = hidden_after || unfocused_idle;
                 let rbx_interval = if rbx_focus {
                     std::time::Duration::from_secs(8)
@@ -293,11 +301,24 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     local_dispatches,
                     settings_patches,
                     pending_approvals,
+                    steer_receipts,
+                    persisted_game_mode,
                     bg_done_at,
                 ) = cx
                     .background_executor()
                     .spawn(async move {
                         let now = chrono::Utc::now().timestamp();
+                        let persisted_game_mode = orchestrator_runtime::offload::is_game_mode();
+                        let steer_receipts: Vec<(ThreadId, orchestrator_runtime::coordination::SteerReceipt)> =
+                            pending_steer_tids
+                                .into_iter()
+                                .filter_map(|tid| {
+                                    let r = orchestrator_runtime::coordination::take_steer_receipt(
+                                        &tid.to_string(),
+                                    )?;
+                                    Some((tid, r))
+                                })
+                                .collect();
                         let colab_auto = if check_colab_idle {
                             orchestrator_runtime::colab_runner::check_idle_and_autostop(now)
                         } else {
@@ -337,6 +358,8 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 dispatches,
                                 patches,
                                 approvals,
+                                steer_receipts,
+                                persisted_game_mode,
                                 std::time::Instant::now(),
                             );
                         }
@@ -374,6 +397,8 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             dispatches,
                             patches,
                             approvals,
+                            steer_receipts,
+                            persisted_game_mode,
                             std::time::Instant::now(),
                         )
                     })
@@ -530,8 +555,11 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             this.tick_peers(cx);
                         }
                         this.tick_cloud_and_telemetry(cx);
-                        if has_running_threads || !bg_throttled {
-                            this.poll_steer_receipts(cx);
+                        if this.game_mode != persisted_game_mode {
+                            this.game_mode = persisted_game_mode;
+                        }
+                        if !steer_receipts.is_empty() {
+                            this.apply_steer_receipts(steer_receipts, cx);
                         }
                         let agy_changed = this.tick_agy_login(cx);
                         let suppress_notify = crate::tray::is_hidden_in_tray()

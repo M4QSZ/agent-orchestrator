@@ -132,6 +132,27 @@ impl AutocompleteUsage {
         self.save_in(&app_data_dir());
     }
 
+    /// Persiste de forma asíncrona y coalescida en segundo plano sin bloquear el hilo de UI.
+    pub fn save_async(&self) {
+        static TX: std::sync::OnceLock<std::sync::mpsc::Sender<AutocompleteUsage>> =
+            std::sync::OnceLock::new();
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<AutocompleteUsage>();
+            let _ = std::thread::Builder::new()
+                .name("cockpit-ac-usage".into())
+                .spawn(move || {
+                    while let Ok(mut latest) = rx.recv() {
+                        while let Ok(newer) = rx.try_recv() {
+                            latest = newer;
+                        }
+                        latest.save();
+                    }
+                });
+            tx
+        });
+        let _ = tx.send(self.clone());
+    }
+
     pub fn save_in(&self, base_dir: &Path) {
         let path = usage_path_in(base_dir);
         if let Ok(bytes) = serde_json::to_vec_pretty(self) {

@@ -1514,7 +1514,7 @@ impl AgentCockpitApp {
             let next = format!("{current}{sep}{replacement} ");
             if let Some(cmd) = replacement.strip_prefix('/') {
                 self.autocomplete_usage.record_slash(cmd);
-                self.autocomplete_usage.save();
+                self.autocomplete_usage.save_async();
             }
             self.project_hub_prompt_input.update(cx, |i, cx| {
                 i.set_value(next, window, cx);
@@ -1555,10 +1555,10 @@ impl AgentCockpitApp {
         };
         if let Some(cmd) = replacement.strip_prefix('/') {
             self.autocomplete_usage.record_slash(cmd);
-            self.autocomplete_usage.save();
+            self.autocomplete_usage.save_async();
         } else if let Some(file) = replacement.strip_prefix('@') {
             self.autocomplete_usage.record_file(file);
-            self.autocomplete_usage.save();
+            self.autocomplete_usage.save_async();
         }
         self.autocomplete = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);

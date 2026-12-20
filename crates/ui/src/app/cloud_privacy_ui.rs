@@ -691,11 +691,32 @@ impl AgentCockpitApp {
                 .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(90))
         {
             self.last_cloud_announce = Some(std::time::Instant::now());
-            let (lan, relay, otp) = self.ensure_remote_and_auto_otp();
+            if self.remote.is_none()
+                && let Ok(remote) = orchestrator_runtime::remote_server::Remote::start()
+            {
+                self.remote = Some(remote);
+                std::thread::spawn(|| {
+                    let _ = workspace_state::atomic_write_bytes(
+                        &skills::app_data_dir().join("remote_enabled"),
+                        b"1",
+                    );
+                });
+            }
+            let otp = self
+                .remote
+                .as_ref()
+                .map(|r| r.pairing_code_with(self.remote_trusted_code));
             cx.spawn(async move |weak, cx| {
                 let res = cx
                     .background_executor()
                     .spawn(async move {
+                        let lan = orchestrator_runtime::remote_server::local_lan_origin();
+                        let relay = orchestrator_runtime::relay_bridge::public_relay_origin();
+                        if relay.is_some() {
+                            orchestrator_runtime::relay_bridge::start_tunnel_if_configured(
+                                orchestrator_runtime::remote_server::PORT,
+                            );
+                        }
                         cloud_session::announce_and_sync_devices(
                             lan.as_deref(),
                             relay.as_deref(),

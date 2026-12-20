@@ -781,7 +781,9 @@ fn parse_execute_op(
                         || a.get("detail").and_then(Value::as_bool).is_some()
                         || a.get("include_live_usage").is_some())
             });
-        let hint = if looks_like_bg_task {
+        let hint = if tool == "cockpit_batch" {
+            " Hint: pass your list directly as top-level `ops: [{tool, args}, ...]` on `cockpit_execute` instead of wrapping in `cockpit_batch`."
+        } else if looks_like_bg_task {
             " Hint: to poll background jobs (`bg-*`) or task checklists, use `tool: \"cockpit_tasks\"`."
         } else if looks_like_app_status {
             " Hint: to inspect Cockpit accounts, quotas or models, use `tool: \"cockpit_app_status\"` (e.g. `{\"tool\":\"cockpit_app_status\",\"args\":{\"detail\":true}}`)."

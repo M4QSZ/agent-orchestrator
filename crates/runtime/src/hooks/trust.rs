@@ -4,7 +4,10 @@
 //! confirme confianza explícita (verificando además el hash SHA-256 de `.cockpit/hooks.json`
 //! para detectar modificaciones tras un `git pull`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -115,9 +118,42 @@ pub fn check_workspace_trust_in(store_path: &Path, project_root: &Path) -> Trust
     }
 }
 
+const TRUST_CACHE_TTL: Duration = Duration::from_secs(5);
+
+fn trust_cache() -> &'static Mutex<HashMap<PathBuf, (Instant, TrustStatus)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, TrustStatus)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_trust_cache() {
+    if let Ok(mut map) = trust_cache().lock() {
+        map.clear();
+    }
+}
+
 /// Evalúa el estado de confianza del workspace usando el registro por defecto de Cockpit.
 pub fn check_workspace_trust(project_root: &Path) -> TrustStatus {
     check_workspace_trust_in(&default_trust_store_path(), project_root)
+}
+
+/// Versión con caché TTL breve (5 s) segura para rutas calientes de render UI (evita I/O de disco por frame).
+/// Se invalida de inmediato al aprobar o revocar confianza con `trust_workspace` / `untrust_workspace`.
+pub fn check_workspace_trust_cached(project_root: &Path) -> TrustStatus {
+    let now = Instant::now();
+    if let Ok(map) = trust_cache().lock()
+        && let Some((ts, status)) = map.get(project_root)
+        && now.saturating_duration_since(*ts) < TRUST_CACHE_TTL
+    {
+        return status.clone();
+    }
+    let status = check_workspace_trust(project_root);
+    if let Ok(mut map) = trust_cache().lock() {
+        if map.len() >= 64 && !map.contains_key(project_root) {
+            map.clear();
+        }
+        map.insert(project_root.to_path_buf(), (now, status.clone()));
+    }
+    status
 }
 
 /// Comprueba si un proyecto tiene permiso para ejecutar comandos/webhooks de `.cockpit/hooks.json`.
@@ -143,6 +179,7 @@ pub fn trust_workspace_in(
     entries.retain(|e| e.path != key);
     entries.push(entry.clone());
     save_entries(store_path, &entries)?;
+    invalidate_trust_cache();
     Ok(entry)
 }
 
@@ -158,6 +195,7 @@ pub fn untrust_workspace_in(store_path: &Path, project_root: &Path) -> Result<bo
     entries.retain(|e| e.path != key);
     if entries.len() != before {
         save_entries(store_path, &entries)?;
+        invalidate_trust_cache();
         Ok(true)
     } else {
         Ok(false)

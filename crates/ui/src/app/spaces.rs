@@ -31,6 +31,7 @@ const SPACE_ICONS: &[SpaceIconDef] = &[
 ];
 
 const QUICK_SPACE_TEMPLATES: &[(&str, &str, &str, SpaceMode)] = &[
+    ("study", "Study", "Estudio", SpaceMode::Work),
     ("personal", "Personal", "Personal", SpaceMode::SimpleChat),
     ("creative", "Creative", "Creativo", SpaceMode::Work),
     ("research", "Research", "Investigación", SpaceMode::Work),
@@ -66,7 +67,7 @@ pub(super) fn space_display_name(
                 || trimmed.eq_ignore_ascii_case("Work & Study")
                 || trimmed.eq_ignore_ascii_case("Trabajo y Estudio") =>
         {
-            crate::i18n::tr(lang, "Work / Study", "Trabajo / Estudio").to_owned()
+            crate::i18n::tr(lang, "Work", "Trabajo").to_owned()
         }
         SpaceMode::Programming
             if trimmed.eq_ignore_ascii_case("Code")
@@ -458,7 +459,7 @@ impl AgentCockpitApp {
     }
 
     /// Brand-integrated space & mode dropdown (`[logo] Cockpit Chat ⌄`, ChatGPT / Codex style).
-    /// Opens a clear menu to switch between Chat, Trabajo / Estudio, Código, or any custom space,
+    /// Opens a clear menu to switch between Chat, Trabajo, Código, or any custom space,
     /// plus a button to add/manage spaces.
     pub(super) fn render_brand_space_switcher(
         &self,
@@ -483,8 +484,8 @@ impl AgentCockpitApp {
             "Cockpit · {current_label}\n{}",
             crate::i18n::tr(
                 lang,
-                "Switch between Chat, Work / Study, Code, or add a space",
-                "Cambiar entre Chat, Trabajo / Estudio, Código o agregar un espacio",
+                "Switch between Chat, Work, Code, or add a space",
+                "Cambiar entre Chat, Trabajo, Código o agregar un espacio",
             ),
         );
 
@@ -574,8 +575,8 @@ impl AgentCockpitApp {
                     ),
                     SpaceMode::Work => crate::i18n::tr(
                         lang,
-                        "Projects, study & documents",
-                        "Proyectos, estudio y documentos",
+                        "Projects, docs & daily work",
+                        "Proyectos, documentos y tareas",
                     ),
                     SpaceMode::Programming => crate::i18n::tr(
                         lang,
@@ -796,7 +797,7 @@ impl AgentCockpitApp {
         let mode_label = |m: SpaceMode| -> &'static str {
             match m {
                 SpaceMode::SimpleChat => crate::i18n::tr(lang, "Chat", "Chat"),
-                SpaceMode::Work => crate::i18n::tr(lang, "Work / Study", "Trabajo / Estudio"),
+                SpaceMode::Work => crate::i18n::tr(lang, "Work", "Trabajo"),
                 SpaceMode::Programming => crate::i18n::tr(lang, "Code", "Código"),
             }
         };
@@ -809,8 +810,8 @@ impl AgentCockpitApp {
                 ),
                 SpaceMode::Work => crate::i18n::tr(
                     lang,
-                    "Focused workspace for projects, study, documents, and daily workflows.",
-                    "Entorno enfocado en proyectos, estudio, documentos y tareas diarias.",
+                    "Focused workspace for projects, documents, and daily workflows.",
+                    "Entorno enfocado en proyectos, documentos y tareas diarias.",
                 ),
                 SpaceMode::Programming => crate::i18n::tr(
                     lang,
@@ -925,7 +926,7 @@ impl AgentCockpitApp {
         let mode_picker = h_flex().gap_1p5().children(
             [
                 (SpaceMode::SimpleChat, crate::i18n::tr(lang, "Chat", "Chat")),
-                (SpaceMode::Work, crate::i18n::tr(lang, "Work / Study", "Trabajo / Estudio")),
+                (SpaceMode::Work, crate::i18n::tr(lang, "Work", "Trabajo")),
                 (SpaceMode::Programming, crate::i18n::tr(lang, "Code", "Código")),
             ]
             .into_iter()
@@ -1036,8 +1037,8 @@ impl AgentCockpitApp {
                     .whitespace_normal()
                     .child(crate::i18n::tr(
                         lang,
-                        "Starts with 3 spaces (Chat, Work / Study, Code). Add more anytime, reorder them, and configure each space's mode, permissions, icon, and rules.",
-                        "Incluye 3 espacios base (Chat, Trabajo / Estudio, Código). Puedes agregar más cuando quieras, ordenarlos y configurar modo, permisos, icono y reglas.",
+                        "Starts with 3 spaces (Chat, Work, Code). Add more anytime, reorder them, and configure each space's mode, permissions, icon, and rules.",
+                        "Incluye 3 espacios base (Chat, Trabajo, Código). Puedes agregar más cuando quieras, ordenarlos y configurar modo, permisos, icono y reglas.",
                     )),
             )
             // Card 1: Sidebar slider items (visibility, order, switch, create)

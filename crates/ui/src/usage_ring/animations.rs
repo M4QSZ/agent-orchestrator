@@ -10,14 +10,15 @@
 
 use crate::readability::ui_px;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, Styled, Task, Transformation, Window, div, percentage, rgba, svg,
+    Render, RenderImage, Styled, Task, Transformation, Window, div, percentage, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
@@ -291,42 +292,228 @@ pub fn sidebar_eq_bars(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
     .into_any_element()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct RingCacheKey {
+    pixels: u32,
+    size_tenths: u16,
+    outer_pct: Option<u16>,
+    inner_pct: Option<u16>,
+    outer_color: u32,
+    outer_track: u32,
+    inner_color: u32,
+    inner_track: u32,
+    dual: bool,
+}
+
+fn rgba_to_u32(c: gpui::Rgba) -> u32 {
+    let r = (c.red.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (c.green.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (c.blue.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let a = (c.alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (r << 24) | (g << 16) | (b << 8) | a
+}
+
+fn ts_color(c: gpui::Rgba) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba(
+        c.red.clamp(0.0, 1.0),
+        c.green.clamp(0.0, 1.0),
+        c.blue.clamp(0.0, 1.0),
+        c.alpha.clamp(0.0, 1.0),
+    )
+    .unwrap_or(tiny_skia::Color::TRANSPARENT)
+}
+
+fn stroke_arc(
+    pixmap: &mut tiny_skia::Pixmap,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    width: f32,
+    fraction: f32,
+    color: gpui::Rgba,
+    round_caps: bool,
+) {
+    if radius <= 0.1 || width <= 0.1 || fraction <= 0.0 || color.alpha <= 0.001 {
+        return;
+    }
+    let mut paint = tiny_skia::Paint::default();
+    paint.anti_alias = true;
+    paint.set_color(ts_color(color));
+    let stroke = tiny_skia::Stroke {
+        width,
+        line_cap: if round_caps && fraction < 0.995 {
+            tiny_skia::LineCap::Round
+        } else {
+            tiny_skia::LineCap::Butt
+        },
+        line_join: tiny_skia::LineJoin::Round,
+        ..Default::default()
+    };
+    let path = if fraction >= 0.995 {
+        tiny_skia::PathBuilder::from_circle(cx, cy, radius)
+    } else {
+        let mut pb = tiny_skia::PathBuilder::new();
+        let segs = ((96.0 * fraction).ceil() as usize).max(6);
+        for step in 0..=segs {
+            let angle = -std::f32::consts::FRAC_PI_2
+                + std::f32::consts::TAU * fraction * step as f32 / segs as f32;
+            let x = cx + radius * angle.cos();
+            let y = cy + radius * angle.sin();
+            if step == 0 {
+                pb.move_to(x, y);
+            } else {
+                pb.line_to(x, y);
+            }
+        }
+        pb.finish()
+    };
+    if let Some(path) = path {
+        pixmap.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+    }
+}
+
+fn pixmap_to_render_image(pixmap: &tiny_skia::Pixmap) -> Arc<RenderImage> {
+    let w = pixmap.width();
+    let h = pixmap.height();
+    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+        let p = pixmap.pixel(x, y).unwrap().demultiply();
+        // GPUI RenderImage expects straight-alpha BGRA bytes.
+        image::Rgba([p.blue(), p.green(), p.red(), p.alpha()])
+    });
+    Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+}
+
+pub(super) fn rasterize_quota_rings_image(
+    daily_5h_remaining: Option<f32>,
+    weekly_remaining: Option<f32>,
+    size: f32,
+    pixels: u32,
+    fg: gpui::Rgba,
+    warn: gpui::Rgba,
+    err: gpui::Rgba,
+) -> Arc<RenderImage> {
+    let pixels = pixels.clamp(12, 128);
+    let px_f = pixels as f32;
+    let scale = px_f / size.max(1.0);
+    let cx = px_f * 0.5;
+    let cy = px_f * 0.5;
+    let pad = (1.25_f32).max(1.0 * scale);
+    let outer_stroke = ((size * 0.13).clamp(2.0, 3.0) * scale).max(1.8);
+    let outer_radius = (cx - outer_stroke * 0.5 - pad).max(2.0);
+    let inner_stroke = ((size * 0.11).clamp(1.7, 2.5) * scale).max(1.5);
+    let gap = ((size * 0.085).max(1.3) * scale).max(1.25);
+    let inner_radius = (outer_radius - outer_stroke * 0.5 - inner_stroke * 0.5 - gap).max(1.6);
+
+    let ring_ink = |pct: f32, healthy_alpha: f32| -> gpui::Rgba {
+        let clamped = pct.clamp(0.0, 100.0);
+        if clamped < 15.0 {
+            err
+        } else if clamped < 30.0 {
+            warn
+        } else {
+            gpui::Rgba { alpha: healthy_alpha, ..fg }
+        }
+    };
+
+    let mut pixmap = tiny_skia::Pixmap::new(pixels, pixels).expect("valid quota ring pixmap");
+    match (daily_5h_remaining, weekly_remaining) {
+        (Some(daily), Some(weekly)) => {
+            let d = daily.clamp(0.0, 100.0);
+            let w = weekly.clamp(0.0, 100.0);
+            stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, 1.0, gpui::Rgba { alpha: 0.16, ..fg }, false);
+            if d > 0.0 {
+                stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, d / 100.0, ring_ink(d, 0.94), true);
+            }
+            stroke_arc(&mut pixmap, cx, cy, inner_radius, inner_stroke, 1.0, gpui::Rgba { alpha: 0.12, ..fg }, false);
+            if w > 0.0 {
+                stroke_arc(&mut pixmap, cx, cy, inner_radius, inner_stroke, w / 100.0, ring_ink(w, 0.56), true);
+            }
+        }
+        (None, Some(weekly)) => {
+            let w = weekly.clamp(0.0, 100.0);
+            stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, 1.0, gpui::Rgba { alpha: 0.16, ..fg }, false);
+            if w > 0.0 {
+                stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, w / 100.0, ring_ink(w, 0.92), true);
+            }
+        }
+        (Some(daily), None) => {
+            let d = daily.clamp(0.0, 100.0);
+            stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, 1.0, gpui::Rgba { alpha: 0.16, ..fg }, false);
+            if d > 0.0 {
+                stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, d / 100.0, ring_ink(d, 0.94), true);
+            }
+        }
+        (None, None) => {
+            stroke_arc(&mut pixmap, cx, cy, outer_radius, outer_stroke, 1.0, gpui::Rgba { alpha: 0.22, ..fg }, false);
+        }
+    }
+    pixmap_to_render_image(&pixmap)
+}
+
+fn cached_ring_image(key: RingCacheKey, build: impl FnOnce() -> Arc<RenderImage>) -> Arc<RenderImage> {
+    static CACHE: LazyLock<Mutex<HashMap<RingCacheKey, Arc<RenderImage>>>> =
+        LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = cache.get(&key) {
+        return Arc::clone(hit);
+    }
+    if cache.len() >= 48 {
+        for (_, old) in cache.drain() {
+            crate::thumb_cache::queue_gpu_drop(old);
+        }
+    }
+    let img = build();
+    cache.insert(key, Arc::clone(&img));
+    img
+}
+
 /// Anillo circular compacto que representa el porcentaje de cuota restante (`0..=100`).
 pub fn mini_ring(remaining_pct: Option<f32>, size: f32) -> gpui::Div {
     div().flex_shrink_0().size(ui_px(size)).child(
         gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let half = size * 0.5;
-                let radius = (half - 1.5).max(1.0);
+            move |bounds, window, _| {
                 let pal = crate::theme::current_palette();
-                let mut arcs: Vec<(f32, gpui::Rgba)> = vec![(1.0, pal.border)];
-                if let Some(pct) = remaining_pct {
-                    let clamped = pct.clamp(0., 100.);
-                    let color = remaining_color(clamped);
-                    if clamped > 0. {
-                        arcs.push((clamped / 100., color));
-                    }
-                }
-                for (fraction, ink) in arcs {
-                    let mut path = gpui::PathBuilder::stroke(ui_px(2.2));
-                    for step in 0..=48 {
-                        let angle = -std::f32::consts::FRAC_PI_2
-                            + std::f32::consts::TAU * fraction * step as f32 / 48.;
-                        let point = gpui::point(
-                            bounds.origin.x + ui_px(half + radius * angle.cos()),
-                            bounds.origin.y + ui_px(half + radius * angle.sin()),
-                        );
-                        if step == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
+                let track = pal.border;
+                let pct_q = remaining_pct.map(|p| (p.clamp(0.0, 100.0) * 2.0).round() as u16);
+                let fill = remaining_pct
+                    .map(|p| remaining_color(p.clamp(0.0, 100.0)))
+                    .unwrap_or(track);
+                let px_side = (f32::from(bounds.size.width).max(f32::from(ui_px(size)))
+                    * window.scale_factor())
+                    .round()
+                    .clamp(12.0, 128.0) as u32;
+                let key = RingCacheKey {
+                    pixels: px_side,
+                    size_tenths: (size * 10.0).round() as u16,
+                    outer_pct: pct_q,
+                    inner_pct: None,
+                    outer_color: rgba_to_u32(fill),
+                    outer_track: rgba_to_u32(track),
+                    inner_color: 0,
+                    inner_track: 0,
+                    dual: false,
+                };
+                cached_ring_image(key, || {
+                    let px_f = px_side as f32;
+                    let scale = px_f / size.max(1.0);
+                    let cx = px_f * 0.5;
+                    let pad = (1.0_f32).max(0.8 * scale);
+                    let stroke = (2.0 * scale).max(1.6);
+                    let radius = (cx - stroke * 0.5 - pad).max(1.6);
+                    let mut pixmap = tiny_skia::Pixmap::new(px_side, px_side)
+                        .expect("valid mini ring pixmap");
+                    stroke_arc(&mut pixmap, cx, cx, radius, stroke, 1.0, track, false);
+                    if let Some(pct) = remaining_pct {
+                        let clamped = pct.clamp(0.0, 100.0);
+                        if clamped > 0.0 {
+                            stroke_arc(&mut pixmap, cx, cx, radius, stroke, clamped / 100.0, fill, true);
                         }
                     }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, ink);
-                    }
-                }
+                    pixmap_to_render_image(&pixmap)
+                })
+            },
+            |bounds, img, window, _| {
+                let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, img, 0, false);
             },
         )
         .size_full(),
@@ -342,78 +529,41 @@ pub fn quota_rings(
 ) -> gpui::Div {
     div().flex_shrink_0().size(ui_px(size)).child(
         gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
+            move |bounds, window, _| {
                 let pal = crate::theme::current_palette();
                 let fg = pal.fg;
-                let half = size * 0.5;
-                let outer_stroke = (size * 0.135).clamp(2.2, 3.2);
-                let outer_radius = (half - outer_stroke * 0.5 - 0.5).max(2.0);
-                let inner_stroke = (size * 0.115).clamp(1.9, 2.7);
-                let gap = (size * 0.085).max(1.4);
-                let inner_radius = (outer_radius - outer_stroke * 0.5 - inner_stroke * 0.5 - gap).max(1.8);
-
-                let paint_ring = |window: &mut Window,
-                                  radius: f32,
-                                  stroke: f32,
-                                  pct: Option<f32>,
-                                  track_alpha: f32,
-                                  healthy_alpha: f32| {
-                    let track_ink = gpui::Rgba { alpha: track_alpha, ..fg };
-                    let mut layers: Vec<(f32, gpui::Rgba)> = vec![(1.0, track_ink)];
-                    if let Some(rem) = pct {
-                        let clamped = rem.clamp(0.0, 100.0);
-                        if clamped > 0.0 {
-                            let ink = if clamped < 15.0 {
-                                pal.err
-                            } else if clamped < 30.0 {
-                                pal.warn
-                            } else {
-                                gpui::Rgba { alpha: healthy_alpha, ..fg }
-                            };
-                            layers.push((clamped / 100.0, ink));
-                        }
-                    }
-                    const STEPS: usize = 64;
-                    for (fraction, ink) in layers {
-                        let mut path = gpui::PathBuilder::stroke(ui_px(stroke));
-                        let segs = ((STEPS as f32 * fraction).ceil() as usize).max(2);
-                        for step in 0..=segs {
-                            let angle = -std::f32::consts::FRAC_PI_2
-                                + std::f32::consts::TAU * fraction * step as f32 / segs as f32;
-                            let point = gpui::point(
-                                bounds.origin.x + ui_px(half + radius * angle.cos()),
-                                bounds.origin.y + ui_px(half + radius * angle.sin()),
-                            );
-                            if step == 0 {
-                                path.move_to(point);
-                            } else {
-                                path.line_to(point);
-                            }
-                        }
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, ink);
-                        }
-                    }
+                let warn = pal.warn;
+                let err = pal.err;
+                let px_side = (f32::from(bounds.size.width).max(f32::from(ui_px(size)))
+                    * window.scale_factor())
+                    .round()
+                    .clamp(12.0, 128.0) as u32;
+                let quant = |opt: Option<f32>| opt.map(|p| (p.clamp(0.0, 100.0) * 2.0).round() as u16);
+                let key = RingCacheKey {
+                    pixels: px_side,
+                    size_tenths: (size * 10.0).round() as u16,
+                    outer_pct: quant(daily_5h_remaining),
+                    inner_pct: quant(weekly_remaining),
+                    outer_color: rgba_to_u32(fg),
+                    outer_track: rgba_to_u32(warn),
+                    inner_color: rgba_to_u32(err),
+                    inner_track: 0,
+                    dual: true,
                 };
-
-                match (daily_5h_remaining, weekly_remaining) {
-                    (Some(daily), Some(weekly)) => {
-                        // Outer: 5h / daily quota (bright). Inner: weekly quota (softer concentric ring).
-                        paint_ring(window, outer_radius, outer_stroke, Some(daily), 0.16, 0.94);
-                        paint_ring(window, inner_radius, inner_stroke, Some(weekly), 0.12, 0.56);
-                    }
-                    (None, Some(weekly)) => {
-                        // No daily/5h quota: display only the single weekly ring.
-                        paint_ring(window, outer_radius, outer_stroke, Some(weekly), 0.16, 0.92);
-                    }
-                    (Some(daily), None) => {
-                        paint_ring(window, outer_radius, outer_stroke, Some(daily), 0.16, 0.94);
-                    }
-                    (None, None) => {
-                        paint_ring(window, outer_radius, outer_stroke, None, 0.22, 0.92);
-                    }
-                }
+                cached_ring_image(key, || {
+                    rasterize_quota_rings_image(
+                        daily_5h_remaining,
+                        weekly_remaining,
+                        size,
+                        px_side,
+                        fg,
+                        warn,
+                        err,
+                    )
+                })
+            },
+            |bounds, img, window, _| {
+                let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, img, 0, false);
             },
         )
         .size_full(),

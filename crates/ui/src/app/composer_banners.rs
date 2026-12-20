@@ -82,7 +82,7 @@ impl AgentCockpitApp {
             .active_thread_ref()
             .map(|t| t.working_dir.clone())
             .unwrap_or_else(|| self.working_dir.clone());
-        let trust_status = orchestrator_runtime::hooks::check_workspace_trust(&active_dir);
+        let trust_status = orchestrator_runtime::hooks::check_workspace_trust_cached(&active_dir);
         let trust_dir_click = active_dir.clone();
         v_flex()
             .w_full()

@@ -495,18 +495,22 @@ impl AgentCockpitApp {
         static PUBLISH_INFLIGHT: AtomicBool = AtomicBool::new(false);
         let Some(remote) = self.remote.clone() else { return; };
         if remote.should_publish_snapshot() {
-            let pending = remote.pending_counts();
             let now = std::time::Instant::now();
-            let fp = self.remote_snapshot_fingerprint(&pending);
-            let unchanged = self.remote_snapshot_fp.is_some_and(|(prev_fp, ts)| {
-                prev_fp == fp && now.saturating_duration_since(ts) < std::time::Duration::from_secs(60)
+            let recently_published = self.remote_snapshot_fp.is_some_and(|(_, ts)| {
+                now.saturating_duration_since(ts) < std::time::Duration::from_secs(5)
             });
-            if !unchanged
-                && PUBLISH_INFLIGHT
-                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-            {
-                self.remote_snapshot_fp = Some((fp, now));
+            if !recently_published {
+                let pending = remote.pending_counts();
+                let fp = self.remote_snapshot_fingerprint(&pending);
+                let unchanged = self.remote_snapshot_fp.is_some_and(|(prev_fp, ts)| {
+                    prev_fp == fp && now.saturating_duration_since(ts) < std::time::Duration::from_secs(60)
+                });
+                if !unchanged
+                    && PUBLISH_INFLIGHT
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    self.remote_snapshot_fp = Some((fp, now));
                 let active = self.active_thread;
             // Preserve every dedicated assistant even after the 50-chat cutoff.
             let threads = self.threads.iter()
@@ -677,6 +681,7 @@ impl AgentCockpitApp {
                     PUBLISH_INFLIGHT.store(false, Ordering::Release);
                 })
                 .detach();
+                }
             }
         }
         let mut deferred: HashSet<_> = self.threads.iter().filter(|thread| thread.should_enqueue_message()).map(|thread| thread.id).collect();

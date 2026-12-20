@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 pub use classify::{FailureKind, classify, classify_failure, prefer_failure_text, reclassify};
 pub use redact::{redact_entry, redact_secrets};
 pub use report::{HumanSummary, format_compact_report, humanize_entry, sanitize_error_snippet};
-pub use store::{append, clear, delete, load_recent, path};
+pub use store::{
+    append, append_async, clear, clear_recovery_async, delete, load_recent, path,
+    queue_recovery_async,
+};
 
 /// Categoría funcional de un error registrado en el detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

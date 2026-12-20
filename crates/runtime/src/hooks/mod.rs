@@ -33,8 +33,9 @@ pub use security::{
     scan_tool_poisoning, score_command_risk,
 };
 pub use trust::{
-    TrustStatus, TrustedWorkspaceEntry, check_workspace_trust, check_workspace_trust_in,
-    default_trust_store_path, hooks_file_sha256, is_workspace_trusted_for_execution,
-    list_trusted_workspaces, normalize_workspace_key, trust_workspace, trust_workspace_in,
-    untrust_workspace, untrust_workspace_in, workspace_has_executable_hooks,
+    TrustStatus, TrustedWorkspaceEntry, check_workspace_trust, check_workspace_trust_cached,
+    check_workspace_trust_in, default_trust_store_path, hooks_file_sha256,
+    is_workspace_trusted_for_execution, list_trusted_workspaces, normalize_workspace_key,
+    trust_workspace, trust_workspace_in, untrust_workspace, untrust_workspace_in,
+    workspace_has_executable_hooks,
 };
