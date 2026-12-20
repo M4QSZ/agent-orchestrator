@@ -27,9 +27,9 @@ pub(crate) enum IconRole {
     Trash,
 }
 
-/// Neutral glyphs are white on translucent chrome. Preserve contrast overrides.
+/// Neutral glyphs are white on dark translucent chrome and keep theme ink on light glass.
 pub(crate) fn glass_icon(pal: &ActivePalette, fallback: Hsla) -> Hsla {
-    if pal.glass && !pal.high_contrast {
+    if pal.glass && !pal.high_contrast && pal.is_dark {
         gpui::hsla(0., 0., 1., 1.)
     } else {
         fallback
@@ -605,6 +605,9 @@ mod tests {
         assert_eq!(theme_icon_color(&tokyo, IconRole::Folder, false, dark, dark).lightness, 1.);
         tokyo.high_contrast = true;
         assert_eq!(glass_icon(&tokyo, dark), dark);
+        let mut light_glass = ActivePalette::from_preset(ThemePreset::PaperLight, false);
+        light_glass.glass = true;
+        assert_eq!(glass_icon(&light_glass, dark), dark, "light glass must keep dark ink");
         tokyo.high_contrast = false;
         tokyo.glass = false;
         let everforest = ActivePalette::from_preset(ThemePreset::EverforestDark, false);

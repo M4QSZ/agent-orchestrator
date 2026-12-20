@@ -748,7 +748,13 @@ impl AgentCockpitApp {
                     // Full-height slide-over overlay drawer inside the modal on narrow windows (<720px)
                     // so no top bar ever cuts over the hub sidebar.
                     .when(menu_visible, |card| {
-                        let drawer_scrim = if is_dark { rgba(0x00000066) } else { rgba(0x00000028) };
+                        let drawer_scrim = if crate::theme::current_palette().glass {
+                            rgba(0x00000000)
+                        } else if is_dark {
+                            rgba(0x00000066)
+                        } else {
+                            rgba(0x00000028)
+                        };
                         card.child(
                             h_flex()
                                 .id("narrow-hub-drawer-overlay")

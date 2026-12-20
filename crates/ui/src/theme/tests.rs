@@ -261,3 +261,32 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
     assert_eq!(opaque.glass_border(), opaque.border);
     assert_eq!(opaque.glass_panel_border(), opaque.border);
 }
+
+#[test]
+fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash() {
+    let t = super::apply::glass_opacity_t(72);
+
+    // Dark SuiteCockpit (indigo) must preserve indigo hue instead of flat pure white wash.
+    let cockpit = ActivePalette::from_preset_full(ThemePreset::SuiteCockpit, false, false, true, 72);
+    let (c_top, c_bot) = cockpit.simulated_lens_stops(t);
+    assert!(c_top.blue > c_top.green && c_top.blue > c_top.red, "SuiteCockpit top={c_top:?}");
+    assert!(c_top.red < 0.55 && c_top.green < 0.55 && c_top.alpha <= 0.25, "avoid milky white wash: {c_top:?}");
+    assert!(c_bot.alpha < c_top.alpha && c_bot.alpha >= 0.14);
+
+    // Dark SuiteCluster (teal) must preserve teal hue.
+    let cluster = ActivePalette::from_preset_full(ThemePreset::SuiteCluster, false, false, true, 72);
+    let (cl_top, _) = cluster.simulated_lens_stops(t);
+    assert!(cl_top.green > cl_top.red && cl_top.blue > cl_top.red, "SuiteCluster top={cl_top:?}");
+    assert!(cl_top.red < 0.55 && cl_top.alpha <= 0.25);
+
+    // Light presets (PaperLight, TokyoNightDay, CatppuccinLatte) must stay bright frosted glass.
+    for preset in [ThemePreset::PaperLight, ThemePreset::TokyoNightDay, ThemePreset::CatppuccinLatte] {
+        let light = ActivePalette::from_preset_full(preset, false, false, true, 72);
+        let (l_top, l_bot) = light.simulated_lens_stops(t);
+        assert!(l_top.red > 0.90 && l_top.green > 0.90 && l_top.blue > 0.90, "{preset:?} top={l_top:?}");
+        assert!(l_top.alpha >= 0.30 && l_top.alpha <= 0.46 && l_bot.alpha < l_top.alpha);
+        if !crate::macos_glass::has_native_glass_view() {
+            assert!(light.glass_panel_border().alpha > light.border.alpha);
+        }
+    }
+}

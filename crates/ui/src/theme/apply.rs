@@ -183,9 +183,9 @@ impl ActivePalette {
     pub(crate) fn glass_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             if self.is_dark {
-                rgba(0xffffff4c)
+                rgba(0xffffff2c)
             } else {
-                rgba(0x00000022)
+                rgba(0x00000028)
             }
         } else {
             self.border
@@ -219,42 +219,37 @@ impl ActivePalette {
             let native = crate::macos_glass::has_native_glass_view();
             match (self.is_dark, native) {
                 (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff44),
-                (false, false) => rgba(0x00000024),
+                (true, false) => rgba(0xffffff26),
+                (false, false) => rgba(0x00000028),
             }
         } else {
             self.border
         }
     }
 
-    /// Shared Liquid Glass lens for both floating side panels on Windows & Linux: a gentle
-    /// luminous lift over the SAME continuous window backdrop used by the chat (no cutouts),
-    /// so left sidebar and right drawer read as identical glass with a crisp specular rim.
-    fn simulated_lens_stops(&self, t: f32) -> (Rgba, Rgba) {
+    /// Shared Liquid Glass lens for both floating side panels on Windows & Linux: a restrained,
+    /// theme-tinted frosted lift over the continuous window backdrop (matching macOS's
+    /// `NSGlassEffectView` luminance delta across dark and light presets without white washout),
+    /// so left sidebar and right drawer read as identical glass with a delicate specular rim.
+    pub(super) fn simulated_lens_stops(&self, t: f32) -> (Rgba, Rgba) {
         let u = if cfg!(target_os = "windows") {
             t * t * (3.0 - 2.0 * t)
         } else {
             t
         };
-        if cfg!(target_os = "windows") && self.is_dark {
-            let white = rgba(0xffffffff);
+        if self.is_dark {
+            let top_a = (0.18 + 0.06 * u).clamp(0.18, 0.24);
+            let bot_a = (0.14 + 0.05 * u).clamp(0.14, 0.19);
             (
-                Rgba { alpha: 0.10 + 0.08 * u, ..white },
-                Rgba { alpha: 0.05 + 0.05 * u, ..white },
-            )
-        } else if self.is_dark {
-            let top_a = (0.07 + 0.07 * u).clamp(0.07, 0.14);
-            let bot_a = (0.02 + 0.04 * u).clamp(0.02, 0.06);
-            (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.55) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.30) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.14) },
             )
         } else {
-            let top_a = (0.16 + 0.12 * u).clamp(0.16, 0.28);
-            let bot_a = (0.06 + 0.08 * u).clamp(0.06, 0.14);
+            let top_a = (0.30 + 0.16 * u).clamp(0.30, 0.46);
+            let bot_a = (0.22 + 0.14 * u).clamp(0.22, 0.36);
             (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.90) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.60) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.72) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.46) },
             )
         }
     }

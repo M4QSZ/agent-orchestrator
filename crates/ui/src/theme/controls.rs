@@ -52,14 +52,14 @@ pub(crate) fn liquid_glass_specular_sheen(
     inner_radius: gpui::Pixels,
 ) -> gpui::Div {
     use gpui::{Styled as _, div, linear_color_stop, linear_gradient, px, rgba};
-    let top = if is_dark { rgba(0xffffff1a) } else { rgba(0xffffff64) };
+    let top = if is_dark { rgba(0xffffff07) } else { rgba(0xffffff2c) };
     let clear = rgba(0x00000000);
     div()
         .absolute()
         .top(px(1.))
         .left(px(1.))
         .right(px(1.))
-        .h(crate::readability::ui_px(48.))
+        .h(crate::readability::ui_px(22.))
         .rounded_t(inner_radius)
         .bg(linear_gradient(
             180.,
@@ -131,15 +131,15 @@ pub(crate) fn liquid_glass_specular_rim(
 ) -> gpui::Div {
     use gpui::{ParentElement as _, Styled as _, canvas, div, linear_color_stop, linear_gradient, px, rgba};
     let inner_r = concentric_radius(outer_radius_logical, 1.0);
-    let inner_bevel = if is_dark { rgba(0xffffff22) } else { rgba(0xffffff70) };
-    let top_stroke = if is_dark { rgba(0xffffff8c) } else { rgba(0xfffffff0) };
-    let bot_stroke = if is_dark { rgba(0xffffff30) } else { rgba(0xffffff90) };
-    let corner_glint = if is_dark { rgba(0xffffff14) } else { rgba(0xffffff4c) };
+    let inner_bevel = if is_dark { rgba(0xffffff0c) } else { rgba(0xffffff52) };
+    let top_stroke = if is_dark { rgba(0xffffff28) } else { rgba(0xffffffb8) };
+    let bot_stroke = if is_dark { rgba(0xffffff10) } else { rgba(0xffffff58) };
+    let corner_glint = if is_dark { rgba(0xffffff05) } else { rgba(0xffffff20) };
     let clear = rgba(0x00000000);
     div()
         .absolute()
         .inset_0()
-        // Diagonal top-left specular glint (macOS Liquid Glass light source), fading by 40%.
+        // Subtle diagonal top-left specular catch-light matching macOS Liquid Glass without white wash.
         .child(
             div()
                 .absolute()
@@ -148,7 +148,7 @@ pub(crate) fn liquid_glass_specular_rim(
                 .bg(linear_gradient(
                     135.,
                     linear_color_stop(corner_glint, 0.0),
-                    linear_color_stop(clear, 0.4),
+                    linear_color_stop(clear, 0.28),
                 )),
         )
         // Soft luminous inner bevel (1px inset) rounded concentrically to match the card

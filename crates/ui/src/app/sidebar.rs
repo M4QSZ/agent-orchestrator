@@ -160,7 +160,7 @@ impl AgentCockpitApp {
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
-            .when(simulated_glass && !(cfg!(target_os = "windows") && is_dark), |card| {
+            .when(simulated_glass && !cfg!(target_os = "windows"), |card| {
                 card.shadow(floating_card_shadow(is_dark, false))
             })
             .overflow_hidden()

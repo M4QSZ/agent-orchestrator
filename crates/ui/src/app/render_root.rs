@@ -214,6 +214,8 @@ impl Render for AgentCockpitApp {
         // breakpoint never flickers, while explicit user clicks always override auto-collapse.
         let needs_compact_sidebar = vp_w < SIDEBAR_COMPACT_BREAKPOINT
             || (self.right_panel_open && vp_w < 1020.0);
+        let right_panel_just_opened =
+            self.transitions_seeded && self.right_panel_open && !self.prev_right_panel_open;
         if self.last_viewport_w <= 0.0 {
             if vp_w < SIDEBAR_COMPACT_BREAKPOINT && self.sidebar_open {
                 self.sidebar_open = false;
@@ -222,7 +224,7 @@ impl Render for AgentCockpitApp {
         } else if needs_compact_sidebar
             && self.sidebar_open
             && !self.sidebar_auto_collapsed
-            && vp_w < self.last_viewport_w
+            && (vp_w < self.last_viewport_w || right_panel_just_opened)
         {
             self.sidebar_open = false;
             self.sidebar_auto_collapsed = true;
@@ -414,15 +416,17 @@ impl Render for AgentCockpitApp {
             && (!is_fullscreen || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // Paint one tint across the whole window. The panels add light above it,
-        // so opening a drawer never changes the backdrop underneath.
+        // Paint one tint across the whole window matching macOS's combined
+        // `NSVisualEffectView(UnderWindowBackground) + bg_tint_view` density across dark and
+        // light presets. Floating panels layer theme-tinted frosted glass above it so opening
+        // or closing side drawers never shifts the backdrop underneath.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
-                0.48 + 0.42 * smooth_t
+                (0.64 + 0.30 * smooth_t).clamp(0.64, 0.94)
             } else {
-                (0.36 + 0.48 * smooth_t).clamp(0.36, 0.84)
+                (0.68 + 0.26 * smooth_t).clamp(0.68, 0.94)
             }
         } else if is_dark {
             (0.30 + 0.54 * full_glass_t).clamp(0.30, 0.84)
@@ -721,7 +725,11 @@ impl Render for AgentCockpitApp {
         // glides open/closed from the left edge while seamlessly displacing the chat area.
         // In Frosted Glass mode, keep `body` transparent so the native vibrancy shines
         // cleanly into the 8px outer margin and sidebars without double-compositing.
-        let overlay_scrim = if is_dark {
+        // Keep the click-to-dismiss overlay backdrop transparent in glass mode so opening
+        // a compact side drawer never darkens or shifts the live translucent window backdrop.
+        let overlay_scrim = if chat_translucent {
+            rgba(0x00000000)
+        } else if is_dark {
             rgba(0x00000048)
         } else {
             rgba(0x00000022)
