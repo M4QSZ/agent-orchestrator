@@ -804,13 +804,20 @@ impl AgentCockpitApp {
                             .flex_wrap()
                             .items_center()
                             .gap(if compact { ui_px(2.) } else { ui_px(6.) })
-                            .child(self.render_chat_actions(cx))
-                            .child(if disp.advanced_model_picker {
-                                self.render_model_popover(&model, dot, compact, tight, cx)
-                            } else {
-                                self.render_simple_model_popover(&model, dot, compact, tight, cx)
-                                    .into_any_element()
-                            })
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(ui_px(2.))
+                                    .child(self.render_chat_actions(cx))
+                                    .child(if disp.advanced_model_picker {
+                                        self.render_model_popover(&model, dot, compact, tight, cx)
+                                    } else {
+                                        self.render_simple_model_popover(&model, dot, compact, tight, cx)
+                                            .into_any_element()
+                                    }),
+                            )
                             .when(disp.permissions_and_skills, |row| {
                                 row.child(self.render_permissions_popover(tight, cx))
                             })
