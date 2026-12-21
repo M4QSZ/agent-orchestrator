@@ -298,6 +298,21 @@ impl AgentCockpitApp {
                 }
             },
         ).detach();
+        let skill_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "What do you need? e.g. save tokens, review code, git PR, video, Canva…",
+                "¿Qué necesitas? ej. reducir tokens, revisar código, git PR, video, Canva…",
+            ))
+        });
+        let _skill_search_sub = cx.subscribe_in(
+            &skill_search_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
         let new_skill_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
                 "Command name (without /)",
@@ -756,6 +771,7 @@ impl AgentCockpitApp {
             theme_glass,
             theme_glass_opacity_pct,
             theme_gpu_blur,
+            theme_wallpaper_path,
             ui_language,
             todos,
             trashed_projects,
@@ -998,6 +1014,8 @@ impl AgentCockpitApp {
             theme_glass,
             theme_glass_opacity_pct,
             theme_gpu_blur,
+            theme_wallpaper_path,
+            theme_wallpaper_revision: 0,
             glass_slider_track_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             glass_slider_dragging: false,
             applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),
@@ -1229,7 +1247,7 @@ impl AgentCockpitApp {
             modal_menu_scroll: ScrollHandle::new(),
             accessibility_scroll: ScrollHandle::new(),
             sidebar_menu_section: Some("toggles"),
-            sidebar_menu_collapsed_groups: HashSet::new(),
+            sidebar_menu_collapsed_groups: HashSet::from(["inboxes", "toggles", "about"]),
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,
             composer_dock_anim_at: None,
@@ -1277,6 +1295,8 @@ impl AgentCockpitApp {
             model_notice: None,
             skills: skills_list,
             skill_filter_category: None,
+            skill_search_input,
+            _skill_search_sub,
             autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage::load(),
             skill_notice: None,
             show_new_skill_form: false,

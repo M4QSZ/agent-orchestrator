@@ -8,6 +8,7 @@ const WM_PAINT: u32 = 0x000f;
 const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
+const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_WINDOWPOSCHANGING: u32 = 0x0046;
 const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCDESTROY: u32 = 0x0082;
@@ -81,6 +82,24 @@ struct MonitorInfo {
     rc_monitor: Rect,
     rc_work: Rect,
     dw_flags: u32,
+}
+
+#[repr(C)]
+struct MinMaxInfo {
+    pt_reserved: Point,
+    pt_max_size: Point,
+    pt_max_position: Point,
+    pt_min_track_size: Point,
+    pt_max_track_size: Point,
+}
+
+fn maximized_work_rect(rc_work: Rect, rc_monitor: Rect, gpu_blur_on: bool) -> Rect {
+    let mut rect = rc_work;
+    // The GPU surface does not use Acrylic. Keep its last row.
+    if !gpu_blur_on && rect == rc_monitor && rect.bottom > rect.top + 1 {
+        rect.bottom -= 1;
+    }
+    rect
 }
 
 struct FrameState {
@@ -347,6 +366,35 @@ unsafe extern "system" fn frame_proc(
             return 0;
         }
 
+        // Pin maximized WindowRect to rcWork so WS_THICKFRAME never overhangs by
+        // ~8px on each side (which shifts DirectComposition swapchains up-left and
+        // clips/misaligns the right and bottom edges).
+        if msg == WM_GETMINMAXINFO && lparam != 0 && !(*state).fullscreen.get() {
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if hmon != 0 {
+                let mut mi = MonitorInfo {
+                    cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                    rc_monitor: Rect::default(),
+                    rc_work: Rect::default(),
+                    dw_flags: 0,
+                };
+                if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                    let rect = maximized_work_rect(
+                        mi.rc_work,
+                        mi.rc_monitor,
+                        super::gpu_blur_enabled(),
+                    );
+                    let mmi = &mut *(lparam as *mut MinMaxInfo);
+                    mmi.pt_max_position.x = rect.left - mi.rc_monitor.left;
+                    mmi.pt_max_position.y = rect.top - mi.rc_monitor.top;
+                    mmi.pt_max_size.x = (rect.right - rect.left).max(1);
+                    mmi.pt_max_size.y = (rect.bottom - rect.top).max(1);
+                }
+            }
+            return res;
+        }
+
         // Custom borderless client area calculation:
         // - Maximized: snap cleanly to `rcWork` (with 1px bottom inset when taskbar auto-hides so
         //   DWM never promotes the window into exclusive fullscreen MPO and strips Acrylic blur).
@@ -361,14 +409,11 @@ unsafe extern "system" fn frame_proc(
                         dw_flags: 0,
                     };
                     if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                        let mut rect = mi.rc_work;
-                        // The GPU surface does not use Acrylic. Keep its last row.
-                        if !super::gpu_blur_enabled()
-                            && rect == mi.rc_monitor
-                            && rect.bottom > rect.top + 1
-                        {
-                            rect.bottom -= 1;
-                        }
+                        let rect = maximized_work_rect(
+                            mi.rc_work,
+                            mi.rc_monitor,
+                            super::gpu_blur_enabled(),
+                        );
                         let params = &mut *(lparam as *mut NcCalcSizeParams);
                         params.rgrc[0] = rect;
                         return 0;

@@ -200,6 +200,43 @@ impl AgentCockpitApp {
         self.active_modal = Some(ActiveModal::Accessibility);
     }
 
+    pub(in crate::app) fn pick_theme_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                crate::i18n::t(
+                    "Select a background photo (PNG, JPG, WEBP, or BMP)",
+                    "Selecciona una foto de fondo (PNG, JPG, WEBP o BMP)",
+                )
+                .into(),
+            ),
+        });
+        cx.spawn(async move |weak, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(src) = paths.into_iter().next()
+                && src.is_file()
+            {
+                let _ = weak.update(cx, |this, cx| {
+                    this.theme_wallpaper_path = Some(src);
+                    this.theme_wallpaper_revision = this.theme_wallpaper_revision.wrapping_add(1);
+                    this.save_workspace_snapshot();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn clear_theme_wallpaper(&mut self, cx: &mut Context<Self>) {
+        if self.theme_wallpaper_path.take().is_some() {
+            self.theme_wallpaper_revision = self.theme_wallpaper_revision.wrapping_add(1);
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn render_appearance_modal(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
@@ -995,6 +1032,124 @@ impl AgentCockpitApp {
                     }),
             );
         }
+
+        // Custom background photo selector (independent of OS Glass/Blur)
+        let wp_path = self.theme_wallpaper_path.clone().filter(|p| p.is_file());
+        let wp_name = wp_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        let wp_rev = self.theme_wallpaper_revision as usize;
+        controls_card = controls_card.child(
+            h_flex()
+                .w_full()
+                .pt_2()
+                .border_t_1()
+                .border_color(pal.hairline)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(ui_px(180.))
+                        .items_center()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .id(("theme-wp-thumb", wp_rev))
+                                .w(ui_px(44.))
+                                .h(ui_px(28.))
+                                .flex_shrink_0()
+                                .rounded(crate::theme::radius::control())
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .bg(pill_well_bg)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(wp_path.clone(), |box_d, img_p| {
+                                    box_d.child(
+                                        gpui::img(img_p)
+                                            .size_full()
+                                            .object_fit(gpui::ObjectFit::Cover),
+                                    )
+                                })
+                                .when(wp_path.is_none(), |box_d| {
+                                    box_d.child(
+                                        Icon::new(LucideIconName::Image)
+                                            .size(ui_px(13.))
+                                            .text_color(muted),
+                                    )
+                                }),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(ui_px(1.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(crate::i18n::tr(
+                                            lang,
+                                            "Background photo",
+                                            "Foto de fondo",
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(wp_name.unwrap_or_else(|| {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Optional image behind Cockpit",
+                                                "Imagen opcional detrás de Cockpit",
+                                            )
+                                            .to_string()
+                                        })),
+                                ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Button::new("theme-wallpaper-pick")
+                                .xsmall()
+                                .rounded_full()
+                                .outline()
+                                .icon(LucideIconName::Image)
+                                .label(if wp_path.is_some() {
+                                    crate::i18n::tr(lang, "Change photo", "Cambiar foto")
+                                } else {
+                                    crate::i18n::tr(lang, "Choose photo", "Elegir foto")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pick_theme_wallpaper(cx);
+                                })),
+                        )
+                        .when(wp_path.is_some(), |row| {
+                            row.child(
+                                Button::new("theme-wallpaper-clear")
+                                    .xsmall()
+                                    .rounded_full()
+                                    .ghost()
+                                    .label(crate::i18n::tr(lang, "Remove", "Quitar"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.clear_theme_wallpaper(cx);
+                                    })),
+                            )
+                        }),
+                ),
+        );
 
         v_flex()
             .w_full()

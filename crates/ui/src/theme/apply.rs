@@ -179,6 +179,39 @@ impl ActivePalette {
         )
     }
 
+    #[inline]
+    fn blend_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+        let k = t.clamp(0.0, 1.0);
+        Rgba::new(
+            a.red + (b.red - a.red) * k,
+            a.green + (b.green - a.green) * k,
+            a.blue + (b.blue - a.blue) * k,
+            a.alpha,
+        )
+    }
+
+    #[inline]
+    fn rgba_chroma(c: Rgba) -> f32 {
+        c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
+    }
+
+    /// Theme-harmonized base color for floating Liquid Glass side panels (sidebar & right panel).
+    /// Anchors on `surface_tint` + chroma-weighted `primary` hue so dark and light presets visibly
+    /// tint their frosted panels to match the active theme while neutral/monochrome themes stay clean.
+    #[inline]
+    fn panel_tint_base(&self) -> Rgba {
+        if self.monochrome {
+            self.card
+        } else if self.is_dark {
+            let base = Self::blend_rgba(self.card, self.surface_tint, 0.65);
+            let extra = (Self::rgba_chroma(self.primary) * 0.12).clamp(0.0, 0.08);
+            Self::blend_rgba(base, self.primary, extra)
+        } else {
+            let extra = (Self::rgba_chroma(self.primary) * 0.08).clamp(0.0, 0.05);
+            Self::blend_rgba(self.surface_tint, self.primary, extra)
+        }
+    }
+
     /// Borde especular nítido de vidrio líquido para tarjetas, popovers, hubs y cápsulas.
     pub(crate) fn glass_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
@@ -224,14 +257,20 @@ impl ActivePalette {
 
     /// Marco fino para paneles flotantes principales (sidebar, panel derecho).
     /// Cuando la vista nativa del SO provee su propio bisel óptico evita bordes duplicados;
-    /// en Windows, Linux y macOS clásico pinta un bisel nítido y legible en oscuro y claro.
+    /// en Windows, Linux y macOS clásico pinta un bisel nítido armonizado con el tema activo.
     pub(crate) fn glass_panel_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
-            let native = crate::macos_glass::has_native_glass_view();
-            match (self.is_dark, native) {
-                (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff26),
-                (false, false) => rgba(0x00000028),
+            if crate::macos_glass::has_native_glass_view() {
+                return rgba(0x00000000);
+            }
+            if self.monochrome {
+                if self.is_dark { rgba(0xffffff28) } else { rgba(0x0000002c) }
+            } else if self.is_dark {
+                let rim = Self::blend_rgba(Rgba::new(1.0, 1.0, 1.0, 1.0), self.primary, 0.28);
+                Rgba { alpha: 0.18, ..rim }
+            } else {
+                let rim = Self::blend_rgba(self.fg, self.primary, 0.32);
+                Rgba { alpha: 0.18, ..rim }
             }
         } else {
             self.border
@@ -248,19 +287,22 @@ impl ActivePalette {
         } else {
             t
         };
+        let tint = self.panel_tint_base();
         if self.is_dark {
-            let top_a = (0.42 + 0.17 * u).clamp(0.42, 0.59);
-            let bot_a = (0.36 + 0.17 * u).clamp(0.36, 0.53);
+            // Match macOS dark Liquid Glass smoked tint: deep theme-tinted glass over the blurred
+            // desktop/wallpaper (never washed gray) while clearly carrying each theme's hue.
+            let top_a = (0.56 + 0.16 * u).clamp(0.56, 0.72);
+            let bot_a = (0.50 + 0.16 * u).clamp(0.50, 0.66);
             (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.08) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(tint, true, 0.03) },
+                Rgba { alpha: bot_a, ..tint },
             )
         } else {
             let top_a = (0.48 + 0.20 * u).clamp(0.48, 0.68);
             let bot_a = (0.42 + 0.20 * u).clamp(0.42, 0.62);
             (
-                Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.76) },
-                Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.50) },
+                Rgba { alpha: top_a, ..Self::lift_rgba(tint, false, 0.32) },
+                Rgba { alpha: bot_a, ..Self::lift_rgba(tint, false, 0.14) },
             )
         }
     }
@@ -272,19 +314,20 @@ impl ActivePalette {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_glass_view();
             let (top, bot) = if native {
+                let tint = self.panel_tint_base();
                 if self.is_dark {
                     let top_a = (0.08 + 0.20 * t).clamp(0.08, 0.28);
                     let bot_a = (0.04 + 0.16 * t).clamp(0.04, 0.20);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
-                        Rgba { alpha: bot_a, ..self.card },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(tint, true, 0.16) },
+                        Rgba { alpha: bot_a, ..tint },
                     )
                 } else {
                     let top_a = (0.12 + 0.22 * t).clamp(0.12, 0.34);
                     let bot_a = (0.07 + 0.18 * t).clamp(0.07, 0.25);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.22) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(tint, false, 0.36) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(tint, false, 0.14) },
                     )
                 }
             } else {
@@ -307,19 +350,20 @@ impl ActivePalette {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_glass_view();
             let (top, bot) = if native {
+                let tint = self.panel_tint_base();
                 if self.is_dark {
                     let top_a = (0.11 + 0.20 * t).clamp(0.11, 0.31);
                     let bot_a = (0.07 + 0.16 * t).clamp(0.07, 0.23);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
-                        Rgba { alpha: bot_a, ..self.card },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(tint, true, 0.16) },
+                        Rgba { alpha: bot_a, ..tint },
                     )
                 } else {
                     let top_a = (0.15 + 0.22 * t).clamp(0.15, 0.37);
                     let bot_a = (0.10 + 0.18 * t).clamp(0.10, 0.28);
                     (
-                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
-                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.22) },
+                        Rgba { alpha: top_a, ..Self::lift_rgba(tint, false, 0.36) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(tint, false, 0.14) },
                     )
                 }
             } else {

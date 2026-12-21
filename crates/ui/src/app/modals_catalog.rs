@@ -303,26 +303,132 @@ impl AgentCockpitApp {
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let primary = cx.theme().primary;
         let surface = modal_surface_bg(is_dark);
         let row_hover = pal.row_hover;
+        let lang = self.ui_language;
+        let active_filter = self.skill_filter_category;
+        let query_raw = self.skill_search_input.read(cx).value().to_string();
+        let query = query_raw.trim().to_string();
+        let has_query = !query.is_empty();
+
+        let pinned_in_chat: Vec<String> = self
+            .active_thread_ref()
+            .map(|t| t.pinned_skills.clone())
+            .unwrap_or_default();
+        let can_pin = self.active_thread.is_some() && self.project_hub_dir.is_none();
+
+        let custom_cat = "Propias";
+        let is_custom = |s: &SkillInfo| s.source != "Cockpit";
+        let has_custom_skills = self.skills.iter().any(is_custom);
+
+        // First filter by search query so category counts reflect current search.
+        let search_matched: Vec<&SkillInfo> = self
+            .skills
+            .iter()
+            .filter(|s| skill_matches_need_query(s, &query))
+            .collect();
+
+        let filtered: Vec<&SkillInfo> = search_matched
+            .iter()
+            .copied()
+            .filter(|s| match active_filter {
+                None => true,
+                Some(f) if f == custom_cat => is_custom(s),
+                Some(f) => s.category == f,
+            })
+            .collect();
+
+        // Build ordered category pills matching the compact popover aesthetic.
+        let mut categories: Vec<(Option<&'static str>, String, usize)> = vec![(
+            None,
+            crate::i18n::tr(lang, "All", "Todas").to_string(),
+            search_matched.len(),
+        )];
+        for &cat in skills::SKILL_CATEGORIES {
+            let count = search_matched.iter().filter(|s| s.category == cat).count();
+            categories.push((Some(cat), skill_category_label(cat, lang).to_string(), count));
+        }
+        if has_custom_skills {
+            let count = search_matched.iter().filter(|s| is_custom(s)).count();
+            categories.push((
+                Some(custom_cat),
+                crate::i18n::tr(lang, "Custom", "Propias").to_string(),
+                count,
+            ));
+        }
+
+        // Quick-need chips so users discover skills by intent in 1 click.
+        let quick_needs: &[(&str, &str)] = &[
+            ("reducir tokens", "save tokens"),
+            ("planificar", "plan"),
+            ("revisar bug", "review qa"),
+            ("diseño web", "web design"),
+            ("git pr", "git pr"),
+            ("negocio", "business"),
+        ];
+
+        // Group filtered skills by section (preserving canonical category order).
+        let mut sections: Vec<(&'static str, Vec<&SkillInfo>)> = Vec::new();
+        if let Some(cat) = active_filter {
+            if !filtered.is_empty() {
+                sections.push((cat, filtered.clone()));
+            }
+        } else {
+            for &cat in skills::SKILL_CATEGORIES {
+                let items: Vec<&SkillInfo> = filtered
+                    .iter()
+                    .copied()
+                    .filter(|s| s.category == cat && !is_custom(s))
+                    .collect();
+                if !items.is_empty() {
+                    sections.push((cat, items));
+                }
+            }
+            let custom_items: Vec<&SkillInfo> = filtered
+                .iter()
+                .copied()
+                .filter(|s| is_custom(s))
+                .collect();
+            if !custom_items.is_empty() {
+                sections.push((custom_cat, custom_items));
+            }
+            let other_items: Vec<&SkillInfo> = filtered
+                .iter()
+                .copied()
+                .filter(|s| !is_custom(s) && !skills::SKILL_CATEGORIES.contains(&s.category))
+                .collect();
+            if !other_items.is_empty() {
+                sections.push(("Otros", other_items));
+            }
+        }
+
+        let mut row_idx: usize = 0;
 
         v_flex()
             .gap_3()
+            // Top bar: concise notice + create/import actions
             .child(
                 h_flex()
                     .justify_between()
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(div().flex_1().min_w(ui_px(220.)).text_xs().text_color(muted).child(
-                        self.skill_notice.clone().unwrap_or_else(|| {
-                            crate::i18n::t(
-                                "Includes `/caveman` ready to save ~70% tokens. Click to insert or create new skills.",
-                                "Incluye `/caveman` listo para ahorrar ~70% de tokens. Haz clic para insertar o crea skills nuevas.",
-                            )
-                            .into()
-                        }),
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(ui_px(200.))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(self.skill_notice.clone().unwrap_or_else(|| {
+                                crate::i18n::tr(
+                                    lang,
+                                    "Click any skill to insert /command into the chat, or pin it to keep it active.",
+                                    "Haz clic en una skill para insertar /comando en el chat, o fíjala para mantenerla activa.",
+                                )
+                                .into()
+                            })),
+                    )
                     .child(
                         h_flex()
                             .gap_1p5()
@@ -334,9 +440,9 @@ impl AgentCockpitApp {
                                     .primary()
                                     .icon(LucideIconName::Plus)
                                     .label(if self.show_new_skill_form {
-                                        crate::i18n::t("Hide form", "Ocultar form")
+                                        crate::i18n::tr(lang, "Hide form", "Ocultar form")
                                     } else {
-                                        crate::i18n::t("Create skill", "Crear skill")
+                                        crate::i18n::tr(lang, "Create skill", "Crear skill")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_new_skill_form = !this.show_new_skill_form;
@@ -349,8 +455,9 @@ impl AgentCockpitApp {
                                     .rounded_full()
                                     .outline()
                                     .icon(LucideIconName::Copy)
-                                    .label(crate::i18n::t("Paste .md", "Pegar .md"))
-                                    .tooltip(crate::i18n::t(
+                                    .label(crate::i18n::tr(lang, "Paste .md", "Pegar .md"))
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
                                         "Import a SKILL.md copied to clipboard in 1 click",
                                         "Importa un SKILL.md copiado al portapapeles en 1 clic",
                                     ))
@@ -381,7 +488,7 @@ impl AgentCockpitApp {
                                     .rounded_full()
                                     .outline()
                                     .icon(LucideIconName::FolderOpen)
-                                    .label(crate::i18n::t("Import folder", "Importar carpeta"))
+                                    .label(crate::i18n::tr(lang, "Import folder", "Importar carpeta"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.import_skill_dialog(cx);
                                     })),
@@ -391,22 +498,134 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .rounded_full()
                                     .outline()
-                                    .label(crate::i18n::t("Open folder", "Abrir carpeta"))
+                                    .label(crate::i18n::tr(lang, "Open folder", "Abrir carpeta"))
                                     .on_click(cx.listener(|_, _, _, _| skills::open_skills_folder())),
                             ),
                     ),
             )
+            // Search box by need + quick-need pills
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.skill_search_input).cleanable(true)),
+                            )
+                            .when(has_query, |row| {
+                                row.child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .text_color(muted)
+                                        .flex_shrink_0()
+                                        .child(format!(
+                                            "{} {}",
+                                            filtered.len(),
+                                            crate::i18n::tr(lang, "found", "encontradas")
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(ui_px(4.))
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(muted)
+                                    .pr_1()
+                                    .child(crate::i18n::tr(lang, "Try:", "Prueba:")),
+                            )
+                            .children(quick_needs.iter().enumerate().map(|(qix, (es, en))| {
+                                let label = if lang == crate::i18n::UiLanguage::En { *en } else { *es };
+                                let is_cur = query.eq_ignore_ascii_case(label);
+                                div()
+                                    .id(("m-skill-need-chip", qix))
+                                    .px_2()
+                                    .py(ui_px(2.))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(if is_cur { pal.row_active_border } else { pal.hairline })
+                                    .bg(if is_cur { pal.pill_active_bg } else { pal.pill_bg })
+                                    .text_size(ui_px(10.))
+                                    .text_color(if is_cur { fg } else { muted })
+                                    .hover(move |s| s.bg(row_hover).text_color(fg))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let next = if is_cur { "" } else { label };
+                                        this.skill_search_input.update(cx, |s, cx| {
+                                            s.set_value(next, window, cx);
+                                        });
+                                        this.skill_filter_category = None;
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            })),
+                    ),
+            )
+            // Category pills (same compact domain aesthetic as the composer popover)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(ui_px(4.))
+                    .children(categories.into_iter().enumerate().map(|(cix, (cat_opt, label, count))| {
+                        let is_active = active_filter == cat_opt;
+                        h_flex()
+                            .id(("m-skill-cat-pill", cix))
+                            .items_center()
+                            .gap_1()
+                            .px_2p5()
+                            .py(ui_px(4.))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(if is_active { pal.row_active_border } else { pal.hairline })
+                            .bg(if is_active { pal.pill_active_bg } else { pal.pill_bg })
+                            .text_size(ui_px(11.))
+                            .font_weight(if is_active {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
+                            })
+                            .text_color(if is_active { fg } else { muted })
+                            .hover(move |s| s.bg(row_hover).text_color(fg))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.skill_filter_category = cat_opt;
+                                cx.notify();
+                            }))
+                            .child(label)
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(if is_active { primary } else { muted })
+                                    .child(count.to_string()),
+                            )
+                    })),
+            )
+            // Create new skill collapsible form
             .when(self.show_new_skill_form, |col| {
                 col.child(
                     v_flex()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.border)
                         .bg(surface)
                         .child(modal_section_label(
-                            crate::i18n::t(
+                            crate::i18n::tr(
+                                lang,
                                 "CREATE NEW REUSABLE SKILL (/COMMAND)",
                                 "CREAR NUEVA SKILL REUTILIZABLE (/COMANDO)",
                             ),
@@ -421,7 +640,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .rounded_full()
                                     .primary()
-                                    .label(crate::i18n::t("Save skill", "Guardar skill"))
+                                    .label(crate::i18n::tr(lang, "Save skill", "Guardar skill"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.save_new_custom_skill(window, cx);
                                     })),
@@ -429,83 +648,178 @@ impl AgentCockpitApp {
                         ),
                 )
             })
-            .when(self.skills.is_empty(), |col| {
+            // Empty state
+            .when(sections.is_empty(), |col| {
                 col.child(
                     div()
-                        .p_3()
-                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .p_4()
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
                         .text_xs()
                         .text_color(muted)
-                        .child(crate::i18n::t(
-                            "No skills yet. Add a folder with SKILL.md or a folder containing multiple skills.",
-                            "No hay skills aún. Añade una carpeta con SKILL.md o una carpeta que contenga varias.",
-                        )),
+                        .child(if has_query {
+                            crate::i18n::tr(
+                                lang,
+                                "No skills match that search. Try another need (e.g. save tokens, git, design, QA) or create a custom skill.",
+                                "Ninguna skill coincide con esa búsqueda. Prueba otra necesidad (ej. reducir tokens, git, diseño, QA) o crea una skill propia.",
+                            )
+                        } else {
+                            crate::i18n::tr(
+                                lang,
+                                "No skills in this section yet. Create or import a SKILL.md folder above.",
+                                "No hay skills en esta sección aún. Crea o importa una carpeta SKILL.md arriba.",
+                            )
+                        }),
                 )
             })
-            .children(self.skills.iter().enumerate().map(|(ix, s)| {
-                let name = s.name.clone();
-                let pin_name = name.clone();
-                let pinned = self.active_thread_ref().is_some_and(|th| {
-                    th.pinned_skills.iter().any(|n| n.eq_ignore_ascii_case(&name))
-                });
-                div()
-                    .id(("m-skill-row", ix))
-                    .px_3()
-                    .py_2p5()
-                    .rounded(crate::theme::radius::control())
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(surface)
-                    .hover(move |st| st.bg(row_hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.active_modal = None;
-                        this.apply_autocomplete_token(format!("/{name}"), window, cx);
-                    }))
+            // Sectioned skill groups
+            .children(sections.into_iter().map(|(section_key, items)| {
+                let sec_title = format!(
+                    "{} · {}",
+                    skill_category_label(section_key, lang).to_uppercase(),
+                    items.len()
+                );
+                let sec_sub = skill_category_subtitle(section_key, lang);
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
                     .child(
                         h_flex()
+                            .w_full()
+                            .items_baseline()
                             .justify_between()
-                            .items_center()
                             .gap_2()
+                            .pt_1()
+                            .child(modal_section_label(sec_title, muted))
+                            .when(!sec_sub.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .text_color(muted)
+                                        .child(sec_sub),
+                                )
+                            }),
+                    )
+                    .children(items.into_iter().map(|s| {
+                        let ix = row_idx;
+                        row_idx += 1;
+                        let name = s.name.clone();
+                        let pin_name = name.clone();
+                        let pinned = pinned_in_chat
+                            .iter()
+                            .any(|n| n.eq_ignore_ascii_case(&name));
+                        let badge = if s.source == "Cockpit" {
+                            skill_category_label(s.category, lang)
+                        } else {
+                            s.source
+                        };
+                        h_flex()
+                            .id(("m-skill-row", ix))
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .gap_2p5()
+                            .items_center()
+                            .rounded(crate::theme::radius::control())
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(if pinned { pal.row_active_border } else { pal.hairline })
+                            .bg(if pinned { pal.row_active } else { surface })
+                            .hover(move |st| st.bg(row_hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.active_modal = None;
+                                this.apply_autocomplete_token(format!("/{name}"), window, cx);
+                            }))
+                            .child(
+                                Icon::new(LucideIconName::Sparkles)
+                                    .size(ui_px(13.))
+                                    .flex_shrink_0()
+                                    .text_color(if pinned { primary } else { muted }),
+                            )
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!("/{}", s.name)),
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(format!("/{}", s.name)),
+                                            )
+                                            .child(menu_pill_badge(
+                                                badge,
+                                                pinned,
+                                                false,
+                                                is_dark,
+                                                fg,
+                                                muted,
+                                            )),
                                     )
-                                    .child(div().text_size(ui_px(11.)).text_color(muted).child(s.description.clone())),
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(11.))
+                                            .line_height(ui_px(15.5))
+                                            .text_color(muted)
+                                            .whitespace_normal()
+                                            .child(if s.description.is_empty() {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Reusable skill instruction.",
+                                                    "Instrucción de skill reutilizable.",
+                                                )
+                                                .to_string()
+                                            } else {
+                                                s.description.clone()
+                                            }),
+                                    ),
                             )
-                            .child(menu_pill_badge(
-                                if s.source == "Cockpit" { s.category } else { s.source },
-                                pinned,
-                                false,
-                                is_dark,
-                                fg,
-                                muted,
-                            ))
-                            .when(self.active_thread.is_some() && self.project_hub_dir.is_none(), |row| {
-                                row.child(Button::new(("modal-pin-skill", ix))
-                                    .xsmall().ghost().icon(LucideIconName::Pin)
-                                    .tooltip(if pinned {
-                                        crate::i18n::t("Unpin from chat", "Desfijar del chat")
-                                    } else {
-                                        crate::i18n::t("Pin to chat", "Fijar al chat")
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_pin_skill_in_active_thread(&pin_name, !pinned, cx);
-                                    })))
-                            }),
-                    )
+                            .when(can_pin, |row| {
+                                row.child(
+                                    div()
+                                        .id(("modal-pin-skill", ix))
+                                        .flex_shrink_0()
+                                        .px_2()
+                                        .py(ui_px(3.))
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .text_size(ui_px(10.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .bg(if pinned { pal.pill_active_bg } else { pal.pill_bg })
+                                        .text_color(if pinned { primary } else { muted })
+                                        .hover(move |st| st.text_color(fg))
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                if pinned {
+                                                    crate::i18n::tr(lang, "Unpin from chat", "Desfijar del chat")
+                                                } else {
+                                                    crate::i18n::tr(lang, "Pin to this chat", "Fijar en este chat")
+                                                }
+                                                .into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_pin_skill_in_active_thread(&pin_name, !pinned, cx);
+                                        }))
+                                        .child(if pinned {
+                                            crate::i18n::tr(lang, "Pinned", "Fija")
+                                        } else {
+                                            crate::i18n::tr(lang, "Pin", "Fijar")
+                                        }),
+                                )
+                            })
+                    }))
             }))
     }
 
@@ -569,4 +883,253 @@ impl AgentCockpitApp {
             )
     }
 
+}
+
+fn skill_category_label(cat: &'static str, lang: crate::i18n::UiLanguage) -> &'static str {
+    match (cat, lang) {
+        ("Equipo", crate::i18n::UiLanguage::En) => "Team",
+        ("Negocio", crate::i18n::UiLanguage::En) => "Business",
+        ("Creativo", crate::i18n::UiLanguage::En) => "Creative",
+        ("Código", crate::i18n::UiLanguage::En) => "Code",
+        ("Personal", crate::i18n::UiLanguage::En) => "Personal",
+        ("Propias", crate::i18n::UiLanguage::En) => "Custom",
+        ("Otros", crate::i18n::UiLanguage::En) => "Other",
+        _ => cat,
+    }
+}
+
+fn skill_category_subtitle(cat: &'static str, lang: crate::i18n::UiLanguage) -> &'static str {
+    match cat {
+        "Equipo" => crate::i18n::tr(
+            lang,
+            "Git, PRs, releases, branches & team workflows",
+            "Git, PRs, entregas, ramas y flujos de equipo",
+        ),
+        "Negocio" => crate::i18n::tr(
+            lang,
+            "Sales, finance, contracts, Office & WhatsApp",
+            "Ventas, finanzas, contratos, Office y WhatsApp",
+        ),
+        "Creativo" => crate::i18n::tr(
+            lang,
+            "UI/web design, Canva, video, 3D & Roblox",
+            "Diseño UI/web, Canva, video, 3D y Roblox",
+        ),
+        "Código" => crate::i18n::tr(
+            lang,
+            "Token saving, planning, QA, debugging & MCP",
+            "Ahorro de tokens, planes, QA, debug y MCP",
+        ),
+        "Personal" => crate::i18n::tr(
+            lang,
+            "Concise writing, notes, study & daily brief",
+            "Escritura concisa, notas, estudio y resumen diario",
+        ),
+        "Propias" => crate::i18n::tr(
+            lang,
+            "Custom skills from your workspace or folders",
+            "Skills propias de tu proyecto o carpetas locales",
+        ),
+        _ => "",
+    }
+}
+
+fn normalize_skill_search(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars().flat_map(|c| c.to_lowercase()) {
+        let mapped = match ch {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            '/' | '-' | '_' | ',' | '.' | ';' | ':' => ' ',
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+/// Intent/synonym table so searching by need (e.g. "reducir tokens", "revisar bug", "hacer video")
+/// surfaces the right skills even when the exact word isn't in the skill name.
+const SKILL_INTENT_ALIASES: &[(&[&str], &[&str])] = &[
+    (
+        &[
+            "token", "tokens", "ahorrar", "ahorro", "reducir", "barato", "gratis", "free",
+            "corto", "breve", "resumen", "economico", "gastar", "cuota", "save", "cheap",
+            "short", "terse", "concise", "compact",
+        ],
+        &["caveman", "token-saver", "free-scout", "quiet-verify", "handoff"],
+    ),
+    (
+        &[
+            "revisar", "review", "bug", "error", "errores", "qa", "probar", "test", "tests",
+            "verificar", "auditar", "seguridad", "security", "cuidado",
+        ],
+        &[
+            "qa",
+            "verification-before-completion",
+            "careful",
+            "security-audit",
+            "leaving-pr-comments",
+            "council",
+        ],
+    ),
+    (
+        &[
+            "plan", "planear", "planificar", "entrevista", "preguntas", "arquitectura",
+            "investigar", "research", "decidir",
+        ],
+        &["plan-first", "grill-me", "council", "research", "decision-matrix"],
+    ),
+    (
+        &[
+            "git", "pr", "push", "deploy", "publicar", "rama", "branch", "worktree", "merge",
+            "subir", "ship", "release", "commit",
+        ],
+        &[
+            "ship",
+            "file-pr",
+            "babysit-pr",
+            "using-git-worktrees",
+            "leaving-pr-comments",
+            "catch-up",
+            "full-send",
+        ],
+    ),
+    (
+        &[
+            "video", "editar", "clip", "youtube", "contenido", "guion", "redes", "post",
+            "reels", "tiktok",
+        ],
+        &["video-studio", "content-studio", "canva-template", "nano-banana"],
+    ),
+    (
+        &[
+            "diseno", "ui", "ux", "web", "frontend", "pagina", "css", "interfaz", "imagen",
+            "foto", "logo", "plantilla", "canva", "design",
+        ],
+        &[
+            "gemini-frontend-design",
+            "modern-web-guidance",
+            "frontend-design",
+            "canva-template",
+            "nano-banana",
+            "asset-art-director",
+        ],
+    ),
+    (
+        &["3d", "blender", "modelo", "textura", "pbr", "roblox", "juego", "game", "luau"],
+        &["blender-pbr-export", "roblox-studio", "roblox-backend", "asset-art-director"],
+    ),
+    (
+        &[
+            "negocio", "ventas", "clientes", "excel", "finanzas", "contrato", "presentacion",
+            "pitch", "whatsapp", "office", "word", "pdf", "business", "sales",
+        ],
+        &[
+            "sales-crm-outreach",
+            "finance-sheets",
+            "contract-review",
+            "pitch-deck",
+            "decision-matrix",
+            "whatsapp-studio",
+            "office-docs",
+            "last30days",
+        ],
+    ),
+    (
+        &[
+            "personal", "notas", "reunion", "estudiar", "aprender", "diario", "humanizar",
+            "escribir", "mascota", "pet", "notes", "study",
+        ],
+        &["daily-brief", "meeting-notes", "study-tutor", "humanizer", "caveman", "hatch-pet"],
+    ),
+    (
+        &["crear", "nueva", "mcp", "cli", "automatizar", "matematicas", "musica", "math", "music"],
+        &["skill-creator", "find-skills", "mcp-builder", "cli-anything", "evolve-lab"],
+    ),
+];
+
+fn is_search_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        "para" | "por" | "con" | "sin" | "de" | "del" | "la" | "el" | "los" | "las" | "un"
+            | "una" | "unos" | "unas" | "que" | "como" | "algo" | "mi" | "mis" | "en" | "y"
+            | "o" | "a" | "al" | "for" | "to" | "the" | "an" | "with" | "my" | "how"
+            | "of" | "in" | "on" | "and" | "or"
+    )
+}
+
+pub(in crate::app) fn skill_matches_need_query(skill: &SkillInfo, raw_query: &str) -> bool {
+    let norm_q = normalize_skill_search(raw_query);
+    let words: Vec<&str> = norm_q
+        .split_whitespace()
+        .filter(|w| w.len() >= 2 && !is_search_stopword(w))
+        .collect();
+    if words.is_empty() {
+        return true;
+    }
+
+    let mut haystack = String::with_capacity(
+        skill.name.len() + skill.description.len() + skill.category.len() + 32,
+    );
+    haystack.push_str(&normalize_skill_search(&skill.name));
+    haystack.push(' ');
+    haystack.push_str(&normalize_skill_search(&skill.description));
+    haystack.push(' ');
+    haystack.push_str(&normalize_skill_search(skill.category));
+    haystack.push(' ');
+    haystack.push_str(&normalize_skill_search(skill.source));
+    for tr in &skill.triggers {
+        haystack.push(' ');
+        haystack.push_str(&normalize_skill_search(tr));
+    }
+
+    let skill_name_lc = skill.name.to_ascii_lowercase();
+    words.iter().all(|w| {
+        if haystack.contains(w) {
+            return true;
+        }
+        SKILL_INTENT_ALIASES.iter().any(|(keywords, skill_names)| {
+            keywords.iter().any(|kw| kw.starts_with(w) || w.starts_with(kw))
+                && skill_names.iter().any(|&sn| sn == skill_name_lc)
+        })
+    })
+}
+
+#[cfg(test)]
+mod skill_search_tests {
+    use super::*;
+
+    fn mk_skill(name: &str, desc: &str, cat: &'static str) -> SkillInfo {
+        SkillInfo {
+            name: name.to_string(),
+            description: desc.to_string(),
+            path: std::path::PathBuf::new(),
+            source: "Cockpit",
+            category: cat,
+            triggers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn need_search_finds_token_saving_skills_in_spanish_and_english() {
+        let caveman = mk_skill("caveman", "Respuestas ultra-concisas", "Personal");
+        let saver = mk_skill("token-saver", "Optimiza contexto", "Código");
+        let blender = mk_skill("blender-pbr-export", "Exportar 3D", "Creativo");
+
+        assert!(skill_matches_need_query(&caveman, "algo para reducir tokens"));
+        assert!(skill_matches_need_query(&saver, "algo para reducir tokens"));
+        assert!(!skill_matches_need_query(&blender, "algo para reducir tokens"));
+        assert!(skill_matches_need_query(&caveman, "save tokens"));
+    }
+
+    #[test]
+    fn need_search_handles_accents_and_stopwords() {
+        let web = mk_skill("gemini-frontend-design", "UI moderna", "Creativo");
+        assert!(skill_matches_need_query(&web, "diseño de una página web"));
+    }
 }

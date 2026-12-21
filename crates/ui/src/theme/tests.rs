@@ -272,21 +272,37 @@ fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash(
     // and stay noticeably more translucent than the deep center canvas (~0.90 at 72%).
     let cockpit = ActivePalette::from_preset_full(ThemePreset::SuiteCockpit, false, false, true, 72);
     let (c_top, c_bot) = cockpit.simulated_lens_stops(t);
-    // At high opacity the desktop must still contribute to the panel tint.
+    // At high opacity the desktop must still contribute to the panel tint while keeping dark smoked tint.
     let (top, bottom) = cockpit.simulated_lens_stops(super::apply::glass_opacity_t(92));
-    assert!(top.alpha <= 0.60 && bottom.alpha < top.alpha);
+    assert!(top.alpha >= 0.56 && top.alpha <= 0.74 && bottom.alpha < top.alpha);
     assert!(c_top.blue > c_top.green && c_top.blue > c_top.red, "SuiteCockpit top={c_top:?}");
     assert!(c_top.red < 0.45 && c_top.green < 0.45 && c_top.alpha <= 0.74, "avoid milky white wash: {c_top:?}");
     assert!(c_bot.alpha < c_top.alpha && c_bot.alpha >= 0.44);
 
-    // Dark SuiteCluster (teal) must preserve teal hue.
+    // Dark SuiteCluster (teal) and SuiteTess (rose) must preserve their distinct theme hues.
     let cluster = ActivePalette::from_preset_full(ThemePreset::SuiteCluster, false, false, true, 72);
     let (cl_top, _) = cluster.simulated_lens_stops(t);
     assert!(cl_top.green > cl_top.red && cl_top.blue > cl_top.red, "SuiteCluster top={cl_top:?}");
     assert!(cl_top.red < 0.45 && cl_top.alpha <= 0.74);
 
+    let tess_dark = ActivePalette::from_preset_full(ThemePreset::SuiteTess, false, false, true, 72);
+    let (ts_top, _) = tess_dark.simulated_lens_stops(t);
+    assert!(ts_top.red > ts_top.green && ts_top.red > ts_top.blue, "SuiteTess top={ts_top:?}");
+    assert!(ts_top.red < 0.45 && ts_top.alpha <= 0.74);
+    assert_ne!(c_top, cl_top);
+    assert_ne!(c_top, ts_top);
+    if !crate::macos_glass::has_native_glass_view() {
+        assert_ne!(cockpit.glass_panel_border(), cluster.glass_panel_border());
+        assert_ne!(cockpit.glass_panel_border(), tess_dark.glass_panel_border());
+    }
+
+    // Monochrome mode strips primary hue shift from the panel tint.
+    let cockpit_mono = ActivePalette::from_preset_full(ThemePreset::SuiteCockpit, true, false, true, 72);
+    let (mono_top, _) = cockpit_mono.simulated_lens_stops(t);
+    assert_ne!(mono_top, c_top);
+
     // Light presets (PaperLight, TokyoNightDay, CatppuccinLatte) must stay bright frosted glass
-    // while remaining more translucent than the light center canvas (~0.91 at 72%).
+    // while visibly tinting to each theme's hue (blue in Atlas, lavender in Nova, neutral in Luna).
     for preset in [ThemePreset::PaperLight, ThemePreset::TokyoNightDay, ThemePreset::CatppuccinLatte] {
         let light = ActivePalette::from_preset_full(preset, false, false, true, 72);
         let (l_top, l_bot) = light.simulated_lens_stops(t);
@@ -296,6 +312,16 @@ fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash(
             assert!(light.glass_panel_border().alpha > light.border.alpha);
         }
     }
+    let tday_72 = ActivePalette::from_preset_full(ThemePreset::TokyoNightDay, false, false, true, 72);
+    let latte_72 = ActivePalette::from_preset_full(ThemePreset::CatppuccinLatte, false, false, true, 72);
+    let paper_72 = ActivePalette::from_preset_full(ThemePreset::PaperLight, false, false, true, 72);
+    let (td_top, _) = tday_72.simulated_lens_stops(t);
+    let (lt_top, _) = latte_72.simulated_lens_stops(t);
+    let (pp_top, _) = paper_72.simulated_lens_stops(t);
+    assert!(td_top.blue > td_top.red + 0.03, "TokyoNightDay should carry cool blue tint: {td_top:?}");
+    assert!(lt_top.blue > lt_top.green + 0.03 && lt_top.red > lt_top.green, "CatppuccinLatte should carry lavender tint: {lt_top:?}");
+    assert_ne!(td_top, lt_top);
+    assert_ne!(td_top, pp_top);
 
     // Composer and scroll-to-bottom surfaces preserve each theme's hue across dark and light presets.
     let tess = ActivePalette::from_preset_full(ThemePreset::SuiteTess, false, false, true, 55);

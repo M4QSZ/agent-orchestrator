@@ -21,6 +21,7 @@ pub(in crate::app) struct RestoredWorkspace {
     pub(in crate::app) theme_glass: bool,
     pub(in crate::app) theme_glass_opacity_pct: u8,
     pub(in crate::app) theme_gpu_blur: bool,
+    pub(in crate::app) theme_wallpaper_path: Option<PathBuf>,
     pub(in crate::app) ui_language: crate::i18n::UiLanguage,
     pub(in crate::app) todos: Vec<orchestrator_runtime::workspace_state::TodoItem>,
     pub(in crate::app) trashed_projects: Vec<orchestrator_runtime::workspace_state::TrashedProject>,
@@ -270,6 +271,7 @@ fn restore_workspace_in(
             theme_glass,
             theme_glass_opacity_pct,
             theme_gpu_blur,
+            theme_wallpaper_path,
             ui_language,
             todos,
             trashed_projects,
@@ -585,6 +587,12 @@ fn restore_workspace_in(
                 ws.theme_glass,
                 crate::theme::clamp_glass_opacity_pct(ws.theme_glass_opacity_pct),
                 ws.theme_gpu_blur,
+                ws.theme_wallpaper_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file()),
                 language,
                 ws.todos,
                 ws.trashed_projects,
@@ -619,6 +627,7 @@ fn restore_workspace_in(
                 true,
                 crate::theme::DEFAULT_GLASS_OPACITY_PCT,
                 false,
+                None,
                 crate::i18n::UiLanguage::Es,
                 Vec::new(),
                 Vec::new(),
@@ -653,6 +662,7 @@ fn restore_workspace_in(
             theme_glass,
             theme_glass_opacity_pct,
             theme_gpu_blur,
+            theme_wallpaper_path,
             ui_language,
             todos,
             trashed_projects,

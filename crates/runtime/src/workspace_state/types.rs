@@ -378,6 +378,8 @@ pub struct SavedWorkspaceState {
     pub theme_glass_opacity_pct: u8,
     #[serde(default)]
     pub theme_gpu_blur: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_wallpaper_path: Option<String>,
     #[serde(default)]
     pub ui_language: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -429,6 +431,7 @@ impl Default for SavedWorkspaceState {
             theme_glass: true,
             theme_glass_opacity_pct: crate::app_settings::DEFAULT_GLASS_OPACITY_PCT,
             theme_gpu_blur: false,
+            theme_wallpaper_path: None,
             ui_language: String::new(),
             todos: Vec::new(),
             trashed_projects: Vec::new(),

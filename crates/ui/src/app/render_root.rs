@@ -410,18 +410,25 @@ impl Render for AgentCockpitApp {
         let max_right_panel_w = layout.max_right_panel_w;
         let right_panel_w = layout.right_panel_w;
 
+        let wallpaper_path = self.theme_wallpaper_path.clone().filter(|p| p.is_file());
+        let has_wallpaper = wallpaper_path.is_some();
         let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
         // Keep Liquid Glass translucent even when unfocused (only fullscreen on non-Windows goes solid).
         let chat_translucent = glass_panels_floating
             && (!is_fullscreen || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
-        let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
+        let bg_opaque = gpui::Hsla {
+            alpha: if has_wallpaper { 0.72 } else { 1.0 },
+            ..bg_solid
+        };
         // Paint one tint across the whole window matching macOS's combined
         // `NSVisualEffectView(UnderWindowBackground) + bg_tint_view` density across dark and
         // light presets. Floating panels layer theme-tinted frosted glass above it so opening
         // or closing side drawers never shifts the backdrop underneath.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
-        let full_glass_alpha = if cfg!(target_os = "windows") {
+        let full_glass_alpha = if has_wallpaper {
+            (0.52 + 0.26 * full_glass_t).clamp(0.52, 0.78)
+        } else if cfg!(target_os = "windows") {
             let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
                 (0.76 + 0.19 * smooth_t).clamp(0.76, 0.95)
@@ -1247,6 +1254,20 @@ impl Render for AgentCockpitApp {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_external_paths(paths, cx);
             }))
+            .when_some(wallpaper_path, |root, wp| {
+                root.child(
+                    div()
+                        .id(("cockpit-wallpaper-bg", self.theme_wallpaper_revision as usize))
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .child(
+                            gpui::img(wp)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                )
+            })
             .child(workspace_layer(self.active_modal.is_some()).child(body))
             .map(|root| {
                 #[cfg(target_os = "linux")]

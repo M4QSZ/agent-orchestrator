@@ -350,6 +350,10 @@ impl AgentCockpitApp {
             theme_glass: self.theme_glass,
             theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
             theme_gpu_blur: self.theme_gpu_blur,
+            theme_wallpaper_path: self
+                .theme_wallpaper_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
             ui_language: self.ui_language.code().to_string(),
             todos: self.todos.clone(),
             trashed_projects: self.trashed_projects.clone(),
