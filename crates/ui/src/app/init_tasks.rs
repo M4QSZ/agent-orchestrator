@@ -504,13 +504,11 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                     if !was_known
                                         && is_active_sub
                                         && !bg_throttled
+                                        && this.project_hub_dir.is_none()
                                         && active_tid_s.as_deref() == Some(session.thread_id.as_str())
-                                        && !this.right_panel_changes_open
-                                        && !this.right_panel_media_open
-                                        && !this.right_panel_roblox_open
-                                        && !this.right_panel_menu_open
+                                        && !this.has_other_right_panel_open()
                                     {
-                                        this.subagent_view = Some(session.run_id.clone());
+                                        this.set_active_subagent_view(Some(session.run_id.clone()));
                                         this.right_panel_open = true;
                                     }
                                 }
@@ -522,9 +520,15 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                         .map(|s| s.run_id.as_str())
                                         .collect();
                                     let viewed = this.subagent_view.as_deref();
+                                    let saved_ids: std::collections::HashSet<&str> = this
+                                        .subagent_views
+                                        .values()
+                                        .map(String::as_str)
+                                        .collect();
                                     this.subagent_cache.retain(|k, _| {
                                         live_ids.contains(k.as_str())
                                             || viewed == Some(k.as_str())
+                                            || saved_ids.contains(k.as_str())
                                     });
                                     this.subagent_cache.shrink_to(64);
                                 }

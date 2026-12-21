@@ -422,6 +422,9 @@ impl AgentCockpitApp {
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if this.right_panel_open {
+                                        if !this.has_other_right_panel_open() && this.subagent_view.is_some() {
+                                            this.set_active_subagent_view(None);
+                                        }
                                         this.right_panel_open = false;
                                         this.right_panel_menu_open = false;
                                         this.native_browser.hide_all();

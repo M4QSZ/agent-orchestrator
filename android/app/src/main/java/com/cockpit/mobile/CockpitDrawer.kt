@@ -44,7 +44,7 @@ internal fun CockpitActivity.openChatsDrawer() {
     }
 
     val panel = column().apply {
-        setBackgroundColor(CockpitTheme.sidebarBg)
+        background = liquidGlassSurface(CockpitTheme.sidebarBg, radiusDp = 0)
         setPadding(dp(16), dp(18), dp(16), dp(18))
         isClickable = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -637,8 +637,7 @@ internal fun CockpitActivity.openChatsDrawer() {
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.START)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        setDimAmount(0.60f)
+        applyLiquidGlassWindowBlur(this, 0.28f)
     }
     dialog.setTitle(uiText("Chats and projects", "Chats y proyectos"))
     dialog.show()

@@ -198,9 +198,25 @@ struct ComposerDockView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
-            .background(CockpitTheme.card)
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
-            .cornerRadius(22)
+            .background {
+                let isDark = CockpitTheme.currentSpec.isDark
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22).fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 22).fill(CockpitTheme.card.opacity(isDark ? 0.64 : 0.74))
+                    RoundedRectangle(cornerRadius: 22).fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isDark ? 0.14 : 0.45), .clear],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.48)
+                        )
+                    )
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 22)
+                    .stroke(Color.white.opacity(CockpitTheme.currentSpec.isDark ? 0.16 : 0.50), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22))
             .padding(.horizontal, 12)
         }
         .padding(.top, 6)

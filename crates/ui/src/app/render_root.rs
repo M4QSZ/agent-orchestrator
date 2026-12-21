@@ -181,18 +181,20 @@ impl Render for AgentCockpitApp {
                 self.evict_thread_markdown_state(prev_tid);
             }
             self.switch_terminal_owner(window, cx);
+            self.switch_subagent_owner();
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
         } else {
             self.sync_chat_list_state();
         }
+        self.sync_subagent_panel_visibility();
         if !self.right_panel_open || !self.right_panel_terminal_open {
             self.terminal_poll_task = None;
             self.process_log_task = None;
             self.process_log = None;
         }
         self.sync_native_browser(window, cx);
-        let right_panel_mode: u8 = if self.subagent_view.is_some() {
+        let right_panel_mode: u8 = if self.active_subagent_session().is_some() {
             1
         } else if self.right_panel_terminal_open {
             2

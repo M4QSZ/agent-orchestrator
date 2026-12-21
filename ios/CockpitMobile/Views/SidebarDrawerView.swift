@@ -181,7 +181,29 @@ struct SidebarDrawerView: View {
         .padding(.vertical, 16)
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(CockpitTheme.sidebarBg.ignoresSafeArea())
+        .background {
+            let isDark = CockpitTheme.currentSpec.isDark
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                CockpitTheme.sidebarBg.opacity(isDark ? 0.56 : 0.68)
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(isDark ? 0.14 : 0.48),
+                        Color.white.opacity(isDark ? 0.03 : 0.12),
+                        .clear
+                    ],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.34)
+                )
+            }
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Color.white.opacity(CockpitTheme.currentSpec.isDark ? 0.14 : 0.45))
+                .frame(width: 0.75)
+                .ignoresSafeArea()
+        }
         .alert(item: $pendingChatDeletion) { chat in
             let name = chat.title.isEmpty ? uiText("Local chat", "Chat local") : chat.title
             return Alert(

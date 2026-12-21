@@ -300,8 +300,8 @@ impl AgentCockpitApp {
         ).detach();
         let skill_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
-                "What do you need? e.g. save tokens, review code, git PR, video, Canva…",
-                "¿Qué necesitas? ej. reducir tokens, revisar código, git PR, video, Canva…",
+                "Search by task or command",
+                "Buscar por tarea o comando",
             ))
         });
         let _skill_search_sub = cx.subscribe_in(
@@ -937,7 +937,7 @@ impl AgentCockpitApp {
             } else {
                 PreviewTab::ChromeCdp
             },
-            right_panel_menu_open: false,
+            right_panel_menu_open: right_panel_open,
             native_browser: native_browser::BrowserSessions::default(),
             native_browser_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             native_browser_poll_task: None,
@@ -1151,6 +1151,7 @@ impl AgentCockpitApp {
             pending_approvals: Vec::new(),
             subagent_cache: HashMap::new(),
             subagent_view: None,
+            subagent_views: HashMap::new(),
             turn_run_ids: HashMap::new(),
             command_output: String::new(),
             compact_busy: false,
@@ -1246,8 +1247,8 @@ impl AgentCockpitApp {
             sidebar_menu_scroll: ScrollHandle::new(),
             modal_menu_scroll: ScrollHandle::new(),
             accessibility_scroll: ScrollHandle::new(),
-            sidebar_menu_section: Some("toggles"),
-            sidebar_menu_collapsed_groups: HashSet::from(["inboxes", "toggles", "about"]),
+            sidebar_menu_section: Some("system"),
+            sidebar_menu_collapsed_groups: HashSet::from(["inboxes", "about"]),
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,
             composer_dock_anim_at: None,

@@ -193,9 +193,12 @@ impl AgentCockpitApp {
             if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                 let t_id = thread.id;
                 let turn = &mut thread.turns[turn_ix];
+                if turn.markdown_text.trim().is_empty() && cleaned.trim().is_empty() {
+                    continue;
+                }
                 let mut to_push = String::new();
                 if need_break
-                    && !turn.markdown_text.is_empty()
+                    && !turn.markdown_text.trim().is_empty()
                     && !turn.markdown_text.ends_with("\n\n")
                     && !cleaned.starts_with('\n')
                 {
@@ -207,10 +210,33 @@ impl AgentCockpitApp {
                 }
                 to_push.push_str(&cleaned);
                 turn.markdown_text.push_str(&to_push);
-                if let Some(ref md) = turn.markdown_state {
+                let mut stripped_marker = false;
+                let mut rewrote = false;
+                if let Some((clean_full, ended_with_marker)) =
+                    persistence_mode::strip_all_continue_markers(&turn.markdown_text)
+                {
+                    turn.markdown_text = clean_full;
+                    rewrote = true;
+                    stripped_marker = ended_with_marker;
+                }
+                if let Some(clean_full) =
+                    persistence_mode::strip_completed_silent_placeholder_lines(&turn.markdown_text)
+                {
+                    turn.markdown_text = clean_full;
+                    rewrote = true;
+                }
+                if rewrote {
+                    turn.markdown_state = None;
+                    turn.frozen_markdown = None;
+                } else if let Some(ref md) = turn.markdown_state {
                     md.view.update(cx, |state, cx| {
                         state.push_str(&to_push, cx);
                     });
+                }
+                if stripped_marker
+                    && let Some(progress) = self.persistent_runs.get_mut(&t_id)
+                {
+                    progress.saw_continue_marker = true;
                 }
                 if self.active_thread == Some(t_id) {
                     touched_active = true;
@@ -305,9 +331,12 @@ impl AgentCockpitApp {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
+                    if turn.markdown_text.trim().is_empty() && cleaned.trim().is_empty() {
+                        return false;
+                    }
                     let mut to_push = String::new();
                     if need_break
-                        && !turn.markdown_text.is_empty()
+                        && !turn.markdown_text.trim().is_empty()
                         && !turn.markdown_text.ends_with("\n\n")
                         && !cleaned.starts_with('\n')
                     {
@@ -320,13 +349,23 @@ impl AgentCockpitApp {
                     to_push.push_str(&cleaned);
                     turn.markdown_text.push_str(&to_push);
                     let mut stripped_marker = None;
+                    let mut rewrote = false;
                     if let Some((clean_full, ended_with_marker)) =
                         persistence_mode::strip_all_continue_markers(&turn.markdown_text)
                     {
                         turn.markdown_text = clean_full;
+                        rewrote = true;
+                        stripped_marker = Some(ended_with_marker);
+                    }
+                    if let Some(clean_full) =
+                        persistence_mode::strip_completed_silent_placeholder_lines(&turn.markdown_text)
+                    {
+                        turn.markdown_text = clean_full;
+                        rewrote = true;
+                    }
+                    if rewrote {
                         turn.markdown_state = None;
                         turn.frozen_markdown = None;
-                        stripped_marker = Some(ended_with_marker);
                     } else if let Some(ref md) = turn.markdown_state {
                         md.view.update(cx, |state, cx| {
                             state.push_str(&to_push, cx);

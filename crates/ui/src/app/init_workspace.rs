@@ -329,7 +329,8 @@ fn restore_workspace_in(
                     let cleaned_md = if tu.is_user {
                         tu.markdown_text.clone()
                     } else {
-                        clean_internal_agent_noise(&tu.markdown_text).0
+                        let base = clean_internal_agent_noise(&tu.markdown_text).0;
+                        persistence_mode::strip_silent_placeholder_lines(&base).unwrap_or(base)
                     };
                     let interrupted = tu.was_active && tu.error_text.is_none();
                     if interrupted {

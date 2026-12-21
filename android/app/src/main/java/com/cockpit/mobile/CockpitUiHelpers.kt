@@ -4,7 +4,10 @@ import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -215,12 +218,58 @@ internal fun CockpitActivity.field(label: String, type: Int) = EditText(this).ap
     setPadding(dp(12), dp(10), dp(12), dp(10))
 }
 
-internal fun CockpitActivity.sheetDrawable() = GradientDrawable().apply {
-    setColor(CockpitTheme.popoverBg)
-    val r = dp(20).toFloat()
-    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-    setStroke(maxOf(1, dp(1)), CockpitTheme.border)
+internal fun CockpitActivity.liquidGlassSurface(
+    baseColor: Int,
+    radiusDp: Int = 0,
+    cornerRadiiDp: FloatArray? = null,
+    borderColor: Int = CockpitTheme.border,
+): Drawable {
+    val isDark = CockpitTheme.currentSpec.isDark
+    val hasLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val alpha = if (hasLiveBlur) {
+        if (isDark) 0xBE else 0xCA
+    } else {
+        if (isDark) 0xE8 else 0xEE
+    }
+    val tintedFill = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+    val rimColor = if (isDark) 0x36FFFFFF.toInt() else 0x88FFFFFF.toInt()
+    val sheenTop = if (isDark) 0x22FFFFFF.toInt() else 0x5EFFFFFF.toInt()
+    val sheenMid = if (isDark) 0x07FFFFFF.toInt() else 0x18FFFFFF.toInt()
+
+    val pxRadii = cornerRadiiDp?.let { arr -> FloatArray(arr.size) { dp(arr[it].toInt()).toFloat() } }
+    val pxRadius = dp(radiusDp).toFloat()
+
+    val base = GradientDrawable().apply {
+        setColor(tintedFill)
+        if (pxRadii != null) cornerRadii = pxRadii else if (radiusDp > 0) cornerRadius = pxRadius
+        if (borderColor != Color.TRANSPARENT) setStroke(maxOf(1, dp(1)), rimColor)
+    }
+    val sheen = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(sheenTop, sheenMid, Color.TRANSPARENT),
+    ).apply {
+        if (pxRadii != null) cornerRadii = pxRadii else if (radiusDp > 0) cornerRadius = pxRadius
+    }
+    return LayerDrawable(arrayOf(base, sheen))
 }
+
+internal fun CockpitActivity.applyLiquidGlassWindowBlur(window: Window, dimAmount: Float = 0.28f) {
+    window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    window.setDimAmount(dimAmount)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.attributes = window.attributes.apply {
+            blurBehindRadius = dp(28)
+        }
+        window.setBackgroundBlurRadius(dp(32))
+    }
+}
+
+internal fun CockpitActivity.sheetDrawable(): Drawable =
+    liquidGlassSurface(
+        CockpitTheme.popoverBg,
+        cornerRadiiDp = floatArrayOf(22f, 22f, 22f, 22f, 0f, 0f, 0f, 0f),
+    )
 
 internal fun CockpitActivity.sectionHeader(
     label: String,
@@ -404,8 +453,7 @@ internal fun CockpitActivity.showSheet(
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.BOTTOM)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        setDimAmount(0.64f)
+        applyLiquidGlassWindowBlur(this, 0.30f)
         setSoftInputMode(
             if (hasInput) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             else WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED,

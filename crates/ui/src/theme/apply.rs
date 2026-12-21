@@ -195,6 +195,15 @@ impl ActivePalette {
         c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
     }
 
+    pub(crate) fn menu_surface(&self) -> Rgba {
+        let base = if self.glass && !self.high_contrast {
+            Self::blend_rgba(self.popover, self.panel_tint_base(), 0.42)
+        } else {
+            self.popover
+        };
+        self.glass_surface(base, 0.90)
+    }
+
     /// Theme-harmonized base color for floating Liquid Glass side panels (sidebar & right panel).
     /// Anchors on `surface_tint` + chroma-weighted `primary` hue so dark and light presets visibly
     /// tint their frosted panels to match the active theme while neutral/monochrome themes stay clean.
@@ -446,7 +455,7 @@ impl ActivePalette {
             } else {
                 (0.72 + 0.22 * t).clamp(0.72, 0.94)
             };
-            Rgba { alpha, ..self.card }
+            Rgba { alpha, ..Self::blend_rgba(self.card, self.panel_tint_base(), 0.32) }
         } else {
             self.card
         }

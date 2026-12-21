@@ -98,6 +98,14 @@ impl AgentCockpitApp {
                         interrupted = std::mem::take(&mut thread.interrupting);
                     }
                     let turn = &mut thread.turns[turn_ix];
+                    if !turn.is_user
+                        && let Some(cleaned) =
+                            persistence_mode::strip_silent_placeholder_lines(&turn.markdown_text)
+                    {
+                        turn.markdown_text = cleaned;
+                        turn.frozen_markdown = None;
+                        turn.markdown_state = None;
+                    }
                     let turn_kind = turn.kind;
                     let manually_stopped = interrupted || turn.status_reason.as_deref() == Some("Stopped by user")
                         || turn.status_reason.as_deref() == Some("Detenido");
@@ -819,6 +827,14 @@ impl AgentCockpitApp {
                         thread.queue_paused = true;
                     }
                     let turn = &mut thread.turns[turn_ix];
+                    if !turn.is_user
+                        && let Some(cleaned) =
+                            persistence_mode::strip_silent_placeholder_lines(&turn.markdown_text)
+                    {
+                        turn.markdown_text = cleaned;
+                        turn.frozen_markdown = None;
+                        turn.markdown_state = None;
+                    }
                     let turn_kind = turn.kind;
                     let turn_model = turn.model_label.clone();
                     turn.status = AgentStatus::Error;

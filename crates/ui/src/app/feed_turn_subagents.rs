@@ -176,7 +176,10 @@ impl AgentCockpitApp {
                             this.right_panel_menu_open = false;
                             this.right_panel_changes_open = false;
                             this.right_panel_media_open = false;
-                            this.subagent_view = Some(rid.clone());
+                            this.right_panel_roblox_open = false;
+                            this.right_panel_terminal_open = false;
+                            this.right_panel_preview_open = false;
+                            this.set_active_subagent_view(Some(rid.clone()));
                             this.right_panel_open = true;
                         }
                         cx.notify();
@@ -279,7 +282,10 @@ impl AgentCockpitApp {
                                             this.right_panel_menu_open = false;
                                             this.right_panel_changes_open = false;
                                             this.right_panel_media_open = false;
-                                            this.subagent_view = Some(rid.clone());
+                                            this.right_panel_roblox_open = false;
+                                            this.right_panel_terminal_open = false;
+                                            this.right_panel_preview_open = false;
+                                            this.set_active_subagent_view(Some(rid.clone()));
                                             this.right_panel_open = true;
                                             cx.notify();
                                         }))
@@ -418,7 +424,10 @@ impl AgentCockpitApp {
                                             this.right_panel_menu_open = false;
                                             this.right_panel_changes_open = false;
                                             this.right_panel_media_open = false;
-                                            this.subagent_view = Some(run_id.clone());
+                                            this.right_panel_roblox_open = false;
+                                            this.right_panel_terminal_open = false;
+                                            this.right_panel_preview_open = false;
+                                            this.set_active_subagent_view(Some(run_id.clone()));
                                             this.right_panel_open = true;
                                             cx.notify();
                                         }))

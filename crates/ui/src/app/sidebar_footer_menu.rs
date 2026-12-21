@@ -47,11 +47,7 @@ impl AgentCockpitApp {
 
         let (
             simple_mode_now,
-            enter_newline_now,
             pc_ctrl_now,
-            lean_mcp_now,
-            codemode_now,
-            wt_isolate_now,
             game_mode_now,
             has_peer_now,
             peer_name_now,
@@ -82,11 +78,7 @@ impl AgentCockpitApp {
                 });
             (
                 app.simple_mode,
-                app.enter_starts_new_line,
                 app.pc_control,
-                app.lean_mcp,
-                app.is_codemode_enabled(),
-                app.isolate_next_chat_worktree,
                 app.game_mode,
                 !app.peers.peers.is_empty(),
                 peer_lbl,
@@ -102,13 +94,6 @@ impl AgentCockpitApp {
         };
 
         let active_space_label = spaces::space_display_name(self.spaces.current(), ui_language);
-        let is_code_space = self.spaces.current().mode.is_programming();
-        let toggles_on_count = usize::from(enter_newline_now)
-            + usize::from(is_code_space && lean_mcp_now)
-            + usize::from(is_code_space && codemode_now)
-            + usize::from(is_code_space && wt_isolate_now)
-            + usize::from(game_mode_now);
-
         let hc_now = crate::theme::current_palette().high_contrast;
         let section_hdr = |group_key: &'static str, label: &'static str, first: bool| {
             let expanded = !collapsed_groups.contains(group_key);
@@ -374,17 +359,13 @@ impl AgentCockpitApp {
         let v_accessibility = view.clone();
         let v_theme_flip = view.clone();
         let v_lang = view.clone();
-        let v_acc = view.clone();
+        let v_quota = view.clone();
         let v_use = view.clone();
         let v_br = view.clone();
         let v_proj = view.clone();
-        let v_eq = view.clone();
         let v_spaces = view.clone();
-        let v_enter = view.clone();
         let v_onboard = view.clone();
-        let v_lean = view.clone();
-        let v_codemode = view.clone();
-        let v_wt = view.clone();
+        let v_updates = view.clone();
         let v_gm = view.clone();
         let v_sk = view.clone();
         let v_md = view.clone();
@@ -397,7 +378,6 @@ impl AgentCockpitApp {
         let v_cmd = view.clone();
         let v_vpn_top = view.clone();
         let v_bug = view.clone();
-        let v_news = view.clone();
         let v_help = view.clone();
 
         let gm_peer_name = peer_name_now.clone();
@@ -704,22 +684,6 @@ impl AgentCockpitApp {
                                     ))
                                     .when(!collapsed_groups.contains("account"), |col| {
                                         col.child(menu_item(
-                                            "opt-accounts",
-                                            Some(ActiveModal::Accounts),
-                                            LucideIconName::LogIn,
-                                            crate::i18n::tr(ui_language, "Accounts", "Cuentas").into(),
-                                            "".into(),
-                                            true,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v_acc.update(cx, |this, cx| {
-                                                    this.modal_standalone = false;
-                                                    this.active_modal = Some(ActiveModal::Accounts);
-                                                    this.refresh_all_accounts_telemetry(cx);
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        ))
-                                        .child(menu_item(
                                             "opt-usage",
                                             Some(ActiveModal::Usage),
                                             LucideIconName::Zap,
@@ -737,16 +701,26 @@ impl AgentCockpitApp {
                                             }),
                                         ))
                                         .child(menu_item(
-                                            "opt-remote-qr",
-                                            Some(ActiveModal::RemotePairing),
-                                            LucideIconName::Monitor,
-                                            crate::i18n::tr(ui_language, "Devices & QR", "Equipos y QR").into(),
+                                            "opt-quota-panel",
+                                            None,
+                                            LucideIconName::User,
+                                            crate::i18n::tr(ui_language, "Quota monitor", "Monitor de cuotas").into(),
                                             "".into(),
                                             true,
                                             std::rc::Rc::new(move |_, cx| {
-                                                v_eq.update(cx, |this, cx| {
-                                                    this.modal_standalone = false;
-                                                    this.open_equipos(remote_view::EquiposTab::Local, cx);
+                                                v_quota.update(cx, |this, cx| {
+                                                    this.active_modal = None;
+                                                    this.native_browser.hide_all();
+                                                    this.subagent_view = None;
+                                                    this.right_panel_menu_open = false;
+                                                    this.right_panel_changes_open = false;
+                                                    this.right_panel_media_open = false;
+                                                    this.right_panel_roblox_open = false;
+                                                    this.right_panel_terminal_open = false;
+                                                    this.right_panel_preview_open = false;
+                                                    this.right_panel_open = true;
+                                                    this.refresh_all_accounts_telemetry(cx);
+                                                    cx.notify();
                                                 });
                                             }),
                                         ))
@@ -928,19 +902,6 @@ impl AgentCockpitApp {
                                                 });
                                             }),
                                         ))
-                                        .when(!simple_mode_now, |sub| {
-                                            let git = view.clone();
-                                            sub.child(menu_item(
-                                                "opt-git", Some(ActiveModal::GitPublish), LucideIconName::GitCompare,
-                                                crate::i18n::tr(ui_language, "Git & branches", "Git y ramas").into(),
-                                                "3v".into(), true, std::rc::Rc::new(move |window, cx| {
-                                                    git.update(cx, |this, cx| {
-                                                        this.modal_standalone = false;
-                                                        this.open_git_publish_modal(window, cx);
-                                                    });
-                                                }),
-                                            ))
-                                        })
                                         .child(group_header(
                                             "grp-inboxes-hdr",
                                             "inboxes",
@@ -991,6 +952,22 @@ impl AgentCockpitApp {
                                     ))
                                     .when(!collapsed_groups.contains("system"), |col| {
                                         col.child(menu_item(
+                                            "opt-updates",
+                                            Some(ActiveModal::WhatsNew),
+                                            LucideIconName::RefreshCw,
+                                            crate::i18n::tr(ui_language, "Updates", "Actualizaciones").into(),
+                                            if has_update_now { "NEW".into() } else { "".into() },
+                                            true,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v_updates.update(cx, |this, cx| {
+                                                    this.modal_standalone = false;
+                                                    this.active_modal = Some(ActiveModal::WhatsNew);
+                                                    this.check_for_updates(false, cx);
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_item(
                                             "opt-accessibility",
                                             Some(ActiveModal::Accessibility),
                                             LucideIconName::Eye,
@@ -1024,111 +1001,22 @@ impl AgentCockpitApp {
                                                 });
                                             }),
                                         ))
-                                        .child(group_header(
-                                            "grp-toggles-hdr",
-                                            "toggles",
-                                            LucideIconName::SlidersHorizontal,
-                                            crate::i18n::tr(ui_language, "Quick toggles", "Ajustes rápidos").into(),
-                                            if toggles_on_count > 0 {
-                                                format!("{toggles_on_count} ON")
-                                            } else {
-                                                String::new()
-                                            },
-                                            toggles_on_count > 0,
-                                        ))
-                                        .when(!collapsed_groups.contains("toggles"), |sub| {
+                                        .child({
                                             let peer_for_click = gm_peer_name.clone();
                                             let gm_label = if game_mode_now && has_peer_now {
                                                 format!(
                                                     "{} · {gm_peer_name}",
-                                                    crate::i18n::tr(ui_language, "Game Mode", "Modo Juego")
+                                                    crate::i18n::tr(ui_language, "Game Mode · remote AI", "Modo Juego · IA remota")
                                                 )
                                             } else {
-                                                crate::i18n::tr(ui_language, "Game Mode", "Modo Juego").to_string()
+                                                crate::i18n::tr(ui_language, "Game Mode · remote AI", "Modo Juego · IA remota").to_string()
                                             };
                                             let gm_badge = if has_peer_now {
                                                 if game_mode_now { "ON".to_string() } else { "OFF".to_string() }
                                             } else {
                                                 crate::i18n::tr(ui_language, "Pair", "Emparejar").to_string()
                                             };
-                                            sub.child(
-                                                inset_group_box()
-                                                    .child(menu_item(
-                                                        "opt-enter-behavior",
-                                                        None,
-                                                        LucideIconName::Send,
-                                                        crate::i18n::tr(ui_language, "Enter key", "Tecla Enter").into(),
-                                                        if enter_newline_now {
-                                                            if cfg!(target_os = "macos") {
-                                                                "⌘↵".into()
-                                                            } else {
-                                                                "Ctrl+↵".into()
-                                                            }
-                                                        } else {
-                                                            crate::i18n::tr(ui_language, "Send", "Enviar").into()
-                                                        },
-                                                        false,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_enter.update(cx, |this, cx| {
-                                                                this.set_enter_starts_new_line(
-                                                                    !this.enter_starts_new_line,
-                                                                    cx,
-                                                                );
-                                                            });
-                                                        }),
-                                                    ))
-                                                    .when(is_code_space, |col| {
-                                                        col.child(menu_item(
-                                                            "opt-lean-mcp",
-                                                            None,
-                                                            LucideIconName::Zap,
-                                                            crate::i18n::tr(ui_language, "Lean MCP", "MCP ligero").into(),
-                                                            if lean_mcp_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_lean.update(cx, |this, cx| {
-                                                                    this.lean_mcp = !this.lean_mcp;
-                                                                    this.save_workspace_snapshot();
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-code-mode",
-                                                            None,
-                                                            LucideIconName::Terminal,
-                                                            crate::i18n::tr(ui_language, "Code Mode", "Code Mode").into(),
-                                                            if codemode_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_codemode.update(cx, |this, cx| {
-                                                                    this.toggle_codemode(cx);
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-worktree",
-                                                            None,
-                                                            LucideIconName::FolderOpen,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Isolate next chat",
-                                                                "Aislar próximo chat",
-                                                            )
-                                                            .into(),
-                                                            if wt_isolate_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_wt.update(cx, |this, cx| {
-                                                                    this.isolate_next_chat_worktree =
-                                                                        !this.isolate_next_chat_worktree;
-                                                                    this.save_workspace_snapshot();
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                    })
-                                                    .child(menu_item(
+                                            menu_item(
                                                         "opt-game-mode",
                                                         if has_peer_now {
                                                             None
@@ -1173,7 +1061,6 @@ impl AgentCockpitApp {
                                                                 cx.notify();
                                                             });
                                                         }),
-                                                    )),
                                             )
                                         })
                                         .child(group_header(
@@ -1181,14 +1068,12 @@ impl AgentCockpitApp {
                                             "about",
                                             LucideIconName::Sparkles,
                                             crate::i18n::tr(ui_language, "Advanced & help", "Avanzado y ayuda").into(),
-                                            if has_update_now {
-                                                "NEW".into()
-                                            } else if bug_count > 0 {
+                                            if bug_count > 0 {
                                                 format!("{bug_count}")
                                             } else {
                                                 String::new()
                                             },
-                                            has_update_now,
+                                            false,
                                         ))
                                         .when(!collapsed_groups.contains("about"), |sub| {
                                             sub.child(
@@ -1225,21 +1110,6 @@ impl AgentCockpitApp {
                                                             }),
                                                         ))
                                                     })
-                                                    .child(menu_item(
-                                                        "opt-whats-new",
-                                                        Some(ActiveModal::WhatsNew),
-                                                        LucideIconName::Sparkles,
-                                                        crate::i18n::tr(ui_language, "What's new", "Novedades").into(),
-                                                        "".into(),
-                                                        true,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_news.update(cx, |this, cx| {
-                                                                this.modal_standalone = false;
-                                                                this.active_modal = Some(ActiveModal::WhatsNew);
-                                                                cx.notify();
-                                                            });
-                                                        }),
-                                                    ))
                                                     .child(menu_item(
                                                         "opt-bug-report",
                                                         Some(ActiveModal::BugReport),
@@ -1317,14 +1187,14 @@ mod tests {
 
     #[test]
     fn sidebar_menu_primary_sections_open_and_secondary_subgroups_collapsed_by_default() {
-        let collapsed: HashSet<&'static str> = HashSet::from(["inboxes", "toggles", "about"]);
+        let collapsed: HashSet<&'static str> = HashSet::from(["inboxes", "about"]);
         for primary in ["account", "ai", "workspace", "system"] {
             assert!(
                 !collapsed.contains(primary),
                 "primary section `{primary}` must be open by default"
             );
         }
-        for secondary in ["inboxes", "toggles", "about"] {
+        for secondary in ["inboxes", "about"] {
             assert!(
                 collapsed.contains(secondary),
                 "secondary subgroup `{secondary}` should default collapsed to keep the menu compact"

@@ -318,7 +318,7 @@ impl AgentCockpitApp {
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.subagent_view = None;
+                    this.set_active_subagent_view(None);
                     this.right_panel_menu_open = true;
                     cx.notify();
                 }))
@@ -418,7 +418,7 @@ impl AgentCockpitApp {
                                 .cursor_pointer()
                                 .tooltip(move |w, cx| make_wrapped_tooltip(tab_tip.clone(), w, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.subagent_view = Some(rid.clone());
+                                    this.set_active_subagent_view(Some(rid.clone()));
                                     cx.notify();
                                 }))
                                 .child(crate::usage_ring::provider_mark_for_model(pk, &ps.model, p_rgb, 11.))
@@ -581,4 +581,250 @@ impl AgentCockpitApp {
             })
     }
 
+    pub(in crate::app) fn has_other_right_panel_open(&self) -> bool {
+        self.right_panel_menu_open
+            || self.right_panel_terminal_open
+            || self.right_panel_preview_open
+            || self.right_panel_roblox_open
+            || self.right_panel_changes_open
+            || self.right_panel_media_open
+    }
+
+    pub(in crate::app) fn active_subagent_session(
+        &self,
+    ) -> Option<&orchestrator_runtime::coordination::ActiveSession> {
+        if self.project_hub_dir.is_some() {
+            return None;
+        }
+        let active_tid = self.active_thread?.to_string();
+        let run_id = self.subagent_view.as_deref()?;
+        let session = self.subagent_cache.get(run_id)?;
+        (session.thread_id == active_tid).then_some(session)
+    }
+
+    pub(in crate::app) fn set_active_subagent_view(&mut self, run_id: Option<String>) {
+        self.subagent_view = run_id.clone();
+        if let Some(tid) = self.active_thread {
+            match run_id {
+                Some(rid) => {
+                    self.subagent_views.insert(tid, rid);
+                }
+                None => {
+                    self.subagent_views.remove(&tid);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn switch_subagent_owner(&mut self) {
+        let prev_tid = self.rendered_thread;
+        let retain_prev = prev_tid
+            .is_some_and(|id| self.threads.iter().any(|t| t.id == id && !t.is_trashed()));
+        let other_panel_open = self.has_other_right_panel_open();
+        let (next_view, next_open) = resolve_subagent_panel_switch(
+            prev_tid,
+            self.active_thread,
+            retain_prev,
+            self.project_hub_dir.is_some(),
+            self.right_panel_open,
+            other_panel_open,
+            self.subagent_view.as_deref(),
+            &mut self.subagent_views,
+            &self.subagent_cache,
+        );
+        self.subagent_view = next_view;
+        self.right_panel_open = next_open;
+    }
+
+    pub(in crate::app) fn sync_subagent_panel_visibility(&mut self) {
+        if !self.has_other_right_panel_open()
+            && self.subagent_view.is_some()
+            && self.active_subagent_session().is_none()
+        {
+            self.subagent_view = None;
+            if self.right_panel_open {
+                self.right_panel_open = false;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn resolve_subagent_panel_switch(
+    prev_tid: Option<ThreadId>,
+    next_tid: Option<ThreadId>,
+    retain_prev: bool,
+    hub_active: bool,
+    right_panel_open: bool,
+    other_panel_open: bool,
+    current_view: Option<&str>,
+    saved_views: &mut HashMap<ThreadId, String>,
+    cache: &HashMap<String, orchestrator_runtime::coordination::ActiveSession>,
+) -> (Option<String>, bool) {
+    let was_viewing_subagent = right_panel_open && !other_panel_open && current_view.is_some();
+
+    if let Some(prev) = prev_tid {
+        if retain_prev && was_viewing_subagent {
+            if let Some(rid) = current_view
+                && cache
+                    .get(rid)
+                    .is_some_and(|s| s.thread_id == prev.to_string())
+            {
+                saved_views.insert(prev, rid.to_string());
+            }
+        } else {
+            saved_views.remove(&prev);
+        }
+    }
+
+    if let Some(next) = next_tid
+        && !hub_active
+        && !other_panel_open
+        && let Some(saved_rid) = saved_views.get(&next).cloned()
+        && cache
+            .get(&saved_rid)
+            .is_some_and(|s| s.thread_id == next.to_string())
+    {
+        return (Some(saved_rid), true);
+    }
+
+    let next_open = if was_viewing_subagent {
+        false
+    } else {
+        right_panel_open
+    };
+    (None, next_open)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchestrator_runtime::coordination::ActiveSession;
+
+    fn mock_session(run_id: &str, thread_id: ThreadId) -> ActiveSession {
+        ActiveSession {
+            run_id: run_id.to_string(),
+            thread_id: thread_id.to_string(),
+            parent_run: None,
+            pid: 1,
+            engine: "Codex".to_string(),
+            model: "gpt-5".to_string(),
+            working_dir: PathBuf::from("."),
+            title: "Task".to_string(),
+            status: "Trabajando".to_string(),
+            active_files: Vec::new(),
+            modified_files: Vec::new(),
+            activity: Vec::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            result_preview: None,
+            started_at: 100,
+            heartbeat_at: 105,
+        }
+    }
+
+    #[test]
+    fn switching_to_chat_without_subagents_closes_subagent_panel() {
+        let chat_a = ThreadId::new();
+        let chat_b = ThreadId::new();
+        let mut cache = HashMap::new();
+        cache.insert("run-a".to_string(), mock_session("run-a", chat_a));
+        let mut saved = HashMap::new();
+
+        let (view, open) = resolve_subagent_panel_switch(
+            Some(chat_a),
+            Some(chat_b),
+            true,
+            false,
+            true,
+            false,
+            Some("run-a"),
+            &mut saved,
+            &cache,
+        );
+        assert_eq!(view, None);
+        assert!(!open);
+        assert_eq!(saved.get(&chat_a).map(String::as_str), Some("run-a"));
+
+        // Returning to chat_a restores its subagent panel.
+        let (view_back, open_back) = resolve_subagent_panel_switch(
+            Some(chat_b),
+            Some(chat_a),
+            true,
+            false,
+            open,
+            false,
+            view.as_deref(),
+            &mut saved,
+            &cache,
+        );
+        assert_eq!(view_back.as_deref(), Some("run-a"));
+        assert!(open_back);
+    }
+
+    #[test]
+    fn switching_between_chats_shows_each_chats_own_subagent() {
+        let chat_a = ThreadId::new();
+        let chat_b = ThreadId::new();
+        let mut cache = HashMap::new();
+        cache.insert("run-a".to_string(), mock_session("run-a", chat_a));
+        cache.insert("run-b".to_string(), mock_session("run-b", chat_b));
+        let mut saved = HashMap::new();
+        saved.insert(chat_b, "run-b".to_string());
+
+        let (view, open) = resolve_subagent_panel_switch(
+            Some(chat_a),
+            Some(chat_b),
+            true,
+            false,
+            true,
+            false,
+            Some("run-a"),
+            &mut saved,
+            &cache,
+        );
+        assert_eq!(view.as_deref(), Some("run-b"));
+        assert!(open);
+        assert_eq!(saved.get(&chat_a).map(String::as_str), Some("run-a"));
+    }
+
+    #[test]
+    fn switching_never_closes_other_right_panels_or_leaks_across_hub() {
+        let chat_a = ThreadId::new();
+        let chat_b = ThreadId::new();
+        let mut cache = HashMap::new();
+        cache.insert("run-a".to_string(), mock_session("run-a", chat_a));
+        let mut saved = HashMap::new();
+        saved.insert(chat_a, "run-a".to_string());
+
+        // Other panel open (e.g. terminal/changes) stays open and is not replaced by subagent.
+        let (view, open) = resolve_subagent_panel_switch(
+            Some(chat_b),
+            Some(chat_a),
+            true,
+            false,
+            true,
+            true,
+            None,
+            &mut saved,
+            &cache,
+        );
+        assert_eq!(view, None);
+        assert!(open);
+
+        // Project hub never displays a chat's subagent panel.
+        let (hub_view, hub_open) = resolve_subagent_panel_switch(
+            Some(chat_a),
+            Some(chat_a),
+            true,
+            true,
+            true,
+            false,
+            Some("run-a"),
+            &mut saved,
+            &cache,
+        );
+        assert_eq!(hub_view, None);
+        assert!(!hub_open);
+    }
 }

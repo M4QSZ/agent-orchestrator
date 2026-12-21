@@ -298,7 +298,7 @@ impl AgentCockpitApp {
             })
     }
 
-    pub(in crate::app) fn render_skills_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_skills_modal(&self, available: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
@@ -359,14 +359,15 @@ impl AgentCockpitApp {
         }
 
         // Quick-need chips so users discover skills by intent in 1 click.
-        let quick_needs: &[(&str, &str)] = &[
+        let quick_needs: Vec<_> = [
             ("reducir tokens", "save tokens"),
             ("planificar", "plan"),
             ("revisar bug", "review qa"),
             ("diseño web", "web design"),
-            ("git pr", "git pr"),
-            ("negocio", "business"),
-        ];
+        ].into_iter()
+            .map(|(es, en)| if lang == crate::i18n::UiLanguage::En { en } else { es })
+            .filter(|q| self.skills.iter().any(|s| skill_matches_need_query(s, q)))
+            .collect();
 
         // Group filtered skills by section (preserving canonical category order).
         let mut sections: Vec<(&'static str, Vec<&SkillInfo>)> = Vec::new();
@@ -403,32 +404,16 @@ impl AgentCockpitApp {
             }
         }
 
+        let picker = self.modal_standalone;
         let mut row_idx: usize = 0;
 
         v_flex()
             .gap_3()
-            // Top bar: concise notice + create/import actions
-            .child(
+            .when_some(self.skill_notice.clone(), |col, notice| {
+                col.child(div().text_xs().text_color(muted).child(notice))
+            })
+            .when(!picker, |col| col.child(
                 h_flex()
-                    .justify_between()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(ui_px(200.))
-                            .text_xs()
-                            .text_color(muted)
-                            .child(self.skill_notice.clone().unwrap_or_else(|| {
-                                crate::i18n::tr(
-                                    lang,
-                                    "Click any skill to insert /command into the chat, or pin it to keep it active.",
-                                    "Haz clic en una skill para insertar /comando en el chat, o fíjala para mantenerla activa.",
-                                )
-                                .into()
-                            })),
-                    )
                     .child(
                         h_flex()
                             .gap_1p5()
@@ -502,7 +487,7 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|_, _, _, _| skills::open_skills_folder())),
                             ),
                     ),
-            )
+            ))
             // Search box by need + quick-need pills
             .child(
                 v_flex()
@@ -518,7 +503,17 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .child(Input::new(&self.skill_search_input).cleanable(true)),
                             )
-                            .when(has_query, |row| {
+                            .when(picker, |row| row.child(
+                                Button::new("skill-manage")
+                                    .small().ghost().icon(LucideIconName::SlidersHorizontal)
+                                    .tooltip(crate::i18n::tr(lang, "Manage skills", "Gestionar skills"))
+                                    .accessibility_label(crate::i18n::tr(lang, "Manage skills", "Gestionar skills"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal_standalone = false;
+                                        cx.notify();
+                                    }))
+                            ))
+                            .when(has_query && available >= 440., |row| {
                                 row.child(
                                     div()
                                         .text_size(ui_px(10.5))
@@ -532,7 +527,7 @@ impl AgentCockpitApp {
                                 )
                             }),
                     )
-                    .child(
+                    .when(available >= 360. && !quick_needs.is_empty() && !has_query && active_filter.is_none(), |col| col.child(
                         h_flex()
                             .w_full()
                             .flex_wrap()
@@ -545,9 +540,7 @@ impl AgentCockpitApp {
                                     .pr_1()
                                     .child(crate::i18n::tr(lang, "Try:", "Prueba:")),
                             )
-                            .children(quick_needs.iter().enumerate().map(|(qix, (es, en))| {
-                                let label = if lang == crate::i18n::UiLanguage::En { *en } else { *es };
-                                let is_cur = query.eq_ignore_ascii_case(label);
+                            .children(quick_needs.into_iter().enumerate().map(|(qix, label)| {
                                 div()
                                     .id(("m-skill-need-chip", qix))
                                     .px_2()
@@ -555,24 +548,23 @@ impl AgentCockpitApp {
                                     .rounded_full()
                                     .cursor_pointer()
                                     .border_1()
-                                    .border_color(if is_cur { pal.row_active_border } else { pal.hairline })
-                                    .bg(if is_cur { pal.pill_active_bg } else { pal.pill_bg })
+                                    .border_color(pal.hairline)
+                                    .bg(pal.pill_bg)
                                     .text_size(ui_px(10.))
-                                    .text_color(if is_cur { fg } else { muted })
+                                    .text_color(muted)
                                     .hover(move |s| s.bg(row_hover).text_color(fg))
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        let next = if is_cur { "" } else { label };
                                         this.skill_search_input.update(cx, |s, cx| {
-                                            s.set_value(next, window, cx);
+                                            s.set_value(label, window, cx);
                                         });
                                         this.skill_filter_category = None;
                                         cx.notify();
                                     }))
                                     .child(label)
                             })),
-                    ),
+                    ))
             )
-            // Category pills (same compact domain aesthetic as the composer popover)
+            // Category counts follow the current search.
             .child(
                 h_flex()
                     .w_full()
@@ -584,7 +576,7 @@ impl AgentCockpitApp {
                             .id(("m-skill-cat-pill", cix))
                             .items_center()
                             .gap_1()
-                            .px_2p5()
+                            .px_2()
                             .py(ui_px(4.))
                             .rounded_full()
                             .cursor_pointer()
@@ -613,7 +605,7 @@ impl AgentCockpitApp {
                     })),
             )
             // Create new skill collapsible form
-            .when(self.show_new_skill_form, |col| {
+            .when(!picker && self.show_new_skill_form, |col| {
                 col.child(
                     v_flex()
                         .p_3()
@@ -669,8 +661,8 @@ impl AgentCockpitApp {
                         } else {
                             crate::i18n::tr(
                                 lang,
-                                "No skills in this section yet. Create or import a SKILL.md folder above.",
-                                "No hay skills en esta sección aún. Crea o importa una carpeta SKILL.md arriba.",
+                                "No skills here yet. Open Manage skills to add one.",
+                                "No hay skills aquí. Puedes añadirlas desde Gestionar skills.",
                             )
                         }),
                 )
@@ -694,7 +686,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .pt_1()
                             .child(modal_section_label(sec_title, muted))
-                            .when(!sec_sub.is_empty(), |row| {
+                            .when(!picker && !sec_sub.is_empty(), |row| {
                                 row.child(
                                     div()
                                         .text_size(ui_px(10.5))
@@ -703,7 +695,8 @@ impl AgentCockpitApp {
                                 )
                             }),
                     )
-                    .children(items.into_iter().map(|s| {
+                    .child(div().w_full().grid().grid_cols(skill_columns(available)).gap_2()
+                        .children(items.into_iter().map(|s| {
                         let ix = row_idx;
                         row_idx += 1;
                         let name = s.name.clone();
@@ -711,115 +704,58 @@ impl AgentCockpitApp {
                         let pinned = pinned_in_chat
                             .iter()
                             .any(|n| n.eq_ignore_ascii_case(&name));
-                        let badge = if s.source == "Cockpit" {
-                            skill_category_label(s.category, lang)
+                        let desc = if s.description.trim().is_empty() {
+                            crate::i18n::tr(lang, "Reusable instruction", "Instrucción reutilizable").to_owned()
                         } else {
-                            s.source
+                            s.description.split_whitespace().collect::<Vec<_>>().join(" ")
                         };
-                        h_flex()
-                            .id(("m-skill-row", ix))
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .gap_2p5()
-                            .items_center()
+                        let detail = format!("/{} · {}\n{}", name, s.source, desc);
+                        let icon = match s.category {
+                            "Equipo" => LucideIconName::Users,
+                            "Creativo" => LucideIconName::Palette,
+                            "Código" => LucideIconName::Terminal,
+                            "Personal" => LucideIconName::User,
+                            "Negocio" => LucideIconName::FileText,
+                            _ => LucideIconName::Sparkles,
+                        };
+                        let pin_tip = if pinned {
+                            crate::i18n::tr(lang, "Unpin from chat", "Desfijar del chat")
+                        } else {
+                            crate::i18n::tr(lang, "Pin to this chat", "Fijar en este chat")
+                        };
+                        cockpit_button::keyboard_button(
+                            v_flex().id(("m-skill-row", ix)), format!("/{name}"))
+                            .min_w_0().overflow_hidden()
+                            .px_2p5().py_2().gap_1()
                             .rounded(crate::theme::radius::control())
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if pinned { pal.row_active_border } else { pal.hairline })
+                            .cursor_pointer().border_1()
+                            .border_color(if pinned { primary } else { gpui::rgb_to_hsla(pal.hairline) })
                             .bg(if pinned { pal.row_active } else { surface })
-                            .hover(move |st| st.bg(row_hover))
+                            .hover(move |st| st.bg(row_hover).border_color(primary))
+                            .tooltip(move |w, cx| make_wrapped_tooltip(detail.clone(), w, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.active_modal = None;
                                 this.apply_autocomplete_token(format!("/{name}"), window, cx);
                             }))
-                            .child(
-                                Icon::new(LucideIconName::Sparkles)
-                                    .size(ui_px(13.))
-                                    .flex_shrink_0()
-                                    .text_color(if pinned { primary } else { muted }),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(format!("/{}", s.name)),
-                                            )
-                                            .child(menu_pill_badge(
-                                                badge,
-                                                pinned,
-                                                false,
-                                                is_dark,
-                                                fg,
-                                                muted,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .line_height(ui_px(15.5))
-                                            .text_color(muted)
-                                            .whitespace_normal()
-                                            .child(if s.description.is_empty() {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Reusable skill instruction.",
-                                                    "Instrucción de skill reutilizable.",
-                                                )
-                                                .to_string()
-                                            } else {
-                                                s.description.clone()
-                                            }),
-                                    ),
-                            )
-                            .when(can_pin, |row| {
-                                row.child(
-                                    div()
-                                        .id(("modal-pin-skill", ix))
-                                        .flex_shrink_0()
-                                        .px_2()
-                                        .py(ui_px(3.))
-                                        .rounded_full()
-                                        .cursor_pointer()
-                                        .text_size(ui_px(10.5))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .bg(if pinned { pal.pill_active_bg } else { pal.pill_bg })
-                                        .text_color(if pinned { primary } else { muted })
-                                        .hover(move |st| st.text_color(fg))
-                                        .tooltip(move |w, cx| {
-                                            make_wrapped_tooltip(
-                                                if pinned {
-                                                    crate::i18n::tr(lang, "Unpin from chat", "Desfijar del chat")
-                                                } else {
-                                                    crate::i18n::tr(lang, "Pin to this chat", "Fijar en este chat")
-                                                }
-                                                .into(),
-                                                w,
-                                                cx,
-                                            )
-                                        })
+                            .child(h_flex().w_full().min_w_0().items_center().gap_1p5()
+                                .child(Icon::new(icon).size(ui_px(14.)).flex_shrink_0().text_color(muted))
+                                .child(div().flex_1().min_w_0().truncate().text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                                    .child(format!("/{}", s.name)))
+                                .when(can_pin, |row| row.child(
+                                    Button::new(("modal-pin-skill", ix))
+                                        .xsmall().ghost().rounded_full()
+                                        .accessibility_label(pin_tip).tooltip(pin_tip)
+                                        .child(Icon::new(LucideIconName::Pin).size(ui_px(13.))
+                                            .text_color(if pinned { primary } else { muted }))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.toggle_pin_skill_in_active_thread(&pin_name, !pinned, cx);
                                         }))
-                                        .child(if pinned {
-                                            crate::i18n::tr(lang, "Pinned", "Fija")
-                                        } else {
-                                            crate::i18n::tr(lang, "Pin", "Fijar")
-                                        }),
-                                )
-                            })
-                    }))
+                                )))
+                            .child(div().text_size(ui_px(11.)).line_height(ui_px(15.))
+                                .text_color(muted).truncate().child(desc))
+                    })))
             }))
     }
 
@@ -883,6 +819,10 @@ impl AgentCockpitApp {
             )
     }
 
+}
+
+fn skill_columns(available: f32) -> u16 {
+    if available >= 720. { 3 } else if available >= 470. { 2 } else { 1 }
 }
 
 fn skill_category_label(cat: &'static str, lang: crate::i18n::UiLanguage) -> &'static str {
@@ -1103,6 +1043,13 @@ pub(in crate::app) fn skill_matches_need_query(skill: &SkillInfo, raw_query: &st
 #[cfg(test)]
 mod skill_search_tests {
     use super::*;
+
+    #[test]
+    fn skill_grid_adapts_to_content_width() {
+        assert_eq!(skill_columns(360.), 1);
+        assert_eq!(skill_columns(578.), 2);
+        assert_eq!(skill_columns(750.), 3);
+    }
 
     fn mk_skill(name: &str, desc: &str, cat: &'static str) -> SkillInfo {
         SkillInfo {

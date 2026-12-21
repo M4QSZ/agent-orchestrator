@@ -247,6 +247,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) subagent_cache: HashMap<String, orchestrator_runtime::coordination::ActiveSession>,
     /// Sub-agent shown in the right panel (run_id).
     pub(in crate::app) subagent_view: Option<String>,
+    pub(in crate::app) subagent_views: HashMap<ThreadId, String>,
     pub(in crate::app) turn_run_ids: HashMap<usize, String>,
     pub(in crate::app) command_output: String,
     pub(in crate::app) compact_busy: bool,

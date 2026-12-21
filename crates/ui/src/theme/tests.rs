@@ -338,3 +338,20 @@ fn simulated_glass_panels_adapt_to_dark_and_light_theme_hues_without_white_wash(
     assert_ne!(tday.glass_composer_bg(), latte.glass_composer_bg());
     assert_ne!(tday.glass_composer_border(), latte.glass_composer_border());
 }
+
+#[test]
+fn menu_tint_preserves_opacity_and_respects_contrast() {
+    for contrast in [false, true] {
+        for glass in [false, true] {
+            let pal = ActivePalette::from_preset_full(ThemePreset::SuiteCockpit, false, contrast, glass, 72);
+            let base = pal.glass_surface(pal.popover, 0.90);
+            let menu = pal.menu_surface();
+            assert_eq!(menu.alpha, base.alpha);
+            if contrast || !glass {
+                assert_eq!(menu, base);
+            } else {
+                assert_ne!(menu, base);
+            }
+        }
+    }
+}

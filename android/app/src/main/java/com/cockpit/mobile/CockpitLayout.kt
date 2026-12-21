@@ -214,7 +214,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
     )
     val composerCard = column().apply {
-        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 22)
+        background = liquidGlassSurface(CockpitTheme.card, radiusDp = 22)
         setPadding(dp(14), dp(8), dp(10), dp(8))
     }
     input = EditText(this).apply {

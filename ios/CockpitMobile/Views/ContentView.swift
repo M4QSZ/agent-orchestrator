@@ -60,7 +60,7 @@ struct ContentView: View {
                 }
 
                 if store.showDrawer {
-                    Color.black.opacity(0.60)
+                    Color.black.opacity(0.28)
                         .accessibilityHidden(true)
                         .ignoresSafeArea()
                         .onTapGesture { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = false } }

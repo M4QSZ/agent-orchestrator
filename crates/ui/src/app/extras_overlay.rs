@@ -203,7 +203,7 @@ impl AgentCockpitApp {
             ),
             ActiveModal::Skills => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Skills (/commands)", "Skills (/comandos)").into(),
+                crate::i18n::tr(lang, "Skills", "Skills").into(),
             ),
             ActiveModal::Models => (
                 LucideIconName::SlidersHorizontal,
@@ -336,7 +336,7 @@ impl AgentCockpitApp {
             ),
             ActiveModal::WhatsNew => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit").into(),
+                crate::i18n::tr(lang, "Updates & what's new", "Actualizaciones y novedades").into(),
             ),
             ActiveModal::ChatRules => (
                 LucideIconName::Pin,
@@ -365,7 +365,9 @@ impl AgentCockpitApp {
         let compact_hub = show_hub_sidebar && self.last_viewport_w < HUB_INLINE_WIDTH;
         let menu_visible = compact_hub && self.compact_modal_menu_open;
         let rail = inline_rail_width(show_hub_sidebar, self.last_viewport_w, self.modal_rail_collapsed);
-        let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules && !show_hub_sidebar {
+        let (modal_max_w, modal_max_h) = if modal == ActiveModal::Skills && !show_hub_sidebar {
+            (620.0, 510.0)
+        } else if modal == ActiveModal::ChatRules && !show_hub_sidebar {
             let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
             (540.0, 218.0 + rows * 52.0)
         } else if modal == ActiveModal::Drafts && !show_hub_sidebar {
@@ -667,7 +669,7 @@ impl AgentCockpitApp {
                                             .pb(ui_px(28.))
                                             .child(match modal {
                                                 ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
-                                                ActiveModal::Skills => self.render_skills_modal(cx).into_any_element(),
+                                                ActiveModal::Skills => self.render_skills_modal((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42., cx).into_any_element(),
                                                 ActiveModal::Models => self.render_models_modal(cx).into_any_element(),
                                                 ActiveModal::Changes => self.render_changes_modal(cx).into_any_element(),
                                                 ActiveModal::Accounts => self.render_accounts_modal(cx).into_any_element(),

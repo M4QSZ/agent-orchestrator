@@ -595,7 +595,7 @@ impl AgentCockpitApp {
         let showing_browser = !self.right_panel_menu_open
             && self.right_panel_preview_open
             && !self.right_panel_terminal_open
-            && self.subagent_view.is_none();
+            && self.active_subagent_session().is_none();
         // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
         let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
@@ -611,8 +611,8 @@ impl AgentCockpitApp {
             theme_pal.glass_panel_border()
         };
         let inner = if self.right_panel_menu_open {
-            self.render_right_panel_menu(is_fullscreen, cx).into_any_element()
-        } else if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
+            self.render_right_panel_menu(cx).into_any_element()
+        } else if let Some(session) = self.active_subagent_session() {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {
             self.render_terminal_panel(cx).into_any_element()

@@ -5,8 +5,8 @@ pub(super) const LABEL: &str = "Persistent · Continuar";
 const LIMIT: u8 = 6;
 const WAIT_BACKOFF_SECS: u64 = 45;
 const STALL_BACKOFF_SECS: u64 = 30;
-const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
-const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Resume silently from the last verified step; wait for builds/tests/subagents inside this turn. Record progress only in the task plan; emit visible chat text ONLY when all tasks are done (final summary) or on a real blocker ([WORK_BLOCKED]).";
+const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter, and never emit placeholder text like 'blank', '(blank)', or '.'); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
+const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Resume silently from the last verified step; wait for builds/tests/subagents inside this turn. Record progress only in the task plan; emit visible chat text ONLY when all tasks are done (final summary) or on a real blocker ([WORK_BLOCKED]); never emit placeholder text like 'blank'.";
 
 pub(super) struct Progress {
     run: AgentId,
@@ -57,6 +57,88 @@ pub(super) fn strip_all_continue_markers(text: &str) -> Option<(String, bool)> {
     }
     let cleaned = kept.join("\n").trim_end().to_string();
     Some((cleaned, ended_with_marker))
+}
+
+fn is_silent_placeholder_line(line: &str) -> bool {
+    matches!(
+        line.trim().to_ascii_lowercase().as_str(),
+        "blank" | "(blank)" | "[blank]" | "<blank>"
+    )
+}
+
+fn strip_silent_placeholders_inner(text: &str, only_terminated: bool) -> Option<String> {
+    if !text
+        .as_bytes()
+        .windows(5)
+        .any(|w| w.eq_ignore_ascii_case(b"blank"))
+    {
+        return None;
+    }
+    let (body, tail) = if only_terminated {
+        match text.rfind('\n') {
+            Some(pos) => (&text[..=pos], &text[pos + 1..]),
+            None => return None,
+        }
+    } else {
+        (text, "")
+    };
+    let mut in_fence = false;
+    let mut removed = false;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            kept.push(line);
+            continue;
+        }
+        if !in_fence && is_silent_placeholder_line(line) {
+            removed = true;
+            continue;
+        }
+        kept.push(line);
+    }
+    if !removed {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut blank_run = 0usize;
+    for line in kept {
+        if line.trim().is_empty() {
+            if out.is_empty() {
+                continue;
+            }
+            blank_run += 1;
+            if blank_run <= 1 {
+                out.push('\n');
+            }
+        } else {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            blank_run = 0;
+            out.push_str(line);
+        }
+    }
+    if only_terminated && !out.is_empty() && body.ends_with('\n') {
+        out.push('\n');
+    }
+    if !tail.is_empty() {
+        out.push_str(tail);
+    }
+    Some(out)
+}
+
+/// Strips standalone silent-turn placeholder lines (`blank`, `(blank)`, `[blank]`, `<blank>`)
+/// emitted by some models when instructed to stay silent between tool calls.
+pub(in crate::app) fn strip_silent_placeholder_lines(text: &str) -> Option<String> {
+    strip_silent_placeholders_inner(text, false)
+}
+
+/// Streaming-safe variant: only strips placeholder lines already terminated by `\n`,
+/// avoiding partial-token false positives (e.g. `"blank"` + `"et"`).
+pub(in crate::app) fn strip_completed_silent_placeholder_lines(text: &str) -> Option<String> {
+    strip_silent_placeholders_inner(text, true)
 }
 
 fn looks_like_wait_only(text: &str, has_file_changes: bool) -> bool {
@@ -275,9 +357,9 @@ impl AgentCockpitApp {
         let model = self.thread_model(id);
         let effort = routing::thread_effort(th);
         let prompt_text = if delay_secs > 0 {
-            "Continue silently from the last verified step. Wait for any running builds, tests, or subagents inside this turn (e.g., delegate_status with wait_secs) instead of ending early. Record progress only in the task plan; emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]."
+            "Continue silently from the last verified step. Wait for any running builds, tests, or subagents inside this turn (e.g., delegate_status with wait_secs) instead of ending early. Record progress only in the task plan; emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]; never emit placeholder text like 'blank'."
         } else {
-            "Continue silently from the last verified step. Finish pending work within scope, verify results and update the task plan. Emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]."
+            "Continue silently from the last verified step. Finish pending work within scope, verify results and update the task plan. Emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]; never emit placeholder text like 'blank'."
         };
         let th = self.threads.iter_mut().find(|t| t.id == id).unwrap();
         if delay_secs > 0 {
@@ -387,5 +469,29 @@ mod tests {
             true
         ));
         assert!(INSTRUCTIONS_CONTINUATION.len() < INSTRUCTIONS.len() / 2);
+    }
+
+    #[test]
+    fn strips_silent_blank_placeholders_without_breaking_code_or_prose() {
+        let noisy = "\n\n\n\n\n\n\nblank\n\n\nblank\n\n\n(blank)\n\nPlan N13–N19 completado.\n\n- Leave it blank.";
+        assert_eq!(
+            strip_silent_placeholder_lines(noisy).as_deref(),
+            Some("Plan N13–N19 completado.\n\n- Leave it blank.")
+        );
+        assert_eq!(
+            strip_silent_placeholder_lines("\nblank\n\nblank").as_deref(),
+            Some("")
+        );
+        let fenced = "```\nblank\n```\nblank\nListo.";
+        assert_eq!(
+            strip_silent_placeholder_lines(fenced).as_deref(),
+            Some("```\nblank\n```\nListo.")
+        );
+        // Streaming-safe variant does not touch an unterminated trailing token.
+        assert_eq!(strip_completed_silent_placeholder_lines("blank"), None);
+        assert_eq!(
+            strip_completed_silent_placeholder_lines("\nblank\nPlan").as_deref(),
+            Some("Plan")
+        );
     }
 }

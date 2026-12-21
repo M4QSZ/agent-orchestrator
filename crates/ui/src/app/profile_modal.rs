@@ -300,8 +300,8 @@ impl AgentCockpitApp {
             ProfileSection::PrivacyApp => (
                 crate::i18n::t("Privacy & App", "Privacidad y Aplicación"),
                 crate::i18n::t(
-                    "Transparent telemetry controls and automatic Cockpit updates.",
-                    "Control de telemetría transparente y actualizaciones automáticas de Cockpit.",
+                    "Enter key, delete confirmations and transparent telemetry.",
+                    "Tecla Enter, confirmaciones al borrar y telemetría transparente.",
                 ),
             ),
         };
@@ -533,6 +533,13 @@ impl AgentCockpitApp {
                 .w_full()
                 .gap_3()
                 .child(self.render_cloud_session_card(false, cx))
+                .child(Button::new("profile-devices")
+                    .small()
+                    .icon(LucideIconName::Monitor)
+                    .label(crate::i18n::t("Devices & QR", "Equipos y QR"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_equipos(remote_view::EquiposTab::Local, cx);
+                    })))
                 .into_any_element(),
             ProfileSection::AiAccounts => {
                 let engines = [
@@ -773,7 +780,6 @@ impl AgentCockpitApp {
                             "Los proyectos, chats e intercambios siempre requieren confirmación.",
                         ))))
                     .child(self.render_privacy_transparency_card(false, cx))
-                    .child(self.render_update_settings(cx))
                     .into_any_element()
             }
         };

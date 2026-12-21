@@ -140,7 +140,14 @@ impl AgentCockpitApp {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
-                    mark_md_break = !turn.markdown_text.is_empty();
+                    if let Some(cleaned) =
+                        persistence_mode::strip_silent_placeholder_lines(&turn.markdown_text)
+                    {
+                        turn.markdown_text = cleaned;
+                        turn.markdown_state = None;
+                        turn.frozen_markdown = None;
+                    }
+                    mark_md_break = !turn.markdown_text.trim().is_empty();
                     turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
                     if turn.tools.len() >= 160 {
                         turn.tools.drain(..32);

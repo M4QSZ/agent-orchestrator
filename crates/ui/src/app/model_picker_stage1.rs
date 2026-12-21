@@ -60,13 +60,13 @@ pub(in crate::app) fn codemode_toggle<V: 'static>(
     let track = if enabled { cx.theme().primary } else { muted };
     let detail = if enabled {
         crate::i18n::t(
-            "2-tool Cockpit MCP (-90% tokens · next chat)",
-            "MCP Cockpit en 2 tools (-90% tokens · próx. chat)",
+            "Use two tools instead of the full catalog in the next chat.",
+            "Reduce el catálogo a dos herramientas en el próximo chat.",
         )
     } else {
         crate::i18n::t(
             "Full Cockpit MCP tool catalog",
-            "Catálogo completo de tools Cockpit",
+            "Catálogo completo de herramientas de Cockpit",
         )
     };
     h_flex()
@@ -89,6 +89,56 @@ pub(in crate::app) fn codemode_toggle<V: 'static>(
         .child(v_flex().flex_1().min_w_0()
             .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
                 .child("Code Mode"))
+            .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
+        .child(h_flex().flex_shrink_0().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
+            .items_center().when(enabled, |row| row.justify_end())
+            .child(div().size(ui_px(14.)).rounded_full().bg(cx.theme().background)))
+        .into_any_element()
+}
+
+pub(in crate::app) fn mcp_toggle<V: 'static>(
+    cloud: bool,
+    view: Entity<AgentCockpitApp>,
+    cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let app = view.read(cx);
+    let enabled = if cloud { app.cloud_no_mcp } else { app.lean_mcp };
+    let pal = crate::theme::current_palette();
+    let muted = cx.theme().muted_foreground;
+    let track = if enabled { cx.theme().primary } else { muted };
+    let (id, title, detail) = if cloud {
+        ("effort-cloud-toggle", crate::i18n::t("Cloud without MCP", "Nube sin MCP"),
+         crate::i18n::t("Disable bridges, browser and PC control for this session.", "Desactiva puentes, navegador y control del PC en esta sesión."))
+    } else {
+        ("effort-lean-mcp-toggle", crate::i18n::t("Lean MCP", "MCP ligero"),
+         crate::i18n::t("Load fewer tools by default. Projects can override this.", "Carga menos herramientas por defecto. El proyecto puede cambiarlo."))
+    };
+    h_flex()
+        .id(id)
+        .role(gpui::Role::Button)
+        .focusable().tab_stop(true)
+        .aria_label(format!("{title} · {detail}"))
+        .aria_toggled(if enabled { gpui::Toggled::True } else { gpui::Toggled::False })
+        .focus_visible(move |s| s.bg(pal.pill_active_bg))
+        .w_full().flex_shrink_0().items_center().justify_between()
+        .gap_2().px_2().py_1p5().rounded(crate::theme::radius::control())
+        .cursor_pointer().hover(move |s| s.bg(pal.row_hover))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |app, cx| {
+                if cloud {
+                    app.cloud_no_mcp = !app.cloud_no_mcp;
+                } else {
+                    app.lean_mcp = !app.lean_mcp;
+                    app.save_workspace_snapshot();
+                }
+                cx.notify();
+            });
+            cx.notify();
+        }))
+        .child(v_flex().flex_1().min_w_0()
+            .child(div().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM)
+                .child(title))
             .child(div().text_size(ui_px(10.5)).text_color(muted).child(detail)))
         .child(h_flex().flex_shrink_0().w(ui_px(32.)).h(ui_px(18.)).p(ui_px(2.)).rounded_full().bg(track)
             .items_center().when(enabled, |row| row.justify_end())
@@ -629,7 +679,9 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                 let app = view.read(pop_cx);
                                 let count = usize::from(app.coordinating())
                                     + usize::from(app.current_persistent_mode())
-                                    + usize::from(app.is_codemode_enabled());
+                                    + usize::from(app.is_codemode_enabled())
+                                    + usize::from(app.lean_mcp)
+                                    + usize::from(app.cloud_no_mcp);
                                 let speed = app.current_speed_tier().and_then(|tier| {
                                     routing::supported_speed_tiers(cur_m.kind)
                                         .iter()
@@ -654,8 +706,8 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                 .tooltip(|w, cx| {
                                     make_wrapped_tooltip(
                                         crate::i18n::t(
-                                            "Speed, Coordinator, Persistent mode & Code Mode",
-                                            "Velocidad, Coordinador, Modo persistente y Code Mode",
+                                            "Speed, coordination, persistence and MCP",
+                                            "Velocidad, coordinación, persistencia y MCP",
                                         )
                                         .into(),
                                         w,
@@ -809,6 +861,8 @@ pub(in crate::app) fn render_model_picker_options<V: 'static>(
         )
         .child(coordinator_toggle(view.clone(), pop_cx))
         .child(persistent_mode_toggle(view.clone(), pop_cx))
-        .child(codemode_toggle(view, pop_cx))
+        .child(codemode_toggle(view.clone(), pop_cx))
+        .child(mcp_toggle(false, view.clone(), pop_cx))
+        .child(mcp_toggle(true, view, pop_cx))
         .into_any_element()
 }

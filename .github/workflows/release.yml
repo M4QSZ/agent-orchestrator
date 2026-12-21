@@ -300,22 +300,64 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Build Android APK
+      - name: Build and sign Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
         run: |
+          set -euo pipefail
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Actions secret: $var"
+              exit 1
+            fi
+          done
+
           gradle --no-daemon --no-build-cache assembleRelease
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release-unsigned.apk ../dist/Cockpit-android-unsigned.apk
-          python ../scripts/release_package.py verify ../dist/Cockpit-android-unsigned.apk
 
-      - name: Upload release APK for offline signing
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          bt="$(ls -d "$sdk_root"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$bt" ] || [ ! -x "$bt/apksigner" ] || [ ! -x "$bt/zipalign" ]; then
+            echo "::error::Android build-tools (zipalign/apksigner) not found under $sdk_root"
+            exit 1
+          fi
+
+          ks="$RUNNER_TEMP/cockpit-release.keystore"
+          aligned="$RUNNER_TEMP/Cockpit-android-aligned.apk"
+          trap 'rm -f "$ks" "$aligned"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ks"
+          chmod 600 "$ks"
+
+          "$bt/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          "$bt/apksigner" sign \
+            --ks "$ks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out ../dist/Cockpit-android.apk \
+            "$aligned"
+          rm -f "$ks" "$aligned"
+
+          "$bt/apksigner" verify --verbose --print-certs ../dist/Cockpit-android.apk
+          "$bt/zipalign" -c -P 16 4 ../dist/Cockpit-android.apk
+          python ../scripts/release_package.py verify ../dist/Cockpit-android.apk
+
+      - name: Upload signed Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Cockpit-android-apk
-          path: dist/Cockpit-android-unsigned.apk
+          path: dist/Cockpit-android.apk
           if-no-files-found: error
 
-  # Tagged builds wait for all platforms before staging a draft for offline signing.
+  # Tagged builds wait for all platforms before staging a draft with all six verified assets.
   # No debug or unsigned Android build is ever attached to the release.
   stage-release:
     needs: [build-windows, build-linux, build-macos, build-ios, build-android]
@@ -328,15 +370,25 @@ jobs:
         with:
           merge-multiple: true
           path: packages
-      - name: Stage verified packages for final signing and checksum review
+      - name: Stage verified packages and SHA256SUMS.txt
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -s Cockpit-android-unsigned.apk
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          assets=(
+            Cockpit-android.apk
+            Cockpit-iOS.ipa
+            Cockpit-linux-x86_64.tar.gz
+            Cockpit-macos-arm64.dmg
+            Cockpit-macos-arm64.tar.gz
+            Cockpit-windows-x86_64.zip
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Cockpit $GITHUB_REF_NAME" --generate-notes \
-            Cockpit-windows-x86_64.zip Cockpit-linux-x86_64.tar.gz \
-            Cockpit-macos-arm64.dmg Cockpit-macos-arm64.tar.gz Cockpit-iOS.ipa
-          echo 'Sign the release APK offline and verify all six assets and SHA256SUMS.txt before publishing.' >> "$GITHUB_STEP_SUMMARY"
+            "${assets[@]}" SHA256SUMS.txt
+          echo 'Published release with all six verified assets (including signed Cockpit-android.apk) and SHA256SUMS.txt.' >> "$GITHUB_STEP_SUMMARY"

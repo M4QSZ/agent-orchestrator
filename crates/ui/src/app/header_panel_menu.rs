@@ -6,7 +6,6 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_right_panel_menu(
         &self,
-        is_fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
@@ -18,12 +17,12 @@ impl AgentCockpitApp {
 
         let thread = self.active_thread_ref();
         let hub_active = self.project_hub_dir.is_some();
-        let active_wt = thread.and_then(|t| t.worktree.as_ref()).cloned();
-        let media_count = thread.map(|t| t.cached_images.len()).unwrap_or(0);
+        let active_wt = thread.filter(|_| !hub_active).and_then(|t| t.worktree.as_ref()).cloned();
+        let media_count = thread.filter(|_| !hub_active).map(|t| t.cached_images.len()).unwrap_or(0);
         let user_turns = thread
             .map(|t| t.turns.iter().filter(|tu| tu.is_user).count())
             .unwrap_or(0);
-        let has_turns = thread.is_some_and(|t| !t.turns.is_empty());
+        let has_turns = !hub_active && thread.is_some_and(|t| !t.turns.is_empty());
         let clear_thread = thread
             .filter(|t| {
                 has_turns
@@ -44,27 +43,19 @@ impl AgentCockpitApp {
         let preview_active = self.right_panel_preview_open;
         let show_roblox_explorer = self.roblox_explorer.should_show_header_pill();
         let roblox_studio_live = self.roblox_explorer.studio_online;
-        let subagent_active = self.subagent_view.is_some();
-        let account_active = !self.right_panel_changes_open
-            && !self.right_panel_media_open
-            && !self.right_panel_roblox_open
-            && !self.right_panel_terminal_open
-            && !self.right_panel_preview_open
-            && self.subagent_view.is_none();
-        let active_tid_s = self.active_thread.map(|id| id.to_string());
-        let latest_subagent_id: Option<String> = self
-            .delegated
-            .iter()
-            .rev()
-            .find(|s| active_tid_s.as_deref().is_none_or(|tid| s.thread_id == tid))
-            .or_else(|| self.delegated.last())
-            .map(|s| s.run_id.clone());
-        let subagent_count = self.delegated.len();
+        let subagent_active = self.active_subagent_session().is_some();
+        let tid = thread.filter(|t| !hub_active && !t.is_trashed()).map(|t| t.id);
+        let task_chat = tid.filter(|_| thread.is_some_and(|t| !t.is_assistant_bot));
+        let active_tid = tid.map(|id| id.to_string());
+        let mut runs = self.delegated.iter().rev()
+            .filter(|s| active_tid.as_deref() == Some(s.thread_id.as_str()));
+        let subagent_count = runs.clone().count();
+        let latest_subagent_id = runs.next().map(|s| s.run_id.clone());
         let disp = self.space_display();
         let timeline_open = disp.timeline_and_projects && self.chat_timeline_open;
         let wt_isolate = self.isolate_next_chat_worktree;
         let wt_drawer_open = self.worktree_diff_open;
-        let cloud_no_mcp = self.cloud_no_mcp;
+
         let simple_mode = self.simple_mode;
 
         let view = cx.entity().clone();
@@ -72,19 +63,15 @@ impl AgentCockpitApp {
         let v2 = view.clone();
         let clear_view = view.clone();
         let v3 = view.clone();
-        let v4 = view.clone();
         let v5 = view.clone();
         let v6 = view.clone();
         let v7 = view.clone();
         let v8 = view.clone();
         let v9 = view.clone();
         let studio_view = view.clone();
-        let v10 = view.clone();
-        let v12 = view.clone();
         let v13 = view.clone();
         let v14 = view.clone();
         let v15 = view.clone();
-        let v_cloud = view.clone();
 
         let panel_row = |id: &'static str,
                          icon: LucideIconName,
@@ -202,8 +189,8 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
                                     .child(crate::i18n::t(
-                                        "Panels & tools",
-                                        "Paneles y herramientas",
+                                        "Chat & project",
+                                        "Chat y proyecto",
                                     )),
                             ),
                     )
@@ -384,7 +371,7 @@ impl AgentCockpitApp {
                                             this.right_panel_roblox_open = false;
                                             this.right_panel_terminal_open = false;
                                             this.right_panel_preview_open = false;
-                                            this.subagent_view = Some(sid);
+                                            this.set_active_subagent_view(Some(sid));
                                             this.right_panel_open = true;
                                             this.right_panel_tab_seq =
                                                 this.right_panel_tab_seq.wrapping_add(1);
@@ -393,59 +380,37 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .child(panel_row(
-                                "rp-menu-account",
-                                LucideIconName::User,
-                                crate::i18n::t("Account & quotas", "Cuenta y cuotas").into(),
-                                None,
-                                account_active,
-                                std::rc::Rc::new(move |_, cx| {
-                                    v4.update(cx, |this, cx| {
-                                        this.subagent_view = None;
-                                        this.right_panel_menu_open = false;
-                                        this.right_panel_changes_open = false;
-                                        this.right_panel_media_open = false;
-                                        this.right_panel_roblox_open = false;
-                                        this.right_panel_terminal_open = false;
-                                        this.right_panel_preview_open = false;
-                                        this.right_panel_open = true;
-                                        this.right_panel_tab_seq =
-                                            this.right_panel_tab_seq.wrapping_add(1);
-                                        cx.notify();
-                                    });
-                                }),
-                            ))
-                            .child(menu_divider(is_dark))
-                            .child(menu_section_header(
-                                crate::i18n::t("TOOLS", "HERRAMIENTAS"),
-                                pm,
-                            ))
-                            .child(panel_row(
-                                "rp-menu-triage-inbox",
-                                LucideIconName::List,
-                                crate::i18n::t("Triage Inbox", "Bandeja Triage (Inbox)").into(),
-                                None,
-                                false,
-                                std::rc::Rc::new(move |_, cx| {
-                                    v10.update(cx, |this, cx| {
-                                        this.active_modal = Some(ActiveModal::TriageInbox);
-                                        cx.notify();
-                                    });
-                                }),
-                            ))
-                            .child(panel_row(
-                                "rp-menu-blind-compare",
-                                LucideIconName::Zap,
-                                crate::i18n::t("Blind A/B comparison", "Comparativa A/B ciega")
-                                    .into(),
-                                None,
-                                false,
-                                std::rc::Rc::new(move |window, cx| {
-                                    v12.update(cx, |this, cx| {
-                                        this.open_blind_compare_modal("", window, cx);
-                                    });
-                                }),
-                            ))
+                            .when_some(task_chat, |col, id| {
+                                let (done, total) = self.chat_todo_counts(id);
+                                let open = (total > 0 && !self.chat_tasks_collapsed.contains(&id))
+                                    || self.chat_tasks_force_open.contains(&id);
+                                col.child(panel_row(
+                                    "rp-menu-tasks",
+                                    LucideIconName::List,
+                                    crate::i18n::t("Chat tasks", "Tareas del chat").into(),
+                                    (total > 0).then(|| format!("{done}/{total}")),
+                                    open,
+                                    std::rc::Rc::new(move |window, cx| {
+                                        view.update(cx, |this, cx| {
+                                            if open {
+                                                this.chat_tasks_collapsed.insert(id);
+                                                this.chat_tasks_force_open.remove(&id);
+                                            } else {
+                                                this.chat_tasks_collapsed.remove(&id);
+                                                this.chat_tasks_force_open.insert(id);
+                                                if total == 0 {
+                                                    this.chat_todo_input.update(cx, |i, cx| i.focus(window, cx));
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                                ))
+                            })
+                            .when(disp.dev_panels_and_bugs || has_turns || active_wt.is_some(), |col| {
+                                col.child(menu_divider(is_dark))
+                                    .child(menu_section_header(crate::i18n::t("ACTIONS", "ACCIONES"), pm))
+                            })
                             .when(disp.dev_panels_and_bugs, |col| {
                                 col.child(panel_row(
                                     "rp-menu-git-publish",
@@ -491,37 +456,6 @@ impl AgentCockpitApp {
                                     }),
                                 ))
                             })
-                            .child(menu_divider(is_dark))
-                            .child(menu_section_header(
-                                crate::i18n::t("WORKSPACE", "ESPACIO DE TRABAJO"),
-                                pm,
-                            ))
-                            .child(panel_row(
-                                "rp-menu-fullscreen",
-                                if is_fullscreen {
-                                    LucideIconName::Minimize2
-                                } else {
-                                    LucideIconName::Maximize2
-                                },
-                                if is_fullscreen {
-                                    crate::i18n::t(
-                                        "Exit full screen",
-                                        "Salir de pantalla completa",
-                                    )
-                                    .into()
-                                } else {
-                                    crate::i18n::t("Full screen", "Pantalla completa").into()
-                                },
-                                Some(if is_fullscreen {
-                                    "ON".into()
-                                } else {
-                                    "F11".into()
-                                }),
-                                is_fullscreen,
-                                std::rc::Rc::new(move |window, _| {
-                                    window.toggle_fullscreen();
-                                }),
-                            ))
                             .when(has_turns, |col| {
                                 col.child(panel_row(
                                     "rp-menu-split-fork",
@@ -542,27 +476,6 @@ impl AgentCockpitApp {
                             })
                             .when(disp.dev_panels_and_bugs, |col| {
                                 col.child(panel_row(
-                                    "rp-menu-cloud-no-mcp",
-                                    LucideIconName::Globe,
-                                    crate::i18n::t(
-                                        "Work in cloud (no MCP)",
-                                        "Trabajar en la nube (sin MCP)",
-                                    )
-                                    .into(),
-                                    Some(if cloud_no_mcp {
-                                        "ON".into()
-                                    } else {
-                                        "OFF".into()
-                                    }),
-                                    cloud_no_mcp,
-                                    std::rc::Rc::new(move |_, cx| {
-                                        v_cloud.update(cx, |this, cx| {
-                                            this.cloud_no_mcp = !this.cloud_no_mcp;
-                                            cx.notify();
-                                        });
-                                    }),
-                                ))
-                                .child(panel_row(
                                     "rp-menu-wt-toggle",
                                     LucideIconName::FolderOpen,
                                     crate::i18n::t(
@@ -580,6 +493,7 @@ impl AgentCockpitApp {
                                         v5.update(cx, |this, cx| {
                                             this.isolate_next_chat_worktree =
                                                 !this.isolate_next_chat_worktree;
+                                            this.save_workspace_snapshot();
                                             cx.notify();
                                         });
                                     }),

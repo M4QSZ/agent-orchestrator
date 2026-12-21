@@ -44,6 +44,8 @@ impl AgentCockpitApp {
         v_flex()
             .w_full()
             .gap_3p5()
+            // 0. Update controls (version, auto-update, check now)
+            .child(self.render_update_settings(cx))
             // 1. Version Header Card (unified across all 5 apps — #20)
             .child(
                 v_flex()
