@@ -619,7 +619,15 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                     };
                     ok_text(crate::cli_filter::job_status_text(json!(selected), name))
                 }
-                Some("cancel") => resource_guard::cancel(id).map(|_| ok_text("Cancelación solicitada".into())).unwrap_or_else(err_text),
+                Some("cancel") => resource_guard::cancel(id).map(|_| ok_text("Cancelación solicitada".into())).unwrap_or_else(|e| {
+                    // Cancelling an already finished job is a harmless no-op.
+                    match resource_guard::bridge_job(id) {
+                        Some(job) if e.contains("ya termin") => {
+                            ok_text(format!("Nada que cancelar: el comando ya terminó (estado: {}).", job.state))
+                        }
+                        _ => err_text(e),
+                    }
+                }),
                 _ => err_text("Usa submit, status o cancel".into()),
             }
         }

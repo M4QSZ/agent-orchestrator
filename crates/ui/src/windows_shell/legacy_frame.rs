@@ -40,7 +40,7 @@ const RESIZE_BAND_DIP: u32 = 5;
 const HTCLIENT: isize = 1;
 const SUBCLASS_ID: usize = 1;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 struct Rect {
     left: i32,
@@ -93,10 +93,15 @@ struct MinMaxInfo {
     pt_max_track_size: Point,
 }
 
-fn maximized_work_rect(rc_work: Rect, rc_monitor: Rect, gpu_blur_on: bool) -> Rect {
+fn maximized_work_rect(rc_work: Rect, rc_monitor: Rect, _gpu_blur_on: bool) -> Rect {
     let mut rect = rc_work;
-    // The GPU surface does not use Acrylic. Keep its last row.
-    if !gpu_blur_on && rect == rc_monitor && rect.bottom > rect.top + 1 {
+    // Windows ignores `ptMaxSize` once it covers the whole monitor and re-inflates the
+    // maximized WindowRect by the WS_THICKFRAME overhang (-8,-8,1928,1088). The
+    // DirectComposition swapchain is anchored to that WindowRect, so the UI shifted
+    // up-left with an 8px gap at the right and bottom (seen with an auto-hidden
+    // taskbar). A 1px bottom inset keeps the requested rect exact, lets the hidden
+    // taskbar reveal and avoids fullscreen MPO promotion. Applies with and without blur.
+    if rect == rc_monitor && rect.bottom > rect.top + 1 {
         rect.bottom -= 1;
     }
     rect
@@ -579,5 +584,27 @@ fn resize_hit(hwnd: isize, lparam: isize, dpi: u32, native: isize) -> isize {
         (_, _, true, _) => 12,    // HTTOP
         (_, _, _, true) => 15,    // HTBOTTOM
         _ => native,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MON: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn full_monitor_work_area_never_requests_monitor_size() {
+        // ptMaxSize == monitor makes Windows inflate the rect by the frame overhang.
+        for blur in [true, false] {
+            assert_eq!(maximized_work_rect(MON, MON, blur), Rect { bottom: 1079, ..MON });
+        }
+    }
+
+    #[test]
+    fn visible_taskbar_work_area_is_used_as_is() {
+        let work = Rect { bottom: 1040, ..MON };
+        assert_eq!(maximized_work_rect(work, MON, true), work);
+        assert_eq!(maximized_work_rect(work, MON, false), work);
     }
 }

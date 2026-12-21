@@ -260,6 +260,35 @@ fn append_batch(
 }
 
 pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
+    // Agents sometimes nest a batch (`ops:[{args:{...}}]`) inside cockpit_tasks.
+    if args.get("action").is_none()
+        && let Some(ops) = args.get("ops").and_then(Value::as_array)
+        && !ops.is_empty()
+    {
+        let results: Vec<Value> = ops
+            .iter()
+            .map(|op| handle_cockpit_tasks(op.get("args").unwrap_or(op), depth))
+            .collect();
+        let first_err = results
+            .iter()
+            .position(|r| r.get("isError").and_then(Value::as_bool) == Some(true));
+        return match first_err {
+            Some(i) => results[i].clone(),
+            None => results.into_iter().last().unwrap_or_else(|| err_text("Empty ops.".into())),
+        };
+    }
+    // Accept `items`/`steps` as aliases of `tasks`.
+    if args.get("tasks").is_none()
+        && let Some(alias) = ["items", "steps"].iter().find_map(|k| args.get(*k).filter(|v| v.is_array()))
+    {
+        let mut normalized = args.clone();
+        normalized["tasks"] = alias.clone();
+        return handle_cockpit_tasks_inner(&normalized, depth);
+    }
+    handle_cockpit_tasks_inner(args, depth)
+}
+
+fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
     use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
     use std::sync::Mutex;
 
@@ -753,6 +782,22 @@ mod plan_tests {
             let done2 = send(json!({"action": "update", "id": 2, "status": "completed", "evidence": "ok2"}));
             assert_eq!(done2["done"], 2);
             assert_eq!(done2["remaining_pending"], 0);
+        });
+    }
+
+    #[test]
+    fn tasks_accepts_items_alias_and_nested_ops() {
+        with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+            let send = |args: Value| -> Value {
+                let r = dispatch_tool_with_depth("cockpit_tasks", &args, false, 0);
+                assert_ne!(r.get("isError").and_then(Value::as_bool), Some(true), "unexpected error: {r}");
+                serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+            };
+            send(json!({"action": "set", "tasks": [{"id": "a", "title": "A", "status": "in_progress"}]}));
+            let added = send(json!({"action": "add", "items": [{"title": "B"}, {"title": "C"}]}));
+            assert_eq!(added["total"], 3);
+            let done = send(json!({"ops": [{"args": {"action": "complete", "id": "a", "evidence": "ok"}}]}));
+            assert_eq!(done["done"], 1);
         });
     }
 }

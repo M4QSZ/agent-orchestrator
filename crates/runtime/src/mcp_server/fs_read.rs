@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Actionable read error: reason + resolved path + cwd so agents stop retrying blind.
+fn read_error_text(shown: &str, path: &std::path::Path, e: &std::io::Error) -> String {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    };
+    let hint = match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            " El archivo no existe (¿el comando que lo genera aún no terminó o escribió en otra ruta?). Usa fs_search/fs_tree."
+        }
+        std::io::ErrorKind::InvalidData => " No es texto UTF-8.",
+        _ => "",
+    };
+    format!("Cannot read `{shown}` ({}): {e}.{hint}", abs.display())
+}
+
 pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Value {
     let Some(raw_path) = args.get("path").and_then(|v| v.as_str()) else {
         return err_text("Missing `path`".into());
@@ -33,8 +50,9 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
             )
         });
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return err_text(format!("Cannot read `{raw_path}`"));
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => return err_text(read_error_text(raw_path, path_ref, &e)),
     };
     let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
@@ -355,8 +373,9 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
         record_mcp_file_touch(path, false);
         return ok_text(format!("# skeleton {path} [cache-hit]\n{cached}"));
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return err_text(format!("Cannot read `{path}`"));
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => return err_text(read_error_text(path, path_ref, &e)),
     };
     let skel = crate::code_intel::extract_skeleton_focused(
         path_ref,
