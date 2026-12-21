@@ -100,6 +100,7 @@ use self::protocol::*;
 use self::protocol_modern::*;
 use self::run_checks::*;
 use self::schemas_core::*;
+pub use self::schemas_core::is_codemode_active;
 pub(crate) use self::schemas_core::launch_inventory;
 use self::schemas_domain::*;
 use self::schemas_ext::*;

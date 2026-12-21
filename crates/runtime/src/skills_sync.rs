@@ -201,6 +201,7 @@ pub fn pull_sync(project_root: &Path, sync_dir: &Path) -> Result<String, String>
             }
         }
     }
+    let _ = crate::skills::sync_user_skills_across_engines();
     Ok(format!("Pulled sync repo and restored {restored} `.cockpit` file(s) for `{project_slug}`."))
 }
 

@@ -373,7 +373,7 @@ fn prepare_expanded_prompt(
             expanded_prompt.push_str(&guide);
             if spec.kind == AgentKind::Antigravity && guide.contains("cockpit_execute(") {
                 expanded_prompt.push_str(
-                    "\nAntigravity MCP format: call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"<op>\", args:{...}}) — always pass ServerName, ToolName, and Arguments.",
+                    "\nAntigravity MCP format: call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"<op>\", args:{...}}) — always pass ServerName, ToolName, and Arguments, and use flat {tool, args} calls instead of nested ops:[...] arrays.",
                 );
             }
         }

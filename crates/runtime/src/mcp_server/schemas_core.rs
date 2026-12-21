@@ -151,6 +151,11 @@ pub(super) fn codemode_tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Indica si el perfil MCP activo de Cockpit es Code Mode (`cockpit_search` + `cockpit_execute`).
+pub fn is_codemode_active() -> bool {
+    is_codemode_profile(&effective_mcp_mode(0))
+}
+
 // Share the same inventory with all local CLI adapters. Never infer extra
 // permissions from a model name or advertise PC tools to restricted sessions.
 pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fresh: bool) -> String {
@@ -197,7 +202,7 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
         let ro = std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
         tools.retain(|tool| match tool["name"].as_str() {
-            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster" | "cockpit_tasks") => true,
+            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster" | "cockpit_tasks" | "cockpit_use_skill") => true,
             Some("fs_patch") => !ro,
             _ => false,
         });

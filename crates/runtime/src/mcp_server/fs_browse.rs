@@ -268,7 +268,14 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
             if cur.metadata().map(|m| m.len() <= 512_000).unwrap_or(false)
                 && let Ok(text) = std::fs::read_to_string(&cur)
             {
-                let rel = cur.strip_prefix(&root).unwrap_or(&cur).to_string_lossy().replace('\\', "/");
+                let rel = cur
+                    .strip_prefix(&root)
+                    .ok()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .or_else(|| cur.file_name().map(std::path::Path::new))
+                    .unwrap_or(&cur)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let mut spans_cache: Option<Vec<crate::code_intel::SymbolSpan>> = None;
                 for (ix, line) in text.lines().enumerate() {
                     let line_low = line.to_ascii_lowercase();

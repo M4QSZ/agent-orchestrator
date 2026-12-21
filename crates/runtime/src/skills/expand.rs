@@ -409,6 +409,31 @@ pub fn skills_tier1_catalog(working_dir: &Path, muted: &[String]) -> String {
     lines.join(" | ")
 }
 
+/// Formatea el bloque `[Skills]` adaptado al motor y al modo MCP (`codemode` vs `full`/`lazy`)
+/// para que Claude, Codex, Antigravity y OpenCode sepan exactamente cómo invocar `cockpit_use_skill`.
+pub fn skills_tier1_prompt_hint(
+    kind: orchestrator_core::AgentKind,
+    working_dir: &Path,
+    muted: &[String],
+    codemode: bool,
+) -> Option<String> {
+    let tier1 = skills_tier1_catalog(working_dir, muted);
+    if tier1.is_empty() {
+        return None;
+    }
+    let how = if codemode {
+        match kind {
+            orchestrator_core::AgentKind::Antigravity => {
+                "call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"cockpit_use_skill\", args:{name:\"<skill>\"}})"
+            }
+            _ => "cockpit_execute(tool:\"cockpit_use_skill\", args:{name:\"<skill>\"})",
+        }
+    } else {
+        "cockpit_use_skill(name)"
+    };
+    Some(format!("[Skills] Load any skill on demand via `{how}` ({tier1})"))
+}
+
 /// Carga el bloque formateado de instrucciones de una skill por nombre sin emitir comandos `/`.
 pub fn expand_named_skill(skill_name: &str, working_dir: &Path) -> Option<String> {
     let resolved = super::builtins::canonical_builtin_name(skill_name).unwrap_or(skill_name);

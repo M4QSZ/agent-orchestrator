@@ -637,6 +637,7 @@ impl AgentCockpitApp {
         let mut pinned_skills = self.threads[t_ix].pinned_skills.clone();
         let muted_skills = self.threads[t_ix].muted_skills.clone();
         let bg_cwd = cwd.clone();
+        let bg_cloud_no_mcp = self.cloud_no_mcp;
         cx.spawn(async move |weak, cx| {
             let (
                 cli_base,
@@ -780,14 +781,15 @@ impl AgentCockpitApp {
                         if !smart_mention_blocks.is_empty() {
                             push_block(&mut cli_base, &smart_mention_blocks.join("\n\n"));
                         }
-                        let tier1_skills = skills::skills_tier1_catalog(&bg_cwd, &muted_skills);
-                        if !tier1_skills.is_empty() {
-                            push_block(
-                                &mut cli_base,
-                                &format!(
-                                    "[Skills] Call `cockpit_use_skill(name)` on demand ({tier1_skills})"
-                                ),
-                            );
+                        if !bg_cloud_no_mcp
+                            && let Some(skills_hint) = skills::skills_tier1_prompt_hint(
+                                kind,
+                                &bg_cwd,
+                                &muted_skills,
+                                orchestrator_runtime::mcp_server::is_codemode_active(),
+                            )
+                        {
+                            push_block(&mut cli_base, &skills_hint);
                         }
                     } else {
                         // Resumed native session: static persona/coordinator/style already live in Turn 1.

@@ -61,6 +61,9 @@ fn access_env(spec: &AgentLaunchSpec) -> [(&'static str, &'static str); 2] {
 fn bridge_env(spec: &AgentLaunchSpec) -> Vec<(String,String)> {
     let mut env = coordinator_env(spec);
     env.extend(access_env(spec).map(|(k,v)| (k.into(), v.into())));
+    if !spec.working_dir.as_os_str().is_empty() {
+        env.push(("COCKPIT_PROJECT_ROOT".into(), spec.working_dir.to_string_lossy().into_owned()));
+    }
     for key in ["COCKPIT_THREAD_ID", "COCKPIT_REMOTE_RUN", "COCKPIT_MCP_PROFILE"] {
         if let Some(pair) = spec.env.iter().rev().find(|(k,_)| k == key) {
             env.push(pair.clone());

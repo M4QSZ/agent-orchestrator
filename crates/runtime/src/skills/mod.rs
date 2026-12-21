@@ -21,8 +21,12 @@ use std::path::{Path, PathBuf};
 pub use expand::{
     SkillExpandOptions, SkillExpandOutcome, expand_named_skill, expand_skills_in_prompt,
     expand_skills_in_prompt_scoped, expand_skills_with_options, skills_tier1_catalog,
+    skills_tier1_prompt_hint,
 };
-pub use manage::{create_custom_skill, import_skill, import_skill_markdown, open_skills_folder};
+pub use manage::{
+    create_custom_skill, import_skill, import_skill_markdown, open_skills_folder,
+    sync_skill_to_all_engines, sync_user_skills_across_engines,
+};
 pub use scoped_rules::{ScopedRule, collect_scoped_rules};
 
 /// Categorías estándar para organizar skills en el chat (Windows, macOS y Linux).
@@ -102,6 +106,9 @@ fn roots(working_dir: &Path) -> Vec<(&'static str, PathBuf)> {
         ("App", skills_dir()),
         ("Project", working_dir.join(".cockpit").join("skills")),
         ("Project", working_dir.join(".claude").join("skills")),
+        ("Project", working_dir.join(".codex").join("skills")),
+        ("Project", working_dir.join(".gemini").join("skills")),
+        ("Project", working_dir.join(".opencode").join("skills")),
         ("Project", working_dir.join(".agents").join("skills")),
     ];
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
@@ -123,6 +130,38 @@ fn roots(working_dir: &Path) -> Vec<(&'static str, PathBuf)> {
         v.push(("OpenCode", xdg_cfg.join("opencode").join("skills")));
     }
     v
+}
+
+/// Directorios nativos de skills de cada CLI (Claude, Codex, Antigravity, Agents y OpenCode)
+/// usados para espejar skills del usuario y que funcionen en todas las IAs.
+pub(crate) fn user_engine_skill_dirs() -> Vec<PathBuf> {
+    #[cfg(test)]
+    {
+        return Vec::new();
+    }
+    #[cfg(not(test))]
+    {
+        let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        else {
+            return Vec::new();
+        };
+        let home = PathBuf::from(home);
+        let xdg_cfg = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let mut dirs = vec![
+            home.join(".claude").join("skills"),
+            home.join(".codex").join("skills"),
+            home.join(".gemini").join("config").join("skills"),
+            home.join(".agents").join("skills"),
+            xdg_cfg.join("opencode").join("skills"),
+        ];
+        let agy_dir = home.join(".gemini").join("antigravity");
+        if agy_dir.is_dir() {
+            dirs.push(agy_dir.join("skills"));
+        }
+        dirs
+    }
 }
 
 /// Normaliza o infiere una categoría limpia para skills personalizadas/externas.

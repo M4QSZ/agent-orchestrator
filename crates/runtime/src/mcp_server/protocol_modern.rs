@@ -181,9 +181,17 @@ pub(super) fn handle_tasks_cancel(id: Value, params: &Value) -> Value {
     })
 }
 
+fn skill_prompt_cwd() -> std::path::PathBuf {
+    std::env::var_os("COCKPIT_PROJECT_ROOT")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("COCKPIT_COORD_PROJECT").filter(|s| !s.is_empty()))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+}
+
 /// Lista todos los `/skills` de Cockpit como prompts MCP estándar (`prompts/list`).
 pub(super) fn handle_prompts_list(id: Value) -> Value {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let cwd = skill_prompt_cwd();
     let list: Vec<Value> = skills::discover_skills(&cwd)
         .into_iter()
         .map(|s| {
@@ -213,18 +221,19 @@ pub(super) fn handle_prompts_get(id: Value, params: &Value) -> Value {
         .unwrap_or("")
         .trim()
         .trim_start_matches('/');
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let found = skills::discover_skills(&cwd)
-        .into_iter()
-        .find(|s| s.name.eq_ignore_ascii_case(name));
-    let Some(skill) = found else {
+    let cwd = skill_prompt_cwd();
+    let Some(mut body) = skills::expand_named_skill(name, &cwd) else {
         return json!({
             "jsonrpc": "2.0",
             "id": id,
             "error": { "code": -32602, "message": format!("Unknown MCP prompt `{name}`") }
         });
     };
-    let mut body = std::fs::read_to_string(&skill.path).unwrap_or_else(|_| skill.description.clone());
+    let description = skills::discover_skills(&cwd)
+        .into_iter()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+        .map(|s| s.description)
+        .unwrap_or_default();
     if let Some(extra) = params
         .get("arguments")
         .and_then(|a| a.get("context"))
@@ -239,7 +248,7 @@ pub(super) fn handle_prompts_get(id: Value, params: &Value) -> Value {
         "jsonrpc": "2.0",
         "id": id,
         "result": {
-            "description": skill.description,
+            "description": description,
             "messages": [{
                 "role": "user",
                 "content": { "type": "text", "text": body }

@@ -179,6 +179,7 @@ pub fn regenerate_mcp_file(
     sync_antigravity_config_mcp(state, &servers);
     sync_codex_config_mcp(&servers, &previous);
     sync_claude_config_mcp(&servers);
+    let _ = crate::skills::sync_user_skills_across_engines();
     Ok(())
 }
 

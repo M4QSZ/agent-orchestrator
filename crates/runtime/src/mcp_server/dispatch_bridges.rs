@@ -163,7 +163,22 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 return err_text("Missing `name`".into());
             };
             let clean = raw_name.trim().trim_start_matches('/');
-            let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            let cwd = args
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("COCKPIT_PROJECT_ROOT")
+                        .filter(|s| !s.is_empty())
+                        .map(std::path::PathBuf::from)
+                })
+                .or_else(|| {
+                    std::env::var_os("COCKPIT_COORD_PROJECT")
+                        .filter(|s| !s.is_empty())
+                        .map(std::path::PathBuf::from)
+                })
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
             if matches!(clean.to_ascii_lowercase().as_str(), "list" | "catalog" | "?") {
                 let cat = skills::skills_tier1_catalog(&cwd, &[]);
                 return ok_text(format!(
@@ -238,7 +253,10 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
             fm.push_str("---\n\n");
             let content = format!("{fm}{instructions}\n");
             match std::fs::write(dir.join("SKILL.md"), content) {
-                Ok(()) => ok_text(format!("Saved skill `/{slug}` cleanly.")),
+                Ok(()) => {
+                    skills::sync_skill_to_all_engines(&slug);
+                    ok_text(format!("Saved skill `/{slug}` cleanly and synced to all AI engines."))
+                }
                 Err(e) => err_text(e.to_string()),
             }
         }

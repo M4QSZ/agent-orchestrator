@@ -185,6 +185,7 @@ fn append_readonly_rules(
             "mcp(cockpit/cluster)",
             "mcp(cockpit/cockpit_search)",
             "mcp(cockpit/cockpit_execute)",
+            "mcp(cockpit/cockpit_use_skill)",
         ] {
             if !allow.iter().any(|a| a == fs_tool) {
                 allow.push(fs_tool.to_string());

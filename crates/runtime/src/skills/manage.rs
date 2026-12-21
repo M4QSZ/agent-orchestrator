@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{skills_dir, strip_yaml_frontmatter};
+use super::{skills_dir, strip_yaml_frontmatter, user_engine_skill_dirs};
 
 /// Copia recursivamente un directorio de skill omitiendo subdirectorios `.git`.
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -53,6 +53,7 @@ pub fn import_skill(src: &Path) -> Result<Vec<String>, String> {
             .map(|n| n.to_string_lossy().to_string())
             .ok_or_else(|| "Invalid skill folder".to_string())?;
         copy_dir(&s, &skills_dir().join(&name)).map_err(|e| format!("Copy failed: {e}"))?;
+        sync_skill_to_all_engines(&name);
         names.push(name);
     }
     Ok(names)
@@ -87,6 +88,7 @@ pub fn create_custom_skill(
         instructions.trim()
     );
     std::fs::write(dir.join("SKILL.md"), body).map_err(|e| e.to_string())?;
+    sync_skill_to_all_engines(&slug);
     Ok(slug)
 }
 
@@ -146,4 +148,108 @@ pub fn open_skills_folder() {
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
+}
+
+fn skill_md_mtime(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir.join("SKILL.md")).ok()?.modified().ok()
+}
+
+fn mirror_skill_dir_if_newer(src: &Path, dst: &Path) -> bool {
+    if src == dst || !src.join("SKILL.md").is_file() {
+        return false;
+    }
+    if dst.join("SKILL.md").is_file() {
+        let src_m = skill_md_mtime(src);
+        let dst_m = skill_md_mtime(dst);
+        if let (Some(sm), Some(dm)) = (src_m, dst_m)
+            && dm >= sm
+        {
+            return false;
+        }
+    }
+    copy_dir(src, dst).is_ok()
+}
+
+/// Espeja una skill concreta de `skills_dir()` hacia los directorios nativos de todas las IAs
+/// (Claude Code, Codex CLI, Antigravity, Agents y OpenCode) para que esté disponible en todos los motores.
+pub fn sync_skill_to_all_engines(slug: &str) -> usize {
+    let clean = slug.trim().trim_start_matches('/');
+    if clean.is_empty() || clean.starts_with('.') || clean.contains('/') || clean.contains('\\') {
+        return 0;
+    }
+    let src = skills_dir().join(clean);
+    if !src.join("SKILL.md").is_file() {
+        return 0;
+    }
+    let mut synced = 0usize;
+    for root in user_engine_skill_dirs() {
+        if mirror_skill_dir_if_newer(&src, &root.join(clean)) {
+            synced += 1;
+        }
+    }
+    synced
+}
+
+/// Sincroniza bidireccionalmente todas las skills de usuario (no ocultas) entre `skills_dir()`
+/// y las carpetas nativas de Claude, Codex, Antigravity, Agents y OpenCode.
+/// Solo copia si falta en destino o si el origen tiene un `SKILL.md` más reciente.
+pub fn sync_user_skills_across_engines() -> usize {
+    let mut all_roots = vec![skills_dir()];
+    all_roots.extend(user_engine_skill_dirs());
+    sync_user_skills_across_roots(&all_roots)
+}
+
+pub(super) fn sync_user_skills_across_roots(roots: &[std::path::PathBuf]) -> usize {
+    use std::collections::HashMap;
+
+    // 1) Elegir la copia canónica (más reciente) de cada skill de usuario no oculta.
+    let mut best: HashMap<String, (std::path::PathBuf, Option<std::time::SystemTime>)> =
+        HashMap::new();
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(folder) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if folder.starts_with('.') || folder.eq_ignore_ascii_case("synced") {
+                continue;
+            }
+            if !path.join("SKILL.md").is_file() {
+                continue;
+            }
+            let key = folder.to_ascii_lowercase();
+            let mtime = skill_md_mtime(&path);
+            let replace = match best.get(&key) {
+                None => true,
+                Some((_, prev_m)) => match (mtime, prev_m) {
+                    (Some(cur), Some(prev)) => cur > *prev,
+                    (Some(_), None) => true,
+                    _ => false,
+                },
+            };
+            if replace {
+                best.insert(key, (path, mtime));
+            }
+        }
+    }
+
+    // 2) Espejar a todas las raíces que falten o tengan copia más antigua.
+    let mut copied = 0usize;
+    for (src_path, _) in best.values() {
+        let Some(folder) = src_path.file_name() else {
+            continue;
+        };
+        for root in roots {
+            if mirror_skill_dir_if_newer(src_path, &root.join(folder)) {
+                copied += 1;
+            }
+        }
+    }
+    copied
 }

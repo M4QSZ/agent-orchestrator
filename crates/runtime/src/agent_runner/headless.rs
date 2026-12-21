@@ -494,7 +494,8 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
             PermissionProfile::SafeReadOnly => {
                 cfg["permission"] = serde_json::json!({
                     "edit": "deny",
-                    "bash": "deny"
+                    "bash": "deny",
+                    "cockpit_*": "allow"
                 });
             }
             PermissionProfile::AcceptEdits => {

@@ -284,3 +284,83 @@ fn team_and_noncode_builtins_are_cross_platform_and_support_pin_mute_tier3() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn skills_work_across_all_engines_discovery_prompt_and_sync() {
+    use orchestrator_core::AgentKind;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+
+    // 1) Project-level skills in .codex, .gemini, and .opencode are discovered alongside .claude/.cockpit.
+    for (rel, name) in [
+        (".codex/skills/codex-only", "codex-only"),
+        (".gemini/skills/agy-only", "agy-only"),
+        (".opencode/skills/oc-only", "oc-only"),
+    ] {
+        let dir = proj.join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: \"Test {name}\"\n---\nBody for {name}."),
+        )
+        .unwrap();
+    }
+    let found = discover_skills(&proj);
+    for expected in ["codex-only", "agy-only", "oc-only"] {
+        assert!(
+            found.iter().any(|s| s.name == expected),
+            "expected project skill `{expected}` to be discovered"
+        );
+    }
+
+    // 2) Engine-aware Tier-1 prompt hint adapts to Code Mode vs direct tools.
+    let agy_cm = skills_tier1_prompt_hint(AgentKind::Antigravity, &proj, &[], true).unwrap();
+    assert!(agy_cm.contains("call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\""));
+    assert!(agy_cm.contains("cockpit_use_skill"));
+
+    let codex_cm = skills_tier1_prompt_hint(AgentKind::CodexCli, &proj, &[], true).unwrap();
+    assert!(codex_cm.contains("cockpit_execute(tool:\"cockpit_use_skill\""));
+    assert!(!codex_cm.contains("call_mcp_tool("));
+
+    let oc_full = skills_tier1_prompt_hint(AgentKind::OpenCode, &proj, &[], false).unwrap();
+    assert!(oc_full.contains("`cockpit_use_skill(name)`"));
+
+    // 3) Cross-engine directory sync mirrors non-hidden skills and skips hidden/.system/synced dirs.
+    let claude_root = tmp.path().join("claude_skills");
+    let codex_root = tmp.path().join("codex_skills");
+    let agy_root = tmp.path().join("agy_skills");
+    let oc_root = tmp.path().join("oc_skills");
+    std::fs::create_dir_all(claude_root.join("my-shared")).unwrap();
+    std::fs::write(
+        claude_root.join("my-shared").join("SKILL.md"),
+        "---\nname: my-shared\ndescription: \"Shared\"\n---\nShared body.",
+    )
+    .unwrap();
+    std::fs::create_dir_all(claude_root.join(".trash").join("ignored")).unwrap();
+    std::fs::write(
+        claude_root.join(".trash").join("ignored").join("SKILL.md"),
+        "ignored",
+    )
+    .unwrap();
+    std::fs::create_dir_all(codex_root.join("codex-native")).unwrap();
+    std::fs::write(
+        codex_root.join("codex-native").join("SKILL.md"),
+        "---\nname: codex-native\ndescription: \"Codex\"\n---\nCodex body.",
+    )
+    .unwrap();
+
+    let roots = vec![
+        claude_root.clone(),
+        codex_root.clone(),
+        agy_root.clone(),
+        oc_root.clone(),
+    ];
+    let copied = super::manage::sync_user_skills_across_roots(&roots);
+    assert!(copied >= 6, "expected skills mirrored across all 4 roots, got {copied}");
+    for r in &roots {
+        assert!(r.join("my-shared").join("SKILL.md").is_file());
+        assert!(r.join("codex-native").join("SKILL.md").is_file());
+        assert!(!r.join(".trash").exists() || r == &claude_root);
+    }
+}
