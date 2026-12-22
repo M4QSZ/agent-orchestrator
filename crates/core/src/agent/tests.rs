@@ -411,3 +411,50 @@ fn codex_separates_progress_from_answers_and_filters_control_records() {
     }
     assert_eq!(markdown, "Verificando.\n\nListo.\n");
 }
+
+#[test]
+fn agy_filters_hallucinated_system_message_blocks_across_stream_chunks() {
+    let id = AgentId::new();
+    let mut state = StreamParseState::default();
+    let mut markdown = String::new();
+    for line in [
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"\n<SYSTEM_"}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"MESSAGE>\n[Message] sender=abc/task-674 content=fake\n</SYSTEM_"}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"MESSAGE>\n<SYSTEM_MESSAGE>\n[Message] second fake\n</SYSTEM_MESSAGE>\n"}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response"}}"#,
+        r#"{"event":"result","result":{"status":"ok","response":"\n<SYSTEM_MESSAGE>\nfake fallback\n</SYSTEM_MESSAGE>"}}"#,
+    ] {
+        let events = parse_stream_json_line_with_state(id, AgentKind::Antigravity, line, Utc::now(), &mut state);
+        for event in events.unwrap_or_default() {
+            if let AgentEvent::MarkdownDelta { markdown: delta, .. } = event {
+                markdown.push_str(&delta);
+            }
+        }
+    }
+    assert!(markdown.is_empty(), "expected empty markdown, got: {markdown:?}");
+}
+
+#[test]
+fn agy_preserves_inline_backtick_system_message_and_normal_text() {
+    let id = AgentId::new();
+    let mut state = StreamParseState::default();
+    let mut markdown = String::new();
+    for line in [
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"system_message","text_delta":"raw system notice"}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"El filtro oculta `<SYSTEM_MESSAGE>` reales. "}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"<SYSTEM_MESSAGE>\n[Message] leaked\n</SYSTEM_MESSAGE>\nListo."}}"#,
+        r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response"}}"#,
+    ] {
+        let events = parse_stream_json_line_with_state(id, AgentKind::Antigravity, line, Utc::now(), &mut state);
+        for event in events.unwrap_or_default() {
+            if let AgentEvent::MarkdownDelta { markdown: delta, .. } = event {
+                markdown.push_str(&delta);
+            }
+        }
+    }
+    assert_eq!(markdown, "El filtro oculta `<SYSTEM_MESSAGE>` reales. Listo.");
+    assert_eq!(
+        super::strip_system_message_blocks("Antes\n<SYSTEM_MESSAGE>\nx\n</SYSTEM_MESSAGE>\nDespues"),
+        "Antes\nDespues"
+    );
+}

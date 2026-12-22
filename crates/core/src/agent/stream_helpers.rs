@@ -24,6 +24,10 @@ pub struct StreamParseState {
     pub agy_step_output_tokens: u64,
     pub agy_step_cache_tokens: u64,
     pub agy_step_thinking_tokens: u64,
+    /// Dentro de un bloque `<SYSTEM_MESSAGE>...</SYSTEM_MESSAGE>` emitido en el stream de Antigravity.
+    pub in_agy_system_message: bool,
+    /// Buffer mínimo (<17 bytes) para detectar `<SYSTEM_MESSAGE>` / `</SYSTEM_MESSAGE>` partidos entre deltas.
+    pub agy_sysmsg_buf: String,
 }
 
 pub(super) fn usage_event(

@@ -236,11 +236,12 @@ pub(super) fn parse_agy_transcript_turns(
                 }
             }
             if let Some(c) = v.get("content").and_then(|x| x.as_str()) {
-                if !c.trim().is_empty() {
+                let cleaned = orchestrator_core::agent::strip_system_message_blocks(c);
+                if !cleaned.trim().is_empty() {
                     if !cur_asst_md.is_empty() {
                         cur_asst_md.push_str("\n\n");
                     }
-                    cur_asst_md.push_str(c.trim());
+                    cur_asst_md.push_str(cleaned.trim());
                 }
             }
             cur_usage.input = cur_usage

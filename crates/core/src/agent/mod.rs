@@ -20,6 +20,7 @@ mod tests;
 mod tests_task_plan;
 
 pub use activity::friendly_activity;
+pub use parser_agy::strip_system_message_blocks;
 pub use parser_opencode::{parse_stream_json_line, parse_stream_json_line_with_state};
 pub use stream_helpers::StreamParseState;
 pub use task_plan::{TaskNode, TaskPlan, TaskStatus};

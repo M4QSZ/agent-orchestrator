@@ -225,11 +225,46 @@ fn format_ctx_tag(ctx: Option<u64>) -> String {
 /// Parsea un archivo del caché oficial `~/.claude/cache/model-catalog/*.json` de Claude Code.
 /// Devuelve los modelos activos de la sección principal (`section != "overflow"`) más los alias
 /// evergreen (`opus`, `sonnet`, `haiku`) apuntando al destino real del catálogo.
+fn extract_claude_catalog_config<'a>(
+    val: &'a serde_json::Value,
+) -> Option<(&'a serde_json::Value, u8)> {
+    if let Some(config) = val.pointer("/catalog/config") {
+        let rank = match val.pointer("/catalog/surface").and_then(|v| v.as_str()) {
+            Some("cc") => 2,
+            Some("ccd") => 1,
+            _ => 0,
+        };
+        return Some((config, rank));
+    }
+    let surfaces = val
+        .pointer("/document/surfaces")
+        .or_else(|| val.pointer("/surfaces"))
+        .and_then(|v| v.as_object())?;
+    for (name, rank) in [("cc", 2u8), ("ccd", 1u8)] {
+        if let Some(cfg) = surfaces
+            .get(name)
+            .and_then(|s| s.pointer("/model_selector_config/0"))
+            .filter(|c| c.get("models").and_then(|m| m.as_array()).is_some())
+        {
+            return Some((cfg, rank));
+        }
+    }
+    for surf in surfaces.values() {
+        if let Some(cfg) = surf
+            .pointer("/model_selector_config/0")
+            .filter(|c| c.get("models").and_then(|m| m.as_array()).is_some())
+        {
+            return Some((cfg, 0));
+        }
+    }
+    None
+}
+
 pub fn parse_claude_model_catalog_json(json: &str) -> Vec<DiscoveredModel> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
     };
-    let Some(config) = val.pointer("/catalog/config") else {
+    let Some((config, _)) = extract_claude_catalog_config(&val) else {
         return Vec::new();
     };
     let Some(arr) = config.get("models").and_then(|v| v.as_array()) else {
@@ -391,15 +426,13 @@ fn read_latest_claude_model_catalog(claude_dir: &Path) -> Vec<DiscoveredModel> {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
             continue;
         };
+        let Some((_, surface_rank)) = extract_claude_catalog_config(&val) else {
+            continue;
+        };
         let parsed = parse_claude_model_catalog_json(&raw);
         if parsed.is_empty() {
             continue;
         }
-        let surface_rank = match val.pointer("/catalog/surface").and_then(|v| v.as_str()) {
-            Some("cc") => 2u8,
-            Some("ccd") => 1u8,
-            _ => 0u8,
-        };
         let fetched_at = val
             .get("fetchedAt")
             .and_then(|v| v.as_u64())

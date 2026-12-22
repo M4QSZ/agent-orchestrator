@@ -358,17 +358,6 @@ impl AgentCockpitApp {
             ));
         }
 
-        // Quick-need chips so users discover skills by intent in 1 click.
-        let quick_needs: Vec<_> = [
-            ("reducir tokens", "save tokens"),
-            ("planificar", "plan"),
-            ("revisar bug", "review qa"),
-            ("diseño web", "web design"),
-        ].into_iter()
-            .map(|(es, en)| if lang == crate::i18n::UiLanguage::En { en } else { es })
-            .filter(|q| self.skills.iter().any(|s| skill_matches_need_query(s, q)))
-            .collect();
-
         // Group filtered skills by section (preserving canonical category order).
         let mut sections: Vec<(&'static str, Vec<&SkillInfo>)> = Vec::new();
         if let Some(cat) = active_filter {
@@ -527,42 +516,6 @@ impl AgentCockpitApp {
                                 )
                             }),
                     )
-                    .when(available >= 360. && !quick_needs.is_empty() && !has_query && active_filter.is_none(), |col| col.child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(ui_px(4.))
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .pr_1()
-                                    .child(crate::i18n::tr(lang, "Try:", "Prueba:")),
-                            )
-                            .children(quick_needs.into_iter().enumerate().map(|(qix, label)| {
-                                div()
-                                    .id(("m-skill-need-chip", qix))
-                                    .px_2()
-                                    .py(ui_px(2.))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .bg(pal.pill_bg)
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .hover(move |s| s.bg(row_hover).text_color(fg))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.skill_search_input.update(cx, |s, cx| {
-                                            s.set_value(label, window, cx);
-                                        });
-                                        this.skill_filter_category = None;
-                                        cx.notify();
-                                    }))
-                                    .child(label)
-                            })),
-                    ))
             )
             // Category counts follow the current search.
             .child(

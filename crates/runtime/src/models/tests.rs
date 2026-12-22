@@ -260,6 +260,78 @@ fn parses_claude_model_catalog_filters_overflow_and_resolves_alias_targets() {
 }
 
 #[test]
+fn parses_claude_published_v1_model_catalog_and_beats_stale_legacy_ccd() {
+    let stale_legacy = r#"{
+      "version": 2,
+      "fetchedAt": 1795367217575,
+      "catalog": {
+        "surface": "ccd",
+        "config": {
+          "models": [
+            { "id": "claude-opus-5-5", "name": "Opus 5.5", "section": "main" }
+          ]
+        }
+      }
+    }"#;
+    let published_v1 = r#"{
+      "version": 2,
+      "fetchedAt": 1797902346305,
+      "source": "hosted",
+      "document": {
+        "schema_version": 1,
+        "surfaces": {
+          "cc": {
+            "model_selector_config": [
+              {
+                "id": "cc",
+                "models": [
+                  {
+                    "id": "claude-opus-5-6",
+                    "name": "Opus 5.6",
+                    "section": "main",
+                    "runtime": { "max_input_tokens": 1000000, "effort_levels": ["low", "medium", "high", "xhigh", "max"] }
+                  },
+                  {
+                    "id": "claude-sonnet-5-6",
+                    "name": "Sonnet 5.6",
+                    "section": "main",
+                    "runtime": { "max_input_tokens": 1000000, "effort_levels": ["low", "medium", "high", "xhigh", "max"] }
+                  },
+                  {
+                    "id": "claude-opus-4-6",
+                    "name": "Opus 4.6",
+                    "section": "overflow"
+                  }
+                ],
+                "provider_alias_targets": {
+                  "opus": { "default": "claude-opus-5-6" },
+                  "sonnet": { "default": "claude-sonnet-5-6" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog_dir = dir.path().join("cache").join("model-catalog");
+    std::fs::create_dir_all(&catalog_dir).unwrap();
+    std::fs::write(catalog_dir.join("old-ccd.json"), stale_legacy).unwrap();
+    std::fs::write(catalog_dir.join("published-abc.json"), published_v1).unwrap();
+
+    let live = parse_claude_discovered_models(Some(dir.path()));
+    assert!(has_authoritative_discovery(AgentKind::ClaudeCode, &live));
+    assert!(live.iter().any(|m| m.id == "claude-opus-5-6" && m.label == "Opus 5.6"));
+    assert!(live.iter().any(|m| m.id == "claude-sonnet-5-6" && m.label == "Sonnet 5.6"));
+    assert!(!live.iter().any(|m| m.id == "claude-opus-4-6"));
+    assert_eq!(
+        live.iter().find(|m| m.id == "opus").map(|m| m.hint.as_str()),
+        Some("Alias auto -> Opus 5.6")
+    );
+}
+
+#[test]
 fn agy_parser_tags_claude_models_and_resolves_live_models_without_retired_ids() {
     let sample = "\
 Fetching available models...
