@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.156 (2026-12-21)
+
+- Show the custom background photo in solid (non-glass) mode instead of painting the theme background over it.
+- Restore Claude effort levels and context size by ignoring the badges-only model catalog.
+- Display dotted model versions (`Claude Sonnet 5.6`).
+
 ## 0.2.107 (2026-12-13)
 
 - Unify interface zoom across text, icons, controls, spacing and hit areas in uniform 20% increments (`20%` to `200%`).

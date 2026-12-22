@@ -271,6 +271,15 @@ pub fn parse_claude_model_catalog_json(json: &str) -> Vec<DiscoveredModel> {
         return Vec::new();
     };
 
+    // `*.badges.json` comparte formato y `fetchedAt` con el catálogo real, pero solo trae
+    // `id`/`section`: sin esfuerzos ni contexto no debe ganarle al catálogo completo.
+    if !arr
+        .iter()
+        .any(|m| ["name", "runtime", "thinking"].iter().any(|k| m.get(k).is_some()))
+    {
+        return Vec::new();
+    }
+
     let mut primary: Vec<DiscoveredModel> = Vec::new();
     let mut fallback_all: Vec<DiscoveredModel> = Vec::new();
 

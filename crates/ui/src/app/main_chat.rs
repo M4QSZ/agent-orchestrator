@@ -622,7 +622,7 @@ impl AgentCockpitApp {
             .flex()
             .when(stack_split, |d| d.flex_col())
             .when(!stack_split, |d| d.flex_row())
-            .when(cx.theme().background.alpha >= 0.999, |d| {
+            .when(cx.theme().background.alpha >= 0.999 && !self.has_wallpaper(), |d| {
                 d.bg(cx.theme().background)
             })
             .items_stretch()
@@ -870,7 +870,7 @@ impl AgentCockpitApp {
         cx: &Context<Self>,
     ) -> (f32, f32) {
         let h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
-        let alpha = if chat_translucent {
+        let alpha = if chat_translucent || self.has_wallpaper() {
             if scrolled_up { 0.72 } else { 0.24 }
         } else {
             0.98

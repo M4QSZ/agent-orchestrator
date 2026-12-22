@@ -17,6 +17,11 @@ impl AgentCockpitApp {
         self.set_theme_options(preset, monochrome_accent, self.theme_high_contrast, window, cx);
     }
 
+    /// Con foto de fondo, ninguna superficie a pantalla completa puede pintarse opaca encima.
+    pub(in crate::app) fn has_wallpaper(&self) -> bool {
+        self.theme_wallpaper_path.as_ref().is_some_and(|p| p.is_file())
+    }
+
     pub(in crate::app) fn effective_glass_active(&self) -> bool {
         self.theme_glass && !self.game_mode && !self.theme_high_contrast
     }

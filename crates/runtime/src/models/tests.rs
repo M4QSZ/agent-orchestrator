@@ -332,6 +332,27 @@ fn parses_claude_published_v1_model_catalog_and_beats_stale_legacy_ccd() {
 }
 
 #[test]
+fn claude_badges_file_does_not_replace_the_full_model_catalog() {
+    let badges = r#"{"fetchedAt":2,"catalog":{"surface":"cc","config":{"models":[
+      {"id":"claude-opus-5-6","section":"main"}]}}}"#;
+    let full = r#"{"fetchedAt":2,"catalog":{"surface":"cc","config":{"models":[
+      {"id":"claude-opus-5-6","name":"Opus 5.6","section":"main",
+       "runtime":{"max_input_tokens":1000000,"effort_levels":["low","high"]}}]}}}"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog_dir = dir.path().join("cache").join("model-catalog");
+    std::fs::create_dir_all(&catalog_dir).unwrap();
+    std::fs::write(catalog_dir.join("a-cc.badges.json"), badges).unwrap();
+    std::fs::write(catalog_dir.join("b-cc.json"), full).unwrap();
+
+    assert!(parse_claude_model_catalog_json(badges).is_empty());
+    let live = parse_claude_discovered_models(Some(dir.path()));
+    let opus = live.iter().find(|m| m.id == "claude-opus-5-6").unwrap();
+    assert_eq!(opus.efforts, ["low", "high"]);
+    assert_eq!(opus.context_window, Some(1_000_000));
+}
+
+#[test]
 fn agy_parser_tags_claude_models_and_resolves_live_models_without_retired_ids() {
     let sample = "\
 Fetching available models...
@@ -360,4 +381,13 @@ fn no_synthetic_reasoning_levels_on_bare_opencode_routes() {
     let routes = parse_opencode_models_output("opencode/big-pickle\nopencode/demo-free#high\nopencode/demo-free#max", &[]);
     assert!(routes.iter().find(|m| m.id=="opencode/big-pickle").unwrap().efforts.is_empty());
     assert_eq!(routes.iter().find(|m| m.id=="opencode/demo-free").unwrap().efforts, ["high","max"]);
+}
+
+#[test]
+fn prettify_joins_version_segments_with_a_dot() {
+    assert_eq!(super::store::prettify_model_slug("claude-sonnet-5-6"), "Claude Sonnet 5.6");
+    assert_eq!(
+        super::store::prettify_model_slug("claude-haiku-4-5-20251001"),
+        "Claude Haiku 4.5 20251001"
+    );
 }
