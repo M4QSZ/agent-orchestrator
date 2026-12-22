@@ -2215,7 +2215,7 @@ impl AgentCockpitApp {
             .min_h_0()
             .overflow_y_scroll()
             .overflow_x_hidden()
-            .when(cx.theme().background.alpha >= 0.999, |d| {
+            .when(cx.theme().background.alpha >= 0.999 && !self.has_wallpaper(), |d| {
                 d.bg(cx.theme().background)
             })
             .child(

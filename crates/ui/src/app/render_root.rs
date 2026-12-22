@@ -465,7 +465,7 @@ impl Render for AgentCockpitApp {
             && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.);
         let top_fade_alpha = if !chat_scrolled_from_top {
             0.0
-        } else if chat_translucent {
+        } else if chat_translucent || has_wallpaper {
             0.72
         } else {
             0.96

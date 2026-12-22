@@ -160,16 +160,16 @@ test("the developer links match the two portfolios and local portraits", () => {
 test("news uses the local release headings and date in both languages", () => {
   assert.deepEqual([...page.matchAll(/<time datetime="([^"]+)"[^>]*>[^<]+<\/time><h3>([^<]+)<\/h3>/g)]
     .map(m => [m[1], m[2]]), [
-    ["2026-12-13", "Cockpit Suite"],
-    ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.95"],
-    ["2026-12-12", "Cluster v0.2.42"], ["2026-12-12", "Kepler &amp; Tess v0.5.2"],
+    ["2026-12-21", "Cockpit v0.2.156"], ["2026-12-16", "Cluster v0.2.57"],
+    ["2026-12-14", "Kepler &amp; Tess v0.7.9"], ["2026-12-13", "Cockpit Suite"],
+    ["2026-12-12", "Cockpit Suite"],
   ]);
-  assert.match(I18N.es.cpNews, /proyectos, chats y tareas/);
-  assert.match(I18N.en.cpNews, /projects, chats and tasks/);
-  assert.match(I18N.es.clNews, /Ancla varias mascotas en fila/);
-  assert.match(I18N.en.clNews, /Pin several pets side by side/);
-  assert.match(I18N.es.ktNews, /reducir movimiento/);
-  assert.match(I18N.en.ktNews, /Reduce Motion/);
+  assert.match(I18N.es.cpNews, /foto de fondo/);
+  assert.match(I18N.en.cpNews, /background photo/);
+  assert.match(I18N.es.clNews, /icono para cada proyecto/);
+  assert.match(I18N.en.clNews, /icon for each project/);
+  assert.match(I18N.es.ktNews, /Liquid Glass/);
+  assert.match(I18N.en.ktNews, /Liquid Glass/);
 });
 
 test("the eclipse and each product have one fixed, independently pausable sky", () => {

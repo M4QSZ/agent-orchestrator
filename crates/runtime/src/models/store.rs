@@ -281,9 +281,22 @@ pub fn save_discovered_cache(cache: &DiscoveredModelsCache) -> Result<(), String
 pub(super) fn prettify_model_slug(raw: &str) -> String {
     let leaf = raw.rsplit('/').next().unwrap_or(raw);
     let leaf = leaf.strip_suffix(":free").unwrap_or(leaf);
-    let words: Vec<String> = leaf
-        .split('-')
-        .filter(|s| !s.is_empty())
+    // Versiones partidas por guiones (`claude-opus-5-6`) se muestran con punto (`5.6`).
+    let is_ver = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let mut parts: Vec<String> = Vec::new();
+    let mut prev_ver = false;
+    for seg in leaf.split('-').filter(|s| !s.is_empty()) {
+        match parts.last_mut() {
+            Some(last) if prev_ver && is_ver(seg) => {
+                last.push('.');
+                last.push_str(seg);
+            }
+            _ => parts.push(seg.to_string()),
+        }
+        prev_ver = is_ver(seg);
+    }
+    let words: Vec<String> = parts
+        .iter()
         .map(|w| {
             let lower = w.to_ascii_lowercase();
             match lower.as_str() {
