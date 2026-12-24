@@ -9,7 +9,6 @@ const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_GETMINMAXINFO: u32 = 0x0024;
-const WM_WINDOWPOSCHANGING: u32 = 0x0046;
 const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCCALCSIZE: u32 = 0x0083;
@@ -61,18 +60,6 @@ struct Point {
 struct NcCalcSizeParams {
     rgrc: [Rect; 3],
     lppos: *mut std::ffi::c_void,
-}
-
-#[allow(dead_code)]
-#[repr(C)]
-struct WindowPos {
-    hwnd: isize,
-    hwnd_insert_after: isize,
-    x: i32,
-    y: i32,
-    cx: i32,
-    cy: i32,
-    flags: u32,
 }
 
 #[allow(dead_code)]
@@ -426,38 +413,6 @@ unsafe extern "system" fn frame_proc(
                 }
             }
             return 0;
-        }
-
-        let looks_borderless_fs =
-            (*state).fullscreen.get() || (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0;
-        if msg == WM_WINDOWPOSCHANGING && lparam != 0 && looks_borderless_fs {
-            let pos = &mut *(lparam as *mut WindowPos);
-            if (pos.flags & SWP_NOSIZE) == 0 && (pos.flags & SWP_NOMOVE) == 0 {
-                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                if hmon != 0 {
-                    let mut mi = MonitorInfo {
-                        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
-                        rc_monitor: Rect::default(),
-                        rc_work: Rect::default(),
-                        dw_flags: 0,
-                    };
-                    if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                        let mon_w = mi.rc_monitor.right - mi.rc_monitor.left;
-                        let mon_h = mi.rc_monitor.bottom - mi.rc_monitor.top;
-                        // Keep borderless fullscreen 1px shy of full monitor height so Windows 11
-                        // DWM never promotes the window into exclusive MPO fullscreen bypass
-                        // (which strips Desktop Acrylic blur and turns the glass backdrop opaque).
-                        if pos.x == mi.rc_monitor.left
-                            && pos.y == mi.rc_monitor.top
-                            && pos.cx == mon_w
-                            && pos.cy == mon_h
-                            && mon_h > 1
-                        {
-                            pos.cy -= 1;
-                        }
-                    }
-                }
-            }
         }
 
         if msg == WM_NCPAINT && !(*state).fullscreen.get() {
