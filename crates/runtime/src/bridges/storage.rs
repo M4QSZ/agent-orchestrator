@@ -175,6 +175,31 @@ fn hash_mcp_regen_signature(next_json: &str, state: &State, allow_pc_control: bo
     h
 }
 
+fn hash_mcp_pre_signature(state: &State, custom: &[CustomBridge], allow_pc_control: bool) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mix = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(&mut h, &[u8::from(allow_pc_control)]);
+    for (id, st) in state {
+        mix(&mut h, id.as_bytes());
+        mix(&mut h, &[u8::from(st.enabled)]);
+        mix(&mut h, st.value.as_bytes());
+    }
+    for c in custom {
+        mix(&mut h, c.id.as_bytes());
+        mix(&mut h, &[u8::from(c.enabled)]);
+        mix(&mut h, c.command_or_url.as_bytes());
+        for a in &c.args {
+            mix(&mut h, a.as_bytes());
+        }
+    }
+    h
+}
+
 /// Regenera `bridges-mcp.json` y sincroniza `opencode.jsonc` y `mcp_config.json`.
 pub fn regenerate_mcp_file(
     state: &State,
@@ -184,11 +209,23 @@ pub fn regenerate_mcp_file(
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
+    static LAST_PRE_REGEN: OnceLock<Mutex<Option<(u64, Instant)>>> = OnceLock::new();
     static LAST_REGEN: OnceLock<Mutex<Option<(u64, Instant)>>> = OnceLock::new();
     static LAST_SKILLS_SYNC: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-    let servers = build_all_servers(state, custom, true, true, allow_pc_control);
     let path = mcp_path();
+    let pre_sig = hash_mcp_pre_signature(state, custom, allow_pc_control);
+    if !cfg!(test)
+        && path.is_file()
+        && let Ok(guard) = LAST_PRE_REGEN.get_or_init(|| Mutex::new(None)).lock()
+        && let Some((prev_sig, at)) = *guard
+        && prev_sig == pre_sig
+        && at.elapsed() < Duration::from_secs(60)
+    {
+        return Ok(());
+    }
+
+    let servers = build_all_servers(state, custom, true, true, allow_pc_control);
     let next = if servers.is_empty() {
         String::new()
     } else {
@@ -207,6 +244,9 @@ pub fn regenerate_mcp_file(
         && prev_sig == sig
         && at.elapsed() < Duration::from_secs(60)
     {
+        if let Ok(mut pre_g) = LAST_PRE_REGEN.get_or_init(|| Mutex::new(None)).lock() {
+            *pre_g = Some((pre_sig, Instant::now()));
+        }
         return Ok(());
     }
 
@@ -235,6 +275,9 @@ pub fn regenerate_mcp_file(
     }
     if let Ok(mut guard) = LAST_REGEN.get_or_init(|| Mutex::new(None)).lock() {
         *guard = Some((sig, Instant::now()));
+    }
+    if let Ok(mut pre_g) = LAST_PRE_REGEN.get_or_init(|| Mutex::new(None)).lock() {
+        *pre_g = Some((pre_sig, Instant::now()));
     }
     Ok(())
 }

@@ -172,15 +172,16 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         push_unique(&mut bridges, "godot-mcp");
     }
 
-    // Navegador y web
-    if has_any_substr(
+    // Navegador y web: preferir 1 solo servidor (evitar cargar chrome-devtools + playwright + firecrawl juntos)
+    if low.contains("playwright") {
+        push_unique(&mut bridges, "playwright");
+    } else if has_any_substr(
         &low,
         &[
             "chrome",
             "browser",
             "navegador",
             "devtools",
-            "playwright",
             "localhost:",
             "http://",
             "https://",
@@ -190,9 +191,8 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
     ) || has_any_word(&low, &["dom", "web"])
     {
         push_unique(&mut bridges, "chrome-devtools");
-        push_unique(&mut bridges, "playwright");
     }
-    if low.contains("firecrawl") || has_word(&low, "web") {
+    if has_any_substr(&low, &["firecrawl", "scrape", "crawl"]) {
         push_unique(&mut bridges, "firecrawl");
     }
     if low.contains("perplexity") {
@@ -221,10 +221,7 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         push_unique(&mut bridges, "google-workspace");
         push_unique(&mut bridges, "google-cli");
     }
-    if has_any_substr(&low, &["outlook", "onedrive", "ms365", "sharepoint", "onenote"])
-        || mentions_mail
-        || has_any_substr(&low, &["calendar", "calendario"])
-    {
+    if has_any_substr(&low, &["outlook", "onedrive", "ms365", "sharepoint", "onenote", "microsoft"]) {
         push_unique(&mut bridges, "ms365");
     }
 
@@ -301,7 +298,7 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         push_unique(&mut bridges, "whatsapp-personal");
     }
 
-    // Desarrollo, bases de datos y cloud
+    // Desarrollo, bases de datos y cloud (solo triggers remotos para github; git local no necesita MCP github)
     if has_any_substr(
         &low,
         &[
@@ -309,13 +306,9 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
             "pull request",
             "repositorio",
             "readme.md",
-            "git diff",
-            "git log",
             "git push",
-            "git commit",
-            "git status",
         ],
-    ) || has_any_word(&low, &["gh", "repo", "repos", "pr", "prs", "git"])
+    ) || has_any_word(&low, &["gh", "repo", "repos", "pr", "prs"])
     {
         push_unique(&mut bridges, "github");
     }
@@ -326,7 +319,6 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         || has_word(&low, "sql")
     {
         push_unique(&mut bridges, "database");
-        push_unique(&mut bridges, "supabase");
     }
     if low.contains("sqlite") {
         push_unique(&mut bridges, "sqlite");
@@ -421,9 +413,17 @@ pub fn select_enabled_optional_bridges(
 ) -> Vec<String> {
     let requested = requested_optional_bridges(prompt, working_dir);
     let mut active: Vec<String> = requested
-        .into_iter()
-        .filter(|id| state.get(id).is_some_and(|s| s.enabled))
+        .iter()
+        .filter(|id| state.get(*id).is_some_and(|s| s.enabled))
+        .cloned()
         .collect();
+    // Si se pidió navegador y chrome-devtools no está habilitado, caer a playwright si lo está.
+    if requested.iter().any(|id| id == "chrome-devtools")
+        && !active.iter().any(|id| id == "chrome-devtools" || id == "playwright")
+        && state.get("playwright").is_some_and(|s| s.enabled)
+    {
+        active.push("playwright".to_string());
+    }
 
     if !custom.is_empty() {
         let cleaned = strip_cockpit_injected_boilerplate(hint_request(prompt));

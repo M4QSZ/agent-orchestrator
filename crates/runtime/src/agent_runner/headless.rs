@@ -14,7 +14,6 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use super::invocation::build_headless_invocation;
 #[cfg(target_os = "windows")]
 use super::proxy::CREATE_NO_WINDOW;
 use super::proxy::{AgentInputCommand, RunningAgent, inherited_proxy_value, proxy_changes};
@@ -59,7 +58,8 @@ pub fn spawn_agent_headless(
     }
     let (input_tx, mut input_rx) = mpsc::channel::<AgentInputCommand>(32);
 
-    let (program, args, display_cmd) = build_headless_invocation(&spec)?;
+    let (program, args, display_cmd, gate_env) =
+        super::invocation::build_headless_invocation_with_gate(&spec)?;
     if kind == AgentKind::Antigravity {
         crate::bridges::sanitize_antigravity_mcp_config();
     }
@@ -85,7 +85,7 @@ pub fn spawn_agent_headless(
     #[cfg(unix)]
     cmd.process_group(0);
 
-    configure_headless_env(&mut cmd, &spec, &program);
+    configure_headless_env(&mut cmd, &spec, &program, &gate_env);
 
     let thread_id_for_cp = spec
         .env
@@ -492,7 +492,12 @@ fn post_result_grace_ms(kind: AgentKind) -> u64 {
     }
 }
 
-fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_program: &str) {
+fn configure_headless_env(
+    cmd: &mut Command,
+    spec: &AgentLaunchSpec,
+    real_program: &str,
+    gate_env: &[(&'static str, String)],
+) {
     if spec.working_dir.exists() {
         cmd.current_dir(&spec.working_dir);
     }
@@ -571,7 +576,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     for &key in crate::bridges::mcp_gate::GATE_ENV_KEYS {
         cmd.env_remove(key);
     }
-    for (key, value) in super::invocation::mcp_gate_env(spec) {
+    for (key, value) in gate_env {
         cmd.env(key, value);
     }
     for &key in super::COORD_KEYS {

@@ -71,20 +71,30 @@ pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // Collect candidate files once so all parallel query threads scan the same clean list.
+    // Collect candidate files once so worker threads read each file at most once.
     let mut files = Vec::<std::path::PathBuf>::new();
     collect_fast_context_files(&root, 0, &exts, &mut files);
 
-    let per_query: Vec<Vec<(String, usize, String, String)>> = std::thread::scope(|s| {
-        let handles: Vec<_> = queries
-            .iter()
-            .map(|q| {
-                let q_low = q.to_ascii_lowercase();
-                let files_ref = &files;
+    let lowered_queries: Vec<(String, String)> = queries
+        .iter()
+        .map(|q| (q.clone(), q.to_ascii_lowercase()))
+        .collect();
+    let n_workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8)
+        .min(files.len().max(1));
+    let chunk_size = files.len().div_ceil(n_workers).max(1);
+
+    let per_chunk: Vec<Vec<(String, usize, String, String)>> = std::thread::scope(|s| {
+        let handles: Vec<_> = files
+            .chunks(chunk_size)
+            .map(|chunk| {
+                let q_ref = &lowered_queries;
                 let root_ref = &root;
                 s.spawn(move || {
                     let mut hits = Vec::new();
-                    for f in files_ref {
+                    for f in chunk {
                         if hits.len() >= max_matches {
                             break;
                         }
@@ -97,12 +107,16 @@ pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
                             .to_string_lossy()
                             .replace('\\', "/");
                         for (idx, line) in content.lines().enumerate() {
-                            if line.to_ascii_lowercase().contains(&q_low) {
-                                let snip: String = line.trim().chars().take(96).collect();
-                                hits.push((rel.clone(), idx + 1, q.clone(), snip));
-                                if hits.len() >= max_matches {
+                            let line_low = line.to_ascii_lowercase();
+                            for (orig_q, q_low) in q_ref {
+                                if line_low.contains(q_low.as_str()) {
+                                    let snip: String = line.trim().chars().take(96).collect();
+                                    hits.push((rel.clone(), idx + 1, orig_q.clone(), snip));
                                     break;
                                 }
+                            }
+                            if hits.len() >= max_matches {
+                                break;
                             }
                         }
                     }
@@ -119,7 +133,7 @@ pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
     let mut seen = std::collections::HashSet::<(String, usize)>::new();
     let mut file_hits = BTreeMap::<String, usize>::new();
     let mut rows = Vec::<Vec<String>>::new();
-    for batch in per_query {
+    for batch in per_chunk {
         for (rel, lno, q, snip) in batch {
             if rows.len() >= max_matches {
                 break;

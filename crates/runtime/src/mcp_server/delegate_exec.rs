@@ -109,7 +109,13 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                         if p.verify_cmd.is_some() {
                             report.push_str("Verificación: OK\n");
                         }
-                        report.push_str(&draft_res.output);
+                        if draft_res.output.chars().count() > 2_800 {
+                            let clipped: String = draft_res.output.chars().take(2_800).collect();
+                            report.push_str(&clipped);
+                            report.push_str("\n…[draft output truncado]");
+                        } else {
+                            report.push_str(&draft_res.output);
+                        }
                         return DelegateRunOutcome {
                             ok: true,
                             timed_out: false,

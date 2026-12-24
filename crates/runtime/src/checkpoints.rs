@@ -196,6 +196,11 @@ fn tree(root: &Path) -> Result<String, String> {
 }
 
 fn repo_root(root: &Path) -> Result<PathBuf, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static REPO_ROOT_CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+
     // Fast pure-Rust `.git` lookup avoids spawning `/usr/bin/git` on macOS without Xcode CLT
     // and never scans `$HOME` / `/` (which triggers TCC dialogs and hangs).
     let candidate = find_git_root_fast(root)
@@ -203,10 +208,25 @@ fn repo_root(root: &Path) -> Result<PathBuf, String> {
     if is_disallowed_checkpoint_root(&candidate) {
         return Err("Checkpoint omitido en carpeta HOME/raíz".into());
     }
+    if !cfg!(test)
+        && let Ok(cache) = REPO_ROOT_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+        && let Some(cached) = cache.get(&candidate)
+        && cached.join(".git").exists()
+    {
+        return Ok(cached.clone());
+    }
     let repo = git(&candidate, None, &["rev-parse", "--show-toplevel"])?;
     let resolved = PathBuf::from(String::from_utf8_lossy(&repo).trim());
     if is_disallowed_checkpoint_root(&resolved) {
         return Err("Checkpoint omitido en carpeta HOME/raíz".into());
+    }
+    if !cfg!(test)
+        && let Ok(mut cache) = REPO_ROOT_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+    {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(candidate, resolved.clone());
     }
     Ok(resolved)
 }

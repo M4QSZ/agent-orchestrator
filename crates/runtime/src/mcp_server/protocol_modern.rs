@@ -408,7 +408,7 @@ pub(super) fn attach_structured_content(result: &mut Value) {
         return;
     };
     let trimmed = text.trim();
-    if trimmed.len() <= 4_096
+    if trimmed.len() <= 1_024
         && trimmed.starts_with('{')
         && trimmed.ends_with('}')
         && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
