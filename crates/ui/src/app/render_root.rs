@@ -89,6 +89,7 @@ pub(in crate::app) const RIGHT_PANEL_MIN_W: f32 = 260.0;
 pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
 pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 960.0;
 pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 1040.0;
+const RIGHT_PANEL_COMPACT_BREAKPOINT: f32 = SIDEBAR_COMPACT_BREAKPOINT;
 const RIGHT_PANEL_AUTO_CLOSE_BREAKPOINT: f32 = 780.0;
 const MIN_CHAT_W_DOCKED: f32 = 440.0;
 
@@ -96,6 +97,7 @@ const MIN_CHAT_W_DOCKED: f32 = 440.0;
 pub(in crate::app) struct ResponsiveLayout {
     pub sidebar_w: f32,
     pub sidebar_overlay: bool,
+    pub right_panel_overlay: bool,
     pub workspace_w: f32,
     pub min_right_panel_w: f32,
     pub max_right_panel_w: f32,
@@ -129,9 +131,17 @@ pub(in crate::app) fn compute_responsive_layout(
     } else {
         vp_w
     };
-    let min_chat_for_right = if workspace_w <= 720.0 { 320.0 } else { 360.0 };
     let min_right_panel_w = RIGHT_PANEL_MIN_W;
-    let max_right_panel_w = if workspace_w <= 720.0 {
+    let right_panel_overlay = vp_w < RIGHT_PANEL_COMPACT_BREAKPOINT
+        || (workspace_w - right_panel_pref.clamp(min_right_panel_w, 360.0) < MIN_CHAT_W_DOCKED);
+    let min_chat_for_right = if workspace_w <= 720.0 { 320.0 } else { 360.0 };
+    let max_right_panel_w = if right_panel_overlay {
+        if vp_w <= 720.0 {
+            (vp_w - 48.0).clamp(min_right_panel_w, 320.0)
+        } else {
+            (vp_w - 48.0).clamp(min_right_panel_w, 400.0)
+        }
+    } else if workspace_w <= 720.0 {
         (workspace_w * 0.46).clamp(min_right_panel_w, 320.0)
     } else {
         (workspace_w - min_chat_for_right)
@@ -139,10 +149,15 @@ pub(in crate::app) fn compute_responsive_layout(
             .max(min_right_panel_w)
     };
     let right_panel_w = right_panel_pref.clamp(min_right_panel_w, max_right_panel_w);
-    let chat_area_w = (workspace_w - if right_panel_open { right_panel_w } else { 0.0 }).max(260.0);
+    let chat_area_w = if right_panel_open && !right_panel_overlay {
+        (workspace_w - right_panel_w).max(260.0)
+    } else {
+        workspace_w
+    };
     ResponsiveLayout {
         sidebar_w,
         sidebar_overlay,
+        right_panel_overlay,
         workspace_w,
         min_right_panel_w,
         max_right_panel_w,
@@ -442,9 +457,15 @@ impl Render for AgentCockpitApp {
         let is_window_active = window.is_window_active();
         self.window_active = is_window_active;
         if self.applied_glass_active != Some(is_window_active) {
+            let was_active = self.applied_glass_active == Some(true);
             self.applied_glass_active = Some(is_window_active);
             if eff_glass {
                 crate::macos_glass::sync_window_glass_active(window, is_window_active);
+            }
+            if was_active && !is_window_active {
+                crate::thumb_cache::trim_idle_to(6 * 1024 * 1024);
+                crate::thumb_cache::drain_gpu_drops(window);
+                crate::thumb_cache::trim_os_memory();
             }
         }
         let decorations = window.window_decorations();
@@ -477,6 +498,8 @@ impl Render for AgentCockpitApp {
         let sidebar_w = layout.sidebar_w;
         let sidebar_overlay = layout.sidebar_overlay;
         let docked_sidebar_open = self.sidebar_open && !sidebar_overlay;
+        let right_panel_overlay = layout.right_panel_overlay;
+        let docked_right_panel_open = self.right_panel_open && !right_panel_overlay;
         let min_right_panel_w = layout.min_right_panel_w;
         let max_right_panel_w = layout.max_right_panel_w;
         let right_panel_w = layout.right_panel_w;
@@ -566,14 +589,14 @@ impl Render for AgentCockpitApp {
                 // Keep the main chat frameless (no floating box/rim around chat);
                 // only the floating sidebar and right panel get native per-panel glass frames.
                 chat: None,
-                right_panel: self.right_panel_open.then(|| crate::macos_glass::GlassPanelRect {
+                right_panel: docked_right_panel_open.then(|| crate::macos_glass::GlassPanelRect {
                     x: f64::from(vp_w - right_panel_w) + 4.0,
                     y_top: f64::from(right_panel_top_pad),
                     w: (f64::from(right_panel_w) - 12.0).max(0.0),
                     h: (f64::from(vp_h) - f64::from(right_panel_top_pad) - 8.0).max(0.0),
                 }),
                 left_gutter_w: if docked_sidebar_open { f64::from(sidebar_w) } else { 0.0 },
-                right_gutter_w: if self.right_panel_open { f64::from(right_panel_w) } else { 0.0 },
+                right_gutter_w: if docked_right_panel_open { f64::from(right_panel_w) } else { 0.0 },
                 top_scrim_h: 0.0,
                 bottom_scrim_h: if has_chat_bottom_fade && chat_translucent {
                     f64::from(bottom_fade_h)
@@ -642,7 +665,7 @@ impl Render for AgentCockpitApp {
             .h_full()
             .min_h_0()
             .overflow_hidden()
-            .when(chat_translucent && !native_glass && show_right_panel_inner, |slot| {
+            .when(chat_translucent && !native_glass && !right_panel_overlay && show_right_panel_inner, |slot| {
                 slot.child(preview_panel::track_glass_bounds(track_right_clip))
             })
             .when(show_right_panel_inner, |slot| {
@@ -661,6 +684,7 @@ impl Render for AgentCockpitApp {
                                 .child(self.render_right_panel(
                                     right_panel_top_pad,
                                     is_fullscreen,
+                                    false,
                                     (chat_translucent && !native_glass).then_some(track_right_card),
                                     cx,
                                 )),
@@ -698,7 +722,7 @@ impl Render for AgentCockpitApp {
                             .h_full()
                             .child(chat_pane),
                     )
-                    .when(self.right_panel_open, |row| {
+                    .when(docked_right_panel_open, |row| {
                         row.child(
                             div()
                                 .id("right-panel-resize-handle")
@@ -734,7 +758,7 @@ impl Render for AgentCockpitApp {
                                 ),
                         )
                     })
-                    .child(right_panel_slot),
+                    .when(!right_panel_overlay, |row| row.child(right_panel_slot)),
             )
             // Workspace-wide top fade spanning chat AND the strip above the right panel so
             // scrolled messages dissolve smoothly under the floating header with zero vertical seam.
@@ -858,7 +882,7 @@ impl Render for AgentCockpitApp {
                             radius_logical: crate::theme::radius::PANEL,
                         });
                     }
-                    if show_right_panel_inner {
+                    if !right_panel_overlay && show_right_panel_inner {
                         live_holes.push(preview_panel::LiveGlassHole {
                             card: std::rc::Rc::clone(&live_right_card),
                             clip: Some(std::rc::Rc::clone(&live_right_clip)),
@@ -975,6 +999,60 @@ impl Render for AgentCockpitApp {
                             move |el, t| {
                                 let k = t.clamp(0.0, 1.0);
                                 el.ml(ui_px(-sidebar_w * (1.0 - k)))
+                                    .opacity((0.25 + 0.75 * k).clamp(0.0, 1.0))
+                            },
+                        ),
+                )
+            })
+            // Compact window overlay right drawer: floats above the chat on narrow windows
+            // just like the left sidebar, keeping the chat full-width instead of crushing it.
+            .when(right_panel_overlay && (self.right_panel_open || right_panel_closing), |root| {
+                let overlay_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
+                root.child(
+                    div()
+                        .id("right-panel-overlay-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(overlay_scrim)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.right_panel_open = false;
+                                cx.notify();
+                            }),
+                        )
+                        .with_spring(
+                            "right-panel-overlay-scrim-spring",
+                            gpui::SpringAnimation::new(panel_slide_spring())
+                                .to(overlay_target)
+                                .from(0.0_f32),
+                            |el, t| el.opacity(t.clamp(0.0, 1.0)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("right-panel-overlay-drawer")
+                        .occlude()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(ui_px(right_panel_w))
+                        .child(self.render_right_panel(
+                            right_panel_top_pad,
+                            is_fullscreen,
+                            true,
+                            None,
+                            cx,
+                        ))
+                        .with_spring(
+                            "right-panel-overlay-slide",
+                            gpui::SpringAnimation::new(panel_slide_spring())
+                                .to(overlay_target)
+                                .from(0.0_f32),
+                            move |el, t| {
+                                let k = t.clamp(0.0, 1.0);
+                                el.mr(ui_px(-right_panel_w * (1.0 - k)))
                                     .opacity((0.25 + 0.75 * k).clamp(0.0, 1.0))
                             },
                         ),
@@ -1410,7 +1488,8 @@ mod responsive_layout_tests {
     fn narrow_window_with_right_panel_preserves_readable_chat() {
         let lay = compute_responsive_layout(680.0, 300.0, 420.0, true, true);
         assert!(lay.sidebar_overlay);
-        assert!(lay.chat_area_w >= 340.0, "chat_area_w={} should stay readable", lay.chat_area_w);
+        assert!(lay.right_panel_overlay, "right panel should overlay when window is narrow");
+        assert!((lay.chat_area_w - 680.0).abs() < 0.01, "chat_area_w={} should stay full width", lay.chat_area_w);
         assert!(lay.right_panel_w <= 320.0);
     }
 

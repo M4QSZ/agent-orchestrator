@@ -919,6 +919,7 @@ impl AgentCockpitApp {
         &self,
         top_pad: f32,
         is_fullscreen: bool,
+        is_overlay: bool,
         bounds_tracker: Option<preview_panel::LiveGlassBounds>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -927,14 +928,18 @@ impl AgentCockpitApp {
         let showing_browser = mode == state::RightPanelMode::Preview;
         // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
+        // In compact overlay mode, use an elevated popover surface + shadow matching the left
+        // overlay sidebar so chat text underneath never bleeds through.
         let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
             || (!self.window_active && !cfg!(target_os = "windows"));
-        let card_bg: gpui::Background = if solid_fallback {
+        let card_bg: gpui::Background = if is_overlay {
+            theme_pal.glass_surface(theme_pal.popover, 0.94).into()
+        } else if solid_fallback {
             theme_pal.card.into()
         } else {
             theme_pal.glass_panel_bg()
         };
-        let card_border = if solid_fallback {
+        let card_border = if is_overlay || solid_fallback {
             theme_pal.glass_border()
         } else {
             theme_pal.glass_panel_border()
@@ -979,13 +984,14 @@ impl AgentCockpitApp {
             inner
         };
 
-        let native_glass = !is_fullscreen
+        let native_glass = !is_overlay
+            && !is_fullscreen
             && self.window_active
             && theme_pal.glass
             && !theme_pal.high_contrast
             && crate::macos_glass::has_native_glass_view();
         let simulated_glass =
-            !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
+            !is_overlay && !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
         let is_dark = cx.theme().is_dark();
         let panel_r = crate::theme::radius::PANEL;
         let panel_radius = ui_px(panel_r);
@@ -1028,6 +1034,9 @@ impl AgentCockpitApp {
                             })
                             .when(!native_glass, |card| {
                                 card.border_1().border_color(card_border)
+                            })
+                            .when(is_overlay, |card| {
+                                card.shadow(floating_card_shadow(is_dark, true))
                             })
                             .when(simulated_glass && !cfg!(target_os = "windows"), |card| {
                                 card.shadow(floating_card_shadow(is_dark, false))

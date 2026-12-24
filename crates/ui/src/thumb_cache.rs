@@ -257,6 +257,68 @@ pub(crate) fn drain_gpu_drops(window: &mut gpui::Window) {
     }
 }
 
+/// Evicts least-recently-used thumbnails down to `max_bytes` when the window goes
+/// inactive/backgrounded so RAM and GPU texture memory stay minimal while idle.
+pub(crate) fn trim_idle_to(max_bytes: usize) {
+    let mut st = THUMB_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    while st.total_bytes > max_bytes {
+        let Some(oldest) = st
+            .entries
+            .iter()
+            .min_by_key(|(_, v)| v.used)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        st.evict(&oldest);
+    }
+    if st.failed.len() > 64 {
+        st.failed.clear();
+        st.failed.shrink_to_fit();
+    }
+}
+
+/// Returns unused heap / working-set pages back to the OS on idle transitions
+/// (rate-limited to once per 30s so rapid window switching never causes page-fault churn).
+pub(crate) fn trim_os_memory() {
+    static LAST_TRIM: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+    let Ok(mut guard) = LAST_TRIM.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if guard.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(30)) {
+        return;
+    }
+    *guard = Some(now);
+    drop(guard);
+
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut core::ffi::c_void;
+            fn SetProcessWorkingSetSize(
+                h_process: *mut core::ffi::c_void,
+                dw_min: usize,
+                dw_max: usize,
+            ) -> i32;
+        }
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
 // Do not let offscreen rows evict visible thumbnails on every refresh. Allow
 // a small margin for scroll and previews whose intrinsic size isn't known yet.
 fn near_viewport(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {

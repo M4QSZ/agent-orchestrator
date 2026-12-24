@@ -21,6 +21,24 @@ pub fn workspace_db_path_in(base_dir: &Path) -> PathBuf {
     base_dir.join(WORKSPACE_DB_FILE)
 }
 
+/// Truncates the SQLite WAL file and reclaims freed pages incrementally so `workspace.db`
+/// stays compact on disk across Windows, macOS, and Linux.
+pub(super) fn compact_workspace_db_in(base_dir: &Path) {
+    let path = workspace_db_path_in(base_dir);
+    if !path.is_file() {
+        return;
+    }
+    if let Ok(conn) = Connection::open(&path) {
+        let _ = conn.execute_batch(
+            "PRAGMA busy_timeout = 1500;
+             PRAGMA wal_checkpoint(TRUNCATE);
+             PRAGMA incremental_vacuum(128);
+             PRAGMA optimize;
+             PRAGMA shrink_memory;",
+        );
+    }
+}
+
 fn open_workspace_db(base_dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(base_dir).map_err(|e| e.to_string())?;
     let path = workspace_db_path_in(base_dir);
@@ -30,6 +48,10 @@ fn open_workspace_db(base_dir: &Path) -> Result<Connection, String> {
          PRAGMA synchronous = NORMAL;
          PRAGMA busy_timeout = 5000;
          PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -1024;
+         PRAGMA journal_size_limit = 4194304;
+         PRAGMA wal_autocheckpoint = 200;
+         PRAGMA auto_vacuum = INCREMENTAL;
          CREATE TABLE IF NOT EXISTS workspace_meta (
              key TEXT PRIMARY KEY,
              value_json TEXT NOT NULL
@@ -69,6 +91,7 @@ pub(super) struct PersistentWorkspaceDb {
     db_path: PathBuf,
     conn: Option<Connection>,
     open_count: usize,
+    save_count: usize,
 }
 
 impl PersistentWorkspaceDb {
@@ -78,6 +101,7 @@ impl PersistentWorkspaceDb {
             db_path: PathBuf::new(),
             conn: None,
             open_count: 0,
+            save_count: 0,
         }
     }
 
@@ -118,12 +142,24 @@ impl PersistentWorkspaceDb {
         let first = self.ensure_conn(base_dir).and_then(|conn| {
             save_workspace_sqlite_with_conn(conn, state, Some(turn_hashes), edited)
         });
-        if first.is_ok() || !had_conn {
-            return first;
+        let res = if first.is_ok() || !had_conn {
+            first
+        } else {
+            // Fallback seguro de reconexión si la conexión persistente falló (DB reemplazada/bloqueada).
+            let conn = self.reconnect(base_dir)?;
+            save_workspace_sqlite_with_conn(conn, state, Some(turn_hashes), edited)
+        };
+        if res.is_ok() {
+            self.save_count = self.save_count.wrapping_add(1);
+            if self.save_count.is_multiple_of(16)
+                && let Some(conn) = self.conn.as_ref()
+            {
+                let _ = conn.execute_batch(
+                    "PRAGMA incremental_vacuum(64); PRAGMA shrink_memory;",
+                );
+            }
         }
-        // Fallback seguro de reconexión si la conexión persistente falló (DB reemplazada/bloqueada).
-        let conn = self.reconnect(base_dir)?;
-        save_workspace_sqlite_with_conn(conn, state, Some(turn_hashes), edited)
+        res
     }
 
     #[cfg(test)]
