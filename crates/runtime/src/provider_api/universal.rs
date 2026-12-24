@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::http::{https_with_status, secret};
+use super::http::{https_with_headers_status, secret};
 use super::local_ai::{is_loopback_http_url, loopback_http_json};
 
 /// Protocolo nativo hablado por un proveedor externo o local.
@@ -429,9 +429,11 @@ pub fn build_chat_payload_with_options(
                 .iter()
                 .enumerate()
                 .map(|(idx, m)| {
+                    // Anthropic Messages API rejects `role: "tool"`; map tool outputs to `user`.
+                    let role = if m.role == "tool" { "user" } else { m.role.as_str() };
                     if Some(idx) == cache_history_idx {
                         json!({
-                            "role": m.role,
+                            "role": role,
                             "content": [{
                                 "type": "text",
                                 "text": m.content,
@@ -439,7 +441,7 @@ pub fn build_chat_payload_with_options(
                             }]
                         })
                     } else {
-                        json!({"role": m.role, "content": m.content})
+                        json!({"role": role, "content": m.content})
                     }
                 })
                 .collect();
@@ -513,6 +515,26 @@ pub fn universal_chat(
     system_prompt: Option<&str>,
     messages: &[UniversalChatMessage],
 ) -> Result<UniversalChatResponse, String> {
+    let default_opts = UniversalChatOptions {
+        prompt_cache_key: None,
+        cache_ttl_1h: cfg.prompt_caching
+            && cfg.protocol == UniversalProtocol::AnthropicNative
+            && cfg.base_url.to_ascii_lowercase().contains("anthropic.com")
+            && messages.len() >= 4,
+        reasoning_effort: None,
+    };
+    universal_chat_with_options(cfg, model_override, system_prompt, messages, &default_opts)
+}
+
+/// Variante de `universal_chat` con opciones explícitas de KV-cache (`prompt_cache_key`,
+/// `cache_ttl_1h`) y `reasoning_effort`.
+pub fn universal_chat_with_options(
+    cfg: &ExternalProviderConfig,
+    model_override: Option<&str>,
+    system_prompt: Option<&str>,
+    messages: &[UniversalChatMessage],
+    opts: &UniversalChatOptions<'_>,
+) -> Result<UniversalChatResponse, String> {
     let base = validate_provider_base_url(&cfg.base_url, cfg.is_local)?;
     let model = model_override
         .filter(|m| !m.trim().is_empty())
@@ -551,22 +573,31 @@ pub fn universal_chat(
         });
     }
 
-    let payload = build_chat_payload(cfg, model, system_prompt, messages);
+    let payload = build_chat_payload_with_options(cfg, model, system_prompt, messages, opts);
     let raw_json: Value = if cfg.is_local {
         let url = format!("{base}/chat/completions");
         loopback_http_json(&url, Some(payload), 120)?
     } else {
         let key = secret(&cfg.api_key_env)?;
-        let (url, auth_header) = match cfg.protocol {
+        let (status, bytes) = match cfg.protocol {
             UniversalProtocol::AnthropicNative => {
-                (format!("{base}/messages"), format!("x-api-key: {key}"))
+                let url = format!("{base}/messages");
+                let mut headers: Vec<(&str, &str)> = vec![
+                    ("x-api-key", key.as_str()),
+                    ("anthropic-version", "2023-06-01"),
+                ];
+                if cfg.prompt_caching && opts.cache_ttl_1h {
+                    headers.push(("anthropic-beta", "extended-cache-ttl-2025-04-11"));
+                }
+                https_with_headers_status(&url, &headers, Some(payload), 90)?
             }
-            UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => (
-                format!("{base}/chat/completions"),
-                format!("Authorization: Bearer {key}"),
-            ),
+            UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => {
+                let url = format!("{base}/chat/completions");
+                let auth = format!("Bearer {key}");
+                let headers = [("Authorization", auth.as_str())];
+                https_with_headers_status(&url, &headers, Some(payload), 90)?
+            }
         };
-        let (status, bytes) = https_with_status(&url, &auth_header, Some(payload), 90)?;
         if status >= 400 {
             return Err(format!("Proveedor `{}` devolvió HTTP {status}.", cfg.name));
         }
@@ -684,6 +715,25 @@ mod tests {
         .unwrap();
         assert_eq!(resp.cached_input_tokens, 1050);
         assert_eq!(resp.text, "Listo");
+
+        let opts = UniversalChatOptions {
+            prompt_cache_key: Some("thread-42"),
+            cache_ttl_1h: true,
+            reasoning_effort: Some("low"),
+        };
+        let with_tool = build_chat_payload_with_options(
+            &cfg,
+            "claude-sonnet-4-5",
+            Some("Reglas"),
+            &[
+                UniversalChatMessage { role: "user".into(), content: "Hola".into() },
+                UniversalChatMessage { role: "tool".into(), content: "ok".into() },
+            ],
+            &opts,
+        );
+        assert_eq!(with_tool["system"][0]["cache_control"]["ttl"], "1h");
+        assert_eq!(with_tool["messages"][1]["role"], "user");
+        assert_eq!(with_tool["thinking"]["budget_tokens"], 1024);
     }
 
     #[test]

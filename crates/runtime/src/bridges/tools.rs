@@ -470,10 +470,7 @@ pub fn launch_per_chat_chrome(
 }
 
 fn ensure_chrome_target_navigated(port: u16, target_url: &str) {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_millis(350))
-        .timeout_read(std::time::Duration::from_millis(900))
-        .build();
+    let agent = crate::http_client::shared_loopback_fast_agent();
     let list_url = format!("{}/json/list", crate::http_client::loopback_origin(port));
     for _ in 0..8 {
         if let Ok(resp) = agent.get(&list_url).call()

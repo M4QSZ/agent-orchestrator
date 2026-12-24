@@ -24,11 +24,14 @@ pub struct FetchedPhoto {
     pub height_px: u32,
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(18))
-        .user_agent("CockpitCanvaStudio/1.0 (https://cockpit.local; desktop-template-tool)")
-        .build()
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(18))
+            .user_agent("CockpitCanvaStudio/1.0 (https://cockpit.local; desktop-template-tool)")
+            .build()
+    })
 }
 
 fn url_encode_query(q: &str) -> String {

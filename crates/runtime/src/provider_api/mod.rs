@@ -32,6 +32,7 @@ pub use local_ai::{
 };
 pub use universal::{
     DEFAULT_KEEP_RECENT_MESSAGES, ExternalProviderConfig, UniversalChatMessage,
-    UniversalChatResponse, UniversalProtocol, builtin_provider_presets, load_custom_providers,
-    mask_old_observations, universal_chat, upsert_custom_provider, validate_provider_base_url,
+    UniversalChatOptions, UniversalChatResponse, UniversalProtocol, build_chat_payload_with_options,
+    builtin_provider_presets, load_custom_providers, mask_old_observations, universal_chat,
+    universal_chat_with_options, upsert_custom_provider, validate_provider_base_url,
 };

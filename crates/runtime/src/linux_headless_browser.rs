@@ -119,12 +119,8 @@ pub fn parse_single_cdp_page_json(raw: &str, port: u16) -> Result<CdpPageInfo, S
     Ok(page)
 }
 
-fn cdp_http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_millis(350))
-        .timeout_read(Duration::from_millis(900))
-        .build()
+fn cdp_http_agent() -> &'static ureq::Agent {
+    crate::http_client::shared_loopback_fast_agent()
 }
 
 fn read_pages(port: u16) -> Result<Vec<CdpPageInfo>, String> {

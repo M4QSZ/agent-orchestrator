@@ -193,7 +193,11 @@ impl Remote {
                 rate_key,
             )
             .await;
-        if method == Method::GET && path == "/v1/state" {
+        if method == Method::GET
+            && (path == "/v1/state"
+                || path == "/v1/events"
+                || (path.starts_with("/v1/threads/") && path.ends_with("/turns")))
+        {
             maybe_gzip_response(resp, accept_gzip).await
         } else {
             resp
@@ -261,7 +265,7 @@ impl Remote {
             );
         }
         if path == "/v1/events" {
-            {
+            let notify = {
                 let state = self.lock_state();
                 if device(&state, token).is_none() {
                     return Some(reply(
@@ -269,7 +273,8 @@ impl Remote {
                         json!({"error":"emparejamiento requerido"}),
                     ));
                 }
-            }
+                std::sync::Arc::clone(&state.event_notify)
+            };
             let since_seq = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("since_seq="))
@@ -280,7 +285,30 @@ impl Remote {
                 .find_map(|kv| kv.strip_prefix("limit="))
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(64);
-            let (latest_seq, rev, resync_required, events) = self.events_since(since_seq, limit);
+            let wait_secs = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("wait="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+                .min(25);
+            // Register waiter before reading so events pushed concurrently never miss wakeup.
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let (mut latest_seq, mut rev, mut resync_required, mut events) =
+                self.events_since(since_seq, limit);
+            if wait_secs > 0 && events.is_empty() && !resync_required {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(wait_secs),
+                    notified,
+                )
+                .await;
+                let refreshed = self.events_since(since_seq, limit);
+                latest_seq = refreshed.0;
+                rev = refreshed.1;
+                resync_required = refreshed.2;
+                events = refreshed.3;
+            }
             return Some(reply(
                 StatusCode::OK,
                 json!({

@@ -62,6 +62,7 @@ fn empty_state(secret: Vec<u8>) -> State {
         rev: 0,
         event_seq: 0,
         event_log: VecDeque::new(),
+        event_notify: Arc::new(tokio::sync::Notify::new()),
         recent: VecDeque::new(),
         mesh_replay: crate::mesh_crypto::ReplayCache::default(),
     }
