@@ -2,7 +2,8 @@ use super::*;
 use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
 
 pub(super) const LABEL: &str = "Persistent · Continuar";
-const LIMIT: u8 = 6;
+const LIMIT: u8 = 12;
+const HARD_LIMIT: u8 = 24;
 const WAIT_BACKOFF_SECS: u64 = 45;
 const STALL_BACKOFF_SECS: u64 = 30;
 const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter, and never emit placeholder text like 'blank', '(blank)', or '.'); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
@@ -11,12 +12,32 @@ const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Resume silently f
 pub(super) struct Progress {
     run: AgentId,
     steps: u8,
+    total_steps: u8,
+    max_done: usize,
     last: Option<(usize, usize, Option<String>)>,
     stalled: u8,
     pub(super) saw_continue_marker: bool,
 }
 
-fn actionable(plan: &TaskPlan) -> bool {
+impl Progress {
+    fn new(run: AgentId) -> Self {
+        Self {
+            run,
+            steps: 0,
+            total_steps: 0,
+            max_done: 0,
+            last: None,
+            stalled: 0,
+            saw_continue_marker: false,
+        }
+    }
+
+    pub(super) fn matches_run(&self, run: AgentId) -> bool {
+        self.run == run
+    }
+}
+
+pub(in crate::app) fn actionable(plan: &TaskPlan) -> bool {
     let unresolved = plan.unresolved_blockers();
     fn ready(nodes: &[TaskNode], blocked: &[(String, Vec<String>)]) -> bool {
         nodes.iter().any(|node| {
@@ -196,15 +217,18 @@ impl Progress {
         explicit_marker: bool,
         plan: Option<&TaskPlan>,
         has_file_changes: bool,
+        has_tool_activity: bool,
     ) -> Option<u64> {
         let text = text.trim_end();
-        if (text.is_empty() && !explicit_marker)
+        let plan_actionable = plan.is_some_and(actionable);
+        let explicit = explicit_marker || has_continue_marker(text);
+        if (text.is_empty() && !explicit && !plan_actionable)
             || text.ends_with("[WORK_BLOCKED]")
             || self.steps >= LIMIT
+            || self.total_steps >= HARD_LIMIT
         {
             return None;
         }
-        let explicit = explicit_marker || has_continue_marker(text);
         if !plan.map(actionable).unwrap_or(explicit) {
             return None;
         }
@@ -214,19 +238,32 @@ impl Progress {
                 (done, total, p.active_task_id())
             })
             .unwrap_or_default();
+        let done_increased =
+            self.last.is_some() && plan.is_some() && fingerprint.0 > self.max_done;
         let wait_only = looks_like_wait_only(text, has_file_changes);
-        let no_progress = self.last.as_ref() == Some(&fingerprint) && !has_file_changes;
-        self.stalled = if no_progress || wait_only {
+        let made_work_progress = has_file_changes || has_tool_activity || done_increased;
+        let no_progress = self.last.as_ref() == Some(&fingerprint) && !made_work_progress;
+        self.stalled = if done_increased {
+            0
+        } else if no_progress || wait_only {
             self.stalled + 1
         } else {
             0
         };
+        if done_increased {
+            self.max_done = fingerprint.0;
+        } else {
+            self.max_done = self.max_done.max(fingerprint.0);
+            self.steps += 1;
+        }
+        self.total_steps += 1;
         self.last = Some(fingerprint);
-        self.steps += 1;
         if self.stalled >= 2 {
             return None;
         }
-        let delay = if no_progress {
+        let delay = if done_increased {
+            0
+        } else if no_progress {
             STALL_BACKOFF_SECS
         } else if wait_only {
             WAIT_BACKOFF_SECS
@@ -235,6 +272,31 @@ impl Progress {
         };
         Some(delay)
     }
+}
+
+/// Builds the space + persistent mode prompt block without repeating the full `INSTRUCTIONS`
+/// block on resumed CLI sessions (where Turn 1 already holds `INSTRUCTIONS` in the KV cache).
+pub(super) fn format_local_space_context(
+    space_rules: &str,
+    persistent_enabled: bool,
+    marathon_active: bool,
+    read_once: bool,
+    is_fresh_turn: bool,
+    continuing: bool,
+) -> String {
+    let mut context = String::new();
+    if (is_fresh_turn || !continuing) && !space_rules.trim().is_empty() {
+        context.push_str("\n\n[Space instructions]\n");
+        context.push_str(space_rules.trim());
+    }
+    if !read_once && persistent_enabled && !marathon_active {
+        if is_fresh_turn {
+            context.push_str(INSTRUCTIONS);
+        } else if continuing {
+            context.push_str(INSTRUCTIONS_CONTINUATION);
+        }
+    }
+    context
 }
 
 impl AgentCockpitApp {
@@ -289,24 +351,18 @@ impl AgentCockpitApp {
         let Some(space) = self.spaces.get(self.spaces.owner(&th.working_dir)) else {
             return String::new();
         };
-        let mut context = String::new();
-        if (is_fresh_turn || !continuing) && !space.rules.trim().is_empty() {
-            context.push_str("\n\n[Space instructions]\n");
-            context.push_str(space.rules.trim());
-        }
+        let context = format_local_space_context(
+            &space.rules,
+            persistent_enabled,
+            marathon_active,
+            read_once,
+            is_fresh_turn,
+            continuing,
+        );
         if !read_once && persistent_enabled && !marathon_active {
-            if !is_fresh_turn && continuing {
-                context.push_str(INSTRUCTIONS_CONTINUATION);
-            } else {
-                context.push_str(INSTRUCTIONS);
-            }
-            let mut state = previous.filter(|_| continuing).unwrap_or(Progress {
-                run,
-                steps: 0,
-                last: None,
-                stalled: 0,
-                saw_continue_marker: false,
-            });
+            let mut state = previous
+                .filter(|_| continuing)
+                .unwrap_or_else(|| Progress::new(run));
             state.run = run;
             state.saw_continue_marker = false;
             self.persistent_runs.insert(id, state);
@@ -348,11 +404,14 @@ impl AgentCockpitApp {
             return None;
         }
         let turn = th.turns.get(ix)?;
+        let active_plan = turn.task_plan.as_ref().or(th.action_plan.as_ref());
+        let has_tool_activity = turn.tools.iter().any(|(k, _)| k != STEER_TOOL_KEY);
         let delay_secs = progress.next_step(
             &raw_text,
             explicit_marker,
-            turn.task_plan.as_ref(),
+            active_plan,
             !turn.modified_files.is_empty(),
+            has_tool_activity,
         )?;
         let model = self.thread_model(id);
         let effort = routing::thread_effort(th);
@@ -385,56 +444,137 @@ mod tests {
     use super::*;
     #[test]
     fn persistent_continuation_requires_progress_and_stops_at_blockers() {
-        let mut progress = Progress {
-            run: AgentId::new(),
-            steps: 0,
-            last: None,
-            stalled: 0,
-            saw_continue_marker: false,
-        };
+        let mut progress = Progress::new(AgentId::new());
         let mut plan: TaskPlan = serde_json::from_str(
             r#"{"tasks":[{"id":"1","title":"Check","status":"in_progress"}]}"#,
         )
         .unwrap();
-        assert_eq!(progress.next_step("Finished", false, None, false), None);
+        assert_eq!(progress.next_step("Finished", false, None, false, false), None);
         assert_eq!(
-            progress.next_step("Missing credentials [WORK_BLOCKED]", false, Some(&plan), false),
+            progress.next_step(
+                "Missing credentials [WORK_BLOCKED]",
+                false,
+                Some(&plan),
+                false,
+                false
+            ),
             None
         );
-        assert_eq!(progress.next_step("Checking", false, Some(&plan), false), Some(0));
         assert_eq!(
-            progress.next_step("Checking", false, Some(&plan), false),
+            progress.next_step("Checking", false, Some(&plan), false, false),
+            Some(0)
+        );
+        assert_eq!(
+            progress.next_step("Checking", false, Some(&plan), false, false),
             Some(STALL_BACKOFF_SECS)
         );
-        assert_eq!(progress.next_step("Checking", false, Some(&plan), false), None);
+        assert_eq!(
+            progress.next_step("Checking", false, Some(&plan), false, false),
+            None
+        );
         plan.tasks[0].status = TaskStatus::Blocked;
         assert!(!actionable(&plan));
         plan.tasks[0].status = TaskStatus::Completed;
         assert!(!actionable(&plan));
         progress.steps = LIMIT;
-        assert_eq!(progress.next_step("[CONTINUE_WORK]", true, None, false), None);
+        assert_eq!(
+            progress.next_step("[CONTINUE_WORK]", true, None, false, false),
+            None
+        );
     }
 
     #[test]
     fn wait_only_turns_backoff_and_stop_looping() {
-        let mut progress = Progress {
-            run: AgentId::new(),
-            steps: 0,
-            last: None,
-            stalled: 0,
-            saw_continue_marker: false,
-        };
+        let mut progress = Progress::new(AgentId::new());
         let msg = "Esperando cierre de rapier_bridge (rapier3d/rapier2d).\n[CONTINUE_WORK]";
         assert_eq!(
             strip_all_continue_markers(msg),
             Some(("Esperando cierre de rapier_bridge (rapier3d/rapier2d).".to_string(), true))
         );
         assert_eq!(
-            progress.next_step(msg, true, None, false),
+            progress.next_step(msg, true, None, false, false),
             Some(WAIT_BACKOFF_SECS)
         );
         // Second consecutive wait-only turn stops instead of spinning.
-        assert_eq!(progress.next_step(msg, true, None, false), None);
+        assert_eq!(progress.next_step(msg, true, None, false, false), None);
+    }
+
+    #[test]
+    fn silent_exit0_tool_turns_continue_with_actionable_plan_and_credit_done_progress() {
+        let mut progress = Progress::new(AgentId::new());
+        let mut plan: TaskPlan = serde_json::from_str(
+            r#"{"tasks":[
+                {"id":"1","title":"Inspect","status":"in_progress"},
+                {"id":"2","title":"Edit","status":"pending"},
+                {"id":"3","title":"Verify","status":"pending"}
+            ]}"#,
+        )
+        .unwrap();
+
+        // Silent tool-only step (empty markdown, no file edits yet, tools executed) continues immediately.
+        assert_eq!(progress.next_step("", false, Some(&plan), false, true), Some(0));
+        assert_eq!(progress.stalled, 0);
+        // Another tool-only step on the same active task does not falsely stall.
+        assert_eq!(progress.next_step("", false, Some(&plan), false, true), Some(0));
+        assert_eq!(progress.stalled, 0);
+
+        // An idle step with no tools/files stalls once (backoff).
+        assert_eq!(
+            progress.next_step("", false, Some(&plan), false, false),
+            Some(STALL_BACKOFF_SECS)
+        );
+        assert_eq!(progress.stalled, 1);
+
+        // Completing a task resets `stalled = 0` and credits progress without burning `steps`.
+        let steps_before = progress.steps;
+        plan.tasks[0].status = TaskStatus::Completed;
+        plan.tasks[1].status = TaskStatus::InProgress;
+        assert_eq!(progress.next_step("", false, Some(&plan), false, true), Some(0));
+        assert_eq!(progress.stalled, 0);
+        assert_eq!(progress.steps, steps_before);
+
+        // Raised LIMIT = 12 permits > 6 tool-only steps before stopping.
+        let mut fresh = Progress::new(AgentId::new());
+        for step in 0..LIMIT {
+            assert_eq!(
+                fresh.next_step("", false, Some(&plan), false, true),
+                Some(0),
+                "step {step} should continue under LIMIT={LIMIT}"
+            );
+        }
+        assert_eq!(fresh.next_step("", false, Some(&plan), false, true), None);
+
+        // Empty text WITHOUT an actionable plan or explicit marker must NOT continue.
+        plan.tasks[1].status = TaskStatus::Completed;
+        plan.tasks[2].status = TaskStatus::Completed;
+        assert_eq!(progress.next_step("", false, Some(&plan), true, true), None);
+        assert_eq!(progress.next_step("", false, None, true, true), None);
+    }
+
+    #[test]
+    fn local_space_context_does_not_repeat_full_instructions_on_resumed_turns() {
+        // Fresh Turn 1 emits full INSTRUCTIONS.
+        let fresh_user = format_local_space_context("", true, false, false, true, false);
+        assert!(fresh_user.contains(INSTRUCTIONS));
+
+        // Fresh post-compaction continuation also emits full INSTRUCTIONS.
+        let fresh_cont = format_local_space_context("", true, false, false, true, true);
+        assert!(fresh_cont.contains(INSTRUCTIONS));
+
+        // Resumed auto-continuation emits only short INSTRUCTIONS_CONTINUATION.
+        let resumed_cont = format_local_space_context("", true, false, false, false, true);
+        assert!(!resumed_cont.contains(INSTRUCTIONS));
+        assert!(resumed_cont.contains(INSTRUCTIONS_CONTINUATION));
+
+        // Resumed normal user turn omits persistent instructions completely (Turn 1 already has them).
+        let resumed_user = format_local_space_context("", true, false, false, false, false);
+        assert!(resumed_user.is_empty());
+
+        // Space rules still appear on resumed user turns when configured, without repeating INSTRUCTIONS.
+        let resumed_with_rules =
+            format_local_space_context("Keep diffs minimal.", true, false, false, false, false);
+        assert!(resumed_with_rules.contains("Keep diffs minimal."));
+        assert!(!resumed_with_rules.contains("[Persistent mode]"));
     }
 
     #[test]

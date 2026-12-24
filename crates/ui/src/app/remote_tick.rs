@@ -379,11 +379,17 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn tick_remote(&mut self, cx: &mut Context<Self>) {
-        // Enforce bounded memory caps on session-long caches.
-        if self.telemetry_events.len() > 500 {
-            let excess = self.telemetry_events.len() - 500;
+    /// Enforces bounded in-memory caps on session-long caches so RAM stays flat over multi-day runs.
+    pub(in crate::app) fn enforce_memory_caps(&mut self) {
+        if self.telemetry_events.len() > super::runtime_events_usage::MAX_TELEMETRY_EVENTS_IN_RAM {
+            let excess =
+                self.telemetry_events.len() - super::runtime_events_usage::MAX_TELEMETRY_EVENTS_IN_RAM;
             self.telemetry_events.drain(..excess);
+        }
+        if self.usage_events.len() > super::runtime_events_usage::MAX_USAGE_EVENTS_IN_RAM {
+            let excess =
+                self.usage_events.len() - super::runtime_events_usage::MAX_USAGE_EVENTS_IN_RAM;
+            self.usage_events.drain(..excess);
         }
         while self.cached_git_diff_stat.len() > 32 {
             let Some(oldest) = self
@@ -402,6 +408,10 @@ impl AgentCockpitApp {
                 copy_cache.clear();
             }
         }
+    }
+
+    pub(in crate::app) fn tick_remote(&mut self, cx: &mut Context<Self>) {
+        self.enforce_memory_caps();
         self.tick_local_dispatch(cx);
         self.tick_settings_ipc(cx);
         self.tick_pending_approvals(cx);
@@ -510,177 +520,387 @@ impl AgentCockpitApp {
                         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                         .is_ok()
                 {
+                    struct PublishGuard;
+                    impl Drop for PublishGuard {
+                        fn drop(&mut self) {
+                            PUBLISH_INFLIGHT.store(false, Ordering::Release);
+                        }
+                    }
+                    struct TurnSnap {
+                        id: usize,
+                        user: bool,
+                        text: String,
+                        model: String,
+                        status: Option<String>,
+                        error: Option<String>,
+                        steps: usize,
+                        activity: Vec<String>,
+                        tokens: u64,
+                        modified_files: Vec<(String, String)>,
+                        subagents: Vec<(String, String, String)>,
+                    }
+                    struct AssistantSnap {
+                        display_name: String,
+                        order: Option<usize>,
+                        pet_id: Option<String>,
+                        accent_rgb: u32,
+                        pet_state: &'static str,
+                    }
+                    struct ThreadSnap {
+                        id: ThreadId,
+                        title: String,
+                        assistant: Option<AssistantSnap>,
+                        pinned: bool,
+                        working_dir: PathBuf,
+                        model: String,
+                        running: bool,
+                        needs_attention: Option<String>,
+                        queued: usize,
+                        turns: Vec<TurnSnap>,
+                    }
+                    struct ModelSnap {
+                        id: String,
+                        label: String,
+                        kind_display: &'static str,
+                        provider: &'static str,
+                        is_free: bool,
+                        remaining_pct: Option<i32>,
+                    }
+
                     self.remote_snapshot_fp = Some((fp, now));
-                let active = self.active_thread;
-            // Preserve every dedicated assistant even after the 50-chat cutoff.
-            let threads = self.threads.iter()
-                .filter(|t| !t.archived && !t.is_trashed())
-                .enumerate()
-                .filter(|(i, t)| *i < 50 || t.is_assistant_bot || Some(t.id) == active)
-                .map(|(_, thread)| {
-                let turns = thread.turns.iter().rev().take(if Some(thread.id) == active { 18 } else { 6 }).collect::<Vec<_>>()
-                    .into_iter().rev().map(|turn| {
-                        let mods: Vec<_> = turn.modified_files.iter().take(12).map(|mf| serde_json::json!({
-                            "name": short_file_label(&mf.path),
-                            "path": mf.path,
-                        })).collect();
-                        let turn_subs: Vec<_> = self.turn_run_ids.get(&turn.id).map(|rid| {
-                            // Stable reading order across snapshots, including cache rehashes.
-                            let mut sessions = self.subagent_cache.values()
-                                .filter(|s| s.parent_run.as_deref() == Some(rid.as_str()))
-                                .collect::<Vec<_>>();
-                            sessions.sort_unstable_by(|a, b| {
-                                a.started_at.cmp(&b.started_at).then_with(|| a.run_id.cmp(&b.run_id))
-                            });
-                            sessions.into_iter()
-                                .take(8)
-                                .map(|s| serde_json::json!({
-                                    "model": s.model.rsplit('/').next().unwrap_or(&s.model),
-                                    "title": orchestrator_runtime::coordination::clean_subagent_title(&s.title),
-                                    "status": s.status,
-                                }))
+                    let active = self.active_thread;
+                    // Capture lightweight raw snapshots on UI thread; perform all PNG encoding
+                    // (zlib level 9), avatar data-URL formatting, and JSON serialization off-thread.
+                    let thread_snaps: Vec<ThreadSnap> = self
+                        .threads
+                        .iter()
+                        .filter(|t| !t.archived && !t.is_trashed())
+                        .enumerate()
+                        .filter(|(i, t)| *i < 50 || t.is_assistant_bot || Some(t.id) == active)
+                        .map(|(_, thread)| {
+                            let turns = thread
+                                .turns
+                                .iter()
+                                .rev()
+                                .take(if Some(thread.id) == active { 18 } else { 6 })
                                 .collect::<Vec<_>>()
-                        }).unwrap_or_default();
-                        serde_json::json!({
-                            "id": turn.id,
-                            "user": turn.is_user,
-                            "text": clip_chars(if turn.is_user { &turn.user_text } else { &turn.markdown_text }, 4500),
-                            "model": turn.model_label,
-                            "status": turn.status_reason,
-                            "error": turn.error_text,
-                            "steps": turn.tools.len(),
-                            // Expose tool identities only. Raw CLI data stays on the host.
-                            "activity": turn.tools.iter().rev().filter(|(name, _)| name != STEER_TOOL_KEY)
-                                .take(12).map(|(name, _)| clip_chars(name, 70)).collect::<Vec<_>>()
-                                .into_iter().rev().collect::<Vec<_>>(),
-                            "tokens": turn.usage.total(),
-                            "modified_files": mods,
-                            "subagents": turn_subs,
+                                .into_iter()
+                                .rev()
+                                .map(|turn| {
+                                    let modified_files = turn
+                                        .modified_files
+                                        .iter()
+                                        .take(12)
+                                        .map(|mf| (short_file_label(&mf.path), mf.path.clone()))
+                                        .collect();
+                                    let subagents = self
+                                        .turn_run_ids
+                                        .get(&turn.id)
+                                        .map(|rid| {
+                                            let mut sessions = self
+                                                .subagent_cache
+                                                .values()
+                                                .filter(|s| {
+                                                    s.parent_run.as_deref() == Some(rid.as_str())
+                                                })
+                                                .collect::<Vec<_>>();
+                                            sessions.sort_unstable_by(|a, b| {
+                                                a.started_at
+                                                    .cmp(&b.started_at)
+                                                    .then_with(|| a.run_id.cmp(&b.run_id))
+                                            });
+                                            sessions
+                                                .into_iter()
+                                                .take(8)
+                                                .map(|s| {
+                                                    (
+                                                        s.model
+                                                            .rsplit('/')
+                                                            .next()
+                                                            .unwrap_or(&s.model)
+                                                            .to_string(),
+                                                        s.title.clone(),
+                                                        s.status.clone(),
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default();
+                                    TurnSnap {
+                                        id: turn.id,
+                                        user: turn.is_user,
+                                        text: clip_chars(
+                                            if turn.is_user {
+                                                &turn.user_text
+                                            } else {
+                                                &turn.markdown_text
+                                            },
+                                            4500,
+                                        ),
+                                        model: turn.model_label.clone(),
+                                        status: turn.status_reason.clone(),
+                                        error: turn.error_text.clone(),
+                                        steps: turn.tools.len(),
+                                        activity: turn
+                                            .tools
+                                            .iter()
+                                            .rev()
+                                            .filter(|(name, _)| name != STEER_TOOL_KEY)
+                                            .take(12)
+                                            .map(|(name, _)| clip_chars(name, 70))
+                                            .collect::<Vec<_>>()
+                                            .into_iter()
+                                            .rev()
+                                            .collect(),
+                                        tokens: turn.usage.total(),
+                                        modified_files,
+                                        subagents,
+                                    }
+                                })
+                                .collect();
+                            let assistant = thread
+                                .is_assistant_bot
+                                .then(|| self.bot_for_thread(thread.id))
+                                .flatten()
+                                .map(|bot| AssistantSnap {
+                                    display_name: bot.display_name().to_string(),
+                                    order: self
+                                        .assistant_bots
+                                        .iter()
+                                        .position(|b| b.profile_id == bot.profile_id),
+                                    pet_id: bot.pet_id().map(str::to_string),
+                                    accent_rgb: bot.accent_rgb_u32(),
+                                    pet_state: desktop_pet::state(Some(thread), false),
+                                });
+                            let queued = thread.queued_prompts.len()
+                                + pending.get(&thread.id).copied().unwrap_or_default();
+                            ThreadSnap {
+                                id: thread.id,
+                                title: thread.title.clone(),
+                                assistant,
+                                pinned: thread.pinned,
+                                working_dir: thread.working_dir.clone(),
+                                model: thread.last_model_label.clone(),
+                                running: thread.is_running(),
+                                needs_attention: thread.needs_attention.clone(),
+                                queued,
+                                turns,
+                            }
                         })
-                    }).collect::<Vec<_>>();
-                let assistant = thread.is_assistant_bot.then(|| self.bot_for_thread(thread.id)).flatten();
-                // Extra keys are additive so older Android builds keep working seamlessly.
-                let queued = thread.queued_prompts.len() + pending.get(&thread.id).copied().unwrap_or_default();
-                serde_json::json!({
-                    "id": thread.id,
-                    "title": thread.title,
-                    "assistant": assistant.map(|bot| bot.display_name()),
-                    "assistant_order": assistant.and_then(|bot| self.assistant_bots.iter().position(|b| b.profile_id == bot.profile_id)),
-                    "assistant_stride": assistant.and_then(|bot| bot.pet_id())
-                        .and_then(|id| desktop_pet::mobile_icon(id, "stride", 0)),
-                    "assistant_head": assistant.and_then(|bot| desktop_pet::mobile_icon(
-                        bot.pet_id().unwrap_or_default(), "head", bot.accent_rgb_u32(),
-                    )),
-                    "assistant_gaze": assistant.and_then(|bot| bot.pet_id())
-                        .and_then(|id| desktop_pet::mobile_icon(id, "gaze", 0)),
-                    "assistant_icon": assistant.and_then(|bot| bot.pet_id().and_then(|id|
-                        desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false), bot.accent_rgb_u32()))),
-                    "pinned": thread.pinned,
-                    "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
-                    "project_path": thread.working_dir.display().to_string(),
-                    "model": thread.last_model_label,
-                    "running": thread.is_running(),
-                    "needs_attention": thread.needs_attention,
-                    "queued": queued,
-                    "turns": turns,
-                })
-            }).collect::<Vec<_>>();
-            let projects = self.remote_project_dirs().into_iter().map(|dir| serde_json::json!({
-                "name": dir.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| dir.display().to_string()),
-                "path": dir.display().to_string(),
-            })).collect::<Vec<_>>();
-            let host = orchestrator_runtime::remote_client::this_device_label();
-            let all_avail = self.available_models();
-            let connected_only: Vec<_> = all_avail
-                .iter()
-                .filter(|m| self.is_model_connected_for_picker(m, true))
-                .collect();
-            let picked_models: Vec<&ActiveModel> = if connected_only.is_empty() {
-                all_avail
-                    .iter()
-                    .filter(|m| !m.id.starts_with("opencode-go/") && !m.id.eq_ignore_ascii_case("groq/qwen/qwen3.8-27b"))
-                    .take(24)
-                    .collect()
-            } else {
-                connected_only.into_iter().take(40).collect()
-            };
-            let models: Vec<_> = picked_models
-                .into_iter()
-                .map(|m| {
-                    let provider = match m.kind {
-                        AgentKind::ClaudeCode => "Claude",
-                        AgentKind::CodexCli => "ChatGPT",
-                        AgentKind::Antigravity => "Gemini",
-                        AgentKind::OpenCode if m.id.starts_with("github-copilot/") => "Copilot",
-                        AgentKind::OpenCode if m.id.starts_with("openrouter/") => "OpenRouter",
-                        AgentKind::OpenCode => "Gratis",
+                        .collect();
+                    let project_dirs = self.remote_project_dirs();
+                    let all_avail = self.available_models();
+                    let connected_only: Vec<_> = all_avail
+                        .iter()
+                        .filter(|m| self.is_model_connected_for_picker(m, true))
+                        .collect();
+                    let picked_models: Vec<&ActiveModel> = if connected_only.is_empty() {
+                        all_avail
+                            .iter()
+                            .filter(|m| {
+                                !m.id.starts_with("opencode-go/")
+                                    && !m.id.eq_ignore_ascii_case("groq/qwen/qwen3.8-27b")
+                            })
+                            .take(24)
+                            .collect()
+                    } else {
+                        connected_only.into_iter().take(40).collect()
                     };
-                    let rem = Self::model_remaining_pct(&self.account_telemetry, m.kind, &m.id);
-                    let is_free = router::classify_cost_tier(m.kind, &m.id, m.is_free_hint) == router::CostTier::Free;
-                    serde_json::json!({
-                        "id": m.id,
-                        "label": m.label,
-                        "kind": m.kind.display_name(),
-                        "provider": provider,
-                        "free": is_free,
-                        "connected": true,
-                        "remaining_pct": rem.map(|r| r.round() as i32),
+                    let model_snaps: Vec<ModelSnap> = picked_models
+                        .into_iter()
+                        .map(|m| {
+                            let provider = match m.kind {
+                                AgentKind::ClaudeCode => "Claude",
+                                AgentKind::CodexCli => "ChatGPT",
+                                AgentKind::Antigravity => "Gemini",
+                                AgentKind::OpenCode if m.id.starts_with("github-copilot/") => {
+                                    "Copilot"
+                                }
+                                AgentKind::OpenCode if m.id.starts_with("openrouter/") => {
+                                    "OpenRouter"
+                                }
+                                AgentKind::OpenCode => "Gratis",
+                            };
+                            let rem =
+                                Self::model_remaining_pct(&self.account_telemetry, m.kind, &m.id);
+                            let is_free =
+                                router::classify_cost_tier(m.kind, &m.id, m.is_free_hint)
+                                    == router::CostTier::Free;
+                            ModelSnap {
+                                id: m.id.clone(),
+                                label: m.label.clone(),
+                                kind_display: m.kind.display_name(),
+                                provider,
+                                is_free,
+                                remaining_pct: rem.map(|r| r.round() as i32),
+                            }
+                        })
+                        .collect();
+                    let quota_snaps: Vec<(&'static str, Option<i32>)> = [
+                        ("Claude", AgentKind::ClaudeCode, "claude-sonnet-5-5"),
+                        ("Codex", AgentKind::CodexCli, "gpt-6.2-sol"),
+                        ("Gemini", AgentKind::Antigravity, "gemini-4-neon"),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, k, probe_id)| {
+                        let tel = self.account_telemetry[kind_slot(k)].as_ref()?;
+                        if !tel.logged_in {
+                            return None;
+                        }
+                        let rem = Self::model_remaining_pct(&self.account_telemetry, k, probe_id)
+                            .map(|r| r.round().clamp(0.0, 100.0) as i32);
+                        Some((name, rem))
                     })
-                })
-                .collect();
-            let quotas: Vec<_> = [
-                ("Claude", AgentKind::ClaudeCode, "claude-sonnet-5-5"),
-                ("Codex", AgentKind::CodexCli, "gpt-6.2-sol"),
-                ("Gemini", AgentKind::Antigravity, "gemini-4-neon"),
-            ]
-            .into_iter()
-            .filter_map(|(name, k, probe_id)| {
-                let tel = self.account_telemetry[kind_slot(k)].as_ref()?;
-                if !tel.logged_in {
-                    return None;
-                }
-                let rem = Self::model_remaining_pct(&self.account_telemetry, k, probe_id)
-                    .map(|r| r.round().clamp(0.0, 100.0) as i32);
-                Some(serde_json::json!({ "name": name, "remaining_pct": rem }))
-            })
-            .collect();
-            let (prof_name, prof_email, _, _) = self.resolved_user_identity();
-            let payload = serde_json::json!({
-                "active": active,
-                "host": host,
-                "simple_mode": self.simple_mode,
-                "assistant_editor": true,
-                "theme": {
-                    "id": self.theme_preset.id(),
-                    "monochrome_accent": self.theme_monochrome_accent,
-                    "high_contrast": self.theme_high_contrast,
-                    "glass": self.theme_glass,
-                    "glass_opacity_pct": self.theme_glass_opacity_pct,
-                },
-                "user_profile": {
-                    "display_name": prof_name,
-                    "account_email": prof_email,
-                    "avatar_data_url": self.user_profile.avatar_data_url(),
-                },
-                "cloud_auth": {
-                    "supabase_url": self.cloud_config.url,
-                    "supabase_key": self.cloud_config.publishable_key,
-                },
-                "threads": threads,
-                "projects": projects,
-                "models": models,
-                "quotas": quotas,
-                "resources": orchestrator_runtime::resource_guard::snapshot().label(),
-                "usage": self.collect_usage_tips(),
-                "pending_approvals": self.pending_approvals,
-            });
-            let remote_bg = remote.clone();
-            cx.background_executor()
-                .spawn(async move {
-                    remote_bg.publish(payload);
-                    PUBLISH_INFLIGHT.store(false, Ordering::Release);
-                })
-                .detach();
+                    .collect();
+                    let (prof_name, prof_email, _, _) = self.resolved_user_identity();
+                    let simple_mode = self.simple_mode;
+                    let theme_id = self.theme_preset.id().to_string();
+                    let theme_monochrome_accent = self.theme_monochrome_accent;
+                    let theme_high_contrast = self.theme_high_contrast;
+                    let theme_glass = self.theme_glass;
+                    let theme_glass_opacity_pct = self.theme_glass_opacity_pct;
+                    let user_profile = self.user_profile.clone();
+                    let supabase_url = self.cloud_config.url.clone();
+                    let supabase_key = self.cloud_config.publishable_key.clone();
+                    let usage_tips = self.collect_usage_tips();
+                    let pending_approvals = self.pending_approvals.clone();
+                    let remote_bg = remote.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _guard = PublishGuard;
+                            let threads: Vec<_> = thread_snaps
+                                .into_iter()
+                                .map(|thread| {
+                                    let turns: Vec<_> = thread
+                                        .turns
+                                        .into_iter()
+                                        .map(|turn| {
+                                            let mods: Vec<_> = turn
+                                                .modified_files
+                                                .into_iter()
+                                                .map(|(name, path)| {
+                                                    serde_json::json!({
+                                                        "name": name,
+                                                        "path": path,
+                                                    })
+                                                })
+                                                .collect();
+                                            let turn_subs: Vec<_> = turn
+                                                .subagents
+                                                .into_iter()
+                                                .map(|(model, title, status)| {
+                                                    serde_json::json!({
+                                                        "model": model,
+                                                        "title": orchestrator_runtime::coordination::clean_subagent_title(&title),
+                                                        "status": status,
+                                                    })
+                                                })
+                                                .collect();
+                                            serde_json::json!({
+                                                "id": turn.id,
+                                                "user": turn.user,
+                                                "text": turn.text,
+                                                "model": turn.model,
+                                                "status": turn.status,
+                                                "error": turn.error,
+                                                "steps": turn.steps,
+                                                // Expose tool identities only. Raw CLI data stays on the host.
+                                                "activity": turn.activity,
+                                                "tokens": turn.tokens,
+                                                "modified_files": mods,
+                                                "subagents": turn_subs,
+                                            })
+                                        })
+                                        .collect();
+                                    let assistant = thread.assistant;
+                                    // Extra keys are additive so older Android builds keep working seamlessly.
+                                    serde_json::json!({
+                                        "id": thread.id,
+                                        "title": thread.title,
+                                        "assistant": assistant.as_ref().map(|b| b.display_name.as_str()),
+                                        "assistant_order": assistant.as_ref().and_then(|b| b.order),
+                                        "assistant_stride": assistant.as_ref().and_then(|b| b.pet_id.as_deref())
+                                            .and_then(|id| desktop_pet::mobile_icon(id, "stride", 0)),
+                                        "assistant_head": assistant.as_ref().and_then(|b| desktop_pet::mobile_icon(
+                                            b.pet_id.as_deref().unwrap_or_default(), "head", b.accent_rgb,
+                                        )),
+                                        "assistant_gaze": assistant.as_ref().and_then(|b| b.pet_id.as_deref())
+                                            .and_then(|id| desktop_pet::mobile_icon(id, "gaze", 0)),
+                                        "assistant_icon": assistant.as_ref().and_then(|b| b.pet_id.as_deref().and_then(|id|
+                                            desktop_pet::mobile_icon(id, b.pet_state, b.accent_rgb))),
+                                        "pinned": thread.pinned,
+                                        "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
+                                        "project_path": thread.working_dir.display().to_string(),
+                                        "model": thread.model,
+                                        "running": thread.running,
+                                        "needs_attention": thread.needs_attention,
+                                        "queued": thread.queued,
+                                        "turns": turns,
+                                    })
+                                })
+                                .collect();
+                            let projects: Vec<_> = project_dirs
+                                .into_iter()
+                                .map(|dir| {
+                                    serde_json::json!({
+                                        "name": dir.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| dir.display().to_string()),
+                                        "path": dir.display().to_string(),
+                                    })
+                                })
+                                .collect();
+                            let host = orchestrator_runtime::remote_client::this_device_label();
+                            let models: Vec<_> = model_snaps
+                                .into_iter()
+                                .map(|m| {
+                                    serde_json::json!({
+                                        "id": m.id,
+                                        "label": m.label,
+                                        "kind": m.kind_display,
+                                        "provider": m.provider,
+                                        "free": m.is_free,
+                                        "connected": true,
+                                        "remaining_pct": m.remaining_pct,
+                                    })
+                                })
+                                .collect();
+                            let quotas: Vec<_> = quota_snaps
+                                .into_iter()
+                                .map(|(name, rem)| {
+                                    serde_json::json!({ "name": name, "remaining_pct": rem })
+                                })
+                                .collect();
+                            let payload = serde_json::json!({
+                                "active": active,
+                                "host": host,
+                                "simple_mode": simple_mode,
+                                "assistant_editor": true,
+                                "theme": {
+                                    "id": theme_id,
+                                    "monochrome_accent": theme_monochrome_accent,
+                                    "high_contrast": theme_high_contrast,
+                                    "glass": theme_glass,
+                                    "glass_opacity_pct": theme_glass_opacity_pct,
+                                },
+                                "user_profile": {
+                                    "display_name": prof_name,
+                                    "account_email": prof_email,
+                                    "avatar_data_url": user_profile.avatar_data_url(),
+                                },
+                                "cloud_auth": {
+                                    "supabase_url": supabase_url,
+                                    "supabase_key": supabase_key,
+                                },
+                                "threads": threads,
+                                "projects": projects,
+                                "models": models,
+                                "quotas": quotas,
+                                "resources": orchestrator_runtime::resource_guard::snapshot().label(),
+                                "usage": usage_tips,
+                                "pending_approvals": pending_approvals,
+                            });
+                            remote_bg.publish(payload);
+                        })
+                        .detach();
                 }
             }
         }

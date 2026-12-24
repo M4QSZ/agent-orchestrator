@@ -335,6 +335,16 @@ pub(in crate::app) fn expand_project_and_section(
     }
 }
 
+/// Pre-aggregated per-folder sidebar thread slice & badges computed in a single `self.threads` pass.
+#[derive(Default)]
+pub(in crate::app) struct FolderThreadBucket<'a> {
+    pub(in crate::app) threads: Vec<&'a ChatThread>,
+    pub(in crate::app) total_in_folder: usize,
+    pub(in crate::app) unread_ready: usize,
+    pub(in crate::app) any_error: bool,
+    pub(in crate::app) any_running: bool,
+}
+
 pub(in crate::app) fn is_folder_visible_expanded(
     dir: &Path,
     open_projects: &[PathBuf],
@@ -347,15 +357,31 @@ pub(in crate::app) fn is_folder_visible_expanded(
     {
         return false;
     }
-    let dir_key = dir.display().to_string();
-    !project_sections.iter().any(|sec| {
-        sec.collapsed
-            && if cfg!(windows) {
-                sec.projects.iter().any(|p| p.eq_ignore_ascii_case(&dir_key))
-            } else {
-                sec.projects.iter().any(|p| p == &dir_key)
-            }
-    })
+    if !project_sections.iter().any(|sec| sec.collapsed) {
+        return true;
+    }
+    let matches_key = |p: &str, key: &str| {
+        if cfg!(windows) {
+            p.eq_ignore_ascii_case(key)
+        } else {
+            p == key
+        }
+    };
+    match dir.to_str() {
+        Some(dir_key) => !project_sections
+            .iter()
+            .any(|sec| sec.collapsed && sec.projects.iter().any(|p| matches_key(p, dir_key))),
+        None => {
+            let dir_key = dir.to_string_lossy();
+            !project_sections.iter().any(|sec| {
+                sec.collapsed
+                    && sec
+                        .projects
+                        .iter()
+                        .any(|p| matches_key(p, dir_key.as_ref()))
+            })
+        }
+    }
 }
 
 pub(in crate::app) fn relink_project_in_collections(
@@ -724,6 +750,7 @@ impl AgentCockpitApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn render_sidebar_project_section(
         &self,
         s_ix: usize,
@@ -734,12 +761,14 @@ impl AgentCockpitApp {
         is_dark: bool,
         row_hover_bg: gpui::Rgba,
         muted: gpui::Hsla,
+        folder_buckets: &HashMap<&Path, FolderThreadBucket<'_>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let lang = self.ui_language;
         let pal = crate::theme::current_palette();
         let sec_id = section.id.clone();
         let sec_id_toggle = sec_id.clone();
+        let sec_id_hover = sec_id.clone();
         let sec_id_drop = sec_id.clone();
         let sec_id_drop_sec = sec_id.clone();
         let sec_id_rename = sec_id.clone();
@@ -753,12 +782,6 @@ impl AgentCockpitApp {
         let is_collapsed = section.collapsed;
         let is_renaming = self.renaming_section.as_deref() == Some(section.id.as_str());
         let proj_count = section_folders.len();
-        let grp_name: gpui::SharedString = format!("sb-proj-sec-{s_ix}").into();
-        let is_glass = {
-            let p = crate::theme::current_palette();
-            p.glass && !p.high_contrast
-        };
-        let actions_mask_bg = cx.theme().sidebar;
         let section_label_col = gpui::Hsla { alpha: 0.78, ..muted };
 
         v_flex()
@@ -768,7 +791,6 @@ impl AgentCockpitApp {
                 h_flex()
                     .id(("proj-sec-hdr", s_ix))
                     .child(crate::pet_surfaces::edge(("proj-sec-hdr", s_ix)))
-                    .group(grp_name.clone())
                     .relative()
                     .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
                     .pl(ui_px(ICON_PAD)).pr(ui_px(ACTION_PAD))
@@ -803,14 +825,26 @@ impl AgentCockpitApp {
                         })
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             let next = if *hovered {
+                                if this.active_modal.is_some()
+                                    || this.renaming_section.as_deref() == Some(sec_id_hover.as_str())
+                                {
+                                    return;
+                                }
                                 Some(s_ix)
                             } else if this.hovered_section_ix == Some(s_ix) {
                                 None
                             } else {
                                 return;
                             };
-                            if this.hovered_section_ix != next {
+                            let cleared_other = *hovered
+                                && (this.hovered_sidebar_row.is_some()
+                                    || this.hovered_folder_ix.is_some());
+                            if this.hovered_section_ix != next || cleared_other {
                                 this.hovered_section_ix = next;
+                                if *hovered {
+                                    this.hovered_sidebar_row = None;
+                                    this.hovered_folder_ix = None;
+                                }
                                 cx.notify();
                             }
                         }))
@@ -890,7 +924,6 @@ impl AgentCockpitApp {
                         )
                     })
                     .when(!is_renaming && self.hovered_section_ix == Some(s_ix), |row| {
-                        let _ = (is_glass, actions_mask_bg, grp_name);
                         row.child(
                             h_flex()
                                 .flex_shrink_0()
@@ -979,6 +1012,7 @@ impl AgentCockpitApp {
                                     is_dark,
                                     row_hover_bg,
                                     muted,
+                                    folder_buckets,
                                     cx,
                                 )
                             })),
@@ -1020,6 +1054,7 @@ impl AgentCockpitApp {
         is_dark: bool,
         row_hover_bg: gpui::Rgba,
         muted: gpui::Hsla,
+        folder_buckets: &HashMap<&Path, FolderThreadBucket<'_>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let lang = self.ui_language;
@@ -1034,28 +1069,12 @@ impl AgentCockpitApp {
         let is_cur_folder = self.working_dir == folder;
         let is_expanded = !collapsed;
 
-        let mut folder_threads: Vec<&ChatThread> = Vec::new();
-        let mut total_in_folder = 0usize;
-        let mut unread_ready = 0usize;
-        let mut any_error = false;
-        let mut any_running = false;
-        for t in &self.threads {
-            if !t.is_assistant_bot && !t.archived && !t.is_trashed() && t.working_dir == folder {
-                total_in_folder += 1;
-                if !t.pinned {
-                    if let Some(ref att) = t.needs_attention {
-                        unread_ready += 1;
-                        if att == "Error" {
-                            any_error = true;
-                        }
-                    }
-                    if t.is_running() {
-                        any_running = true;
-                    }
-                    folder_threads.push(t);
-                }
-            }
-        }
+        let bucket = folder_buckets.get(folder.as_path());
+        let folder_threads: &[&ChatThread] = bucket.map_or(&[], |b| b.threads.as_slice());
+        let total_in_folder = bucket.map_or(0, |b| b.total_in_folder);
+        let unread_ready = bucket.map_or(0, |b| b.unread_ready);
+        let any_error = bucket.is_some_and(|b| b.any_error);
+        let any_running = bucket.is_some_and(|b| b.any_running);
         let count = folder_threads.len();
         let show_all_in_folder = self.expanded_folder_all.contains(&folder);
         let visible_limit = 7usize;
@@ -1080,18 +1099,11 @@ impl AgentCockpitApp {
         };
 
         let pal = crate::theme::current_palette();
-        let is_glass = pal.glass && !pal.high_contrast;
         let active_folder_bg = pal.row_active;
-        let actions_mask_bg = if is_cur_folder {
-            cx.theme().sidebar_accent
-        } else {
-            cx.theme().sidebar
-        };
         let unread_pill_bg = pal.pill_active_bg;
         let unread_pill_fg = gpui::Hsla { alpha: 0.88, ..cx.theme().foreground };
         let eq_bar_col = pal.primary;
         let err_dot_col = pal.err;
-        let grp_name: gpui::SharedString = format!("sb-folder-{f_ix}").into();
         let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
         v_flex()
@@ -1100,7 +1112,6 @@ impl AgentCockpitApp {
                 h_flex()
                     .id(("folder-grp", f_ix))
                     .child(crate::pet_surfaces::edge(("folder-grp", f_ix)))
-                    .group(grp_name.clone())
                     .relative()
                     .h(ui_px(ROW_H))
                     .pl(ui_px(ICON_PAD))
@@ -1112,14 +1123,24 @@ impl AgentCockpitApp {
                     .cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         let next = if *hovered {
+                            if this.active_modal.is_some() {
+                                return;
+                            }
                             Some(f_ix)
                         } else if this.hovered_folder_ix == Some(f_ix) {
                             None
                         } else {
                             return;
                         };
-                        if this.hovered_folder_ix != next {
+                        let cleared_other = *hovered
+                            && (this.hovered_sidebar_row.is_some()
+                                || this.hovered_section_ix.is_some());
+                        if this.hovered_folder_ix != next || cleared_other {
                             this.hovered_folder_ix = next;
+                            if *hovered {
+                                this.hovered_sidebar_row = None;
+                                this.hovered_section_ix = None;
+                            }
                             cx.notify();
                         }
                     }))
@@ -1332,7 +1353,6 @@ impl AgentCockpitApp {
                     // In-flow hover actions so long project names cleanly truncate with `...`
                     // instead of rendering behind the hover buttons.
                     .when(is_folder_hovered, |row| {
-                        let _ = (is_glass, actions_mask_bg, grp_name);
                         row.child(
                             h_flex()
                                 .flex_shrink_0()
@@ -1435,7 +1455,7 @@ impl AgentCockpitApp {
             // Hijos de la carpeta indentados limpiamente sin línea vertical.
             .when(is_expanded && count > 0, |grp| {
                 let visible_iter: Vec<&ChatThread> = if show_all_in_folder {
-                    folder_threads
+                    folder_threads.to_vec()
                 } else {
                     let mut shown: Vec<&ChatThread> =
                         folder_threads.iter().copied().take(visible_limit).collect();

@@ -10,7 +10,12 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     let init = handle_request(json!(1), "initialize", &json!({}), true);
     assert_eq!(init["result"]["serverInfo"]["name"], "cockpit");
 
-    let with_pc = handle_request(json!(2), "tools/list", &json!({}), true);
+    let (with_pc, without_pc) = with_mcp_profile_for_test("full", || {
+        (
+            handle_request(json!(2), "tools/list", &json!({}), true),
+            handle_request(json!(3), "tools/list", &json!({}), false),
+        )
+    });
     let names_on: Vec<&str> = with_pc["result"]["tools"]
         .as_array()
         .unwrap()
@@ -22,7 +27,6 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     assert!(names_on.contains(&"cockpit_browser"));
     assert!(names_on.contains(&"cockpit_resources"));
 
-    let without_pc = handle_request(json!(3), "tools/list", &json!({}), false);
     let names_off: Vec<&str> = without_pc["result"]["tools"]
         .as_array()
         .unwrap()
@@ -163,7 +167,9 @@ fn mcp_2025_capabilities_prompts_resources_annotations_and_structured_content() 
     assert!(init["result"]["capabilities"]["prompts"].is_object());
     assert!(init["result"]["capabilities"]["resources"].is_object());
 
-    let tools = handle_request(json!(2), "tools/list", &json!({}), false);
+    let tools = with_mcp_profile_for_test("full", || {
+        handle_request(json!(2), "tools/list", &json!({}), false)
+    });
     let list = tools["result"]["tools"].as_array().unwrap();
     let patch_tool = list.iter().find(|t| t["name"] == "fs_patch").unwrap();
     assert_eq!(patch_tool["annotations"]["destructiveHint"], true);
@@ -413,7 +419,9 @@ fn mcp_read_only_profile_blocks_mutations_and_hides_mutating_tools() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
-        let listed = handle_request(json!(10), "tools/list", &json!({}), true);
+        let listed = with_mcp_profile_for_test("full", || {
+            handle_request(json!(10), "tools/list", &json!({}), true)
+        });
         let names: Vec<&str> = listed["result"]["tools"]
             .as_array()
             .unwrap()

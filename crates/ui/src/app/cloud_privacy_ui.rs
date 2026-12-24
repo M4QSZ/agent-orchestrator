@@ -202,7 +202,7 @@ impl AgentCockpitApp {
         let otp = self
             .remote
             .as_ref()
-            .map(|r| r.pairing_code_with(self.remote_trusted_code));
+            .map(|r| r.pairing_code_with(true));
         let lan = orchestrator_runtime::remote_server::local_lan_origin();
         let relay = orchestrator_runtime::relay_bridge::public_relay_origin();
         if relay.is_some() {
@@ -705,7 +705,7 @@ impl AgentCockpitApp {
             let otp = self
                 .remote
                 .as_ref()
-                .map(|r| r.pairing_code_with(self.remote_trusted_code));
+                .map(|r| r.pairing_code_with(true));
             cx.spawn(async move |weak, cx| {
                 let res = cx
                     .background_executor()

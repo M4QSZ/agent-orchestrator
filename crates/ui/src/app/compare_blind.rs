@@ -30,6 +30,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::BlindCompare);
         if !initial_prompt.trim().is_empty() {
             let p = initial_prompt.trim().to_string();
@@ -261,12 +262,72 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let err_col = gpui::rgb_to_hsla(pal.err);
         let ok_col = gpui::rgb_to_hsla(pal.ok);
+        let warn_col = gpui::rgb_to_hsla(pal.warn);
+        let warn_bg = gpui::Hsla {
+            alpha: if pal.high_contrast { 0.22 } else if is_dark { 0.14 } else { 0.10 },
+            ..warn_col
+        };
+        let warn_border = gpui::Hsla {
+            alpha: if pal.high_contrast { 0.85 } else { 0.42 },
+            ..warn_col
+        };
+        let coordinating = self.coordinating();
 
         let st_opt = self.blind_compare.clone();
 
         v_flex()
             .w_full()
             .gap_3()
+            .when(!coordinating, |col| {
+                col.child(
+                    h_flex()
+                        .id("blind-cmp-coordinator-banner")
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .gap_2p5()
+                        .items_center()
+                        .justify_between()
+                        .rounded(crate::theme::radius::control())
+                        .bg(warn_bg)
+                        .border_1()
+                        .border_color(warn_border)
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Icon::new(LucideIconName::Zap)
+                                        .size(crate::readability::ui_px(14.))
+                                        .text_color(warn_col),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(fg)
+                                        .whitespace_normal()
+                                        .child(crate::i18n::t(
+                                            "Coordinator is off. Enable it to run 2 models in parallel for Blind A/B comparison.",
+                                            "El Coordinador está desactivado. Actívalo para ejecutar 2 modelos en paralelo en la Comparativa A/B ciega.",
+                                        )),
+                                ),
+                        )
+                        .child(
+                            Button::new("blind-cmp-enable-coordinator")
+                                .small()
+                                .primary()
+                                .label(crate::i18n::t("Enable Coordinator", "Activar Coordinador"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_composer_mode(None, false, true, this.current_effort());
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -277,6 +338,7 @@ impl AgentCockpitApp {
                         Button::new("blind-cmp-run")
                             .small()
                             .primary()
+                            .disabled(!coordinating)
                             .label(crate::i18n::t("Compare A/B", "Comparar A/B"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let p = this.blind_compare_prompt.read(cx).value().to_string();

@@ -2,6 +2,97 @@
 
 use super::*;
 
+#[inline]
+fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    h
+}
+
+#[inline]
+fn fnv1a_str(h: u64, s: &str) -> u64 {
+    let h = fnv1a_bytes(h, &(s.len() as u64).to_le_bytes());
+    fnv1a_bytes(h, s.as_bytes())
+}
+
+#[inline]
+fn agent_kind_tag(kind: AgentKind) -> u8 {
+    match kind {
+        AgentKind::ClaudeCode => 1,
+        AgentKind::CodexCli => 2,
+        AgentKind::Antigravity => 3,
+        AgentKind::OpenCode => 4,
+    }
+}
+
+fn models_revision_hash(custom: &[CustomModel], discovered: &[DiscoveredModel]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    h = fnv1a_bytes(h, &(custom.len() as u64).to_le_bytes());
+    for cm in custom {
+        h = fnv1a_bytes(h, &[agent_kind_tag(cm.kind)]);
+        h = fnv1a_str(h, &cm.id);
+        h = fnv1a_str(h, &cm.label);
+        h = fnv1a_str(h, &cm.hint);
+    }
+    h = fnv1a_bytes(h, &(discovered.len() as u64).to_le_bytes());
+    for dm in discovered {
+        h = fnv1a_bytes(h, &[agent_kind_tag(dm.kind), u8::from(dm.is_free)]);
+        h = fnv1a_str(h, &dm.id);
+        h = fnv1a_str(h, &dm.label);
+        h = fnv1a_str(h, &dm.hint);
+        h = fnv1a_str(h, &dm.source);
+        h = fnv1a_bytes(h, &dm.context_window.unwrap_or(u64::MAX).to_le_bytes());
+        h = fnv1a_bytes(h, &(dm.efforts.len() as u64).to_le_bytes());
+        for eff in &dm.efforts {
+            h = fnv1a_str(h, eff);
+        }
+    }
+    h
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AvailableModelsCacheKey {
+    custom_len: usize,
+    discovered_len: usize,
+    hash: u64,
+}
+
+thread_local! {
+    static AVAILABLE_MODELS_MEMO: std::cell::RefCell<
+        Option<(AvailableModelsCacheKey, std::rc::Rc<Vec<ActiveModel>>)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static AVAILABLE_MODELS_BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(in crate::app) fn available_models_memo(
+    custom: &[CustomModel],
+    discovered: &[DiscoveredModel],
+) -> std::rc::Rc<Vec<ActiveModel>> {
+    let key = AvailableModelsCacheKey {
+        custom_len: custom.len(),
+        discovered_len: discovered.len(),
+        hash: models_revision_hash(custom, discovered),
+    };
+    AVAILABLE_MODELS_MEMO.with(|cell| {
+        if let Some((cached_key, cached_models)) = cell.borrow().as_ref()
+            && *cached_key == key
+        {
+            return std::rc::Rc::clone(cached_models);
+        }
+        #[cfg(test)]
+        AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.set(c.get() + 1));
+        let built = std::rc::Rc::new(all_models_with_discovered(custom, discovered));
+        *cell.borrow_mut() = Some((key, std::rc::Rc::clone(&built)));
+        built
+    })
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn set_simple_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.simple_mode = enabled;
@@ -158,8 +249,13 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    #[allow(dead_code)]
+    pub(in crate::app) fn available_models_cached(&self) -> std::rc::Rc<Vec<ActiveModel>> {
+        available_models_memo(&self.custom_models, &self.discovered_models)
+    }
+
     pub(in crate::app) fn available_models(&self) -> Vec<ActiveModel> {
-        all_models_with_discovered(&self.custom_models, &self.discovered_models)
+        (*self.available_models_cached()).clone()
     }
 
     pub(in crate::app) fn current_engine_cooldowns(&self) -> [Option<i64>; 4] {
@@ -186,7 +282,7 @@ impl AgentCockpitApp {
     /// Returns true if a static catalog `github-copilot/*` model is confirmed live by discovery
     /// (or discovery hasn't returned OpenCode models yet). Prevents phantom `Model unavailable` picks.
     pub(in crate::app) fn is_live_verified_opencode_route(&self, m: &ActiveModel) -> bool {
-        if m.kind != AgentKind::OpenCode {
+        if m.kind != AgentKind::OpenCode || m.is_discovered {
             return true;
         }
         if m.id.starts_with("github-copilot/") {
@@ -195,7 +291,6 @@ impl AgentCockpitApp {
                 .iter()
                 .any(|d| d.kind == AgentKind::OpenCode);
             if has_oc_discovery
-                && !m.is_discovered
                 && !self
                     .discovered_models
                     .iter()
@@ -338,4 +433,62 @@ impl AgentCockpitApp {
         }
     }
 
+}
+
+#[cfg(test)]
+mod available_models_cache_tests {
+    use super::*;
+
+    fn sample_discovered(id: &str, label: &str, source: &str) -> DiscoveredModel {
+        DiscoveredModel {
+            id: id.into(),
+            label: label.into(),
+            kind: AgentKind::Antigravity,
+            hint: "Live".into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            context_window: Some(1_000_000),
+            is_free: false,
+            source: source.into(),
+        }
+    }
+
+    #[test]
+    fn memo_reuses_cached_catalog_and_invalidates_on_any_mutation() {
+        AVAILABLE_MODELS_MEMO.with(|c| *c.borrow_mut() = None);
+        AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.set(0));
+
+        let mut custom = vec![CustomModel {
+            id: "my/custom-a".into(),
+            label: "Custom A".into(),
+            kind: AgentKind::OpenCode,
+            hint: "Local".into(),
+        }];
+        let mut discovered = vec![sample_discovered("gemini-4-neon", "Gemini 4 Neon", "agy-cli")];
+
+        let first = available_models_memo(&custom, &discovered);
+        let second = available_models_memo(&custom, &discovered);
+        assert!(std::rc::Rc::ptr_eq(&first, &second));
+        assert_eq!(AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.get()), 1);
+
+        // Mutating an existing custom model label in-place (same Vec len/ptr) invalidates cache.
+        custom[0].label = "Custom A v2".into();
+        let third = available_models_memo(&custom, &discovered);
+        assert!(!std::rc::Rc::ptr_eq(&first, &third));
+        assert_eq!(AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.get()), 2);
+        assert!(third.iter().any(|m| m.id == "my/custom-a" && m.label == "Custom A v2"));
+
+        // Mutating discovered efforts invalidates cache.
+        discovered[0].efforts.push("xhigh".into());
+        let fourth = available_models_memo(&custom, &discovered);
+        assert!(!std::rc::Rc::ptr_eq(&third, &fourth));
+        assert_eq!(AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.get()), 3);
+        assert!(fourth
+            .iter()
+            .any(|m| m.id == "gemini-4-neon" && m.efforts.iter().any(|e| e == "xhigh")));
+
+        // Subsequent identical lookup hits cache again without rebuilding.
+        let fifth = available_models_memo(&custom, &discovered);
+        assert!(std::rc::Rc::ptr_eq(&fourth, &fifth));
+        assert_eq!(AVAILABLE_MODELS_BUILD_COUNT.with(|c| c.get()), 3);
+    }
 }

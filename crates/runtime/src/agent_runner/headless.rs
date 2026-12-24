@@ -285,7 +285,8 @@ pub fn spawn_agent_headless(
                     if let Ok(ok) = res {
                         post_result_ok = Some(ok);
                         post_result_deadline = Some(
-                            tokio::time::Instant::now() + std::time::Duration::from_millis(500),
+                            tokio::time::Instant::now()
+                                + std::time::Duration::from_millis(post_result_grace_ms(kind)),
                         );
                     }
                 }
@@ -317,7 +318,11 @@ pub fn spawn_agent_headless(
                         }
                     }
                     let ok = post_result_ok.unwrap_or(true);
-                    crate::coordination::finish(&agent_id.to_string(), ok);
+                    let finish_id = agent_id.to_string();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::coordination::finish(&finish_id, ok);
+                    })
+                    .await;
                     let code = Some(if ok { 0 } else { 1 });
                     if hook_work_dir.join(".cockpit").join("hooks.json").is_file() {
                         let stop_dir = hook_work_dir.clone();
@@ -367,7 +372,11 @@ pub fn spawn_agent_headless(
                                 _ => {}
                             }
                         }
-                        crate::coordination::finish(&agent_id.to_string(), false);
+                        let finish_id = agent_id.to_string();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::coordination::finish(&finish_id, false);
+                        })
+                        .await;
                         let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
                             agent_id,
                             exit_code: None,
@@ -378,7 +387,11 @@ pub fn spawn_agent_headless(
                     if let Some(AgentInputCommand::Kill) = cmd {
                         reap_child_tree(child.id().is_some());
                         let _ = child.kill().await;
-                        crate::coordination::finish(&agent_id.to_string(), false);
+                        let finish_id = agent_id.to_string();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::coordination::finish(&finish_id, false);
+                        })
+                        .await;
                         break;
                     }
                 }
@@ -403,7 +416,12 @@ pub fn spawn_agent_headless(
                                     _ => {}
                                 }
                             }
-                            crate::coordination::finish(&agent_id.to_string(), exit.success());
+                            let finish_id = agent_id.to_string();
+                            let ok = exit.success();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                crate::coordination::finish(&finish_id, ok);
+                            })
+                            .await;
                             let code = exit.code();
                             if hook_work_dir.join(".cockpit").join("hooks.json").is_file() {
                                 let stop_dir = hook_work_dir.clone();
@@ -458,6 +476,14 @@ pub fn spawn_agent_headless(
     })
 }
 
+fn post_result_grace_ms(kind: AgentKind) -> u64 {
+    if kind == AgentKind::Antigravity {
+        2_500
+    } else {
+        500
+    }
+}
+
 fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_program: &str) {
     if spec.working_dir.exists() {
         cmd.current_dir(&spec.working_dir);
@@ -469,11 +495,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     if is_subagent {
         cmd.env_remove("COCKPIT_DEDUP_SCOPE");
     } else {
-        let dedup_scope = spec
-            .resume_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|sid| format!("{:?}:{sid}", spec.kind))
+        let dedup_scope = super::stable_dedup_scope(spec)
             .unwrap_or_else(|| format!("turn:{}", spec.id));
         cmd.env("COCKPIT_DEDUP_SCOPE", dedup_scope);
     }
@@ -528,6 +550,9 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     for (k, v) in &spec.env {
         // Keep the generated per-turn policy authoritative on all platforms.
         if super::access_env(spec).iter().any(|(key,_)| k.eq_ignore_ascii_case(key)) { continue; }
+        if is_subagent && k.eq_ignore_ascii_case("COCKPIT_DEDUP_SCOPE") {
+            continue;
+        }
         if spec.kind == AgentKind::OpenCode && k == "OPENCODE_CONFIG_CONTENT"
         {
             continue;
@@ -583,4 +608,29 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     }
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(test)]
+mod headless_unit_tests {
+    use super::*;
+
+    #[test]
+    fn agy_post_result_grace_is_2500ms_and_thread_dedup_scope_is_stable_t1_to_t2() {
+        assert_eq!(post_result_grace_ms(AgentKind::Antigravity), 2_500);
+        assert_eq!(post_result_grace_ms(AgentKind::ClaudeCode), 500);
+
+        let mut t1 = AgentLaunchSpec::new(AgentKind::ClaudeCode, "hi", std::path::PathBuf::from("."));
+        t1.env.push(("COCKPIT_THREAD_ID".into(), "thr-42".into()));
+        let scope1 = crate::agent_runner::stable_dedup_scope(&t1).expect("t1 scope");
+        assert_eq!(scope1, "ClaudeCode:thread:thr-42:e0");
+        assert!(!scope1.starts_with("turn:"));
+
+        let mut t2 = t1.clone();
+        t2.resume_id = Some("ses-xyz".into());
+        let scope2 = crate::agent_runner::stable_dedup_scope(&t2).expect("t2 scope");
+        assert_eq!(scope1, scope2, "T1 and T2 in same thread must share COCKPIT_DEDUP_SCOPE");
+
+        let bridge = crate::agent_runner::bridge_env(&t1);
+        assert!(bridge.iter().any(|(k, v)| k == "COCKPIT_DEDUP_SCOPE" && v == &scope1));
+    }
 }

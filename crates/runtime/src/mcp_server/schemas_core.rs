@@ -97,7 +97,7 @@ pub(super) fn effective_mcp_mode(depth: u32) -> String {
     {
         return profile;
     }
-    if depth > 0 { "lazy".into() } else { "full".into() }
+    if depth > 0 { "lazy".into() } else { "codemode".into() }
 }
 
 /// Fixed 2-tool Code Mode schema (<=350 tokens total, 100% KV-cache stable regardless of catalog size).
@@ -179,16 +179,58 @@ pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fre
         });
     }
     if fresh {
-        let scope = CatalogScope { read_only, remote:false, allow_pc_control:pc && !read_only,
-            coordinator, delegated:false, gmail:std::env::var_os("COCKPIT_GMAIL_ACCESS_TOKEN").is_some() };
         let codemode = is_codemode_profile(&mode);
-        let names = build_catalog(scope)
-            .into_iter()
-            .filter_map(|v| v["name"].as_str().map(str::to_owned))
-            .filter(|name| !codemode || !matches!(name.as_str(), "cockpit_batch" | "cockpit_tool_search"))
-            .collect::<Vec<_>>();
-        guide.push_str("\nOperations: ");
-        guide.push_str(&names.join(", "));
+        if codemode {
+            let mut ops = vec![
+                "fs_fast_context",
+                "fs_read_range",
+                "fs_search",
+                "fs_skeleton",
+                "fs_tree",
+                "cockpit_tasks",
+                "cockpit_app_status",
+                "cockpit_settings",
+                "cockpit_docs_lookup",
+                "cockpit_lsp",
+            ];
+            if !read_only {
+                ops.extend([
+                    "fs_patch",
+                    "cockpit_rts",
+                    "cockpit_diff_radar",
+                    "cockpit_self_rebuild",
+                ]);
+            }
+            if coordinator {
+                ops.push("cockpit_delegate_agent");
+            }
+            if pc && !read_only {
+                ops.push("pc_run_command_queued");
+            }
+            let cats = if pc && !read_only {
+                "fs|dev|cockpit|brain|web|media|game|evolve|pc|cluster"
+            } else {
+                "fs|dev|cockpit|brain|web|media|game|evolve|cluster"
+            };
+            guide.push_str("\nTop ops: ");
+            guide.push_str(&ops.join(", "));
+            guide.push_str(&format!(". More via cockpit_search(category:{cats})."));
+        } else {
+            let scope = CatalogScope {
+                read_only,
+                remote: false,
+                allow_pc_control: pc && !read_only,
+                coordinator,
+                delegated: false,
+                gmail: std::env::var_os("COCKPIT_GMAIL_ACCESS_TOKEN").is_some(),
+            };
+            let names = build_catalog(scope)
+                .into_iter()
+                .filter_map(|v| v["name"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            guide.push_str("\nOperations: ");
+            guide.push_str(&names.join(", "));
+        }
     }
     guide
 }
@@ -806,17 +848,51 @@ pub(super) fn minify_tool_definitions(mut tools: Vec<Value>) -> Vec<Value> {
 
 #[test]
 fn inventory_matches_access_across_profiles() {
-    for mode in ["full","lazy","code","codemode"] {
+    for mode in ["full", "lazy", "code", "codemode"] {
         with_mcp_profile_for_test(mode, || {
             let allowed = launch_inventory(true, false, false, true);
             let restricted = launch_inventory(true, true, false, true);
             assert!(allowed.contains("fs_read_range") && restricted.contains("fs_read_range"));
             assert!(!allowed.contains("cockpit_delegate_agent"));
-            for op in ["pc_ui_tree","pc_act","pc_launch_app","pc_screenshot","pc_keyboard","pc_mouse","fs_patch"] {
+            let core_ops: &[&str] = if mode == "codemode" {
+                &["pc_ui_tree", "pc_act", "pc_launch_app", "pc_screenshot", "fs_patch"]
+            } else {
+                &[
+                    "pc_ui_tree",
+                    "pc_act",
+                    "pc_launch_app",
+                    "pc_screenshot",
+                    "pc_keyboard",
+                    "pc_mouse",
+                    "fs_patch",
+                ]
+            };
+            for op in core_ops {
                 assert!(allowed.contains(op), "{mode} {op}");
                 assert!(!restricted.contains(op), "{mode} {op}");
             }
             assert_eq!(allowed.contains("cockpit_execute("), mode == "codemode");
         });
     }
+}
+
+#[test]
+fn codemode_is_default_at_depth_zero_and_compresses_inventory() {
+    assert_eq!(effective_mcp_mode(0), "codemode");
+    assert_eq!(effective_mcp_mode(1), "lazy");
+    assert!(is_codemode_active());
+
+    let cm_inv = with_mcp_profile_for_test("codemode", || launch_inventory(true, false, true, true));
+    let full_inv = with_mcp_profile_for_test("full", || launch_inventory(true, false, true, true));
+    assert!(cm_inv.contains("Top ops:"));
+    assert!(cm_inv.contains("cockpit_delegate_agent"));
+    assert!(cm_inv.contains("cockpit_search(category:"));
+    assert!(!cm_inv.contains("cockpit_batch"));
+    assert!(!cm_inv.contains("cockpit_tool_search"));
+    assert!(
+        cm_inv.len() < full_inv.len(),
+        "compressed codemode inventory ({}) must be shorter than full ({})",
+        cm_inv.len(),
+        full_inv.len()
+    );
 }

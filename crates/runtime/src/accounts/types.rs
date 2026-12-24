@@ -123,10 +123,50 @@ impl UsagePeriod {
     }
 }
 
+/// Estado preciso de autenticación para distinguir refrescos pendientes o fallos
+/// transitorios de un cierre de sesión o expiración real.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AuthState {
+    Connected,
+    TokenNeedsRefresh { refresh_valid_until: Option<i64> },
+    SessionExpired,
+    SignedOut,
+    CliUnavailable,
+    ProbeError { transient: bool, proxy_error: bool },
+}
+
+impl AuthState {
+    /// Indica si el fallo/estado es transitorio y no debe degradar una sesión válida.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::TokenNeedsRefresh { .. } | Self::ProbeError { transient: true, .. }
+        )
+    }
+
+    /// Indica si la sesión puede seguir usándose (conectada, por refrescar o sonda transitoria).
+    pub fn is_session_usable(&self) -> bool {
+        matches!(
+            self,
+            Self::Connected
+                | Self::TokenNeedsRefresh { .. }
+                | Self::ProbeError { transient: true, .. }
+        )
+    }
+}
+
 /// Fila de desglose de uso por modelo dentro de un periodo.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct UsagePeriodModelRow {
     pub model_key: String,
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default)]
+    pub cache: u64,
+    #[serde(default)]
+    pub thinking: u64,
     pub tokens: u64,
     pub turns: u32,
     pub api_cost_usd: f64,
@@ -211,4 +251,6 @@ pub struct AccountTelemetry {
     pub windows: Vec<PlanQuotaWindow>,
     pub models_usage: Vec<ModelTokenStat>,
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_state: Option<AuthState>,
 }

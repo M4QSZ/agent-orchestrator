@@ -4,12 +4,57 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
-use super::metrics::{for_path, limits, persisted_snapshot, snapshot, start};
+use super::metrics::{MtimeFileCache, for_path, limits, persisted_snapshot, snapshot, start};
+
+static QUEUE_WAKEUP: LazyLock<(Mutex<u64>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+static QUEUE_BUSY: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn notify_queue_workers() {
+    let (lock, cv) = &*QUEUE_WAKEUP;
+    let mut seq = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *seq = seq.wrapping_add(1);
+    cv.notify_all();
+}
+
+pub(super) fn queue_wakeup_seq() -> u64 {
+    let (lock, _) = &*QUEUE_WAKEUP;
+    *lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn wait_queue_wakeup(last_seq: u64, timeout: std::time::Duration) -> (u64, bool) {
+    let (lock, cv) = &*QUEUE_WAKEUP;
+    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if *guard != last_seq {
+        return (*guard, true);
+    }
+    let (guard, _) = cv
+        .wait_timeout_while(guard, timeout, |seq| *seq == last_seq)
+        .unwrap_or_else(|e| e.into_inner());
+    let woken = *guard != last_seq;
+    (*guard, woken)
+}
+
+pub(super) fn set_queue_busy(busy: bool) {
+    QUEUE_BUSY.store(busy, Ordering::Relaxed);
+}
+
+pub(super) fn has_active_work() -> bool {
+    if QUEUE_BUSY.load(Ordering::Relaxed) {
+        return true;
+    }
+    !ACTIVE_AGENT_PGIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty()
+}
 
 /// Trabajo de terminal encolado o ejecutado por el coordinador FIFO de Cockpit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,7 +348,9 @@ pub fn submit_for_thread(
     } else {
         write_job(&job)?;
     }
+    set_queue_busy(true);
     start();
+    notify_queue_workers();
     Ok(job)
 }
 
@@ -324,6 +371,7 @@ pub fn cancel_for_thread(id: &str, thread: Option<&str>) -> Result<(), String> {
         job.cancel = true;
         let _ = write_job(&job);
     }
+    notify_queue_workers();
     Ok(())
 }
 
@@ -361,16 +409,28 @@ fn freshest_snapshot() -> super::metrics::Resources {
 }
 
 const PARALLEL_FILE: &str = "parallel-chats.json";
+static PARALLEL_CACHE: OnceLock<Mutex<MtimeFileCache<bool>>> = OnceLock::new();
 
 pub fn parallel_chats() -> bool {
-    std::fs::read(app_data_dir().join(PARALLEL_FILE)).is_ok_and(|b| b == b"true")
+    let path = app_data_dir().join(PARALLEL_FILE);
+    let cache = PARALLEL_CACHE.get_or_init(|| Mutex::new(MtimeFileCache::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_load(&path, |b| b == b"true", || false)
 }
 
 pub fn set_parallel_chats(enabled: bool) -> Result<(), String> {
     let root = app_data_dir();
     let _claim = lock_in(&root, "queue-claim.lock", false)
         .map_err(|_| "Cola ocupada. Inténtalo de nuevo.".to_owned())?;
-    atomic_write_bytes(&root.join(PARALLEL_FILE), if enabled { b"true" } else { b"false" })
+    let path = root.join(PARALLEL_FILE);
+    atomic_write_bytes(&path, if enabled { b"true" } else { b"false" })?;
+    let cache = PARALLEL_CACHE.get_or_init(|| Mutex::new(MtimeFileCache::new()));
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .store_known(&path, enabled);
+    notify_queue_workers();
+    Ok(())
 }
 
 pub(super) fn try_lock_heavy_in(dir: &Path) -> Result<HeavyPermit, PermitDenied> {
@@ -1124,5 +1184,28 @@ mod output_tests {
         assert!(output.len() <= 262_144);
         assert!(output.ends_with(b"DONE\n"));
         assert!(super::read_job("../bad").is_none());
+    }
+
+    #[test]
+    fn parallel_chats_cache_updates_on_write_and_condvar_wakes_workers() {
+        let prev = super::parallel_chats();
+        super::set_parallel_chats(true).unwrap();
+        assert!(super::parallel_chats());
+        super::set_parallel_chats(false).unwrap();
+        assert!(!super::parallel_chats());
+        let _ = super::set_parallel_chats(prev);
+
+        let seq = super::queue_wakeup_seq();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            super::notify_queue_workers();
+        });
+        let started = std::time::Instant::now();
+        let (next_seq, woken) =
+            super::wait_queue_wakeup(seq, std::time::Duration::from_secs(2));
+        handle.join().unwrap();
+        assert!(woken);
+        assert_ne!(next_seq, seq);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 }

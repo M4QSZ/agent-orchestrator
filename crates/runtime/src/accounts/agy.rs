@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local};
 use orchestrator_core::AgentKind;
 
-use super::profiles::env_for;
+use super::profiles::{apply_proxy_env, effective_proxy_for, env_for, run_command_output_timeout};
 use super::types::{ModelTokenStat, PlanQuotaWindow};
 
-/// Caché en memoria con singleflight para evitar invocar `agy` en cada tick/clic
-/// cuando los datos de cuota o modelos siguen frescos.
+/// Caché en memoria con singleflight (sin retener locks de caché durante subprocesos)
+/// para evitar invocar `agy` en cada tick/clic cuando los datos siguen frescos.
 const AGY_MODELS_TTL: Duration = Duration::from_secs(900);
 const AGY_QUOTA_TTL: Duration = Duration::from_secs(45);
 const AGY_QUOTA_RETRY_TTL: Duration = Duration::from_secs(15);
@@ -22,6 +22,8 @@ static AGY_MODELS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<ModelToken
     OnceLock::new();
 static AGY_QUOTA_CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool, Vec<PlanQuotaWindow>)>>> =
     OnceLock::new();
+static AGY_MODELS_FETCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static AGY_QUOTA_FETCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn insert_agy_models_cache(
     map: &mut HashMap<String, (Instant, Vec<ModelTokenStat>)>,
@@ -77,14 +79,24 @@ fn cache_key(profile: Option<&str>) -> String {
     profile.unwrap_or("default").to_string()
 }
 
-/// Invalida los modelos y cuotas asociados con la sesión de Antigravity.
+/// Invalida únicamente las cuotas en caché de Antigravity (conserva la caché de modelos de 15 min).
 pub fn invalidate_agy_quota_cache() {
     if let Some(quota) = AGY_QUOTA_CACHE.get() {
         quota.lock().unwrap_or_else(|err| err.into_inner()).clear();
     }
+}
+
+/// Invalida la caché en memoria de modelos de Antigravity.
+pub fn invalidate_agy_models_cache() {
     if let Some(models) = AGY_MODELS_CACHE.get() {
         models.lock().unwrap_or_else(|err| err.into_inner()).clear();
     }
+}
+
+/// Invalida tanto cuotas como modelos de Antigravity (p. ej. al iniciar/cerrar/cambiar cuenta).
+pub fn invalidate_agy_all_caches() {
+    invalidate_agy_quota_cache();
+    invalidate_agy_models_cache();
 }
 
 pub(super) fn agy_invocation(args: &[&str]) -> (String, Vec<String>) {
@@ -106,11 +118,12 @@ pub(super) fn agy_invocation(args: &[&str]) -> (String, Vec<String>) {
 pub(super) fn agy_env(profile: Option<&str>, proxy: Option<&str>) -> Vec<(String, String)> {
     let mut env = env_for(AgentKind::Antigravity, profile);
     env.push(("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS".into(), "1".into()));
-    if let Some(p) = proxy {
+    if let Some(p) = effective_proxy_for(AgentKind::Antigravity, proxy) {
         for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             env.push((k.into(), p.into()));
         }
         env.push(("NO_PROXY".into(), "localhost,127.0.0.1,::1".into()));
+        env.push(("no_proxy".into(), "localhost,127.0.0.1,::1".into()));
     }
     env
 }
@@ -122,7 +135,12 @@ pub(super) fn direct_agy_command(
 ) -> Command {
     let (program, args) = agy_invocation(args);
     let mut cmd = crate::bridges::hidden_console_command(&program, &args);
+    let path = std::env::var_os("PATH");
+    if let Some(augmented) = crate::agent_runner::augment_child_path(path.as_deref(), "agy") {
+        cmd.env("PATH", augmented);
+    }
     cmd.envs(agy_env(profile, proxy));
+    apply_proxy_env(&mut cmd, AgentKind::Antigravity, proxy);
     cmd
 }
 
@@ -132,22 +150,35 @@ pub(super) fn read_agy_available_models(
 ) -> Vec<ModelTokenStat> {
     let key = cache_key(profile);
     let cache = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = match cache.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if let Some((at, cached)) = guard.get(&key)
-        && at.elapsed() < AGY_MODELS_TTL
-        && !cached.is_empty()
     {
-        return cached.clone();
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, cached)) = guard.get(&key)
+            && at.elapsed() < AGY_MODELS_TTL
+            && !cached.is_empty()
+        {
+            return cached.clone();
+        }
     }
+
+    let fetch_lock = AGY_MODELS_FETCH_LOCK.get_or_init(|| Mutex::new(()));
+    let _singleflight = fetch_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let stale_fallback = {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, cached)) = guard.get(&key)
+            && at.elapsed() < AGY_MODELS_TTL
+            && !cached.is_empty()
+        {
+            return cached.clone();
+        }
+        guard.get(&key).map(|(_, v)| v.clone())
+    };
+
     let mut cmd = direct_agy_command(&["models"], profile, proxy);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let Ok(out) = cmd.output() else {
-        return guard.get(&key).map(|(_, v)| v.clone()).unwrap_or_default();
+    let Ok(out) = run_command_output_timeout(&mut cmd, Duration::from_secs(12)) else {
+        return stale_fallback.unwrap_or_default();
     };
     let list: Vec<_> = if out.status.success() {
         let txt = orchestrator_core::AnsiParser::strip_ansi(&String::from_utf8_lossy(&out.stdout));
@@ -162,6 +193,8 @@ pub(super) fn read_agy_available_models(
     } else {
         Vec::new()
     };
+
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if list.is_empty() {
         guard.remove(&key);
     } else {
@@ -248,12 +281,13 @@ fn run_agy_usage_query(
     args: &[&str],
     profile: Option<&str>,
     proxy: Option<&str>,
+    timeout: Duration,
 ) -> Vec<PlanQuotaWindow> {
     let mut cmd = direct_agy_command(args, profile, proxy);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    cmd.output()
+    run_command_output_timeout(&mut cmd, timeout)
         .ok()
         .filter(|out| out.status.success())
         .map_or_else(Vec::new, |out| {
@@ -264,20 +298,41 @@ fn run_agy_usage_query(
 pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<PlanQuotaWindow> {
     let key = cache_key(profile);
     let cache = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = match cache.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if let Some((at, ok, cached)) = guard.get(&key) {
-        let ttl = if *ok { AGY_QUOTA_TTL } else { AGY_QUOTA_RETRY_TTL };
-        if at.elapsed() < ttl {
-            let mut copy = cached.clone();
-            super::types::normalize_expired_quota_windows(&mut copy, chrono::Utc::now().timestamp());
-            return copy;
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, ok, cached)) = guard.get(&key) {
+            let ttl = if *ok { AGY_QUOTA_TTL } else { AGY_QUOTA_RETRY_TTL };
+            if at.elapsed() < ttl {
+                let mut copy = cached.clone();
+                super::types::normalize_expired_quota_windows(
+                    &mut copy,
+                    chrono::Utc::now().timestamp(),
+                );
+                return copy;
+            }
         }
     }
-    // Fast dedicated subcommand first (no MCP startup, exact float remaining_fraction JSON).
-    let mut parsed = run_agy_usage_query(&["usage", "--json"], profile, proxy);
+
+    let fetch_lock = AGY_QUOTA_FETCH_LOCK.get_or_init(|| Mutex::new(()));
+    let _singleflight = fetch_lock.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, ok, cached)) = guard.get(&key) {
+            let ttl = if *ok { AGY_QUOTA_TTL } else { AGY_QUOTA_RETRY_TTL };
+            if at.elapsed() < ttl {
+                let mut copy = cached.clone();
+                super::types::normalize_expired_quota_windows(
+                    &mut copy,
+                    chrono::Utc::now().timestamp(),
+                );
+                return copy;
+            }
+        }
+    }
+
+    // Subproceso ejecutado SIN retener el mutex de `AGY_QUOTA_CACHE` y con timeout acotado.
+    let mut parsed =
+        run_agy_usage_query(&["usage", "--json"], profile, proxy, Duration::from_secs(15));
     if parsed.is_empty() {
         // Fallback for older `agy` CLIs without the `usage` subcommand.
         parsed = run_agy_usage_query(
@@ -291,6 +346,7 @@ pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<
             ],
             profile,
             proxy,
+            Duration::from_secs(20),
         );
     }
     if parsed.is_empty() {
@@ -305,8 +361,11 @@ pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<
             ],
             profile,
             proxy,
+            Duration::from_secs(20),
         );
     }
+
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if !parsed.is_empty() {
         super::types::normalize_expired_quota_windows(&mut parsed, chrono::Utc::now().timestamp());
         insert_agy_quota_cache(&mut guard, key, true, parsed.clone());
@@ -540,7 +599,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalidating_agy_quota_also_clears_models() {
+    fn invalidating_agy_quota_preserves_models_until_full_invalidation() {
         let key = "invalidate-agy-cache-test";
         let quota = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let models = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -556,6 +615,9 @@ mod tests {
         invalidate_agy_quota_cache();
 
         assert!(!quota.lock().unwrap().contains_key(key));
+        assert!(models.lock().unwrap().contains_key(key));
+
+        invalidate_agy_all_caches();
         assert!(!models.lock().unwrap().contains_key(key));
     }
 

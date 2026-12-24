@@ -797,8 +797,9 @@ impl EmojiRasterCache {
                 .iter()
                 .min_by_key(|(_, (t, _))| *t)
                 .map(|(k, _)| k.clone())
+            && let Some((_, evicted)) = self.entries.remove(&oldest_key)
         {
-            self.entries.remove(&oldest_key);
+            crate::thumb_cache::queue_gpu_drop(evicted);
         }
 
         self.entries.insert(key, (now, rendered.clone()));

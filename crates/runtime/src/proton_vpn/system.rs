@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use orchestrator_core::{VpnBackendKind, VpnConnectionState, VpnServiceStatus};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::process::Command;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const OS_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) fn default_app_data_dir() -> PathBuf {
     crate::skills::app_data_dir()
@@ -59,16 +60,33 @@ pub(super) fn build_status_hint(
 }
 
 #[allow(dead_code)]
-fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+fn hidden_std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     cmd
 }
 
 /// Detecta si el cliente oficial de Proton VPN está instalado (Windows, macOS o Linux) y lista `.conf`.
 pub(super) async fn detect_installation(profiles_dir: &Path) -> VpnServiceStatus {
+    let profiles_dir = profiles_dir.to_path_buf();
+    let fallback_dir = profiles_dir.clone();
+    tokio::task::spawn_blocking(move || detect_installation_sync(&profiles_dir))
+        .await
+        .unwrap_or_else(|_| VpnServiceStatus {
+            profiles_dir: fallback_dir,
+            backend: VpnBackendKind::EmbeddedRustWireGuard,
+            ..Default::default()
+        })
+}
+
+fn detect_installation_sync(profiles_dir: &Path) -> VpnServiceStatus {
     let mut status = VpnServiceStatus {
         profiles_dir: profiles_dir.to_path_buf(),
         backend: VpnBackendKind::EmbeddedRustWireGuard,
@@ -162,18 +180,28 @@ pub(super) fn pick_profile_path(profiles_dir: &Path, filter: Option<&str>) -> Op
 
 /// Consulta si existen servicios de sistema Proton VPN / WireGuard activos.
 pub(super) async fn query_system_services() -> (bool, bool) {
+    tokio::time::timeout(
+        OS_PROBE_TIMEOUT,
+        tokio::task::spawn_blocking(query_system_services_sync),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or((false, false))
+}
+
+fn query_system_services_sync() -> (bool, bool) {
     #[cfg(target_os = "windows")]
     {
-        let proton = is_sc_service_running("ProtonVPN Service").await;
-        let wg = is_sc_service_running("ProtonVPN WireGuard").await;
+        let proton = is_sc_service_running_sync("ProtonVPN Service");
+        let wg = is_sc_service_running_sync("ProtonVPN WireGuard");
         (proton, wg)
     }
     #[cfg(target_os = "linux")]
     {
-        let out = hidden_command("nmcli")
+        let out = hidden_std_command("nmcli")
             .args(["-t", "-f", "NAME,TYPE", "connection", "show", "--active"])
             .output()
-            .await
             .ok();
         if let Some(o) = out
             && o.status.success()
@@ -192,11 +220,10 @@ pub(super) async fn query_system_services() -> (bool, bool) {
 }
 
 #[cfg(target_os = "windows")]
-async fn is_sc_service_running(service_name: &str) -> bool {
-    let Ok(out) = hidden_command("sc.exe")
+fn is_sc_service_running_sync(service_name: &str) -> bool {
+    let Ok(out) = hidden_std_command("sc.exe")
         .args(["query", service_name])
         .output()
-        .await
     else {
         return false;
     };
@@ -239,20 +266,29 @@ pub(super) fn parse_netsh_ipv4(txt: &str) -> Option<String> {
 
 /// Detecta adaptadores Proton VPN o WireGuard activos en Windows, Linux o macOS.
 pub(super) async fn query_system_vpn_adapter() -> Option<(String, Option<String>)> {
+    tokio::time::timeout(
+        OS_PROBE_TIMEOUT,
+        tokio::task::spawn_blocking(query_system_vpn_adapter_sync),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten()
+}
+
+fn query_system_vpn_adapter_sync() -> Option<(String, Option<String>)> {
     #[cfg(target_os = "windows")]
     {
-        let iface_out = hidden_command("netsh")
+        let iface_out = hidden_std_command("netsh")
             .args(["interface", "show", "interface"])
             .output()
-            .await
             .ok()?;
         let iface_txt = String::from_utf8_lossy(&iface_out.stdout);
         let name = parse_netsh_connected_vpn_adapter(&iface_txt)?;
 
-        let ip_out = hidden_command("netsh")
+        let ip_out = hidden_std_command("netsh")
             .args(["interface", "ip", "show", "addresses", &name])
             .output()
-            .await
             .ok();
         let ip = ip_out.and_then(|o| parse_netsh_ipv4(&String::from_utf8_lossy(&o.stdout)));
 
@@ -260,10 +296,9 @@ pub(super) async fn query_system_vpn_adapter() -> Option<(String, Option<String>
     }
     #[cfg(target_os = "linux")]
     {
-        let out = hidden_command("ip")
+        let out = hidden_std_command("ip")
             .args(["-o", "-4", "addr", "show"])
             .output()
-            .await
             .ok()?;
         let txt = String::from_utf8_lossy(&out.stdout);
         for line in txt.lines() {
@@ -281,7 +316,7 @@ pub(super) async fn query_system_vpn_adapter() -> Option<(String, Option<String>
     }
     #[cfg(target_os = "macos")]
     {
-        let out = hidden_command("scutil").args(["--nc", "list"]).output().await.ok()?;
+        let out = hidden_std_command("scutil").args(["--nc", "list"]).output().ok()?;
         let txt = String::from_utf8_lossy(&out.stdout);
         for line in txt.lines() {
             let lc = line.to_ascii_lowercase();

@@ -750,6 +750,10 @@ impl AgentCockpitApp {
         let space_rules = cx.new(|cx| TextareaState::new(window, cx).placeholder(crate::i18n::t("Instructions for chats in this space","Reglas para los chats de este espacio")));
         let has_saved_ws = saved_ws.is_some();
         let new_chat_model = saved_ws.as_ref().and_then(|ws| ws.new_chat_model.clone());
+        let saved_account_choice = saved_ws
+            .as_ref()
+            .map(|ws| ws.account_choice.clone())
+            .unwrap_or([None, None, None, None]);
         let default_dir = default_working_dir();
 
         let RestoredWorkspace {
@@ -1189,7 +1193,7 @@ impl AgentCockpitApp {
             modal_return_focus: None,
             account_tab: AgentKind::ClaudeCode,
             account_busy: None,
-            account_choice: [None, None, None, None],
+            account_choice: saved_account_choice,
             account_list: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             account_telemetry: [None, None, None, None],
             accounts_refresh_in_flight: false,
@@ -1335,6 +1339,9 @@ impl AgentCockpitApp {
             usage_events: Vec::new(),
             usage_period: accounts::UsagePeriod::Day,
             usage_tab: UsageModalTab::Quotas,
+            session_started_utc: chrono::Utc::now().timestamp(),
+            usage_breakdown_scope: BreakdownScope::CurrentSession,
+            right_panel_breakdown_scope: BreakdownScope::ActiveChat,
             peer_stats: Vec::new(),
             telemetry_events: Vec::new(),
             eval_cases: Vec::new(),
@@ -1545,6 +1552,13 @@ impl AgentCockpitApp {
                 if this.account_list[1].is_empty() {
                     this.account_list[1] = codex_profiles;
                 }
+                for slot in 0..2 {
+                    if let Some(ref chosen) = this.account_choice[slot]
+                        && !this.account_list[slot].iter().any(|p| p == chosen)
+                    {
+                        this.account_choice[slot] = None;
+                    }
+                }
                 if this.bug_logs.is_empty() {
                     this.bug_logs = bug_logs;
                 }
@@ -1597,9 +1611,38 @@ impl AgentCockpitApp {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
                 .await;
+            let defer_for_vpn = weak_self
+                .read_with(cx, |this, _| {
+                    let has_embedded_vpn_profile = !this
+                        .vpn_info
+                        .service_status
+                        .available_profiles
+                        .is_empty();
+                    this.vpn_info.state != orchestrator_core::VpnConnectionState::Connected
+                        && (matches!(
+                            this.vpn_info.state,
+                            orchestrator_core::VpnConnectionState::Unknown
+                                | orchestrator_core::VpnConnectionState::Connecting
+                        ) || (has_embedded_vpn_profile
+                            && this.vpn_info.state
+                                != orchestrator_core::VpnConnectionState::Error))
+                })
+                .unwrap_or(false);
+            if defer_for_vpn {
+                // Embedded WireGuard profile is configured for auto-connect (or still settling):
+                // avoid racing Claude/network telemetry into `Connecting`; if VPN reaches
+                // `Connected`, RuntimeEvent::Vpn(StatusUpdated) fires telemetry immediately.
+                cx.background_executor()
+                    .timer(Duration::from_millis(4500))
+                    .await;
+            }
             if weak_self
                 .update(cx, |this, cx| {
-                    this.refresh_all_accounts_telemetry(cx);
+                    let already_probed = this.accounts_refresh_in_flight
+                        || this.last_accounts_refresh_at.iter().any(|ts| ts.is_some());
+                    if !already_probed {
+                        this.refresh_all_accounts_telemetry(cx);
+                    }
                 })
                 .is_err()
             {
@@ -1628,15 +1671,85 @@ impl AgentCockpitApp {
         })
         .detach();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        cx.spawn(async move |_weak, cx| {
+        cx.spawn(async move |weak, cx| {
+            let mut overlay_visible = false;
+            let mut last_inactive_stamp = None;
+            let mut last_failed_live_stamp = None;
             loop {
-                let active = cx.update(|_| {
-                    orchestrator_runtime::pc_overlay::sync_native_overlay_on_main_thread()
-                });
-                let sleep_ms = if active { 33 } else { 180 };
-                cx.background_executor()
-                    .timer(Duration::from_millis(sleep_ms))
+                if weak.upgrade().is_none() {
+                    if overlay_visible {
+                        cx.update(|_| {
+                            orchestrator_runtime::pc_overlay::hide_native_overlay_on_main_thread();
+                        });
+                    }
+                    break;
+                }
+                if overlay_visible {
+                    let active = match weak.update(cx, |_, _| {
+                        orchestrator_runtime::pc_overlay::sync_native_overlay_on_main_thread()
+                    }) {
+                        Ok(active) => active,
+                        Err(_) => {
+                            cx.update(|_| {
+                                orchestrator_runtime::pc_overlay::hide_native_overlay_on_main_thread();
+                            });
+                            break;
+                        }
+                    };
+                    overlay_visible = active;
+                    if !active {
+                        last_inactive_stamp = None;
+                        last_failed_live_stamp = None;
+                    }
+                    let sleep_ms = if overlay_visible { 33 } else { 180 };
+                    cx.background_executor()
+                        .timer(Duration::from_millis(sleep_ms))
+                        .await;
+                    continue;
+                }
+
+                // Keep all idle disk/metadata checks off the GPUI main thread so macOS App Nap
+                // and deep CPU C-states remain undisturbed when Dive In Mode is inactive.
+                let (is_live, next_inactive, cur_stamp) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut stamp = last_inactive_stamp;
+                        let live = orchestrator_runtime::pc_overlay::PcControlState::background_probe_is_live(
+                            &mut stamp,
+                        );
+                        let cur = live
+                            .then(orchestrator_runtime::pc_overlay::PcControlState::current_file_stamp)
+                            .flatten();
+                        (live, stamp, cur)
+                    })
                     .await;
+                last_inactive_stamp = next_inactive;
+
+                if is_live {
+                    if cur_stamp.is_none() || cur_stamp != last_failed_live_stamp {
+                        let active = match weak.update(cx, |_, _| {
+                            orchestrator_runtime::pc_overlay::sync_native_overlay_on_main_thread()
+                        }) {
+                            Ok(active) => active,
+                            Err(_) => break,
+                        };
+                        overlay_visible = active;
+                        if active {
+                            last_failed_live_stamp = None;
+                        } else {
+                            last_failed_live_stamp = cur_stamp;
+                        }
+                    }
+                    let sleep_ms = if overlay_visible { 33 } else { 180 };
+                    cx.background_executor()
+                        .timer(Duration::from_millis(sleep_ms))
+                        .await;
+                } else {
+                    last_failed_live_stamp = None;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1000))
+                        .await;
+                }
             }
         })
         .detach();

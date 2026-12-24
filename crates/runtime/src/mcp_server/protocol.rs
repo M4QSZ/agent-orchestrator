@@ -13,23 +13,9 @@ pub fn run_stdio(allow_pc_control: bool) {
     let stdin = std::io::stdin();
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
     const MAX_MCP_TOOL_WORKERS: usize = 8;
-    let worker_sem = std::sync::Arc::new((
-        std::sync::Mutex::new(0usize),
-        std::sync::Condvar::new(),
-    ));
-
-    struct WorkerPermit {
-        sem: std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
-    }
-    impl Drop for WorkerPermit {
-        fn drop(&mut self) {
-            let (lock, cvar) = &*self.sem;
-            if let Ok(mut active) = lock.lock() {
-                *active = active.saturating_sub(1);
-                cvar.notify_one();
-            }
-        }
-    }
+    let (job_tx, job_rx) = flume::unbounded::<(Value, String, Value)>();
+    let spawned_workers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let busy_workers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     let write_resp = |out: &std::sync::Arc<std::sync::Mutex<std::io::Stdout>>, resp: &Value| {
         if let Ok(line) = serde_json::to_string(resp)
@@ -54,40 +40,54 @@ pub fn run_stdio(allow_pc_control: bool) {
 
         if let Some(req_id) = id {
             if method == "tools/call" {
-                // Execute all `tools/call` requests on a bounded background pool so parallel
-                // MCP calls never stall behind slow probes like `cockpit_app_status`.
-                let permit = {
-                    let (lock, cvar) = &*worker_sem;
-                    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    while *active >= MAX_MCP_TOOL_WORKERS {
-                        active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
-                    }
-                    *active += 1;
-                    WorkerPermit {
-                        sem: std::sync::Arc::clone(&worker_sem),
-                    }
-                };
-                let out_bg = std::sync::Arc::clone(&out);
-                std::thread::spawn(move || {
-                    let _permit = permit;
-                    let resp = handle_request(req_id, &method, &params, allow_pc_control);
-                    if let Ok(line) = serde_json::to_string(&resp)
-                        && let Ok(mut guard) = out_bg.lock()
-                    {
-                        let _ = writeln!(guard, "{line}");
-                        let _ = guard.flush();
-                    }
-                });
+                // Lazily grow a bounded persistent worker pool (up to MAX_MCP_TOOL_WORKERS)
+                // so parallel MCP calls reuse OS threads without per-call thread spawns.
+                let cur_spawned = spawned_workers.load(Ordering::Acquire);
+                let cur_busy = busy_workers.load(Ordering::Acquire);
+                if cur_busy.saturating_add(job_tx.len()) >= cur_spawned
+                    && cur_spawned < MAX_MCP_TOOL_WORKERS
+                    && spawned_workers
+                        .compare_exchange(
+                            cur_spawned,
+                            cur_spawned + 1,
+                            Ordering::AcqRel,
+                            Ordering::Relaxed,
+                        )
+                        .is_ok()
+                {
+                    let rx = job_rx.clone();
+                    let out_bg = std::sync::Arc::clone(&out);
+                    let busy_bg = std::sync::Arc::clone(&busy_workers);
+                    let _ = std::thread::Builder::new()
+                        .name(format!("cockpit-mcp-worker-{}", cur_spawned + 1))
+                        .spawn(move || {
+                            while let Ok((req_id, method, params)) = rx.recv() {
+                                busy_bg.fetch_add(1, Ordering::AcqRel);
+                                let resp =
+                                    handle_request(req_id, &method, &params, allow_pc_control);
+                                if let Ok(line) = serde_json::to_string(&resp)
+                                    && let Ok(mut guard) = out_bg.lock()
+                                {
+                                    let _ = writeln!(guard, "{line}");
+                                    let _ = guard.flush();
+                                }
+                                busy_bg.fetch_sub(1, Ordering::AcqRel);
+                            }
+                        });
+                }
+                let _ = job_tx.send((req_id, method, params));
             } else {
                 let resp = handle_request(req_id, &method, &params, allow_pc_control);
                 write_resp(&out, &resp);
             }
         }
     }
+    drop(job_tx);
     shutdown_sessions();
 }
 
 fn shutdown_sessions() {
+    super::fs_read_dedup::flush_persisted_dedup_now();
     crate::lsp_client::shutdown_all_sessions();
     crate::roblox_explorer::shutdown();
 }
@@ -686,6 +686,17 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
     }
 }
 
+pub(super) fn is_verify_or_inspect_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "cockpit_rts"
+            | "cockpit_run_checks"
+            | "cockpit_diff_radar"
+            | "cockpit_self_rebuild"
+            | "cockpit_lsp"
+    )
+}
+
 pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> Value {
     let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     // A local cooldown hit made no provider call. Keep the actual 429 visible.
@@ -697,6 +708,7 @@ pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> V
     let skip_queued_when_ok = name == "pc_run_command_queued" && !is_err;
     if (name != "pc_run_command_queued" && should_skip_loop_guard(name, args))
         || skip_queued_when_ok
+        || (!is_err && is_verify_or_inspect_tool(name))
         || (!is_err && is_external_bridge_probe(name, args))
     {
         return result;
@@ -725,6 +737,43 @@ pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> V
         crate::loop_guard::GuardVerdict::Tripped(msg) => {
             err_text(format!("[LoopGuard TRIPPED] {msg}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod verify_loop_guard_tests {
+    use super::*;
+
+    #[test]
+    fn verify_and_inspect_tools_do_not_trip_period2_loop_guard_after_native_edits() {
+        reset_session_loop_guard();
+        let ok = ok_text("check passed".into());
+        for _ in 0..4 {
+            let r1 = apply_loop_guard("cockpit_rts", &json!({"run": true}), ok.clone());
+            assert!(r1["isError"].is_null());
+            let r2 = apply_loop_guard("cockpit_diff_radar", &json!({}), ok.clone());
+            assert!(r2["isError"].is_null());
+            let r3 = apply_loop_guard("cockpit_lsp", &json!({"action": "diagnostics"}), ok.clone());
+            assert!(r3["isError"].is_null());
+            let r4 = apply_loop_guard("cockpit_run_checks", &json!({}), ok.clone());
+            assert!(r4["isError"].is_null());
+            let r5 = apply_loop_guard(
+                "cockpit_self_rebuild",
+                &json!({"apply_and_restart": false}),
+                ok.clone(),
+            );
+            assert!(r5["isError"].is_null());
+        }
+
+        // Repeated identical errors on verify tools MUST still trigger LoopGuard.
+        let fail = err_text("error[E0425]: cannot find value `x`".into());
+        let f1 = apply_loop_guard("cockpit_rts", &json!({"run": true}), fail.clone());
+        let f2 = apply_loop_guard("cockpit_rts", &json!({"run": true}), fail.clone());
+        let f3 = apply_loop_guard("cockpit_rts", &json!({"run": true}), fail);
+        assert!(!f1["content"][0]["text"].as_str().unwrap().contains("[LoopGuard"));
+        assert!(!f2["content"][0]["text"].as_str().unwrap().contains("[LoopGuard"));
+        assert!(f3["content"][0]["text"].as_str().unwrap().contains("[LoopGuard DEGRADED]"));
+        reset_session_loop_guard();
     }
 }
 

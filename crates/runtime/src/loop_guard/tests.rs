@@ -174,14 +174,31 @@ fn thinking_loop_breaker_and_consecutive_fail_guard_trip_deterministically() {
         }
     }
 
+    let mut tg_len = ThinkingLoopGuard::new();
+    let chunk_20k = "a".repeat(20_000);
+    assert!(
+        tg_len.push_and_check(&chunk_20k).is_none(),
+        "20k chars must not trip the 48k ThinkingLoopGuard threshold"
+    );
+    assert!(
+        tg_len.push_and_check(&chunk_20k).is_none(),
+        "40k chars must not trip the 48k ThinkingLoopGuard threshold"
+    );
+    let tripped_48k = tg_len
+        .push_and_check(&"a".repeat(8_000))
+        .expect("48k chars without tools must trip ThinkingLoopGuard");
+    assert!(tripped_48k.contains("Thinking Loop-Breaker"));
+
     let mut fg = ConsecutiveFailGuard::new();
     assert!(fg.record_failure("fs_patch", "Target not found at app.rs:42").is_none());
+    assert!(fg.record_failure("fs_patch", "Target not found at app.rs:45").is_none());
+    assert!(fg.record_failure("fs_patch", "Target not found at app.rs:48").is_none());
     let msg = fg
-        .record_failure("fs_patch", "Target not found at app.rs:45")
+        .record_failure("fs_patch", "Target not found at app.rs:51")
         .unwrap();
     assert!(msg.contains("Fast-Escalate"));
     fg.record_success();
-    assert!(fg.record_failure("fs_patch", "Target not found at app.rs:45").is_none());
+    assert!(fg.record_failure("fs_patch", "Target not found at app.rs:51").is_none());
 }
 
 #[test]

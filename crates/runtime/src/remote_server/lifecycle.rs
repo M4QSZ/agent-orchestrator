@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, TcpListener};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -20,6 +21,101 @@ use super::types::{
     Action, DESKTOP_CLIENT, Device, PORT, PairedDevice, Pairing, PendingPeerLink, Prompt, Remote,
     RemoteEventEnvelope, State, load, store,
 };
+
+struct CachedAttachmentRoots {
+    snapshot: Weak<Bytes>,
+    rev: u64,
+    snapshot_hash: u64,
+    roots: Arc<Vec<PathBuf>>,
+}
+
+static ATTACHMENT_ROOTS_CACHE: OnceLock<Mutex<Vec<CachedAttachmentRoots>>> = OnceLock::new();
+
+/// Extracts deduplicated project/thread root directories allowed for `/v1/attachment`
+/// directly from an already-parsed snapshot JSON value.
+pub(super) fn extract_attachment_roots_from_value(snap_val: &Value) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut roots = Vec::new();
+    for key in ["projects", "threads"] {
+        if let Some(arr) = snap_val.get(key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(pp) = item
+                    .get("path")
+                    .or_else(|| item.get("project_path"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && seen.insert(pp.to_string())
+                {
+                    roots.push(PathBuf::from(pp));
+                }
+            }
+        }
+    }
+    roots
+}
+
+pub(super) fn cache_attachment_roots(
+    snapshot: &Arc<Bytes>,
+    rev: u64,
+    snapshot_hash: u64,
+    roots: Vec<PathBuf>,
+) -> Arc<Vec<PathBuf>> {
+    let arc_roots = Arc::new(roots);
+    let cache = ATTACHMENT_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let weak = Arc::downgrade(snapshot);
+    guard.retain(|entry| entry.snapshot.strong_count() > 0 && !Weak::ptr_eq(&entry.snapshot, &weak));
+    if guard.len() >= 16 {
+        guard.remove(0);
+    }
+    guard.push(CachedAttachmentRoots {
+        snapshot: weak,
+        rev,
+        snapshot_hash,
+        roots: Arc::clone(&arc_roots),
+    });
+    arc_roots
+}
+
+pub(super) fn lookup_cached_attachment_roots(
+    snapshot: &Arc<Bytes>,
+    rev: u64,
+    snapshot_hash: u64,
+) -> Option<Arc<Vec<PathBuf>>> {
+    let cache = ATTACHMENT_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let weak = Arc::downgrade(snapshot);
+    guard.retain(|entry| entry.snapshot.strong_count() > 0);
+    guard
+        .iter()
+        .find(|entry| {
+            entry.rev == rev
+                && entry.snapshot_hash == snapshot_hash
+                && Weak::ptr_eq(&entry.snapshot, &weak)
+        })
+        .map(|entry| Arc::clone(&entry.roots))
+}
+
+/// Configures HTTP/1.1 connection policy per peer:
+/// - Loopback peers (local relay tunnel `ureq` pool & local clients): keep-alive enabled
+///   with a bounded 30s connection window + graceful shutdown to eliminate `TIME_WAIT` socket churn.
+/// - Non-loopback LAN peers: keep-alive disabled with a 12s cap so idle devices cannot pin slots.
+pub(super) fn http1_builder_for_peer(
+    peer_ip: IpAddr,
+) -> (hyper::server::conn::http1::Builder, Duration) {
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(5));
+    if peer_ip.is_loopback() {
+        builder.keep_alive(true);
+        (builder, Duration::from_secs(30))
+    } else {
+        builder.keep_alive(false);
+        (builder, Duration::from_secs(12))
+    }
+}
 
 impl Remote {
     /// Arranca el servidor HTTP remoto (LAN o loopback), el responder UDP y los puentes de relay.
@@ -146,12 +242,13 @@ impl Remote {
                     let remote = remote.clone();
                     async move { Ok::<_, std::convert::Infallible>(remote.route(request, peer_ip).await) }
                 });
-                let connection = hyper::server::conn::http1::Builder::new()
-                    .timer(TokioTimer::new())
-                    .header_read_timeout(Duration::from_secs(5))
-                    .keep_alive(false)
-                    .serve_connection(TokioIo::new(stream), service);
-                let _ = tokio::time::timeout(Duration::from_secs(12), connection).await;
+                let (builder, conn_timeout) = http1_builder_for_peer(peer_ip);
+                let conn = builder.serve_connection(TokioIo::new(stream), service);
+                tokio::pin!(conn);
+                if tokio::time::timeout(conn_timeout, conn.as_mut()).await.is_err() {
+                    conn.as_mut().graceful_shutdown();
+                    let _ = tokio::time::timeout(Duration::from_secs(2), conn).await;
+                }
             });
         }
     }
@@ -212,6 +309,28 @@ impl Remote {
         let snapshot = state.devices.clone();
         store("remote_devices.json", &snapshot)?;
         audit(Some(id), if trusted { "trust_granted" } else { "trust_revoked" }, None);
+        Ok(())
+    }
+
+    /// Elimina un único dispositivo emparejado; su token deja de valer al instante.
+    pub fn remove_device(&self, id: AgentId) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let mut remaining = state.devices.clone();
+        remaining.retain(|d| d.id != id);
+        if remaining.len() == state.devices.len() {
+            return Err("Dispositivo no encontrado.".into());
+        }
+        store("remote_devices.json", &remaining)?;
+        state.devices = remaining;
+        let dev_str = id.to_string();
+        let mut regs: Vec<serde_json::Value> =
+            super::types::load("remote_push_tokens.json").unwrap_or_default();
+        let before = regs.len();
+        regs.retain(|r| r.get("device_id").and_then(serde_json::Value::as_str) != Some(dev_str.as_str()));
+        if regs.len() != before {
+            store("remote_push_tokens.json", &regs)?;
+        }
+        audit(Some(id), "device_removed", None);
         Ok(())
     }
 
@@ -346,7 +465,8 @@ impl Remote {
         } else {
             raw_bytes
         };
-        state.snapshot = Arc::new(Bytes::from(serialized));
+        let snapshot = Arc::new(Bytes::from(serialized));
+        state.snapshot = Arc::clone(&snapshot);
         const MAX_EVENTS: usize = 512;
         state.event_seq = state.event_seq.saturating_add(1);
         let seq = state.event_seq;
@@ -360,6 +480,11 @@ impl Remote {
         while state.event_log.len() > MAX_EVENTS {
             state.event_log.pop_front();
         }
+        drop(state);
+        // Pre-index allowed attachment roots from the already-parsed JSON Value
+        // so `/v1/attachment` never re-parses the full snapshot on every request.
+        let roots = extract_attachment_roots_from_value(&data);
+        let _ = cache_attachment_roots(&snapshot, rev, hash, roots);
     }
 
     /// Registra un evento incremental con `seq` monotónico en el bus remoto.

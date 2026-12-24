@@ -72,10 +72,25 @@ pub(in crate::app) enum PairCheck {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::app) enum UsageModalTab {
+    /// Tab 1: Live quotas (left) + Session breakdown by model (right).
     #[default]
     Quotas,
+    /// Tab 2: Global multi-device savings + period trends & efficiency.
     Savings,
+    /// Tab 3: Value ranking, real benchmarks & 1-click Blind A/B comparison.
     Performance,
+}
+
+impl UsageModalTab {
+    pub(in crate::app) const ALL: [Self; 3] = [Self::Quotas, Self::Savings, Self::Performance];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::Quotas => crate::i18n::tr(lang, "Quotas & Session", "Cuotas y Sesión"),
+            Self::Savings => crate::i18n::tr(lang, "Savings & Trends", "Ahorro y Tendencias"),
+            Self::Performance => crate::i18n::tr(lang, "Benchmarks & A/B", "Benchmarks y A/B"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

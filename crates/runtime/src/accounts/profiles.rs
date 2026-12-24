@@ -115,31 +115,51 @@ pub fn env_for(kind: AgentKind, profile: Option<&str>) -> Vec<(String, String)> 
     }
 }
 
-pub(super) fn platform_shell() -> &'static str {
-    if cfg!(windows) { "cmd.exe" } else { "sh" }
-}
-
-pub(super) fn shell_flag() -> &'static str {
-    if cfg!(windows) { "/C" } else { "-c" }
-}
-
-pub(super) fn base_command(
-    kind: AgentKind,
-    profile: Option<&str>,
-    proxy: Option<&str>,
-) -> Command {
-    let mut cmd = Command::new(platform_shell());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+/// Devuelve el proxy efectivo para un motor respetando `uses_cockpit_proxy(kind)`.
+pub fn effective_proxy_for(kind: AgentKind, proxy: Option<&str>) -> Option<&str> {
+    if !crate::agent_runner::uses_cockpit_proxy(kind) {
+        return None;
     }
-    configure_account_command(&mut cmd, kind, profile, proxy);
-    cmd
+    proxy.map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// Aplica el proxy efectivo a un `Command` o elimina variables de proxy interno de Cockpit
+/// heredadas del entorno cuando el motor no debe usar el proxy.
+pub(crate) fn apply_proxy_env(cmd: &mut Command, kind: AgentKind, proxy: Option<&str>) {
+    if let Some(p) = effective_proxy_for(kind, proxy) {
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            cmd.env(k, p);
+        }
+        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
+        cmd.env("no_proxy", "localhost,127.0.0.1,::1");
+    } else {
+        for k in crate::agent_runner::cockpit_proxy_keys(|name| std::env::var(name).ok()) {
+            cmd.env_remove(k);
+        }
+    }
+}
+
+/// Variante de [`apply_proxy_env`] para procesos lanzados mediante `portable_pty::CommandBuilder`.
+pub(super) fn apply_proxy_env_pty(
+    cmd: &mut portable_pty::CommandBuilder,
+    kind: AgentKind,
+    proxy: Option<&str>,
+) {
+    if let Some(p) = effective_proxy_for(kind, proxy) {
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            cmd.env(k, p);
+        }
+        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
+        cmd.env("no_proxy", "localhost,127.0.0.1,::1");
+    } else {
+        for k in crate::agent_runner::cockpit_proxy_keys(|name| std::env::var(name).ok()) {
+            cmd.env_remove(k);
+        }
+    }
 }
 
 // El login y la consulta de estado deben ver los CLI recién instalados sin reiniciar.
-fn configure_account_command(
+pub(super) fn configure_account_command(
     cmd: &mut Command,
     kind: AgentKind,
     profile: Option<&str>,
@@ -154,21 +174,7 @@ fn configure_account_command(
     for (k, v) in env_for(kind, profile) {
         cmd.env(k, v);
     }
-    if let Some(p) = proxy {
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            cmd.env(k, p);
-        }
-        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
-    }
-}
-
-pub(super) fn login_line(kind: AgentKind) -> &'static str {
-    match kind {
-        AgentKind::ClaudeCode => "claude auth login --claudeai",
-        AgentKind::CodexCli => "codex login",
-        AgentKind::Antigravity => "agy",
-        AgentKind::OpenCode => "opencode auth login",
-    }
+    apply_proxy_env(cmd, kind, proxy);
 }
 
 pub(super) fn status_line(kind: AgentKind) -> &'static str {
@@ -198,14 +204,14 @@ pub(super) fn clear_claude_managed_key(profile: Option<&str>) {
         if let Some(obj) = v.as_object_mut() {
             let removed = obj.remove("primaryApiKey").is_some();
             if removed && let Ok(out) = serde_json::to_string_pretty(&v) {
-                let _ = std::fs::write(&path, out);
+                let _ = crate::workspace_state::atomic_write_bytes(&path, out.as_bytes());
             }
         }
     }
 }
 
 /// Ejecuta un comando con timeout acotado drenando stdout/stderr en paralelo (multiplataforma).
-pub(super) fn run_command_output_timeout(
+pub(crate) fn run_command_output_timeout(
     cmd: &mut Command,
     timeout: std::time::Duration,
 ) -> Result<std::process::Output, String> {
@@ -286,6 +292,46 @@ pub(super) fn run_hidden_status(
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     ))
+}
+
+/// `claude -p "/usage"`: comando local del CLI, sin llamada al modelo, sin levantar MCPs ni sesión en disco.
+pub(super) fn run_hidden_claude_usage(
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) -> Result<String, String> {
+    let raw_args = [
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+    ]
+    .map(str::to_string);
+    let (program, args) = crate::agent_runner::resolve_executable_for_pty("claude", &raw_args);
+    let mut cmd = crate::bridges::hidden_console_command(&program, &args);
+    configure_account_command(&mut cmd, AgentKind::ClaudeCode, profile, proxy);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = run_command_output_timeout(&mut cmd, std::time::Duration::from_secs(30))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() && stdout.trim().is_empty() {
+        let snippet = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("Claude /usage devolvió un error");
+        return Err(snippet.to_string());
+    }
+    Ok(if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    })
 }
 
 #[cfg(test)]

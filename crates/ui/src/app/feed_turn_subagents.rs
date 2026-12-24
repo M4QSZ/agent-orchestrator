@@ -173,14 +173,11 @@ impl AgentCockpitApp {
                                 this.expanded_subagent_stacks.insert(turn_id);
                             }
                         } else if let Some(ref rid) = single_run_id_hdr {
-                            this.right_panel_menu_open = false;
-                            this.right_panel_changes_open = false;
-                            this.right_panel_media_open = false;
-                            this.right_panel_roblox_open = false;
-                            this.right_panel_terminal_open = false;
-                            this.right_panel_preview_open = false;
+                            this.set_right_panel_mode(state::RightPanelMode::Subagent);
                             this.set_active_subagent_view(Some(rid.clone()));
                             this.right_panel_open = true;
+                            this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
+                            this.native_browser.hide_all();
                         }
                         cx.notify();
                     }))
@@ -279,14 +276,14 @@ impl AgentCockpitApp {
                                         .hover(move |s| s.bg(header_hover).text_color(fg))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.right_panel_menu_open = false;
-                                            this.right_panel_changes_open = false;
-                                            this.right_panel_media_open = false;
-                                            this.right_panel_roblox_open = false;
-                                            this.right_panel_terminal_open = false;
-                                            this.right_panel_preview_open = false;
+                                            this.set_right_panel_mode(
+                                                state::RightPanelMode::Subagent,
+                                            );
                                             this.set_active_subagent_view(Some(rid.clone()));
                                             this.right_panel_open = true;
+                                            this.right_panel_tab_seq =
+                                                this.right_panel_tab_seq.wrapping_add(1);
+                                            this.native_browser.hide_all();
                                             cx.notify();
                                         }))
                                         .child(
@@ -421,14 +418,14 @@ impl AgentCockpitApp {
                                         .when(is_selected, |r| r.bg(selected_row_bg))
                                         .hover(move |s| s.bg(header_hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.right_panel_menu_open = false;
-                                            this.right_panel_changes_open = false;
-                                            this.right_panel_media_open = false;
-                                            this.right_panel_roblox_open = false;
-                                            this.right_panel_terminal_open = false;
-                                            this.right_panel_preview_open = false;
+                                            this.set_right_panel_mode(
+                                                state::RightPanelMode::Subagent,
+                                            );
                                             this.set_active_subagent_view(Some(run_id.clone()));
                                             this.right_panel_open = true;
+                                            this.right_panel_tab_seq =
+                                                this.right_panel_tab_seq.wrapping_add(1);
+                                            this.native_browser.hide_all();
                                             cx.notify();
                                         }))
                                         .child(

@@ -202,6 +202,19 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    /// Al salir de Cockpit, instala en silencio la versión ya descargada (sin reabrir la app).
+    pub(crate) fn install_staged_update_on_exit(&mut self) {
+        if !self.auto_update_enabled || self.update_installing || self.disk_binary_updated {
+            return;
+        }
+        if let Some(staged) = self.staged_update.take()
+            && orchestrator_runtime::updater::spawn_release_update_installer_on_exit(&staged)
+                .is_err()
+        {
+            orchestrator_runtime::incident_inbox::update_failed();
+        }
+    }
+
     fn apply_staged_update(
         &mut self,
         staged: orchestrator_runtime::updater::StagedRelease,
@@ -559,8 +572,8 @@ impl AgentCockpitApp {
                                     })
                                     .tooltip(tr(
                                         lang,
-                                        "Automatically download new versions in the background so you can update in 1 click.",
-                                        "Descarga automáticamente versiones nuevas en segundo plano para actualizar en 1 clic.",
+                                        "Downloads new versions in the background and installs them when you quit Cockpit.",
+                                        "Descarga versiones nuevas en segundo plano y las instala al salir de Cockpit.",
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let next = !this.auto_update_enabled;

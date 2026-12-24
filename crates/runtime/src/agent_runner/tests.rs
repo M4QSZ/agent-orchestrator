@@ -844,8 +844,9 @@ fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
         if mode == 2 {
             assert!(!args.contains("[Host]"));
         }
+        let expected_count = if mode == 1 { 0 } else { 1 };
         for rule in ["solo-alfa-123", "equipo-456", "instrucciones-789"] {
-            assert_eq!(args.matches(rule).count(), 1, "mode {mode}, rule {rule}");
+            assert_eq!(args.matches(rule).count(), expected_count, "mode {mode}, rule {rule}");
         }
     }
     spec.env[0].1 = orchestrator_core::AgentId::new().to_string();
@@ -859,23 +860,25 @@ fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
 fn resumed_codex_chats_keep_tool_recovery_guidance() {
     let dir = tempfile::tempdir().unwrap();
     let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "Roblox", dir.path().to_path_buf());
-    spec.resume_id = Some("demo".into());
     spec.pc_control = true;
     spec.lean_mcp = true;
     spec.permission_profile = PermissionProfile::FullAutoBypass;
-    let args = build_headless_invocation(&spec).unwrap().1.join(" ");
+    let fresh_args = build_headless_invocation(&spec).unwrap().1.join(" ");
     for text in ["list_roblox_studios", "cloud-services/data-stores.md", "physics/assemblies.md",
         "typeof", "input_required", "Shift alone", "AX only"]
     {
-        assert!(args.contains(text), "{text}");
+        assert!(fresh_args.contains(text), "fresh missing {text}");
     }
+    spec.resume_id = Some("demo".into());
+    let resumed_args = build_headless_invocation(&spec).unwrap().1.join(" ");
+    assert!(!resumed_args.contains("[Studio]"));
+    assert!(!resumed_args.contains("[Computer Use]"));
 }
 
 #[test]
 fn resumed_bridge_guidance_uses_active_connectors_and_permissions() {
     let dir = tempfile::tempdir().unwrap();
     let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "continúa", dir.path().to_path_buf());
-    spec.resume_id = Some("demo".into());
     spec.permission_profile = PermissionProfile::AcceptEdits;
     spec.allowed_bridges = Some(vec!["cockpit".into(), "canva".into(), "chrome-devtools".into()]);
     let prompt = |spec: &AgentLaunchSpec| build_headless_invocation(spec).unwrap().1.pop().unwrap();
@@ -885,6 +888,11 @@ fn resumed_bridge_guidance_uses_active_connectors_and_permissions() {
     }
     spec.permission_profile = PermissionProfile::SafeReadOnly;
     assert!(!prompt(&spec).contains("validate_edit"));
+    spec.permission_profile = PermissionProfile::AcceptEdits;
+    spec.resume_id = Some("demo".into());
+    let resumed = prompt(&spec);
+    assert!(!resumed.contains("[Canva]") && !resumed.contains("[Chrome DevTools]"));
+    spec.resume_id = None;
     spec.allowed_bridges = Some(vec!["cockpit".into()]);
     let text = prompt(&spec);
     assert!(!text.contains("[Canva]") && !text.contains("[Chrome DevTools]"));

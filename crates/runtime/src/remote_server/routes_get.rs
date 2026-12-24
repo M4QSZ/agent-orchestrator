@@ -317,53 +317,60 @@ impl Remote {
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(40)
                 .clamp(1, 200);
-            if let Ok((turns, total_turns)) = crate::workspace_state::load_thread_turns_page_sqlite_in(
-                &app_data_dir(),
-                thread_id,
-                offset,
-                limit,
-            ) && (total_turns > 0 || offset == 0)
-            {
-                let has_more = offset.saturating_add(turns.len()) < total_turns;
-                return Some(reply(
-                    StatusCode::OK,
-                    json!({
-                        "thread_id": thread_id,
+            let thread_id_owned = thread_id.to_string();
+            let data_dir = app_data_dir();
+            let page_payload = tokio::task::spawn_blocking(move || {
+                if let Ok((turns, total_turns)) =
+                    crate::workspace_state::load_thread_turns_page_sqlite_in(
+                        &data_dir,
+                        &thread_id_owned,
+                        offset,
+                        limit,
+                    )
+                    && (total_turns > 0 || offset == 0)
+                {
+                    let has_more = offset.saturating_add(turns.len()) < total_turns;
+                    return Some(json!({
+                        "thread_id": thread_id_owned,
                         "offset": offset,
                         "limit": limit,
                         "total_turns": total_turns,
                         "has_more": has_more,
                         "latest_seq": latest_seq,
                         "turns": turns,
-                    }),
-                ));
-            }
-            if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes)
-                && let Some(arr) = snap_val.get("threads").and_then(Value::as_array)
-                && let Some(thread) = arr
-                    .iter()
-                    .find(|t| t.get("id").and_then(Value::as_str) == Some(thread_id))
-            {
-                let all_turns = thread
-                    .get("turns")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let total_turns = all_turns.len();
-                let slice: Vec<Value> = all_turns.into_iter().skip(offset).take(limit).collect();
-                let has_more = offset.saturating_add(slice.len()) < total_turns;
-                return Some(reply(
-                    StatusCode::OK,
-                    json!({
-                        "thread_id": thread_id,
+                    }));
+                }
+                if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes)
+                    && let Some(arr) = snap_val.get("threads").and_then(Value::as_array)
+                    && let Some(thread) = arr
+                        .iter()
+                        .find(|t| t.get("id").and_then(Value::as_str) == Some(thread_id_owned.as_str()))
+                {
+                    let all_turns = thread
+                        .get("turns")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let total_turns = all_turns.len();
+                    let slice: Vec<Value> = all_turns.into_iter().skip(offset).take(limit).collect();
+                    let has_more = offset.saturating_add(slice.len()) < total_turns;
+                    return Some(json!({
+                        "thread_id": thread_id_owned,
                         "offset": offset,
                         "limit": limit,
                         "total_turns": total_turns,
                         "has_more": has_more,
                         "latest_seq": latest_seq,
                         "turns": slice,
-                    }),
-                ));
+                    }));
+                }
+                None
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(payload) = page_payload {
+                return Some(reply(StatusCode::OK, payload));
             }
             return Some(reply(
                 StatusCode::NOT_FOUND,
@@ -381,12 +388,12 @@ impl Remote {
             });
         }
         if path == "/v1/attachment" {
-            let snapshot_bytes = {
+            let (snapshot_bytes, rev, snapshot_hash) = {
                 let state = self.lock_state();
                 if device(&state, token).is_none() {
                     return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
                 }
-                state.snapshot.clone()
+                (state.snapshot.clone(), state.rev, state.snapshot_hash)
             };
             let raw_path = query
                 .split('&')
@@ -414,48 +421,65 @@ impl Remote {
             let download_mode = query
                 .split('&')
                 .any(|kv| kv == "download=1" || kv == "download=true");
-            let Ok(canon) = std::fs::canonicalize(&pb) else {
-                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
-            };
-            let mut allowed_roots = vec![
-                app_data_dir().join("attachments"),
-                app_data_dir().join("previews"),
-            ];
-            if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes) {
-                for key in ["projects", "threads"] {
-                    if let Some(arr) = snap_val.get(key).and_then(Value::as_array) {
-                        for item in arr {
-                            if let Some(pp) = item
-                                .get("path")
-                                .or_else(|| item.get("project_path"))
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            {
-                                allowed_roots.push(std::path::PathBuf::from(pp));
-                            }
-                        }
-                    }
+            let cached_roots =
+                super::lifecycle::lookup_cached_attachment_roots(&snapshot_bytes, rev, snapshot_hash);
+            let data_dir = app_data_dir();
+            let read_result = tokio::task::spawn_blocking(move || {
+                let Ok(canon) = std::fs::canonicalize(&pb) else {
+                    return Err((StatusCode::NOT_FOUND, "archivo no encontrado"));
+                };
+                let dynamic_roots = cached_roots.unwrap_or_else(|| {
+                    let parsed = serde_json::from_slice::<Value>(&snapshot_bytes)
+                        .ok()
+                        .map(|v| super::lifecycle::extract_attachment_roots_from_value(&v))
+                        .unwrap_or_default();
+                    super::lifecycle::cache_attachment_roots(
+                        &snapshot_bytes,
+                        rev,
+                        snapshot_hash,
+                        parsed,
+                    )
+                });
+                let in_allowed_root = [data_dir.join("attachments"), data_dir.join("previews")]
+                    .into_iter()
+                    .chain(dynamic_roots.iter().cloned())
+                    .filter_map(|root| std::fs::canonicalize(root).ok())
+                    .any(|root| canon.starts_with(&root));
+                if !in_allowed_root {
+                    return Err((
+                        StatusCode::FORBIDDEN,
+                        "adjunto fuera de los directorios autorizados",
+                    ));
                 }
-            }
-            let in_allowed_root = allowed_roots
-                .into_iter()
-                .filter_map(|root| std::fs::canonicalize(root).ok())
-                .any(|root| canon.starts_with(&root));
-            if !in_allowed_root {
-                return Some(reply(
-                    StatusCode::FORBIDDEN,
-                    json!({"error":"adjunto fuera de los directorios autorizados"}),
-                ));
-            }
-            let Ok(meta) = std::fs::metadata(&canon) else {
-                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
-            };
-            if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
-                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande (máx 25 MB)"})));
-            }
-            let Ok(bytes) = std::fs::read(&canon) else {
-                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"no se pudo leer"})));
+                let Ok(meta) = std::fs::metadata(&canon) else {
+                    return Err((StatusCode::NOT_FOUND, "archivo no encontrado"));
+                };
+                if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
+                    return Err((
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "imagen demasiado grande (máx 25 MB)",
+                    ));
+                }
+                let Ok(bytes) = std::fs::read(&canon) else {
+                    return Err((StatusCode::NOT_FOUND, "no se pudo leer"));
+                };
+                let file_name = canon
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string);
+                Ok((bytes, file_name))
+            })
+            .await;
+
+            let (bytes, file_name) = match read_result {
+                Ok(Ok(pair)) => pair,
+                Ok(Err((status, msg))) => return Some(reply(status, json!({"error": msg}))),
+                Err(_) => {
+                    return Some(reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"worker de adjuntos falló"}),
+                    ));
+                }
             };
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
@@ -463,10 +487,7 @@ impl Remote {
                 .header("cache-control", "private, max-age=300")
                 .header("x-content-type-options", "nosniff");
             if download_mode {
-                let raw_fname = canon
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("imagen.png");
+                let raw_fname = file_name.as_deref().unwrap_or("imagen.png");
                 let cleaned: String = raw_fname
                     .chars()
                     .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))

@@ -1,7 +1,8 @@
 //! Muestreo periódico de CPU, RAM y espacio en disco en segundo plano sin shell-outs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sysinfo::{Disks, System};
@@ -9,6 +10,104 @@ use sysinfo::{Disks, System};
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
 use super::queue::run_next;
+
+/// In-memory file cache keyed by `(path, mtime, byte_len)` to avoid repeated disk reads.
+#[derive(Debug)]
+pub(super) struct MtimeFileCache<T> {
+    cached: Option<(PathBuf, Option<(SystemTime, u64)>, T)>,
+    #[cfg(test)]
+    reads: usize,
+}
+
+impl<T: Clone> MtimeFileCache<T> {
+    pub(super) const fn new() -> Self {
+        Self {
+            cached: None,
+            #[cfg(test)]
+            reads: 0,
+        }
+    }
+
+    pub(super) fn get_or_load(
+        &mut self,
+        path: &Path,
+        parse: impl FnOnce(&[u8]) -> T,
+        default_val: impl FnOnce() -> T,
+    ) -> T {
+        let meta_key = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
+        if let Some((cached_path, cached_meta, val)) = &self.cached
+            && cached_path == path
+            && *cached_meta == meta_key
+        {
+            return val.clone();
+        }
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
+        let val = match meta_key {
+            Some(_) => match std::fs::read(path) {
+                Ok(bytes) => parse(&bytes),
+                Err(_) => default_val(),
+            },
+            None => default_val(),
+        };
+        self.cached = Some((path.to_path_buf(), meta_key, val.clone()));
+        val
+    }
+
+    pub(super) fn store_known(&mut self, path: &Path, val: T) {
+        let meta_key = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
+        self.cached = Some((path.to_path_buf(), meta_key, val));
+    }
+
+    #[cfg(test)]
+    pub(super) fn disk_reads(&self) -> usize {
+        self.reads
+    }
+}
+
+/// Decides whether `resources.json` should be atomically rewritten on this sample.
+///
+/// - While idle (no active agents or queued MCP/terminal jobs): skips writes whenever
+///   CPU/RAM delta is `< 5%` or `< 30s` have elapsed since the previous write.
+/// - While active (or transitioning idle -> active / blocked state changes): writes
+///   on `>= 5%` delta (after 3s) or every 15s heartbeat to keep the 25s staleness window fresh.
+pub(crate) fn should_persist_resources(
+    prev_written: Option<&Resources>,
+    curr: &Resources,
+    prev_blocked: Option<bool>,
+    blocked_now: bool,
+    was_active: bool,
+    has_active_work: bool,
+    elapsed_since_write: Duration,
+) -> bool {
+    let Some(prev) = prev_written else {
+        return true;
+    };
+    if prev_blocked != Some(blocked_now) {
+        return true;
+    }
+    if !was_active && has_active_work {
+        return true;
+    }
+    let cpu_delta = (curr.cpu_pct - prev.cpu_pct).abs();
+    let ram_delta = (curr.ram_used_pct - prev.ram_used_pct).abs();
+    let significant_delta = cpu_delta >= 5.0 || ram_delta >= 5.0;
+
+    if has_active_work {
+        if significant_delta {
+            return elapsed_since_write >= Duration::from_secs(3);
+        }
+        return elapsed_since_write >= Duration::from_secs(15);
+    }
+
+    elapsed_since_write >= Duration::from_secs(30) && significant_delta
+}
 
 /// Instantánea de recursos de CPU, memoria y disco del equipo anfitrión.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -110,11 +209,17 @@ pub fn persisted_snapshot() -> Resources {
     .unwrap_or_default()
 }
 
+static LIMITS_CACHE: OnceLock<Mutex<MtimeFileCache<Thresholds>>> = OnceLock::new();
+
 pub(crate) fn limits() -> Thresholds {
-    serde_json::from_slice(
-        &std::fs::read(app_data_dir().join("resource_limits.json")).unwrap_or_default(),
+    let path = app_data_dir().join("resource_limits.json");
+    let cache = LIMITS_CACHE.get_or_init(|| Mutex::new(MtimeFileCache::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_load(
+        &path,
+        |bytes| serde_json::from_slice(bytes).unwrap_or_default(),
+        Thresholds::default,
     )
-    .unwrap_or_default()
 }
 
 fn on_mount(path: &Path, mount: &Path) -> bool {
@@ -154,14 +259,16 @@ pub fn start() {
             // The first CPU reading has no baseline. Never admit new work on that zero.
             system.refresh_cpu_usage();
             std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-            let mut last_disk_at = std::time::Instant::now()
-                .checked_sub(std::time::Duration::from_secs(60))
-                .unwrap_or_else(std::time::Instant::now);
+            let mut last_disk_at = Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .unwrap_or_else(Instant::now);
             let mut cached_disk: (Option<f64>, Option<f32>) = (None, None);
-            let mut last_write_at = std::time::Instant::now()
-                .checked_sub(std::time::Duration::from_secs(60))
-                .unwrap_or_else(std::time::Instant::now);
+            let mut last_write_at = Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .unwrap_or_else(Instant::now);
+            let mut last_written: Option<Resources> = None;
             let mut last_blocked: Option<bool> = None;
+            let mut last_active = false;
             let data_dir = app_data_dir();
             let resources_path = data_dir.join("resources.json");
             loop {
@@ -169,12 +276,10 @@ pub fn start() {
                 system.refresh_memory();
                 let total = system.total_memory();
                 let used = system.used_memory();
-                if last_disk_at.elapsed() >= std::time::Duration::from_secs(30)
-                    || cached_disk.0.is_none()
-                {
+                if last_disk_at.elapsed() >= Duration::from_secs(30) || cached_disk.0.is_none() {
                     let sampled = for_path(Resources::default(), &data_dir);
                     cached_disk = (sampled.disk_free_gb, sampled.disk_used_pct);
-                    last_disk_at = std::time::Instant::now();
+                    last_disk_at = Instant::now();
                 }
                 let resources = Resources {
                     sampled_at: chrono::Utc::now().timestamp(),
@@ -191,32 +296,50 @@ pub fn start() {
                 };
                 *SNAPSHOT.get_or_init(Default::default).lock().unwrap() = resources.clone();
                 let blocked_now = resources.heavy_blocked(&limits());
-                let should_write = last_blocked != Some(blocked_now)
-                    || last_write_at.elapsed() >= std::time::Duration::from_secs(10);
+                let active_now = super::queue::has_active_work();
+                let should_write = should_persist_resources(
+                    last_written.as_ref(),
+                    &resources,
+                    last_blocked,
+                    blocked_now,
+                    last_active,
+                    active_now,
+                    last_write_at.elapsed(),
+                );
                 if should_write {
                     if let Ok(data) = serde_json::to_vec(&resources) {
                         let _ = atomic_write_bytes(&resources_path, &data);
                     }
-                    last_write_at = std::time::Instant::now();
+                    last_write_at = Instant::now();
+                    last_written = Some(resources);
                     last_blocked = Some(blocked_now);
                 }
-                std::thread::sleep(std::time::Duration::from_secs(3));
+                last_active = active_now;
+                std::thread::sleep(Duration::from_secs(3));
             }
         });
         // The second desktop worker sleeps unless cross-chat processing is enabled.
         // Each stdio bridge already has its own worker and may exit with its client.
         if !std::env::args_os().any(|arg| arg == "--mcp-bridge") {
-            std::thread::spawn(|| loop {
-                if super::queue::parallel_chats() {
-                    let _ = run_next();
+            std::thread::spawn(|| {
+                let mut wakeup_seq = super::queue::queue_wakeup_seq();
+                loop {
+                    let busy = if super::queue::parallel_chats() {
+                        run_next().unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    let wait_dur = Duration::from_millis(if busy { 500 } else { 2500 });
+                    let (next_seq, _) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
+                    wakeup_seq = next_seq;
                 }
-                std::thread::sleep(std::time::Duration::from_secs(2));
             });
         }
         std::thread::spawn(|| {
             let queue_dir = app_data_dir().join("command_queue");
-            let mut last_dir_mtime: Option<std::time::SystemTime> = None;
+            let mut last_dir_mtime: Option<SystemTime> = None;
             let mut had_pending = true;
+            let mut wakeup_seq = super::queue::queue_wakeup_seq();
             loop {
                 let dir_mtime = std::fs::metadata(&queue_dir)
                     .and_then(|m| m.modified())
@@ -225,9 +348,168 @@ pub fn start() {
                     last_dir_mtime = dir_mtime;
                     had_pending = run_next().unwrap_or(false);
                 }
-                // Checking the directory timestamp is cheap. Rescan jobs only on change.
-                std::thread::sleep(std::time::Duration::from_millis(if had_pending { 500 } else { 350 }));
+                super::queue::set_queue_busy(had_pending);
+                // Idle queue backs off to 2500ms; local enqueue wakes immediately via Condvar.
+                let wait_dur = Duration::from_millis(if had_pending { 500 } else { 2500 });
+                let (next_seq, woken) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
+                wakeup_seq = next_seq;
+                if woken {
+                    had_pending = true;
+                }
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mtime_file_cache_skips_reread_until_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resource_limits.json");
+        let mut cache = MtimeFileCache::new();
+
+        // Missing file is cached as default without repeated reads.
+        let d1 = cache.get_or_load(
+            &path,
+            |b| serde_json::from_slice(b).unwrap_or_default(),
+            Thresholds::default,
+        );
+        let d2 = cache.get_or_load(
+            &path,
+            |b| serde_json::from_slice(b).unwrap_or_default(),
+            Thresholds::default,
+        );
+        assert_eq!(d1.ram_pct, Thresholds::default().ram_pct);
+        assert_eq!(d2.ram_pct, Thresholds::default().ram_pct);
+        assert_eq!(cache.disk_reads(), 1);
+
+        // Creating the file invalidates the cache and reads once.
+        std::fs::write(&path, r#"{"ram_pct":80.0,"cpu_pct":85.0,"disk_free_gb":4.0}"#).unwrap();
+        let v1 = cache.get_or_load(
+            &path,
+            |b| serde_json::from_slice(b).unwrap_or_default(),
+            Thresholds::default,
+        );
+        let v2 = cache.get_or_load(
+            &path,
+            |b| serde_json::from_slice(b).unwrap_or_default(),
+            Thresholds::default,
+        );
+        assert_eq!(v1.ram_pct, 80.0);
+        assert_eq!(v2.cpu_pct, 85.0);
+        assert_eq!(cache.disk_reads(), 2);
+
+        // Changing content length/mtime triggers a reload.
+        std::fs::write(&path, r#"{"ram_pct":75.5,"cpu_pct":88.25,"disk_free_gb":10.5}"#).unwrap();
+        let v3 = cache.get_or_load(
+            &path,
+            |b| serde_json::from_slice(b).unwrap_or_default(),
+            Thresholds::default,
+        );
+        assert_eq!(v3.ram_pct, 75.5);
+        assert_eq!(v3.disk_free_gb, 10.5);
+        assert_eq!(cache.disk_reads(), 3);
+    }
+
+    #[test]
+    fn should_persist_resources_skips_idle_low_delta_and_writes_on_active_or_transition() {
+        let base = Resources {
+            sampled_at: 100,
+            cpu_pct: 20.0,
+            ram_used_pct: 50.0,
+            ram_free_gb: 8.0,
+            disk_free_gb: Some(40.0),
+            ..Default::default()
+        };
+
+        // First sample always writes.
+        assert!(should_persist_resources(
+            None,
+            &base,
+            None,
+            false,
+            false,
+            false,
+            Duration::from_secs(0),
+        ));
+
+        // Idle with small delta (<5%) is skipped even after 30s+.
+        let mut small_delta = base.clone();
+        small_delta.cpu_pct = 23.0;
+        small_delta.ram_used_pct = 52.0;
+        assert!(!should_persist_resources(
+            Some(&base),
+            &small_delta,
+            Some(false),
+            false,
+            false,
+            false,
+            Duration::from_secs(60),
+        ));
+
+        // Idle with >=5% delta is still rate-limited to at most once every 30s.
+        let mut big_delta = base.clone();
+        big_delta.cpu_pct = 35.0;
+        assert!(!should_persist_resources(
+            Some(&base),
+            &big_delta,
+            Some(false),
+            false,
+            false,
+            false,
+            Duration::from_secs(15),
+        ));
+        assert!(should_persist_resources(
+            Some(&base),
+            &big_delta,
+            Some(false),
+            false,
+            false,
+            false,
+            Duration::from_secs(30),
+        ));
+
+        // Blocked transition or idle->active transition writes immediately.
+        assert!(should_persist_resources(
+            Some(&base),
+            &small_delta,
+            Some(false),
+            true,
+            false,
+            false,
+            Duration::from_secs(3),
+        ));
+        assert!(should_persist_resources(
+            Some(&base),
+            &small_delta,
+            Some(false),
+            false,
+            false,
+            true,
+            Duration::from_secs(3),
+        ));
+
+        // While active, heartbeat writes at >=15s even with <5% delta.
+        assert!(!should_persist_resources(
+            Some(&base),
+            &small_delta,
+            Some(false),
+            false,
+            true,
+            true,
+            Duration::from_secs(10),
+        ));
+        assert!(should_persist_resources(
+            Some(&base),
+            &small_delta,
+            Some(false),
+            false,
+            true,
+            true,
+            Duration::from_secs(15),
+        ));
+    }
 }

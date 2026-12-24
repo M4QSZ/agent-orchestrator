@@ -1,6 +1,440 @@
 //! Persistencia atómica del espacio de trabajo, borradores por hilo y atajos de atención.
 
+use std::cell::RefCell;
+use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use super::*;
+
+const SNAPSHOT_FNV_OFFSET: u64 = 0xcbf29ce484222325;
+const SNAPSHOT_FNV_PRIME: u64 = 0x100000001b3;
+const KEEP_FULL_RECENT_TURNS: usize = 4;
+const MAX_OLD_THINKING_CHARS: usize = 2_000;
+const MAX_OLD_SNIPPET_CHARS: usize = 600;
+const MAX_OLD_TOOLS: usize = 20;
+
+struct UiFnvHasher(u64);
+
+impl UiFnvHasher {
+    #[inline]
+    const fn new() -> Self {
+        Self(SNAPSHOT_FNV_OFFSET)
+    }
+
+    #[inline]
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(SNAPSHOT_FNV_PRIME);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn mix_u64(&mut self, v: u64) {
+        self.write_bytes(&v.to_le_bytes());
+    }
+
+    #[inline]
+    fn mix_usize(&mut self, v: usize) {
+        self.mix_u64(v as u64);
+    }
+
+    #[inline]
+    fn mix_bool(&mut self, v: bool) {
+        self.write_bytes(&[u8::from(v)]);
+    }
+
+    #[inline]
+    fn mix_str_exact(&mut self, s: &str) {
+        self.mix_usize(s.len());
+        self.write_bytes(s.as_bytes());
+    }
+
+    #[inline]
+    fn mix_str_fast(&mut self, s: &str) {
+        let b = s.as_bytes();
+        self.mix_usize(b.len());
+        if b.len() <= 256 {
+            self.write_bytes(b);
+        } else {
+            self.mix_usize(b.as_ptr() as usize);
+            let mid = b.len() / 2;
+            self.write_bytes(&b[..64]);
+            self.write_bytes(&b[mid - 32..mid + 32]);
+            self.write_bytes(&b[b.len() - 64..]);
+        }
+    }
+
+    #[inline]
+    fn mix_path_exact(&mut self, p: &Path) {
+        let b = p.as_os_str().as_encoded_bytes();
+        self.mix_usize(b.len());
+        self.write_bytes(b);
+    }
+
+    fn mix_task_nodes(&mut self, nodes: &[orchestrator_core::TaskNode]) {
+        self.mix_usize(nodes.len());
+        for node in nodes {
+            self.mix_str_exact(&node.id);
+            self.mix_str_exact(&node.title);
+            let status_tag = match node.status {
+                orchestrator_core::TaskStatus::Pending => 0u8,
+                orchestrator_core::TaskStatus::InProgress => 1,
+                orchestrator_core::TaskStatus::Completed => 2,
+                orchestrator_core::TaskStatus::Blocked => 3,
+                orchestrator_core::TaskStatus::Reopened => 4,
+            };
+            self.write_bytes(&[status_tag]);
+            if let Some(label) = node.active_label.as_deref() {
+                self.mix_bool(true);
+                self.mix_str_exact(label);
+            } else {
+                self.mix_bool(false);
+            }
+            self.mix_usize(node.blocked_by.len());
+            for b in &node.blocked_by {
+                self.mix_str_exact(b);
+            }
+            self.mix_task_nodes(&node.children);
+        }
+    }
+
+    fn mix_task_plan(&mut self, plan: Option<&orchestrator_core::TaskPlan>) {
+        match plan {
+            Some(p) => {
+                self.mix_bool(true);
+                if let Some(title) = p.title.as_deref() {
+                    self.mix_bool(true);
+                    self.mix_str_exact(title);
+                } else {
+                    self.mix_bool(false);
+                }
+                self.mix_task_nodes(&p.tasks);
+            }
+            None => self.mix_bool(false),
+        }
+    }
+
+    #[inline]
+    const fn finish(self) -> u64 {
+        self.0
+    }
+}
+
+impl Write for UiFnvHasher {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.write_bytes(buf);
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[inline]
+fn agent_kind_tag(kind: AgentKind) -> u8 {
+    match kind {
+        AgentKind::ClaudeCode => 1,
+        AgentKind::CodexCli => 2,
+        AgentKind::Antigravity => 3,
+        AgentKind::OpenCode => 4,
+    }
+}
+
+fn turn_fingerprint(tu: &ChatTurn) -> u64 {
+    let mut h = UiFnvHasher::new();
+    let is_active = tu.status.is_active();
+    h.mix_usize(tu.id);
+    h.mix_bool(tu.is_user);
+    h.mix_bool(is_active);
+    h.mix_bool(tu.starred);
+    h.write_bytes(&[agent_kind_tag(tu.kind)]);
+    h.mix_str_fast(&tu.user_text);
+    h.mix_str_fast(&tu.markdown_text);
+    h.mix_str_fast(&tu.thinking_text);
+    h.mix_str_exact(&tu.model_label);
+    h.mix_path_exact(&tu.working_dir);
+    h.mix_usize(tu.attachments.len());
+    for att in &tu.attachments {
+        h.mix_path_exact(&att.path);
+        h.mix_str_exact(&att.name);
+        h.mix_bool(att.is_image);
+        h.mix_u64(att.size_bytes);
+        h.mix_bool(att.compressed);
+    }
+    h.mix_usize(tu.analyzed_files.len());
+    for f in &tu.analyzed_files {
+        h.mix_str_fast(f);
+    }
+    h.mix_usize(tu.modified_files.len());
+    for mf in &tu.modified_files {
+        h.mix_str_fast(&mf.path);
+        match mf.snippet.as_deref() {
+            Some(s) => {
+                h.mix_bool(true);
+                h.mix_str_fast(s);
+            }
+            None => h.mix_bool(false),
+        }
+    }
+    h.mix_usize(tu.tools.len());
+    for (name, detail) in &tu.tools {
+        h.mix_str_fast(name);
+        h.mix_str_fast(detail);
+    }
+    h.mix_u64(tu.usage.input);
+    h.mix_u64(tu.usage.output);
+    h.mix_u64(tu.usage.cache);
+    h.mix_u64(tu.usage.thinking);
+    h.mix_u64(tu.usage.cost.to_bits());
+    h.mix_bool(tu.usage.has_cost);
+    h.mix_u64(tu.usage.turns as u64);
+    match tu.error_text.as_deref() {
+        Some(err) => {
+            h.mix_bool(true);
+            h.mix_str_exact(err);
+        }
+        None => h.mix_bool(false),
+    }
+    h.mix_task_plan(tu.task_plan.as_ref());
+    h.finish()
+}
+
+fn thread_turns_fingerprint(turns: &[ChatTurn]) -> (u64, bool) {
+    let mut h = UiFnvHasher::new();
+    let mut any_active = false;
+    h.mix_usize(turns.len());
+    for tu in turns {
+        if tu.status.is_active() {
+            any_active = true;
+        }
+        h.mix_u64(turn_fingerprint(tu));
+    }
+    (h.finish(), any_active)
+}
+
+fn truncate_to_chars_owned(s: &str, max_chars: usize) -> String {
+    if s.len() <= max_chars {
+        return s.to_owned();
+    }
+    if let Some((byte_idx, _)) = s.char_indices().nth(max_chars) {
+        let mut out = String::with_capacity(byte_idx + '…'.len_utf8());
+        out.push_str(&s[..byte_idx]);
+        out.push('…');
+        out
+    } else {
+        s.to_owned()
+    }
+}
+
+fn convert_chat_turn(
+    tu: &ChatTurn,
+    compact_old: bool,
+    thread_dir: &Path,
+    thread_dir_str: &str,
+) -> SavedTurn {
+    let was_active = tu.status.is_active();
+    let apply_compact = compact_old && !was_active;
+    let working_dir = if tu.working_dir == thread_dir {
+        thread_dir_str.to_owned()
+    } else {
+        tu.working_dir.display().to_string()
+    };
+    let thinking_text = if apply_compact {
+        truncate_to_chars_owned(&tu.thinking_text, MAX_OLD_THINKING_CHARS)
+    } else {
+        tu.thinking_text.clone()
+    };
+    let modified_files = tu
+        .modified_files
+        .iter()
+        .map(|m| SavedModifiedFile {
+            path: m.path.clone(),
+            snippet: m.snippet.as_deref().map(|s| {
+                if apply_compact {
+                    truncate_to_chars_owned(s, MAX_OLD_SNIPPET_CHARS)
+                } else {
+                    s.to_owned()
+                }
+            }),
+        })
+        .collect();
+    let tools = if apply_compact && tu.tools.len() > MAX_OLD_TOOLS {
+        tu.tools[tu.tools.len() - MAX_OLD_TOOLS..].to_vec()
+    } else {
+        tu.tools.clone()
+    };
+    SavedTurn {
+        id: tu.id,
+        is_user: tu.is_user,
+        user_text: tu.user_text.clone(),
+        attachments: tu.attachments.iter().map(SavedAttachment::from).collect(),
+        markdown_text: tu.markdown_text.clone(),
+        kind: tu.kind,
+        model_label: tu.model_label.clone(),
+        working_dir,
+        was_active,
+        thinking_text,
+        analyzed_files: tu.analyzed_files.clone(),
+        modified_files,
+        tools,
+        usage: SavedUsageTotals {
+            input: tu.usage.input,
+            output: tu.usage.output,
+            cache: tu.usage.cache,
+            thinking: tu.usage.thinking,
+            cost: tu.usage.cost,
+            has_cost: tu.usage.has_cost,
+            turns: tu.usage.turns,
+        },
+        error_text: tu.error_text.clone(),
+        task_plan: tu.task_plan.clone(),
+        starred: tu.starred,
+    }
+}
+
+struct CachedTurnEntry {
+    fp: u64,
+    compacted: bool,
+    saved: Arc<SavedTurn>,
+}
+
+struct CachedThreadTurns {
+    full_fp: u64,
+    entries: Arc<Vec<CachedTurnEntry>>,
+}
+
+#[derive(Default)]
+struct SnapshotCacheState {
+    threads: HashMap<ThreadId, CachedThreadTurns>,
+    last_async_ws_fp: Option<u64>,
+}
+
+thread_local! {
+    static SNAPSHOT_CACHE: RefCell<SnapshotCacheState> = RefCell::new(SnapshotCacheState::default());
+}
+
+fn cached_thread_turns(
+    thread: &ChatThread,
+    thread_dir_str: &str,
+    cache: &mut HashMap<ThreadId, CachedThreadTurns>,
+) -> (u64, Arc<Vec<CachedTurnEntry>>) {
+    let (full_fp, any_active) = thread_turns_fingerprint(&thread.turns);
+    if !any_active
+        && let Some(hit) = cache.get(&thread.id)
+        && hit.full_fp == full_fp
+        && hit.entries.len() == thread.turns.len()
+    {
+        return (full_fp, Arc::clone(&hit.entries));
+    }
+
+    let prev_entries = cache.get(&thread.id).map(|c| Arc::clone(&c.entries));
+    let keep_from = thread.turns.len().saturating_sub(KEEP_FULL_RECENT_TURNS);
+    let mut entries = Vec::with_capacity(thread.turns.len());
+
+    for (idx, tu) in thread.turns.iter().enumerate() {
+        let fp = turn_fingerprint(tu);
+        let is_active = tu.status.is_active();
+        let compact_old = idx < keep_from && !is_active;
+        if !is_active
+            && let Some(prev) = prev_entries.as_deref().and_then(|v| v.get(idx))
+            && prev.fp == fp
+            && prev.compacted == compact_old
+        {
+            entries.push(CachedTurnEntry {
+                fp,
+                compacted: compact_old,
+                saved: Arc::clone(&prev.saved),
+            });
+            continue;
+        }
+        entries.push(CachedTurnEntry {
+            fp,
+            compacted: compact_old,
+            saved: Arc::new(convert_chat_turn(
+                tu,
+                compact_old,
+                &thread.working_dir,
+                thread_dir_str,
+            )),
+        });
+    }
+
+    let entries_arc = Arc::new(entries);
+    cache.insert(
+        thread.id,
+        CachedThreadTurns {
+            full_fp,
+            entries: Arc::clone(&entries_arc),
+        },
+    );
+    (full_fp, entries_arc)
+}
+
+struct PendingWorkspaceSnapshot {
+    ws: SavedWorkspaceState,
+    thread_turns: Vec<Arc<Vec<CachedTurnEntry>>>,
+}
+
+fn materialize_pending_snapshot(mut pending: PendingWorkspaceSnapshot) -> SavedWorkspaceState {
+    for (thread, entries_arc) in pending.ws.threads.iter_mut().zip(pending.thread_turns) {
+        thread.turns = entries_arc
+            .iter()
+            .map(|entry| (*entry.saved).clone())
+            .collect();
+    }
+    pending.ws
+}
+
+fn fingerprint_pending_snapshot(ws_meta: &SavedWorkspaceState, thread_fps: &[u64]) -> u64 {
+    let mut h = UiFnvHasher::new();
+    let _ = serde_json::to_writer(&mut h, ws_meta);
+    for &fp in thread_fps {
+        h.mix_u64(fp);
+    }
+    h.finish()
+}
+
+fn snapshot_send_gate() -> &'static Mutex<u64> {
+    static GATE: OnceLock<Mutex<u64>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(0))
+}
+
+fn snapshot_packer_sender() -> &'static std::sync::mpsc::Sender<(u64, PendingWorkspaceSnapshot)> {
+    static TX: OnceLock<std::sync::mpsc::Sender<(u64, PendingWorkspaceSnapshot)>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(u64, PendingWorkspaceSnapshot)>();
+        let _ = std::thread::Builder::new()
+            .name("cockpit-snap-pack".into())
+            .spawn(move || {
+                while let Ok((mut seq, mut pending)) = rx.recv() {
+                    while let Ok((next_seq, next_pending)) = rx.try_recv() {
+                        seq = next_seq;
+                        pending = next_pending;
+                    }
+                    let still_current = snapshot_send_gate()
+                        .lock()
+                        .map(|g| *g == seq)
+                        .unwrap_or(true);
+                    if !still_current {
+                        continue;
+                    }
+                    let ws = materialize_pending_snapshot(pending);
+                    if let Ok(gate) = snapshot_send_gate().lock()
+                        && *gate == seq
+                    {
+                        workspace_state::save_workspace_state_async(ws);
+                    }
+                }
+            });
+        tx
+    })
+}
 
 impl AgentCockpitApp {
     pub(crate) fn save_workspace_on_close(&self, cx: &gpui::App) {
@@ -14,6 +448,9 @@ impl AgentCockpitApp {
     ) -> orchestrator_runtime::workspace_state::SavedWorkspaceState {
         let live_draft = self.prompt_input.read(cx).value().to_string();
         self.flush_draft_index(&live_draft);
+        SNAPSHOT_CACHE.with(|c| {
+            c.borrow_mut().last_async_ws_fp = None;
+        });
         let mut snap = self.build_workspace_snapshot();
         if let Some(b) = window_bounds {
             let w = b.size.width.as_f32();
@@ -36,6 +473,10 @@ impl AgentCockpitApp {
             }
         } else {
             snap.new_chat_draft = live_draft;
+        }
+        // Invalidate any stale async snapshot still being packed so close-flush always wins.
+        if let Ok(mut gate) = snapshot_send_gate().lock() {
+            *gate = gate.wrapping_add(1);
         }
         snap
     }
@@ -110,12 +551,51 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn save_workspace_snapshot(&self) {
         self.sync_history_search();
-        workspace_state::save_workspace_state_async(self.build_workspace_snapshot());
+        let (pending, thread_fps) = self.build_pending_workspace_snapshot();
+        let ws_fp = fingerprint_pending_snapshot(&pending.ws, &thread_fps);
+        let changed = SNAPSHOT_CACHE.with(|c| {
+            let mut state = c.borrow_mut();
+            if state.last_async_ws_fp == Some(ws_fp) {
+                false
+            } else {
+                state.last_async_ws_fp = Some(ws_fp);
+                true
+            }
+        });
+        if !changed {
+            return;
+        }
+        let seq = match snapshot_send_gate().lock() {
+            Ok(mut gate) => {
+                *gate = gate.wrapping_add(1);
+                *gate
+            }
+            Err(_) => {
+                workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
+                return;
+            }
+        };
+        if let Err(std::sync::mpsc::SendError((_, pending))) =
+            snapshot_packer_sender().send((seq, pending))
+        {
+            workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
+        }
     }
 
     pub(super) fn persist_history_edit(&self, id: ThreadId, cx: &mut Context<Self>) {
         self.sync_history_search();
-        let result = workspace_state::save_history_edit_async(self.build_workspace_snapshot(), id.to_string());
+        SNAPSHOT_CACHE.with(|c| {
+            let mut state = c.borrow_mut();
+            state.threads.remove(&id);
+            state.last_async_ws_fp = None;
+        });
+        let snap = self.build_workspace_snapshot();
+        let result = if let Ok(mut gate) = snapshot_send_gate().lock() {
+            *gate = gate.wrapping_add(1);
+            workspace_state::save_history_edit_async(snap, id.to_string())
+        } else {
+            workspace_state::save_history_edit_async(snap, id.to_string())
+        };
         cx.spawn(async move |view, cx| {
             if !matches!(result.recv_async().await, Ok(Ok(()))) {
                 let _ = view.update(cx, |this, cx| {
@@ -207,7 +687,7 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn build_workspace_snapshot(&self) -> SavedWorkspaceState {
+    fn build_pending_workspace_snapshot(&self) -> (PendingWorkspaceSnapshot, Vec<u64>) {
         let mut projects: Vec<String> = self
             .open_projects
             .iter()
@@ -218,112 +698,97 @@ impl AgentCockpitApp {
         if !is_general_chat_dir(&self.working_dir) && !projects.contains(&active_dir_str) {
             projects.insert(0, active_dir_str.clone());
         }
-        let saved_threads: Vec<SavedThread> = self
-            .threads
-            .iter()
-            .map(|t| SavedThread {
-                id: t.id.to_string(),
-                title: t.title.clone(),
-                working_dir: t.working_dir.display().to_string(),
-                last_kind: t.last_kind,
-                last_model_label: t.last_model_label.clone(),
-                model_selection: t.model_selection.clone(),
-                permission_profile: Some(t.permission_profile),
-                cli_sessions: t.cli_sessions.clone(),
-                cli_synced_turns: t.cli_synced_turns,
-                cli_epoch_start: t.cli_epoch_start,
-                cli_epoch_lean: t.cli_epoch_lean,
-                compact_pending: t.compact_pending,
-                draft_text: self.composers.edits.get(t.id)
-                    .map(|edit| &edit.original_text).unwrap_or(&t.draft_text).clone(),
-                queue_paused: t.queue_paused,
-                auto_resume_at: t.auto_resume_at,
-                auto_resume_prompt: t.auto_resume_prompt.clone(),
-                queued_prompts: t
-                    .queued_prompts
-                    .iter()
-                    .map(|q| SavedQueuedPrompt {
-                        text: q.text.clone(),
-                        attachments: q
-                            .attachments
-                            .iter()
-                            .map(SavedAttachment::from)
-                            .collect(),
-                        model_kind: q.model_kind,
-                        model_id: q.model_id.clone(),
-                        model_label: q.model_label.clone(),
-                        effort: q.effort.map(str::to_owned),
-                        routing_reason: q.routing_reason.clone(),
-                    })
-                    .collect(),
-                usage: SavedUsageTotals {
-                    input: t.usage.input,
-                    output: t.usage.output,
-                    cache: t.usage.cache,
-                    thinking: t.usage.thinking,
-                    cost: t.usage.cost,
-                    has_cost: t.usage.has_cost,
-                    turns: t.usage.turns,
-                },
-                pinned: t.pinned,
-                archived: t.archived,
-                archived_at: t.archived_at,
-                trashed_at: t.trashed_at,
-                is_assistant_bot: t.is_assistant_bot,
-                assistant_context: t.assistant_context.clone(),
-                pinned_rules: t.pinned_rules.clone(),
-                pinned_skills: t.pinned_skills.clone(),
-                muted_skills: t.muted_skills.clone(),
-                worktree: t.worktree.clone(),
-                action_plan: t.action_plan.clone(),
-                action_plan_collapsed: t.action_plan_collapsed,
-                persistent_mode: t.persistent_mode,
-                marathon: t.marathon.clone(),
-                compaction_anchor: t.compaction_anchor.clone(),
-                epoch_base_sha: t.epoch_base_sha.clone(),
-                attention_dismissed_turns: t.attention_dismissed_turns,
-                turns: t
-                    .turns
-                    .iter()
-                    .map(|tu| SavedTurn {
-                        id: tu.id,
-                        is_user: tu.is_user,
-                        user_text: tu.user_text.clone(),
-                        attachments: tu.attachments.iter().map(SavedAttachment::from).collect(),
-                        markdown_text: tu.markdown_text.clone(),
-                        kind: tu.kind,
-                        model_label: tu.model_label.clone(),
-                        working_dir: tu.working_dir.display().to_string(),
-                        was_active: tu.status.is_active(),
-                        thinking_text: tu.thinking_text.clone(),
-                        analyzed_files: tu.analyzed_files.clone(),
-                        modified_files: tu
-                            .modified_files
-                            .iter()
-                            .map(|m| SavedModifiedFile {
-                                path: m.path.clone(),
-                                snippet: m.snippet.clone(),
-                            })
-                            .collect(),
-                        tools: tu.tools.clone(),
-                        usage: SavedUsageTotals {
-                            input: tu.usage.input,
-                            output: tu.usage.output,
-                            cache: tu.usage.cache,
-                            thinking: tu.usage.thinking,
-                            cost: tu.usage.cost,
-                            has_cost: tu.usage.has_cost,
-                            turns: tu.usage.turns,
-                        },
-                        error_text: tu.error_text.clone(),
-                        task_plan: tu.task_plan.clone(),
-                        starred: tu.starred,
-                    })
-                    .collect(),
-            })
-            .collect();
 
-        SavedWorkspaceState {
+        let mut saved_threads = Vec::with_capacity(self.threads.len());
+        let mut thread_turns = Vec::with_capacity(self.threads.len());
+        let mut thread_fps = Vec::with_capacity(self.threads.len());
+
+        SNAPSHOT_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.threads.len() > self.threads.len() {
+                let live_ids: HashSet<ThreadId> = self.threads.iter().map(|t| t.id).collect();
+                cache.threads.retain(|tid, _| live_ids.contains(tid));
+            }
+
+            for t in &self.threads {
+                let working_dir_str = t.working_dir.display().to_string();
+                let (turns_fp, turns_arc) =
+                    cached_thread_turns(t, &working_dir_str, &mut cache.threads);
+                thread_fps.push(turns_fp);
+                thread_turns.push(turns_arc);
+
+                saved_threads.push(SavedThread {
+                    id: t.id.to_string(),
+                    title: t.title.clone(),
+                    working_dir: working_dir_str,
+                    last_kind: t.last_kind,
+                    last_model_label: t.last_model_label.clone(),
+                    model_selection: t.model_selection.clone(),
+                    permission_profile: Some(t.permission_profile),
+                    cli_sessions: t.cli_sessions.clone(),
+                    cli_synced_turns: t.cli_synced_turns,
+                    cli_epoch_start: t.cli_epoch_start,
+                    cli_epoch_lean: t.cli_epoch_lean,
+                    compact_pending: t.compact_pending,
+                    draft_text: self
+                        .composers
+                        .edits
+                        .get(t.id)
+                        .map(|edit| &edit.original_text)
+                        .unwrap_or(&t.draft_text)
+                        .clone(),
+                    queue_paused: t.queue_paused,
+                    auto_resume_at: t.auto_resume_at,
+                    auto_resume_prompt: t.auto_resume_prompt.clone(),
+                    queued_prompts: t
+                        .queued_prompts
+                        .iter()
+                        .map(|q| SavedQueuedPrompt {
+                            text: q.text.clone(),
+                            attachments: q
+                                .attachments
+                                .iter()
+                                .map(SavedAttachment::from)
+                                .collect(),
+                            model_kind: q.model_kind,
+                            model_id: q.model_id.clone(),
+                            model_label: q.model_label.clone(),
+                            effort: q.effort.map(str::to_owned),
+                            routing_reason: q.routing_reason.clone(),
+                        })
+                        .collect(),
+                    usage: SavedUsageTotals {
+                        input: t.usage.input,
+                        output: t.usage.output,
+                        cache: t.usage.cache,
+                        thinking: t.usage.thinking,
+                        cost: t.usage.cost,
+                        has_cost: t.usage.has_cost,
+                        turns: t.usage.turns,
+                    },
+                    pinned: t.pinned,
+                    archived: t.archived,
+                    archived_at: t.archived_at,
+                    trashed_at: t.trashed_at,
+                    is_assistant_bot: t.is_assistant_bot,
+                    assistant_context: t.assistant_context.clone(),
+                    pinned_rules: t.pinned_rules.clone(),
+                    pinned_skills: t.pinned_skills.clone(),
+                    muted_skills: t.muted_skills.clone(),
+                    worktree: t.worktree.clone(),
+                    action_plan: t.action_plan.clone(),
+                    action_plan_collapsed: t.action_plan_collapsed,
+                    persistent_mode: t.persistent_mode,
+                    marathon: t.marathon.clone(),
+                    compaction_anchor: t.compaction_anchor.clone(),
+                    epoch_base_sha: t.epoch_base_sha.clone(),
+                    attention_dismissed_turns: t.attention_dismissed_turns,
+                    turns: Vec::new(),
+                });
+            }
+        });
+
+        let ws = SavedWorkspaceState {
             spaces: self.space_snapshot(),
             open_projects: projects,
             project_sections: self.project_sections.clone(),
@@ -334,7 +799,12 @@ impl AgentCockpitApp {
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect(),
-            new_chat_draft: self.composers.projects.get(&self.working_dir).cloned().unwrap_or_default(),
+            new_chat_draft: self
+                .composers
+                .projects
+                .get(&self.working_dir)
+                .cloned()
+                .unwrap_or_default(),
             selected_model_ix: self.selected_model_ix,
             new_chat_model: Some(self.new_chat_selection()),
             auto_mode: self.auto_mode && self.coordinator_mode,
@@ -365,8 +835,16 @@ impl AgentCockpitApp {
             right_panel_open: self.right_panel_open,
             right_panel_width: Some(self.right_panel_width),
             window_bounds: None,
+            account_choice: self.account_choice.clone(),
             threads: saved_threads,
-        }
+        };
+
+        (PendingWorkspaceSnapshot { ws, thread_turns }, thread_fps)
+    }
+
+    pub(in crate::app) fn build_workspace_snapshot(&self) -> SavedWorkspaceState {
+        let (pending, _) = self.build_pending_workspace_snapshot();
+        materialize_pending_snapshot(pending)
     }
 
     pub(in crate::app) fn on_prompt_draft_changed(&mut self, cx: &mut Context<Self>) {
@@ -551,4 +1029,127 @@ impl AgentCockpitApp {
         }
     }
 
+}
+
+#[cfg(test)]
+mod persistence_snapshot_tests {
+    use super::*;
+
+    fn sample_chat_turn(id: usize, active: bool, oversized: bool) -> ChatTurn {
+        ChatTurn {
+            id,
+            is_user: id % 2 == 1,
+            user_text: if id % 2 == 1 {
+                format!("user prompt {id}")
+            } else {
+                String::new()
+            },
+            attachments: Vec::new(),
+            kind: AgentKind::Antigravity,
+            model_label: "Gemini 4 Neon".into(),
+            working_dir: PathBuf::from("C:/repo"),
+            status: if active {
+                AgentStatus::Thinking
+            } else {
+                AgentStatus::Completed
+            },
+            status_reason: None,
+            thinking_text: if oversized {
+                "x".repeat(3_500)
+            } else {
+                "short".into()
+            },
+            show_thinking: false,
+            analyzed_files: vec!["src/lib.rs".into()],
+            show_analyzed: false,
+            modified_files: vec![ModifiedFileEntry {
+                path: "src/lib.rs".into(),
+                snippet: Some(if oversized {
+                    "y".repeat(1_100)
+                } else {
+                    "+line".into()
+                }),
+            }],
+            show_diffs: false,
+            markdown_text: format!("markdown reply {id} {}", "z".repeat(320)),
+            frozen_markdown: None,
+            markdown_state: None,
+            ansi_parser: None,
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: if oversized {
+                (0..30).map(|i| (format!("t{i}"), "ok".into())).collect()
+            } else {
+                vec![("fs_read".into(), "ok".into())]
+            },
+            process_logs: Vec::new(),
+            show_tools: false,
+            usage: UsageTotals {
+                input: 100,
+                output: 50,
+                cache: 20,
+                thinking: 5,
+                cost: 0.0,
+                has_cost: false,
+                turns: 1,
+            },
+            error_text: None,
+            cached_image_paths: Vec::new(),
+            task_plan: None,
+            show_tasks: false,
+            compacted_note: None,
+            starred: false,
+        }
+    }
+
+    #[test]
+    fn turn_cache_reuses_unchanged_arcs_and_precompacts_old_turns() {
+        let mut thread = ChatThread::blank(
+            ThreadId::new(),
+            "Cached".into(),
+            PathBuf::from("C:/repo"),
+            AgentKind::Antigravity,
+            "Gemini 4 Neon".into(),
+        );
+        thread.turns = (1..=6).map(|i| sample_chat_turn(i, false, i <= 2)).collect();
+        let mut cache: HashMap<ThreadId, CachedThreadTurns> = HashMap::new();
+
+        let (fp1, entries1) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        let (fp2, entries2) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        assert_eq!(fp1, fp2);
+        assert!(
+            Arc::ptr_eq(&entries1, &entries2),
+            "unchanged closed thread must reuse cached Arc<Vec<CachedTurnEntry>> without cloning"
+        );
+        assert!(entries1[0].saved.thinking_text.chars().count() <= MAX_OLD_THINKING_CHARS + 1);
+        assert!(
+            entries1[0].saved.modified_files[0]
+                .snippet
+                .as_ref()
+                .unwrap()
+                .chars()
+                .count()
+                <= MAX_OLD_SNIPPET_CHARS + 1
+        );
+        assert_eq!(entries1[0].saved.tools.len(), MAX_OLD_TOOLS);
+
+        // Appending an active streaming turn reuses all unchanged closed prefix turns.
+        thread.turns.push(sample_chat_turn(7, true, false));
+        let (fp3, entries3) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        assert_ne!(fp3, fp1);
+        assert_eq!(entries3.len(), 7);
+        assert!(
+            Arc::ptr_eq(&entries1[0].saved, &entries3[0].saved),
+            "unchanged old closed turn must reuse cached Arc<SavedTurn>"
+        );
+        assert!(entries3[6].saved.was_active);
+
+        // Starring a closed turn invalidates its fingerprint cleanly.
+        thread.turns[6].status = AgentStatus::Completed;
+        let (fp4, _) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        thread.turns[1].starred = true;
+        let (fp5, entries5) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        assert_ne!(fp4, fp5);
+        assert!(entries5[1].saved.starred);
+    }
 }

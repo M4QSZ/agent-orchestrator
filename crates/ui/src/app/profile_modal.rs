@@ -46,6 +46,19 @@ pub(in crate::app) fn render_user_avatar_circle(
         })
 }
 
+/// Maps legacy `ProfileSection` variants onto the 2 clean Profile modal tabs.
+fn normalize_profile_section(section: ProfileSection) -> ProfileSection {
+    match section {
+        ProfileSection::PrivacyApp => ProfileSection::PrivacyApp,
+        ProfileSection::Identity
+        | ProfileSection::SessionDevices
+        | ProfileSection::AiAccounts
+        | ProfileSection::PlanLicense => ProfileSection::Identity,
+    }
+}
+
+const PROFILE_TABS: [ProfileSection; 2] = [ProfileSection::Identity, ProfileSection::PrivacyApp];
+
 impl AgentCockpitApp {
     /// Resuelve identidad visible, subtítulo limpio, inicial y ruta de avatar del usuario.
     pub(in crate::app) fn resolved_user_identity(&self) -> (String, String, String, Option<PathBuf>) {
@@ -245,11 +258,7 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let (display, subtitle, initial, avatar_path) = self.resolved_user_identity();
         let has_avatar = avatar_path.is_some();
-        let section = if self.profile_section == ProfileSection::PlanLicense {
-            ProfileSection::Identity
-        } else {
-            self.profile_section
-        };
+        let section = normalize_profile_section(self.profile_section);
         let cloud_active = self.cloud_session.is_some();
         let connected_ai_count = self
             .account_telemetry
@@ -258,56 +267,43 @@ impl AgentCockpitApp {
             .filter(|t| t.logged_in)
             .count();
 
-        let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 4] = [
-            (ProfileSection::Identity, LucideIconName::User, crate::i18n::t("Profile", "Perfil"), None),
+        let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 2] = [
             (
-                ProfileSection::SessionDevices,
-                LucideIconName::Monitor,
-                crate::i18n::t("Session & Devices", "Sesión y Equipos"),
+                PROFILE_TABS[0],
+                LucideIconName::User,
+                crate::i18n::t("Profile & Cloud Sync", "Perfil y Nube"),
                 cloud_active.then(|| "ON".to_string()),
             ),
             (
-                ProfileSection::AiAccounts,
-                LucideIconName::Bot,
-                crate::i18n::t("AI Accounts", "Cuentas IA"),
-                (connected_ai_count > 0).then(|| format!("{connected_ai_count}/4")),
+                PROFILE_TABS[1],
+                LucideIconName::ShieldCheck,
+                crate::i18n::t("Preferences & Privacy", "Preferencias y Privacidad"),
+                None,
             ),
-            (ProfileSection::PrivacyApp, LucideIconName::ShieldCheck, crate::i18n::t("Privacy & App", "Privacidad y App"), None),
         ];
 
         let (sec_title, sec_desc) = match section {
-            ProfileSection::Identity | ProfileSection::PlanLicense => (
-                crate::i18n::t("Profile", "Perfil"),
-                crate::i18n::t(
-                    "Your display name, email, and avatar shown in the sidebar and paired devices.",
-                    "Tu nombre, correo y avatar visibles en la barra lateral y dispositivos emparejados.",
-                ),
-            ),
-            ProfileSection::SessionDevices => (
-                crate::i18n::t("Session & Devices", "Sesión y Equipos"),
-                crate::i18n::t(
-                    "Connect your PC and phone with the same email over Wi-Fi or 4G without scanning a QR.",
-                    "Conecta tu PC y teléfono con el mismo correo por Wi-Fi o 4G sin escanear QR.",
-                ),
-            ),
-            ProfileSection::AiAccounts => (
-                crate::i18n::t("AI Accounts", "Cuentas de IA"),
-                crate::i18n::t(
-                    "Status of local sessions detected on this machine.",
-                    "Estado de las sesiones locales detectadas en este equipo.",
-                ),
-            ),
             ProfileSection::PrivacyApp => (
-                crate::i18n::t("Privacy & App", "Privacidad y Aplicación"),
+                crate::i18n::t("Preferences & Privacy", "Preferencias y Privacidad"),
                 crate::i18n::t(
-                    "Enter key, delete confirmations and transparent telemetry.",
-                    "Tecla Enter, confirmaciones al borrar y telemetría transparente.",
+                    "Enter key, delete confirmations, parallel chat queues, and transparent telemetry.",
+                    "Tecla Enter, confirmaciones al borrar, procesos paralelos y telemetría transparente.",
+                ),
+            ),
+            _ => (
+                crate::i18n::t("Profile & Cloud Sync", "Perfil y Nube"),
+                crate::i18n::t(
+                    "Your identity, avatar, and cloud backup across devices, with quick links to AI accounts and pairing.",
+                    "Tu identidad, avatar y respaldo en la nube entre equipos, con accesos rápidos a cuentas IA y emparejamiento.",
                 ),
             ),
         };
 
         let section_body: gpui::AnyElement = match section {
-            ProfileSection::Identity | ProfileSection::PlanLicense => {
+            ProfileSection::Identity
+            | ProfileSection::SessionDevices
+            | ProfileSection::AiAccounts
+            | ProfileSection::PlanLicense => {
                 let avatar_lg = avatar_path.clone();
                 let initial_lg = initial.clone();
                 v_flex()
@@ -527,130 +523,44 @@ impl AgentCockpitApp {
                                     })),
                             ),
                     )
-                    .into_any_element()
-            }
-            ProfileSection::SessionDevices => v_flex()
-                .w_full()
-                .gap_3()
-                .child(self.render_cloud_session_card(false, cx))
-                .child(Button::new("profile-devices")
-                    .small()
-                    .icon(LucideIconName::Monitor)
-                    .label(crate::i18n::t("Devices & QR", "Equipos y QR"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_equipos(remote_view::EquiposTab::Local, cx);
-                    })))
-                .into_any_element(),
-            ProfileSection::AiAccounts => {
-                let engines = [
-                    (AgentKind::ClaudeCode, "Claude"),
-                    (AgentKind::CodexCli, "ChatGPT / Codex"),
-                    (AgentKind::Antigravity, "Google / Antigravity"),
-                    (AgentKind::OpenCode, "OpenCode / Copilot"),
-                ];
-                v_flex()
-                    .w_full()
-                    .gap_3p5()
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(columns)
-                            .gap_2p5()
-                            .children(engines.into_iter().map(|(kind, label)| {
-                                let tel = self.account_telemetry[kind_slot(kind)].as_ref();
-                                let logged = tel.is_some_and(|t| t.logged_in);
-                                let detail = tel
-                                    .and_then(|t| t.email.clone().or_else(|| t.plan_label.clone()))
-                                    .unwrap_or_else(|| {
-                                        if logged {
-                                            crate::i18n::t("Connected", "Conectada").into()
-                                        } else {
-                                            crate::i18n::t("Signed out", "Sin sesión").into()
-                                        }
-                                    });
-                                let accent = kind_accent(kind, is_dark);
-                                h_flex()
-                                    .p_3()
-                                    .rounded(crate::theme::radius::control())
-                                    .bg(modal_surface_bg(is_dark))
-                                    .border_1()
-                                    .border_color(if logged {
-                                        pal.row_active_border
-                                    } else {
-                                        pal.hairline
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2p5()
-                                    .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap_2p5()
-                                            .child(
-                                                div()
-                                                    .size(ui_px(30.))
-                                                    .rounded(crate::theme::radius::control())
-                                                    .bg(pal.pill_bg)
-                                                    .border_1()
-                                                    .border_color(pal.hairline)
-                                                    .flex_shrink_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(crate::usage_ring::provider_mark(
-                                                        kind, accent, 15.,
-                                                    )),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(fg)
-                                                            .truncate()
-                                                            .child(label),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(ui_px(10.5))
-                                                            .text_color(muted)
-                                                            .truncate()
-                                                            .child(detail),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(menu_pill_badge(
-                                        if logged { crate::i18n::t("Active", "Activa") } else { "Off" },
-                                        logged,
-                                        true,
-                                        is_dark,
-                                        fg,
-                                        muted,
-                                    ))
-                            })),
-                    )
+                    // Cloud sync / backup card
+                    .child(self.render_cloud_session_card(false, cx))
+                    // Quick links to promoted Settings Hub sections
                     .child(
                         h_flex()
                             .w_full()
-                            .justify_end()
-                            .pt_1()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 Button::new("profile-open-accounts")
                                     .small()
-                                    .primary()
-                                    .icon(LucideIconName::LogIn)
-                                    .label(crate::i18n::t("Manage sessions & quotas", "Gestionar sesiones y cuotas"))
+                                    .outline()
+                                    .icon(LucideIconName::Bot)
+                                    .label(if connected_ai_count > 0 {
+                                        format!(
+                                            "{} ({connected_ai_count}/4)",
+                                            crate::i18n::t("AI Accounts", "Cuentas IA")
+                                        )
+                                    } else {
+                                        crate::i18n::t("AI Accounts", "Cuentas IA").to_string()
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal_standalone = false;
                                         this.active_modal = Some(ActiveModal::Accounts);
                                         this.refresh_all_accounts_telemetry(cx);
                                         cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("profile-devices")
+                                    .small()
+                                    .outline()
+                                    .icon(LucideIconName::Monitor)
+                                    .label(crate::i18n::t("Devices & QR", "Equipos y QR"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal_standalone = false;
+                                        this.open_equipos(remote_view::EquiposTab::Local, cx);
                                     })),
                             ),
                     )
@@ -762,10 +672,40 @@ impl AgentCockpitApp {
                                     .child(crate::i18n::t("to send)", "para enviar)")),
                             ),
                     );
+                let parallel = orchestrator_runtime::resource_guard::parallel_chats();
+                let parallel_title = crate::i18n::t(
+                    "Parallel chat processes",
+                    "Procesos paralelos entre chats",
+                );
                 v_flex()
                     .w_full()
                     .gap_3p5()
                     .child(enter_card)
+                    .child(crate::theme::controls::settings_surface(
+                        h_flex().w_full().flex_wrap().items_center().gap_2(),
+                    )
+                        .child(v_flex().flex_1().min_w(ui_px(148.)).gap_1()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(parallel_title))
+                            .child(div().text_xs().text_color(muted).child(crate::i18n::t(
+                                "Run queued commands from two chats at once when resources allow. Each chat keeps its order. Turning this off lets active jobs finish.",
+                                "Ejecuta comandos de dos chats a la vez si hay recursos. Cada chat mantiene su orden. Al desactivar la opción, los procesos activos siguen hasta terminar.",
+                            ))))
+                        .child(Button::new("parallel-chat-queue").small().tab_stop(true)
+                            .rounded_full().accessibility_label(parallel_title).toggled(parallel)
+                            .label(if parallel {
+                                crate::i18n::t("On", "Activado")
+                            } else {
+                                crate::i18n::t("Off", "Desactivado")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if orchestrator_runtime::resource_guard::set_parallel_chats(!parallel).is_err() {
+                                    this.prompt_opt_notice = Some(crate::i18n::t(
+                                        "Could not save. Try again.",
+                                        "No se pudo guardar. Inténtalo de nuevo.",
+                                    ).into());
+                                }
+                                cx.notify();
+                            }))))
                     .child(crate::theme::controls::settings_surface(v_flex().w_full().gap_1p5())
                         .child(gpui_kit::component::checkbox::Checkbox::new("confirm-section-delete")
                             .label(crate::i18n::t("Confirm before deleting tasks and sections", "Confirmar al eliminar tareas y secciones"))
@@ -865,7 +805,7 @@ impl AgentCockpitApp {
                                                     .text_size(ui_px(9.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(
-                                                        if tab == ProfileSection::SessionDevices {
+                                                        if tab == ProfileSection::Identity {
                                                             gpui::rgb_to_hsla(pal.ok)
                                                         } else {
                                                             muted
@@ -917,5 +857,20 @@ impl AgentCockpitApp {
                             .child(section_body),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod profile_modal_tests {
+    use super::*;
+
+    #[test]
+    fn profile_modal_collapses_legacy_variants_into_two_tabs() {
+        assert_eq!(PROFILE_TABS, [ProfileSection::Identity, ProfileSection::PrivacyApp]);
+        assert_eq!(normalize_profile_section(ProfileSection::Identity), ProfileSection::Identity);
+        assert_eq!(normalize_profile_section(ProfileSection::SessionDevices), ProfileSection::Identity);
+        assert_eq!(normalize_profile_section(ProfileSection::AiAccounts), ProfileSection::Identity);
+        assert_eq!(normalize_profile_section(ProfileSection::PlanLicense), ProfileSection::Identity);
+        assert_eq!(normalize_profile_section(ProfileSection::PrivacyApp), ProfileSection::PrivacyApp);
     }
 }

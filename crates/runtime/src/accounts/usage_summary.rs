@@ -6,6 +6,16 @@ use super::types::{
     UsagePeriodSummary, UsageProjectRow,
 };
 
+/// OpenAI/Codex incluye `cached_input_tokens` dentro de `input_tokens`; restar caché evita doble conteo.
+fn effective_non_cached_input(model_key: &str, input: u64, cache: u64) -> u64 {
+    let lower = model_key.to_ascii_lowercase();
+    if lower.starts_with("codex") || lower.contains("gpt-") {
+        input.saturating_sub(cache.min(input))
+    } else {
+        input
+    }
+}
+
 /// Agrega costo equivalente API, ahorro de suscripción, desglose por modelo/proyecto/categoría
 /// y recomendaciones accionables para la ventana solicitada (`Hour`, `Day`, `Month`, `Year`, `All`).
 pub fn summarize_usage_period(
@@ -34,8 +44,9 @@ pub fn summarize_usage_period(
 
     if !filtered.is_empty() {
         for ev in &filtered {
-            let tok = ev.input + ev.output + ev.cache;
-            summary.input_tokens += ev.input;
+            let eff_in = effective_non_cached_input(&ev.model_key, ev.input, ev.cache);
+            let tok = eff_in.saturating_add(ev.output).saturating_add(ev.cache);
+            summary.input_tokens += eff_in;
             summary.output_tokens += ev.output;
             summary.cache_tokens += ev.cache;
             summary.total_tokens += tok;
@@ -55,8 +66,9 @@ pub fn summarize_usage_period(
             if ev.latency_ms > 0 {
                 latencies.push(ev.latency_ms);
             }
-            if ev.input >= 10_000 {
-                let ratio = (ev.cache as f32 / (ev.input + ev.cache).max(1) as f32) * 100.0;
+            let total_in = eff_in.saturating_add(ev.cache);
+            if total_in >= 10_000 {
+                let ratio = (ev.cache as f32 / total_in.max(1) as f32) * 100.0;
                 if let Some(&prev) = prev_cache_by_model.get(&ev.model_key)
                     && prev >= 55.0
                     && ratio <= 15.0
@@ -76,11 +88,19 @@ pub fn summarize_usage_period(
                 .entry(ev.model_key.clone())
                 .or_insert_with(|| UsagePeriodModelRow {
                     model_key: ev.model_key.clone(),
+                    input: 0,
+                    output: 0,
+                    cache: 0,
+                    thinking: 0,
                     tokens: 0,
                     turns: 0,
                     api_cost_usd: 0.0,
                     is_free: ev.is_free,
                 });
+            row.input += eff_in;
+            row.output += ev.output;
+            row.cache += ev.cache;
+            row.thinking += ev.thinking;
             row.tokens += tok;
             row.turns += 1;
             row.api_cost_usd += cost;
@@ -126,29 +146,32 @@ pub fn summarize_usage_period(
 
     // Para `UsagePeriod::All` reconciliar totales históricos previos a `usage_events.jsonl`.
     if period == UsagePeriod::All && !fallback_totals.is_empty() {
-        let mut ev_by_model: std::collections::HashMap<String, (u64, u64, u64, u32)> =
+        let mut ev_by_model: std::collections::HashMap<String, (u64, u64, u64, u64, u32)> =
             std::collections::HashMap::new();
         for ev in &filtered {
             let e = ev_by_model.entry(ev.model_key.clone()).or_default();
             e.0 += ev.input;
             e.1 += ev.output;
             e.2 += ev.cache;
-            e.3 += 1;
+            e.3 += ev.thinking;
+            e.4 += 1;
         }
         for (model_key, u) in fallback_totals {
-            let (ev_in, ev_out, ev_cache, ev_turns) =
+            let (ev_in, ev_out, ev_cache, ev_thinking, ev_turns) =
                 ev_by_model.get(model_key).copied().unwrap_or_default();
-            let add_in = u.input.saturating_sub(ev_in);
+            let add_in_raw = u.input.saturating_sub(ev_in);
             let add_out = u.output.saturating_sub(ev_out);
             let add_cache = u.cache.saturating_sub(ev_cache);
+            let add_thinking = u.thinking.saturating_sub(ev_thinking);
             let add_turns = u.turns.saturating_sub(ev_turns);
-            let add_tok = add_in + add_out + add_cache;
+            let add_in = effective_non_cached_input(model_key, add_in_raw, add_cache);
+            let add_tok = add_in.saturating_add(add_out).saturating_add(add_cache);
             if add_tok == 0 && add_turns == 0 {
                 continue;
             }
             summary.used_legacy_fallback = true;
             let is_free = is_free_model_label(model_key);
-            let add_cost = estimate_api_cost_usd(model_key, add_in, add_out, add_cache);
+            let add_cost = estimate_api_cost_usd(model_key, add_in_raw, add_out, add_cache);
             let add_cache_saved = estimate_cache_saved_usd(model_key, add_cache);
             summary.input_tokens += add_in;
             summary.output_tokens += add_out;
@@ -165,11 +188,19 @@ pub fn summarize_usage_period(
                 .entry(model_key.clone())
                 .or_insert_with(|| UsagePeriodModelRow {
                     model_key: model_key.clone(),
+                    input: 0,
+                    output: 0,
+                    cache: 0,
+                    thinking: 0,
                     tokens: 0,
                     turns: 0,
                     api_cost_usd: 0.0,
                     is_free,
                 });
+            row.input += add_in;
+            row.output += add_out;
+            row.cache += add_cache;
+            row.thinking += add_thinking;
             row.tokens += add_tok;
             row.turns += add_turns;
             row.api_cost_usd += add_cost;

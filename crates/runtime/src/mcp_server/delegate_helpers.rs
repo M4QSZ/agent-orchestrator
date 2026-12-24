@@ -62,33 +62,34 @@ fn write_disk_telemetry_cache(
 
 /// Consulta los 4 motores en paralelo (`std::thread::scope`) en vez de en serie (~4× más rápido).
 pub(super) fn collect_live_telemetry_array(proxy: Option<&str>) -> [Option<accounts::AccountTelemetry>; 4] {
+    use orchestrator_core::AgentKind;
     std::thread::scope(|s| {
         let h_claude = s.spawn(|| {
             Some(accounts::inspect_account_and_plan(
-                orchestrator_core::AgentKind::ClaudeCode,
+                AgentKind::ClaudeCode,
                 None,
-                proxy,
+                accounts::effective_proxy_for(AgentKind::ClaudeCode, proxy),
             ))
         });
         let h_codex = s.spawn(|| {
             Some(accounts::inspect_account_and_plan(
-                orchestrator_core::AgentKind::CodexCli,
+                AgentKind::CodexCli,
                 None,
-                None,
+                accounts::effective_proxy_for(AgentKind::CodexCli, proxy),
             ))
         });
         let h_agy = s.spawn(|| {
             Some(accounts::inspect_account_and_plan(
-                orchestrator_core::AgentKind::Antigravity,
+                AgentKind::Antigravity,
                 None,
-                None,
+                accounts::effective_proxy_for(AgentKind::Antigravity, proxy),
             ))
         });
         let h_oc = s.spawn(|| {
             Some(accounts::inspect_account_and_plan(
-                orchestrator_core::AgentKind::OpenCode,
+                AgentKind::OpenCode,
                 None,
-                proxy,
+                accounts::effective_proxy_for(AgentKind::OpenCode, proxy),
             ))
         });
         [

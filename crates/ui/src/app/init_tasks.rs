@@ -547,6 +547,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 cx,
                             );
                         }
+                        this.enforce_memory_caps();
                         if !local_dispatches.is_empty() {
                             this.apply_local_dispatches(local_dispatches, cx);
                         }

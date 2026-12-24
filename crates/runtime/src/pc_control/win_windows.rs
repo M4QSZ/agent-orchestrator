@@ -475,15 +475,26 @@ pub(super) fn start_windows_console_suppressor() {
                     fn GetCurrentThread() -> *mut c_void;
                     fn SetThreadPriority(h_thread: *mut c_void, priority: i32) -> i32;
                 }
-                const THREAD_PRIORITY_HIGHEST: i32 = 2;
+                const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
                 unsafe {
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
                 }
                 let _ = hide_console_windows_for_roots(&[std::process::id()]);
                 unsafe {
                     let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+                    // Register CREATE and SHOW as two single-event hooks so EVENT_OBJECT_DESTROY
+                    // (0x8001, between CREATE 0x8000 and SHOW 0x8002) is never delivered.
                     let _h1 = SetWinEventHook(
                         EVENT_OBJECT_CREATE,
+                        EVENT_OBJECT_CREATE,
+                        std::ptr::null_mut(),
+                        win_event_console_cb,
+                        0,
+                        0,
+                        flags,
+                    );
+                    let _h2 = SetWinEventHook(
+                        EVENT_OBJECT_SHOW,
                         EVENT_OBJECT_SHOW,
                         std::ptr::null_mut(),
                         win_event_console_cb,

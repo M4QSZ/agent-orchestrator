@@ -214,21 +214,16 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn open_changes_diff(&mut self, cx: &mut Context<Self>) {
-        if self.right_panel_open && !self.right_panel_menu_open && self.right_panel_changes_open {
+        if self.right_panel_open && self.right_panel_mode() == state::RightPanelMode::Diff {
             self.right_panel_changes_open = false;
             self.right_panel_open = false;
             cx.notify();
             return;
         }
-        self.subagent_view = None;
-        self.right_panel_menu_open = false;
-        self.right_panel_media_open = false;
-        self.right_panel_roblox_open = false;
-        self.right_panel_terminal_open = false;
-        self.right_panel_preview_open = false;
-        self.right_panel_changes_open = true;
+        self.set_right_panel_mode(state::RightPanelMode::Diff);
         self.right_panel_open = true;
         self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
+        self.native_browser.hide_all();
         self.refresh_changes_diff(cx);
     }
 
@@ -248,15 +243,10 @@ impl AgentCockpitApp {
             let rel = super::subagent_panel::normalize_subagent_rel_path(&raw, &root);
             self.selected_change_file = Some(rel);
         }
-        self.subagent_view = None;
-        self.right_panel_menu_open = false;
-        self.right_panel_media_open = false;
-        self.right_panel_roblox_open = false;
-        self.right_panel_terminal_open = false;
-        self.right_panel_preview_open = false;
-        self.right_panel_changes_open = true;
+        self.set_right_panel_mode(state::RightPanelMode::Diff);
         self.right_panel_open = true;
         self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
+        self.native_browser.hide_all();
         self.refresh_changes_diff(cx);
     }
 

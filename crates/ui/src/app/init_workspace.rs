@@ -247,6 +247,64 @@ pub(in crate::app) fn apply_pending_relinks_in(ws: &mut SavedWorkspaceState, dat
     changed
 }
 
+#[inline]
+fn may_have_internal_agent_noise(text: &str) -> bool {
+    text.contains("root agent idle")
+        || text.contains("codex_mcp_startup")
+        || text.contains("rmcp::transport::worker")
+        || (text.contains("> `") && (text.contains(" ERROR ") || text.contains(" WARN ")))
+}
+
+fn list_json_filenames_lower(dir: &Path) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".json") {
+                set.insert(name);
+            }
+        }
+    }
+    set
+}
+
+fn load_tasks_jsonl_map(working_dir: &Path) -> HashMap<String, orchestrator_core::TaskPlan> {
+    let mut map = HashMap::new();
+    let Ok(raw) = std::fs::read_to_string(working_dir.join(".cockpit").join("tasks.jsonl")) else {
+        return map;
+    };
+    for line in raw.lines().rev() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(t) else {
+            continue;
+        };
+        let rec_tid = v
+            .get("thread_id")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim();
+        if rec_tid.is_empty() || map.contains_key(rec_tid) {
+            continue;
+        }
+        let Some(plan_val) = v.get("plan") else {
+            continue;
+        };
+        let Ok(mut plan) = serde_json::from_value::<orchestrator_core::TaskPlan>(plan_val.clone())
+        else {
+            continue;
+        };
+        if plan.is_empty() {
+            continue;
+        }
+        plan.normalize_and_enforce_order();
+        map.insert(rec_tid.to_string(), plan);
+    }
+    map
+}
+
 fn restore_workspace_in(
     saved_ws: Option<SavedWorkspaceState>,
     default_dir: PathBuf,
@@ -293,43 +351,71 @@ fn restore_workspace_in(
                 .unwrap_or(0);
             let _ = orchestrator_runtime::workspace_state::purge_expired_workspace_items(&mut ws, now_unix);
             let language = crate::i18n::UiLanguage::from_code(&ws.ui_language);
-            let mut projs: Vec<PathBuf> = ws
-                .open_projects
-                .into_iter()
-                .map(PathBuf::from)
-                .filter(|p| usable_working_dir(p) && !is_general_chat_dir(p))
-                .collect();
+            let mut usable_dir_cache: HashMap<PathBuf, bool> = HashMap::new();
+            let mut check_usable = |p: &Path| -> bool {
+                if let Some(&cached) = usable_dir_cache.get(p) {
+                    return cached;
+                }
+                let ok = usable_working_dir(p);
+                usable_dir_cache.insert(p.to_path_buf(), ok);
+                ok
+            };
+            let mut projs: Vec<PathBuf> = Vec::with_capacity(ws.open_projects.len() + 1);
+            let mut projs_set: HashSet<PathBuf> = HashSet::with_capacity(ws.open_projects.len() + 1);
+            for raw_proj in ws.open_projects {
+                let p = PathBuf::from(raw_proj);
+                if check_usable(&p) && !is_general_chat_dir(&p) && projs_set.insert(p.clone()) {
+                    projs.push(p);
+                }
+            }
             let active_dir = if !ws.active_working_dir.is_empty()
-                && usable_working_dir(Path::new(&ws.active_working_dir))
+                && check_usable(Path::new(&ws.active_working_dir))
             {
                 PathBuf::from(ws.active_working_dir)
             } else {
                 projs.first().cloned().unwrap_or_else(|| default_dir.clone())
             };
-            if !is_general_chat_dir(&active_dir) && !projs.contains(&active_dir) {
+            if !is_general_chat_dir(&active_dir) && projs_set.insert(active_dir.clone()) {
                 projs.insert(0, active_dir.clone());
             }
             let collapsed: HashSet<PathBuf> =
                 ws.collapsed_folders.into_iter().map(PathBuf::from).collect();
 
+            // Pre-indexar archivos de reglas fijas y cachés por carpeta una sola vez en disco
+            // para evitar cientos de `stat()`/`open()` redundantes al abrir con muchos chats.
+            let existing_rule_files = list_json_filenames_lower(&data_dir.join("pinned_rules"));
+            let mut runs_files_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+            let mut tasks_by_dir: HashMap<PathBuf, HashMap<String, orchestrator_core::TaskPlan>> =
+                HashMap::new();
+
             let mut max_uid = 1usize;
             let mut unclean_shutdown_turns = 0i32;
+            let now_ts = chrono::Utc::now().timestamp();
             let mut threads = Vec::with_capacity(ws.threads.len());
             for st in ws.threads {
                 let tid = AgentId::from_uuid_str(&st.id).unwrap_or_else(ThreadId::new);
+                let tid_str = tid.to_string();
+                let tid_json_key = format!("{}.json", tid_str.to_ascii_lowercase());
                 // A disconnected volume must never move a chat and its files to another project.
                 let tdir = PathBuf::from(&st.working_dir);
-                let available = usable_working_dir(&tdir);
-                if !tdir.as_os_str().is_empty() && !is_general_chat_dir(&tdir) && !projs.contains(&tdir) {
+                let available = check_usable(&tdir);
+                if !tdir.as_os_str().is_empty()
+                    && !is_general_chat_dir(&tdir)
+                    && projs_set.insert(tdir.clone())
+                {
                     projs.push(tdir.clone());
                 }
                 let mut turns = Vec::with_capacity(st.turns.len());
                 for tu in st.turns {
                     max_uid = max_uid.max(tu.id + 1);
                     let cleaned_md = if tu.is_user {
-                        tu.markdown_text.clone()
+                        tu.markdown_text
                     } else {
-                        let base = clean_internal_agent_noise(&tu.markdown_text).0;
+                        let base = if may_have_internal_agent_noise(&tu.markdown_text) {
+                            clean_internal_agent_noise(&tu.markdown_text).0
+                        } else {
+                            tu.markdown_text
+                        };
                         persistence_mode::strip_silent_placeholder_lines(&base).unwrap_or(base)
                     };
                     let interrupted = tu.was_active && tu.error_text.is_none();
@@ -431,20 +517,40 @@ fn restore_workspace_in(
                         routing_reason: qp.routing_reason,
                     })
                     .collect();
-                let restored_action_plan = st.action_plan.or_else(|| {
-                    turns
-                        .iter()
-                        .rev()
-                        .find_map(|tu| tu.task_plan.clone().filter(|p| !p.is_empty()))
-                }).or_else(|| {
-                    if available { read_tasks_jsonl_for_thread(&tdir, tid) } else { None }
-                });
+                let restored_action_plan = st
+                    .action_plan
+                    .or_else(|| {
+                        turns
+                            .iter()
+                            .rev()
+                            .find_map(|tu| tu.task_plan.clone().filter(|p| !p.is_empty()))
+                    })
+                    .or_else(|| {
+                        if available {
+                            tasks_by_dir
+                                .entry(tdir.clone())
+                                .or_insert_with(|| load_tasks_jsonl_map(&tdir))
+                                .remove(&tid_str)
+                        } else {
+                            None
+                        }
+                    });
                 let active_long_run = if available {
-                    orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string()).filter(|r| r.active)
+                    let has_run_file = runs_files_by_dir
+                        .entry(tdir.clone())
+                        .or_insert_with(|| {
+                            list_json_filenames_lower(&tdir.join(".cockpit").join("runs"))
+                        })
+                        .contains(&tid_json_key);
+                    if has_run_file {
+                        orchestrator_runtime::long_run::load_run(&tdir, &tid_str)
+                            .filter(|r| r.active)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
-                let now_ts = chrono::Utc::now().timestamp();
                 let stale_or_crash_resume = st.trashed_at.is_some() || st.auto_resume_at.is_some_and(|ts| ts <= now_ts || unclean_shutdown_turns > 0);
                 let (restored_auto_resume_at, restored_auto_resume_prompt) = if !available || stale_or_crash_resume {
                     (None, None)
@@ -474,6 +580,18 @@ fn restore_workspace_in(
                         lr.iteration, lr.max_iterations
                     ));
                 }
+                let pinned_rules = if st.pinned_rules.is_empty()
+                    && !existing_rule_files.contains(&tid_json_key)
+                {
+                    Vec::new()
+                } else {
+                    orchestrator_runtime::pinned_rules::restore_thread_rules_in(
+                        data_dir,
+                        &tid_str,
+                        &st.pinned_rules,
+                    )
+                    .unwrap_or(st.pinned_rules)
+                };
                 let restored = ChatThread {
                     id: tid,
                     title: strip_recovered_project_prefix(&st.title, &tdir),
@@ -514,10 +632,8 @@ fn restore_workspace_in(
                     archived_at: st.archived_at,
                     trashed_at: st.trashed_at,
                     is_assistant_bot: st.is_assistant_bot,
-                    assistant_context: st.assistant_context.clone(),
-                    pinned_rules: orchestrator_runtime::pinned_rules::restore_thread_rules_in(
-                        data_dir, &tid.to_string(), &st.pinned_rules,
-                    ).unwrap_or(st.pinned_rules),
+                    assistant_context: st.assistant_context,
+                    pinned_rules,
                     pinned_skills: st.pinned_skills,
                     muted_skills: st.muted_skills,
                     last_active_skills: Vec::new(),
@@ -567,7 +683,7 @@ fn restore_workspace_in(
                 .filter(|id| {
                     threads
                         .iter()
-                        .any(|t| t.id == *id && !t.is_trashed() && usable_working_dir(&t.working_dir))
+                        .any(|t| t.id == *id && !t.is_trashed() && check_usable(&t.working_dir))
                 });
             (
                 active_dir,

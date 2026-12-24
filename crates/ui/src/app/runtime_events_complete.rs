@@ -4,6 +4,7 @@ use super::*;
 
 const OPENCODE_DRAIN_RETRY_REASON: &str = "⚡ OpenCode · sesión reiniciada (reintentando en sesión limpia)";
 const AGY_STALE_SESSION_RETRY_REASON: &str = "⚡ Antigravity · sesión reiniciada (reintentando en sesión limpia)";
+pub(in crate::app) const SHORT_NARRATION_RETRY_LIMIT_CHARS: usize = 400;
 
 pub(in crate::app) fn is_opencode_drain_session_error(message: &str) -> bool {
     message.to_ascii_lowercase().contains("failed to drain session")
@@ -16,6 +17,62 @@ pub(in crate::app) fn is_agy_stale_session_error(message: &str) -> bool {
         || low.contains("code 400")
         || low.contains("code: 400")
         || low.contains("status 400")
+}
+
+pub(in crate::app) fn is_agy_interrupted_error(message: &str) -> bool {
+    let trimmed = message.trim().to_ascii_lowercase();
+    trimmed == "interrupted"
+        || trimmed.ends_with(": interrupted")
+        || trimmed.contains("devolvió 'interrupted'")
+        || trimmed.contains("returned 'interrupted'")
+}
+
+pub(in crate::app) fn stale_session_retry_allowed(
+    turn_kind: AgentKind,
+    err_text: &str,
+    markdown_text: &str,
+) -> bool {
+    let trimmed_chars = markdown_text.trim().chars().count();
+    match turn_kind {
+        AgentKind::OpenCode if is_opencode_drain_session_error(err_text) => trimmed_chars == 0,
+        AgentKind::Antigravity
+            if is_agy_stale_session_error(err_text) || is_agy_interrupted_error(err_text) =>
+        {
+            trimmed_chars < SHORT_NARRATION_RETRY_LIMIT_CHARS
+        }
+        _ => false,
+    }
+}
+
+pub(in crate::app) fn cache_hit_ratio_pct(kind: AgentKind, input: u64, cache: u64) -> f32 {
+    let denom = if kind == AgentKind::CodexCli {
+        input.max(cache)
+    } else {
+        input.saturating_add(cache)
+    };
+    if denom > 0 {
+        ((cache as f64 / denom as f64) * 100.0).clamp(0.0, 100.0) as f32
+    } else {
+        0.0
+    }
+}
+
+pub(in crate::app) fn is_valid_silent_persistent_step(
+    is_user: bool,
+    exit_code: Option<i32>,
+    has_error_text: bool,
+    markdown_text: &str,
+    executed_work: bool,
+    persistent_mode: bool,
+    has_actionable_plan: bool,
+) -> bool {
+    !is_user
+        && exit_code == Some(0)
+        && !has_error_text
+        && markdown_text.trim().is_empty()
+        && executed_work
+        && persistent_mode
+        && has_actionable_plan
 }
 
 /// Decide si al terminar un turno debe despacharse inmediatamente el siguiente mensaje en cola.
@@ -85,6 +142,18 @@ impl AgentCockpitApp {
                     u64,
                     Option<String>,
                 )> = None;
+                let thread_is_persistent = self
+                    .run_to_thread
+                    .get(&agent_id)
+                    .and_then(|(tid, _)| self.threads.iter().find(|t| t.id == *tid))
+                    .is_some_and(|th| {
+                        self.is_thread_persistent(th)
+                            && !th.marathon.as_ref().is_some_and(|m| m.active)
+                            && self
+                                .persistent_runs
+                                .get(&th.id)
+                                .is_some_and(|p| p.matches_run(agent_id))
+                    });
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     if thread.active_run_id != Some(agent_id)
                         && !thread.turns[turn_ix].status.is_active()
@@ -97,18 +166,36 @@ impl AgentCockpitApp {
                         thread.active_run_id = None;
                         interrupted = std::mem::take(&mut thread.interrupting);
                     }
-                    let turn = &mut thread.turns[turn_ix];
-                    if !turn.is_user
-                        && let Some(cleaned) =
-                            persistence_mode::strip_silent_placeholder_lines(&turn.markdown_text)
+                    if !thread.turns[turn_ix].is_user
+                        && let Some(cleaned) = persistence_mode::strip_silent_placeholder_lines(
+                            &thread.turns[turn_ix].markdown_text,
+                        )
                     {
+                        let turn = &mut thread.turns[turn_ix];
                         turn.markdown_text = cleaned;
                         turn.frozen_markdown = None;
                         turn.markdown_state = None;
                     }
+                    let has_actionable_plan = thread.turns[turn_ix]
+                        .task_plan
+                        .as_ref()
+                        .or(thread.action_plan.as_ref())
+                        .is_some_and(persistence_mode::actionable);
+                    let turn = &mut thread.turns[turn_ix];
                     let turn_kind = turn.kind;
                     let manually_stopped = interrupted || turn.status_reason.as_deref() == Some("Stopped by user")
                         || turn.status_reason.as_deref() == Some("Detenido");
+                    let executed_work = turn.tools.iter().any(|(k, _)| k != STEER_TOOL_KEY)
+                        || !turn.modified_files.is_empty();
+                    let silent_persistent_step = is_valid_silent_persistent_step(
+                        turn.is_user,
+                        exit_code,
+                        turn.error_text.is_some(),
+                        &turn.markdown_text,
+                        executed_work,
+                        thread_is_persistent,
+                        has_actionable_plan,
+                    );
                     // `agy.exe` can exit with code 2 after finishing `agent_response: DONE` (e.g. a non-fatal
                     // denied action in `accept-edits` or a long resumed conversation). When text was already
                     // delivered and no explicit error was reported, treat the turn as completed instead of a crash.
@@ -130,7 +217,9 @@ impl AgentCockpitApp {
                         && (turn.status == AgentStatus::Error
                             || turn.error_text.is_some()
                             || exit_code.is_some_and(|c| c != 0)
-                            || (!turn.is_user && turn.markdown_text.trim().is_empty()))
+                            || (!turn.is_user
+                                && !silent_persistent_step
+                                && turn.markdown_text.trim().is_empty()))
                     {
                         if exit_code == Some(0) && turn.markdown_text.trim().is_empty() && turn.error_text.is_none() {
                             let eng = format!("{turn_kind:?}");
@@ -162,7 +251,7 @@ impl AgentCockpitApp {
                     };
                     let turn_ok = !manually_stopped
                         && turn.status == AgentStatus::Completed
-                        && !turn.markdown_text.trim().is_empty();
+                        && (!turn.markdown_text.trim().is_empty() || silent_persistent_step);
                     let turn_tok = turn.usage.input + turn.usage.output;
                     let turn_model_key = format!("{} · {}", kind_short(turn_kind), turn.model_label);
                     let turn_proj = thread
@@ -243,8 +332,10 @@ impl AgentCockpitApp {
                         if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(error) {
                             // Clear stale OpenCode session ID so retries start on a clean session.
                             thread.cli_sessions[slot] = None;
-                        } else if turn_kind == AgentKind::Antigravity && is_agy_stale_session_error(error) {
-                            // Clear broken AGY conversation_id on INVALID_ARGUMENT / 400 and force compaction.
+                        } else if turn_kind == AgentKind::Antigravity
+                            && (is_agy_stale_session_error(error) || is_agy_interrupted_error(error))
+                        {
+                            // Clear broken AGY conversation_id on INVALID_ARGUMENT / 400 / interrupted and force compaction.
                             thread.cli_sessions[slot] = None;
                             thread.compact_pending = true;
                         }
@@ -381,12 +472,7 @@ impl AgentCockpitApp {
                                 .unwrap_or(ms);
                             let secs = (ms as f64 / 1000.0).max(0.05);
                             let tps = (tr_out as f64 / secs) as f32;
-                            let denom = tr_in.saturating_add(tr_cache);
-                            let cache_pct = if denom > 0 {
-                                (tr_cache as f64 / denom as f64 * 100.0) as f32
-                            } else {
-                                0.0
-                            };
+                            let cache_pct = cache_hit_ratio_pct(tr_kind, tr_in, tr_cache);
                             let eng_lbl = kind_short(tr_kind).to_string();
                             let mkey = format!("{eng_lbl} · {tr_model}");
                             let tt_ev = orchestrator_runtime::telemetry::TelemetryEvent::TurnTiming {
@@ -604,13 +690,17 @@ impl AgentCockpitApp {
                                     return None;
                                 }
                                 let m = th.marathon.as_ref().filter(|m| m.active)?;
-                                let last_md = th
+                                let last_ai = th
                                     .turns
                                     .iter()
                                     .rev()
-                                    .find(|turn| !turn.is_user)
+                                    .find(|turn| !turn.is_user);
+                                let last_md = last_ai
                                     .map(|turn| turn.markdown_text.as_str())
                                     .unwrap_or("");
+                                let last_ctx_tok = last_ai
+                                    .map(dispatch_turns::turn_context_tokens_per_step)
+                                    .unwrap_or(0);
                                 Some((
                                     m.goal.clone(),
                                     m.step_count,
@@ -618,10 +708,10 @@ impl AgentCockpitApp {
                                     m.rebase_every_steps.max(4),
                                     last_md.contains("[MARATHON_DONE]"),
                                     last_md.contains("[MARATHON_BLOCKED"),
-                                    th.usage.input,
+                                    last_ctx_tok,
                                 ))
                             });
-                        if let Some((goal, step_count, max_steps, rebase_every, is_done, is_blocked, input_tok)) = maybe_next_step {
+                        if let Some((goal, step_count, max_steps, rebase_every, is_done, is_blocked, last_ctx_tok)) = maybe_next_step {
                             if is_done || is_blocked || step_count >= max_steps {
                                 if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
                                     if let Some(m) = th.marathon.as_mut() {
@@ -637,7 +727,7 @@ impl AgentCockpitApp {
                                 }
                             } else {
                                 let next_step = step_count + 1;
-                                let need_rebase = (next_step % rebase_every == 0) || input_tok > 110_000;
+                                let need_rebase = (next_step % rebase_every == 0) || last_ctx_tok > 110_000;
                                 let automatic = self.threads.iter().find(|t| t.id == t_id)
                                     .and_then(|t| t.model_selection.as_ref()).is_some_and(routing::auto_enabled);
                                 let next_model = automatic.then(|| self.live_routing_preview(&goal, false)).flatten()
@@ -841,10 +931,10 @@ impl AgentCockpitApp {
                     turn.status_reason = None;
                     let mut chosen = prefer_failure_text(Some(&message), turn.error_text.as_deref())
                         .unwrap_or(&message).to_owned();
-                    let low_err = chosen.to_ascii_lowercase();
-                    if turn_kind == AgentKind::Antigravity && low_err.trim() == "interrupted" {
+                    if turn_kind == AgentKind::Antigravity && is_agy_interrupted_error(&chosen) {
                         // Self-heal stale AGY conversation_id so retries don't loop `interrupted` 10x.
                         thread.cli_sessions[kind_slot(turn_kind)] = None;
+                        thread.compact_pending = true;
                         chosen = "Antigravity devolvió 'interrupted' en la sesión previa; sesión reiniciada automáticamente (pulsa Continuar donde quedó o escribe para retomar en sesión limpia).".into();
                     } else if turn_kind == AgentKind::Antigravity && is_agy_stale_session_error(&chosen) {
                         // Self-heal broken AGY conversation_id on INVALID_ARGUMENT / code 400.
@@ -964,7 +1054,7 @@ impl AgentCockpitApp {
                 false
     }
 
-    /// Al recibir `Failed to drain Session` (OpenCode) o `INVALID_ARGUMENT / code 400` (AGY),
+    /// Al recibir `Failed to drain Session` (OpenCode) o `INVALID_ARGUMENT / code 400 / interrupted` (AGY),
     /// limpia el ID de sesión obsoleto y reintenta automáticamente una sola vez el mismo turno
     /// en una sesión limpia (con compactación pendiente para AGY).
     pub(in crate::app) fn try_retry_stale_session(
@@ -986,6 +1076,11 @@ impl AgentCockpitApp {
                 "Antigravity · sesión limpia (reintento 1/1)",
                 true,
             ),
+            AgentKind::Antigravity if is_agy_interrupted_error(err_text) => (
+                AGY_STALE_SESSION_RETRY_REASON,
+                "Antigravity · sesión limpia tras 'interrupted' (reintento 1/1)",
+                true,
+            ),
             _ => return false,
         };
         let (turn_id, model_label, orig_prompt, attachments) = {
@@ -996,7 +1091,7 @@ impl AgentCockpitApp {
                 return false;
             };
             if self.failover_attempted_turns.contains(&turn.id)
-                || !turn.markdown_text.trim().is_empty()
+                || !stale_session_retry_allowed(turn_kind, err_text, &turn.markdown_text)
                 || turn.status_reason.as_deref() == Some(retry_reason)
             {
                 return false;
@@ -1199,5 +1294,130 @@ mod opencode_recovery_tests {
         assert!(is_agy_stale_session_error("HTTP status 400 invalid argument"));
         assert!(!is_agy_stale_session_error("rate limit exceeded (429)"));
         assert!(!is_agy_stale_session_error("timeout after 4000ms"));
+    }
+
+    #[test]
+    fn detects_agy_interrupted_and_allows_short_narration_retries() {
+        assert!(is_agy_interrupted_error("interrupted"));
+        assert!(is_agy_interrupted_error("  Interrupted  "));
+        assert!(is_agy_interrupted_error(
+            "Antigravity devolvió 'interrupted' en la sesión previa; sesión reiniciada automáticamente"
+        ));
+        assert!(!is_agy_interrupted_error("Stopped by user"));
+        assert!(!is_agy_interrupted_error("interrupted by user"));
+
+        let short_narration = "Voy a inspeccionar los archivos y ejecutar la verificación.";
+        let long_narration = "x".repeat(SHORT_NARRATION_RETRY_LIMIT_CHARS);
+
+        // AGY HTTP 400 retries with empty text or short narration (< 400 chars), not >= 400 chars.
+        assert!(stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "API error: INVALID_ARGUMENT (code 400)",
+            ""
+        ));
+        assert!(stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "API error: INVALID_ARGUMENT (code 400)",
+            short_narration
+        ));
+        assert!(!stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "API error: INVALID_ARGUMENT (code 400)",
+            &long_narration
+        ));
+
+        // AGY "interrupted" retries 1x on clean session with empty or short narration.
+        assert!(stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "interrupted",
+            ""
+        ));
+        assert!(stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "Antigravity devolvió 'interrupted' en la sesión previa",
+            short_narration
+        ));
+        assert!(!stale_session_retry_allowed(
+            AgentKind::Antigravity,
+            "interrupted",
+            &long_narration
+        ));
+
+        // OpenCode drain still requires empty markdown.
+        assert!(stale_session_retry_allowed(
+            AgentKind::OpenCode,
+            "Failed to drain Session",
+            ""
+        ));
+        assert!(!stale_session_retry_allowed(
+            AgentKind::OpenCode,
+            "Failed to drain Session",
+            short_narration
+        ));
+    }
+
+    #[test]
+    fn codex_cache_hit_ratio_does_not_double_count_cached_tokens() {
+        // Codex input already includes cache: 90k cached out of 100k input = 90%.
+        let codex_pct = cache_hit_ratio_pct(AgentKind::CodexCli, 100_000, 90_000);
+        assert!((codex_pct - 90.0).abs() < 0.01);
+
+        // Claude/AGY/OpenCode report uncached input + cached tokens separately: 90k / (10k + 90k) = 90%.
+        let claude_pct = cache_hit_ratio_pct(AgentKind::ClaudeCode, 10_000, 90_000);
+        assert!((claude_pct - 90.0).abs() < 0.01);
+
+        assert_eq!(cache_hit_ratio_pct(AgentKind::CodexCli, 0, 0), 0.0);
+    }
+
+    #[test]
+    fn silent_exit0_tool_turn_with_active_plan_is_valid_intermediate_step() {
+        // Valid silent persistent step: exit 0, no error, empty markdown, executed tools, persistent, actionable plan.
+        assert!(is_valid_silent_persistent_step(
+            false,
+            Some(0),
+            false,
+            "   ",
+            true,
+            true,
+            true
+        ));
+        // Empty response with NO tools and NO file changes remains an error.
+        assert!(!is_valid_silent_persistent_step(
+            false,
+            Some(0),
+            false,
+            "",
+            false,
+            true,
+            true
+        ));
+        // Non-zero exit or non-persistent mode or inactive plan does not qualify.
+        assert!(!is_valid_silent_persistent_step(
+            false,
+            Some(1),
+            false,
+            "",
+            true,
+            true,
+            true
+        ));
+        assert!(!is_valid_silent_persistent_step(
+            false,
+            Some(0),
+            false,
+            "",
+            true,
+            false,
+            true
+        ));
+        assert!(!is_valid_silent_persistent_step(
+            false,
+            Some(0),
+            false,
+            "",
+            true,
+            true,
+            false
+        ));
     }
 }

@@ -1173,7 +1173,12 @@ impl AgentCockpitApp {
             self.long_run_retry_counts.remove(&thread_id);
             return false;
         }
-        if manually_stopped || already_recovering || !last_md.trim().is_empty() {
+        if !normal_chat_auto_recovery_allowed(
+            turn_ok,
+            manually_stopped,
+            already_recovering,
+            &last_md,
+        ) {
             return false;
         }
         let Some(err_str) = err_hint else {
@@ -1284,4 +1289,38 @@ impl AgentCockpitApp {
         );
     }
 
+}
+
+pub(in crate::app) fn normal_chat_auto_recovery_allowed(
+    turn_ok: bool,
+    manually_stopped: bool,
+    already_recovering: bool,
+    markdown_text: &str,
+) -> bool {
+    !turn_ok
+        && !manually_stopped
+        && !already_recovering
+        && markdown_text.trim().chars().count()
+            < super::runtime_events_complete::SHORT_NARRATION_RETRY_LIMIT_CHARS
+}
+
+#[cfg(test)]
+mod auto_recovery_tests {
+    use super::normal_chat_auto_recovery_allowed;
+
+    #[test]
+    fn allows_auto_recovery_with_empty_or_short_narration_only() {
+        assert!(normal_chat_auto_recovery_allowed(false, false, false, ""));
+        assert!(normal_chat_auto_recovery_allowed(
+            false,
+            false,
+            false,
+            "Revisando archivos antes de aplicar el parche..."
+        ));
+        let long = "a".repeat(super::super::runtime_events_complete::SHORT_NARRATION_RETRY_LIMIT_CHARS);
+        assert!(!normal_chat_auto_recovery_allowed(false, false, false, &long));
+        assert!(!normal_chat_auto_recovery_allowed(true, false, false, ""));
+        assert!(!normal_chat_auto_recovery_allowed(false, true, false, ""));
+        assert!(!normal_chat_auto_recovery_allowed(false, false, true, ""));
+    }
 }

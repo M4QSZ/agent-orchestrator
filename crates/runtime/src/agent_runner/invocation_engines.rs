@@ -106,9 +106,6 @@ pub(super) fn codex_bridge_args(
         }
         if !remote && !nested {
             env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
-            if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                env.push(("COCKPIT_DEDUP_SCOPE".into(), format!("{:?}:{sid}", spec.kind)));
-            }
             policy.extend([
                 "-c".into(),
                 format!(

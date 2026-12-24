@@ -402,6 +402,9 @@ pub struct SavedWorkspaceState {
     pub right_panel_width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<SavedWindowBounds>,
+    /// Perfil de cuenta activo seleccionado por motor `[Claude, Codex, AGY, OpenCode]`.
+    #[serde(default)]
+    pub account_choice: [Option<String>; 4],
     #[serde(default)]
     pub threads: Vec<SavedThread>,
 }
@@ -443,6 +446,7 @@ impl Default for SavedWorkspaceState {
             right_panel_open: false,
             right_panel_width: None,
             window_bounds: None,
+            account_choice: [None, None, None, None],
             threads: Vec::new(),
         }
     }

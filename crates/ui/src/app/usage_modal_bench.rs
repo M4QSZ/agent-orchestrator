@@ -14,12 +14,13 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let _ = (card_bg, track_bg, border);
-                let is_dark = cx.theme().is_dark();
-                let pal = floating_palette(is_dark);
-                let theme_pal = crate::theme::current_palette();
-                let fg = cx.theme().foreground;
-                let surface = modal_surface_bg(is_dark);
-                let tile_bg = modal_tile_bg(is_dark);
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let surface = modal_surface_bg(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
+        let lang = self.ui_language;
                 let sub_matrix = router::recommend_subagent_matrix(
                     &self.account_telemetry,
                     &self.benchmarks,
@@ -45,7 +46,8 @@ impl AgentCockpitApp {
                         })
                 });
                 let bench_notice = self.bench_notice.clone().unwrap_or_else(|| {
-                    crate::i18n::t(
+                    crate::i18n::tr(
+                        lang,
                         "Real results update automatically with each chat and when running the live comparison.",
                         "Los resultados reales se actualizan automáticamente en cada chat y al ejecutar la comparativa en vivo.",
                     )
@@ -71,7 +73,7 @@ impl AgentCockpitApp {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
-                                    .child(modal_section_label(crate::i18n::t("BENCHMARKS & ROUTER", "BENCHMARKS Y ROUTER"), muted))
+                                    .child(modal_section_label(crate::i18n::tr(lang, "BENCHMARKS & ROUTER", "BENCHMARKS Y ROUTER"), muted))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -82,7 +84,7 @@ impl AgentCockpitApp {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
-                                                    .child(crate::i18n::t("Real Comparison & Recommendations", "Comparativa Real y recomendaciones")),
+                                                    .child(crate::i18n::tr(lang, "Real Comparison & Recommendations", "Comparativa Real y recomendaciones")),
                                             ),
                                     )
                                     .child(
@@ -98,9 +100,9 @@ impl AgentCockpitApp {
                                     .primary()
                                     .icon(LucideIconName::Zap)
                                     .label(if self.bench_running {
-                                        crate::i18n::t("Testing models…", "Probando modelos…")
+                                        crate::i18n::tr(lang, "Testing models…", "Probando modelos…")
                                     } else {
-                                        crate::i18n::t("Run live comparison", "Ejecutar comparativa real")
+                                        crate::i18n::tr(lang, "Run live comparison", "Ejecutar comparativa real")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_benchmark_async(cx);
@@ -111,7 +113,7 @@ impl AgentCockpitApp {
                         v_flex()
                             .w_full()
                             .gap_1p5()
-                            .child(modal_section_label(crate::i18n::t("RECOMMENDED SUBAGENTS BY TASK", "SUBAGENTES RECOMENDADOS POR TAREA"), muted))
+                            .child(modal_section_label(crate::i18n::tr(lang, "RECOMMENDED SUBAGENTS BY TASK", "SUBAGENTES RECOMENDADOS POR TAREA"), muted))
                             .children(sub_matrix.into_iter().enumerate().map(|(ix, rec)| {
                                 let rec_kind = match rec.engine {
                                     "claude" => AgentKind::ClaudeCode,
@@ -120,11 +122,15 @@ impl AgentCockpitApp {
                                     _ => AgentKind::OpenCode,
                                 };
                                 let rec_hint = format!("{} {}", rec.model, rec.label);
-                                let rec_brand = crate::usage_ring::brand_accent_for_model(
-                                    rec_kind,
-                                    &rec_hint,
-                                    is_dark,
-                                );
+                                let rec_brand = if theme_pal.monochrome {
+                                    theme_pal.primary
+                                } else {
+                                    crate::usage_ring::brand_accent_for_model(
+                                        rec_kind,
+                                        &rec_hint,
+                                        is_dark,
+                                    )
+                                };
                                 h_flex()
                                     .id(("sub-rec", ix))
                                     .w_full()
@@ -194,7 +200,7 @@ impl AgentCockpitApp {
                             v_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(modal_section_label(crate::i18n::t("LATEST LIVE COMPARISON", "ÚLTIMA COMPARATIVA EN VIVO"), muted))
+                                .child(modal_section_label(crate::i18n::tr(lang, "LATEST LIVE COMPARISON", "ÚLTIMA COMPARATIVA EN VIVO"), muted))
                                 .children(self.bench_outcomes.iter().enumerate().map(|(ix, o)| {
                                     h_flex()
                                         .id(("bench-last", ix))
@@ -247,7 +253,7 @@ impl AgentCockpitApp {
                             v_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(modal_section_label(crate::i18n::t("EMPIRICAL HISTORY BY MODEL", "HISTORIAL EMPÍRICO POR MODELO"), muted))
+                                .child(modal_section_label(crate::i18n::tr(lang, "EMPIRICAL HISTORY BY MODEL", "HISTORIAL EMPÍRICO POR MODELO"), muted))
                                 .children(bench_rows.into_iter().take(12).enumerate().map(|(ix, b)| {
                                     h_flex()
                                         .id(("bench-hist", ix))

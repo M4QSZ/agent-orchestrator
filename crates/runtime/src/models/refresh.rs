@@ -38,21 +38,26 @@ fn run_hidden_cli_stdout(
         program
     };
     let mut cmd = crate::bridges::hidden_console_command(&program, &cmd_args);
+    let path = std::env::var_os("PATH");
+    if let Some(augmented) =
+        crate::agent_runner::augment_child_path(path.as_deref(), kind.executable_name())
+    {
+        cmd.env("PATH", augmented);
+    }
     for (k, v) in crate::accounts::env_for(kind, profile) {
         cmd.env(k, v);
     }
-    if let Some(p) = proxy {
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            cmd.env(k, p);
-        }
-        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
-    }
+    crate::accounts::apply_proxy_env(&mut cmd, kind, proxy);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env("NO_COLOR", "1")
         .env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1");
-    let out = cmd.output().ok()?;
+    let out = crate::accounts::run_command_output_timeout(
+        &mut cmd,
+        std::time::Duration::from_secs(20),
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }

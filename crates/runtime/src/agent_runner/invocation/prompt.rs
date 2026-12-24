@@ -135,8 +135,23 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         || low.contains("visual studio")
         || low.contains("android studio")
         || low.contains("media studio");
+    let roblox_place_phrase = has_any_substr(
+        &low,
+        &[
+            "save_place",
+            "place_id",
+            "placeid",
+            "place de roblox",
+            "roblox place",
+            "studio place",
+            "mi place",
+            "el place",
+            "abrir place",
+            "open place",
+        ],
+    );
     if has_any_substr(&low, &["roblox", "luau", "rbxl", "rbxlx"])
-        || has_word(&low, "place")
+        || roblox_place_phrase
         || (has_word(&low, "studio") && !studio_non_roblox)
     {
         push_unique(&mut bridges, "roblox-studio");
@@ -189,8 +204,19 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
     if mentions_mail {
         push_unique(&mut bridges, "gmail-autoauth");
     }
-    if has_any_substr(&low, &["gmail", "google", "sheets", "slides", "calendar", "calendario"])
-        || has_any_word(&low, &["drive", "docs"])
+    if has_any_substr(
+        &low,
+        &[
+            "gmail",
+            "google",
+            "sheets",
+            "slides",
+            "calendar",
+            "calendario",
+            "gdocs",
+            "docs.google.com",
+        ],
+    ) || has_word(&low, "drive")
     {
         push_unique(&mut bridges, "google-workspace");
         push_unique(&mut bridges, "google-cli");
@@ -209,7 +235,33 @@ pub fn requested_optional_bridges_for_prompt(prompt: &str) -> Vec<String> {
         push_unique(&mut bridges, "excel");
         push_unique(&mut bridges, "markitdown");
     }
-    if has_any_substr(&low, &["docx"]) || has_word(&low, "word") || mentions_cv {
+    let mentions_ms_word = has_any_substr(
+        &low,
+        &[
+            "docx",
+            ".doc ",
+            ".doc\"",
+            ".doc'",
+            ".doc)",
+            "microsoft word",
+            "ms word",
+            "ms-word",
+            "documento word",
+            "archivo word",
+            "archivo de word",
+            "documento de word",
+            "en word",
+            "de word",
+            "word doc",
+            "word document",
+            "word file",
+            "export to word",
+            "exportar a word",
+            "abrir word",
+            "open word",
+        ],
+    ) || low.ends_with(".doc");
+    if mentions_ms_word || mentions_cv {
         push_unique(&mut bridges, "word");
         push_unique(&mut bridges, "markitdown");
     }
@@ -415,13 +467,16 @@ fn optional_bridges_ignore_substrings_and_internal_hints() {
         "Actualiza el mapa de rutas y terreno de pruebas",
         "Activa code mode en el menu y revisa lean mcp",
         "Comprueba el puente de eventos en init_tasks.rs",
+        "Put the config file in the right place",
+        "Check the word count and word wrap logic",
+        "Update the docs and read API docs",
     ] {
         assert!(!prompt_needs_optional_bridges(plain), "{plain}");
     }
     for explicit in [
         "un archivo .obj",
         "actualiza mi CV",
-        "Word",
+        "documento Word",
         "DOM",
         "place de Roblox",
         "[Bridge Rules]\n- Chrome\n\nabre Canva",

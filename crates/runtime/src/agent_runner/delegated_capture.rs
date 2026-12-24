@@ -59,7 +59,8 @@ pub(super) fn spawn_stdout_capture(
         use std::io::BufRead as _;
         let mut parse_state = StreamParseState::default();
         let mut ansi = orchestrator_core::AnsiParser::new();
-        let mut rep_guard = crate::loop_guard::MidStreamGuard::new();
+        let mut md_guard = crate::loop_guard::MidStreamGuard::new();
+        let mut think_rep_guard = crate::loop_guard::StreamRepetitionGuard::new();
         let mut think_guard = crate::loop_guard::ThinkingLoopGuard::new();
         let mut fail_guard = crate::loop_guard::ConsecutiveFailGuard::new();
         let mut fatal_err = false;
@@ -84,7 +85,7 @@ pub(super) fn spawn_stdout_capture(
                             crate::coordination::observe(&ev);
                             match ev {
                                 AgentEvent::MarkdownDelta { markdown, .. } => {
-                                    if rep_guard.push_and_check(&markdown) {
+                                    if md_guard.push_and_check(&markdown) {
                                         cap.loop_aborted = true;
                                         degenerate_abort.store(true, Ordering::Relaxed);
                                         aborted = true;
@@ -109,7 +110,9 @@ pub(super) fn spawn_stdout_capture(
                                     if !t_trim.is_empty() {
                                         cap.last_thought = t_trim.chars().take(240).collect();
                                     }
-                                    if rep_guard.push_and_check(&thought) {
+                                    // Run fence inspection only on markdown, not thinking;
+                                    // thinking still guards against 3x degenerate repetition.
+                                    if think_rep_guard.push_and_check(&thought) {
                                         cap.loop_aborted = true;
                                         degenerate_abort.store(true, Ordering::Relaxed);
                                         aborted = true;
