@@ -339,15 +339,27 @@ impl AgentCockpitApp {
                     )
                 })
                 .await;
-            if let Err(e) = res {
-                let _ = weak.update(cx, |this, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                if let Err(e) = res {
                     this.prompt_opt_notice = Some(crate::i18n::format_text!(
                         "Could not send the live correction. {e}",
                         "No se pudo enviar corrección en vivo: {e}"
                     ));
                     cx.notify();
-                });
-            }
+                    return;
+                }
+                // Race guard: if the active turn finished while `send_peer_message` was writing
+                // to disk, immediately promote and dispatch the pending steer so it never stalls
+                // unread in `peer_inbox`.
+                let finished_pending_turn_id = this
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid && !t.is_trashed() && t.active_run_id.is_none())
+                    .and_then(|t| t.turns.iter().find(|tu| pending_steer(tu)).map(|tu| tu.id));
+                if let Some(turn_id) = finished_pending_turn_id {
+                    this.send_pending_steer_now(tid, turn_id, cx);
+                }
+            });
         })
         .detach();
         cx.notify();

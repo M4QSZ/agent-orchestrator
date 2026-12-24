@@ -1312,12 +1312,30 @@ impl AgentCockpitApp {
             }
         }
 
-        let workspace_files: Vec<String> = self
-            .workspace_entries
-            .iter()
-            .filter(|e| !e.is_dir)
-            .map(|e| e.rel_path.replace('\\', "/"))
-            .collect();
+        // Avoid allocating and normalizing thousands of workspace paths on every keystroke:
+        // only pre-filter up to 64 candidate paths matching the trailing token when it looks
+        // like a path/filename (or >= 3 chars).
+        let last_tok = current_line.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");
+        let last_tok_low = last_tok.trim_start_matches('@').to_ascii_lowercase();
+        let wants_ws_files = last_tok_low.len() >= 3
+            || last_tok_low.contains('/')
+            || last_tok_low.contains('.')
+            || last_tok_low.contains('_');
+        let workspace_files: Vec<String> = if wants_ws_files {
+            self.workspace_entries
+                .iter()
+                .filter(|e| !e.is_dir)
+                .filter_map(|e| {
+                    let norm = e.rel_path.replace('\\', "/");
+                    let low = norm.to_ascii_lowercase();
+                    let base = low.rsplit('/').next().unwrap_or(&low);
+                    (base.starts_with(&last_tok_low) || low.contains(&last_tok_low)).then_some(norm)
+                })
+                .take(64)
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let has_error = last_ai.is_some_and(|t| {
             t.error_text.is_some() || t.status == AgentStatus::Error

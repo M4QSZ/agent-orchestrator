@@ -956,7 +956,8 @@ impl AgentCockpitApp {
         } else {
             false
         };
-        let next_ghost = if self.autocomplete.is_none() && !is_empty {
+        // Skip inline ghost computation on huge pasted text (>2 KB) to guarantee zero UI freezes.
+        let next_ghost = if self.autocomplete.is_none() && !is_empty && text_snap.len() <= 2_048 {
             self.compute_inline_ghost_suggestion(&text_snap, cursor_snap)
         } else {
             None
