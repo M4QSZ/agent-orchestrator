@@ -541,6 +541,10 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
             }
         }
         "cockpit_suite_releases" => err_text("Esta consulta requiere una sesión local con acceso al equipo.".into()),
+        "cockpit_suite_live" if allow_pc_control && !is_remote_run_session() => {
+            suite_live::handle_suite_live(args)
+        }
+        "cockpit_suite_live" => err_text("Esta operación de IPC nativo requiere una sesión local con acceso al equipo.".into()),
         "cockpit_resources" => {
             use crate::resource_guard as guard;
             let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());

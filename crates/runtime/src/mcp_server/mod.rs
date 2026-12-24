@@ -43,6 +43,7 @@ mod schemas_domain;
 mod schemas_ext;
 mod schemas_pc;
 mod status_rebuild;
+pub(crate) mod suite_live;
 mod tasks_store;
 mod whatsapp_tools;
 
