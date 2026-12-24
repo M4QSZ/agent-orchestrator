@@ -516,6 +516,13 @@ pub(super) fn agy_personal_browser_config(home: &std::path::Path) -> bool {
     })
 }
 
+fn antigravity_model_has_effort_suffix(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    ["-none", "-low", "-medium", "-high", "-xhigh", "-max", "-ultra"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
 /// Construye los argumentos headless para `Antigravity` (`agy`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_antigravity_args(
@@ -557,7 +564,14 @@ pub(super) fn push_antigravity_args(
         .model
         .as_deref()
         .is_some_and(|m| m.to_ascii_lowercase().contains("orchestrator"));
+    // `agy` rejects `--effort` whenever `--model` already encodes a concrete effort suffix
+    // (e.g. `--model gemini-4-neon-medium --effort high` fails with "conflicts with --effort").
+    let model_encodes_effort = spec
+        .model
+        .as_deref()
+        .is_some_and(antigravity_model_has_effort_suffix);
     if !is_orchestrator_model
+        && !model_encodes_effort
         && let Some(eff) = spec
             .effort
             .as_deref()

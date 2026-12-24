@@ -559,28 +559,35 @@ impl AgentCockpitApp {
             read_once,
             native_resume.is_none(),
         );
-        let (resolved_model, mut resolved_effort) = resolve_active_model(&model, effort_override);
         // Adaptive thinking-effort routing: when the user left effort on Auto (`None`) on a model
         // that advertises effort variants, pick a prompt-calibrated effort (`low`/`medium`/`high`)
-        // to cut hidden reasoning tokens on routine turns without switching models or busting KV-cache.
-        if resolved_effort.is_none() && !model.efforts.is_empty() {
-            let recent_failures: u8 = self.threads[t_ix]
-                .turns
-                .iter()
-                .rev()
-                .filter(|t| !t.is_user && t.id != assistant_turn_id)
-                .take_while(|t| matches!(t.status, AgentStatus::Error))
-                .count()
-                .min(u8::MAX as usize) as u8;
-            let budget = router::recommend_dynamic_effort(
-                &user_prompt,
-                !attach_paths.is_empty(),
-                recent_failures,
-            );
-            if model.efforts.iter().any(|e| e == budget.effort) {
-                resolved_effort = Some(budget.effort.to_string());
-            }
-        }
+        // BEFORE resolving engine-specific model IDs so engines that bake effort into `--model`
+        // (e.g. Antigravity `gemini-4-neon-high`) update the concrete model slug instead of
+        // emitting a conflicting `--effort` flag alongside a suffixed model.
+        let effective_effort: Option<&'static str> =
+            if effort_override.is_none() && !model.efforts.is_empty() {
+                let recent_failures: u8 = self.threads[t_ix]
+                    .turns
+                    .iter()
+                    .rev()
+                    .filter(|t| !t.is_user && t.id != assistant_turn_id)
+                    .take_while(|t| matches!(t.status, AgentStatus::Error))
+                    .count()
+                    .min(u8::MAX as usize) as u8;
+                let budget = router::recommend_dynamic_effort(
+                    &user_prompt,
+                    !attach_paths.is_empty(),
+                    recent_failures,
+                );
+                model
+                    .efforts
+                    .iter()
+                    .any(|e| e == budget.effort)
+                    .then_some(budget.effort)
+            } else {
+                effort_override
+            };
+        let (resolved_model, resolved_effort) = resolve_active_model(&model, effective_effort);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         base_env.push(("COCKPIT_COORDINATOR".into(), if coordinating { "1" } else { "0" }.into()));
         if coordinating {

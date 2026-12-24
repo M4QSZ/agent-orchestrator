@@ -1080,3 +1080,36 @@ fn mcp_gate_env_emits_lean_selective_and_deny_vars() {
     assert!(env_proj.iter().any(|(k, v)| *k == ENV_ALLOWED && v.contains("blender")));
     assert!(!env_proj.iter().any(|(k, _)| *k == ENV_DENY));
 }
+
+#[test]
+fn antigravity_never_emits_effort_flag_when_model_already_encodes_effort_suffix() {
+    let dir = std::env::temp_dir();
+    for (model, effort) in [
+        ("gemini-4-neon-medium", "high"),
+        ("gemini-4-neon-high", "medium"),
+        ("gemini-helium-medium", "high"),
+        ("claude-opus-5-5-high", "low"),
+        ("gemini-pro-orchestrator-neon", "high"),
+    ] {
+        let mut spec = AgentLaunchSpec::new(AgentKind::Antigravity, "check", dir.clone());
+        spec.model = Some(model.into());
+        spec.effort = Some(effort.into());
+        spec.env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
+        let (_, args, _) = super::build_headless_invocation(&spec).unwrap();
+        assert!(
+            args.windows(2).any(|w| w[0] == "--model" && w[1] == model),
+            "expected --model {model} in {args:?}"
+        );
+        assert!(
+            !args.iter().any(|a| a == "--effort"),
+            "must omit --effort when model `{model}` already encodes effort: {args:?}"
+        );
+    }
+
+    let mut bare = AgentLaunchSpec::new(AgentKind::Antigravity, "check", dir);
+    bare.model = Some("gemini-4-neon".into());
+    bare.effort = Some("high".into());
+    let (_, args, _) = super::build_headless_invocation(&bare).unwrap();
+    assert!(args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-neon"));
+    assert!(args.windows(2).any(|w| w[0] == "--effort" && w[1] == "high"));
+}
