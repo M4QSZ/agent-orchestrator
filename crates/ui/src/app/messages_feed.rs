@@ -13,6 +13,11 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id;
+        let last_user_turn_ix = if thread.is_running() {
+            None
+        } else {
+            thread.turns.iter().rposition(|t| t.is_user)
+        };
         let view = cx.entity().clone();
 
         gpui::list(self.chat_list_state.clone(), move |turn_ix, _window, cx| {
@@ -20,6 +25,7 @@ impl AgentCockpitApp {
                 this.render_single_chat_turn(
                     thread_id,
                     turn_ix,
+                    last_user_turn_ix,
                     left_gutter,
                     right_gutter,
                     has_top_tasks_bar,
@@ -38,6 +44,7 @@ impl AgentCockpitApp {
         &mut self,
         thread_id: ThreadId,
         turn_ix: usize,
+        last_user_turn_ix: Option<usize>,
         left_gutter: f32,
         right_gutter: f32,
         has_top_tasks_bar: bool,
@@ -50,34 +57,37 @@ impl AgentCockpitApp {
             return div().into_any_element();
         }
         // Lazily hydrate markdown TextViewState ONLY for the turn actually being rendered by GPUI's
-        // virtualized list, and evict distant off-screen turns to keep RAM & mutex count bounded.
-        let needs_md = {
+        // virtualized list, and evict distant off-screen turns only when a new turn was hydrated.
+        let (needs_md, was_unhydrated) = {
             let t = &self.threads[t_ix].turns[turn_ix];
-            if t.is_user {
+            let needs = if t.is_user {
                 !t.user_text.is_empty()
             } else {
                 !t.markdown_text.is_empty()
-            }
+            };
+            (needs, t.markdown_state.is_none())
         };
         let hydrated_md = if needs_md {
             Some(self.threads[t_ix].turns[turn_ix].ensure_markdown_state(cx))
         } else {
             None
         };
-        let hydrated_count = self.threads[t_ix]
-            .turns
-            .iter()
-            .filter(|t| t.markdown_state.is_some())
-            .count();
-        if hydrated_count > 40 {
-            let vis_top = self.chat_list_state.logical_scroll_top().item_ix;
-            let keep_lo = vis_top.min(turn_ix).saturating_sub(16);
-            let keep_hi = turn_ix
-                .max(vis_top.saturating_add(24))
-                .saturating_add(16);
-            for (ix, t) in self.threads[t_ix].turns.iter_mut().enumerate() {
-                if ix < keep_lo || ix > keep_hi {
-                    t.evict_heavy_ui_state();
+        if needs_md && was_unhydrated {
+            let hydrated_count = self.threads[t_ix]
+                .turns
+                .iter()
+                .filter(|t| t.markdown_state.is_some())
+                .count();
+            if hydrated_count > 40 {
+                let vis_top = self.chat_list_state.logical_scroll_top().item_ix;
+                let keep_lo = vis_top.min(turn_ix).saturating_sub(16);
+                let keep_hi = turn_ix
+                    .max(vis_top.saturating_add(24))
+                    .saturating_add(16);
+                for (ix, t) in self.threads[t_ix].turns.iter_mut().enumerate() {
+                    if ix < keep_lo || ix > keep_hi {
+                        t.evict_heavy_ui_state();
+                    }
                 }
             }
         }
@@ -93,9 +103,7 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let thread_id_str = thread_id.to_string();
         let total_turns = thread.turns.len();
-        let is_last_user_turn = turn.is_user
-            && !thread.is_running()
-            && thread.turns.iter().rposition(|t| t.is_user) == Some(turn_ix);
+        let is_last_user_turn = turn.is_user && last_user_turn_ix == Some(turn_ix);
 
         let last_turn_pb = if turn_ix + 1 == total_turns {
             self.bottom_dock_clearance_px(cx)

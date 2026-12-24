@@ -339,6 +339,45 @@ pub fn mask_old_observations_kv_safe(
     mask_old_observations_with_cutoff(messages, cutoff)
 }
 
+/// Opciones avanzadas 2026 de KV-cache y esfuerzo de razonamiento para `build_chat_payload_with_options`.
+#[derive(Debug, Clone, Default)]
+pub struct UniversalChatOptions<'a> {
+    /// Clave estable (p. ej. `thread_id`) para fijar réplicas de KV-cache en endpoints OpenAI-compat.
+    pub prompt_cache_key: Option<&'a str>,
+    /// Usa TTL extendido (`"1h"`) en `cache_control` de Anthropic para sesiones largas con builds/tests.
+    pub cache_ttl_1h: bool,
+    /// Nivel de esfuerzo (`"low"`, `"medium"`, `"high"`) para reducir tokens ocultos en tareas simples.
+    pub reasoning_effort: Option<&'a str>,
+}
+
+fn stable_prompt_cache_key(
+    cfg: &ExternalProviderConfig,
+    model: &str,
+    system_prompt: Option<&str>,
+    messages: &[UniversalChatMessage],
+) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(cfg.id.as_bytes());
+    mix(model.as_bytes());
+    if let Some(sys) = system_prompt {
+        mix(sys.as_bytes());
+    }
+    if let Some(first) = messages.first() {
+        mix(first.role.as_bytes());
+        let prefix = first.content.as_bytes();
+        mix(&prefix[..prefix.len().min(512)]);
+    }
+    format!("cockpit-{h:016x}")
+}
+
 /// Construye el payload OpenAI-compatible o Anthropic nativo (con Prompt Caching y
 /// Observation Masking intra-sesión automático para reducir tokens en sesiones largas).
 pub fn build_chat_payload(
@@ -346,6 +385,23 @@ pub fn build_chat_payload(
     model: &str,
     system_prompt: Option<&str>,
     messages: &[UniversalChatMessage],
+) -> Value {
+    build_chat_payload_with_options(
+        cfg,
+        model,
+        system_prompt,
+        messages,
+        &UniversalChatOptions::default(),
+    )
+}
+
+/// Variante con opciones explícitas de `prompt_cache_key`, TTL extendido 1h y `reasoning_effort`.
+pub fn build_chat_payload_with_options(
+    cfg: &ExternalProviderConfig,
+    model: &str,
+    system_prompt: Option<&str>,
+    messages: &[UniversalChatMessage],
+    opts: &UniversalChatOptions<'_>,
 ) -> Value {
     let (masked_msgs, saved_bytes) = if cfg.prompt_caching {
         mask_old_observations_kv_safe(messages, DEFAULT_KEEP_RECENT_MESSAGES, 6)
@@ -359,6 +415,11 @@ pub fn build_chat_payload(
     }
     match cfg.protocol {
         UniversalProtocol::AnthropicNative => {
+            let cache_ctrl = if opts.cache_ttl_1h {
+                json!({"type": "ephemeral", "ttl": "1h"})
+            } else {
+                json!({"type": "ephemeral"})
+            };
             let cache_history_idx = if cfg.prompt_caching && masked_msgs.len() >= 3 {
                 Some(masked_msgs.len() - 2)
             } else {
@@ -374,7 +435,7 @@ pub fn build_chat_payload(
                             "content": [{
                                 "type": "text",
                                 "text": m.content,
-                                "cache_control": {"type": "ephemeral"}
+                                "cache_control": cache_ctrl.clone()
                             }]
                         })
                     } else {
@@ -389,10 +450,24 @@ pub fn build_chat_payload(
             });
             if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
                 body["system"] = if cfg.prompt_caching {
-                    json!([{"type": "text", "text": sys, "cache_control": {"type": "ephemeral"}}])
+                    json!([{"type": "text", "text": sys, "cache_control": cache_ctrl}])
                 } else {
                     json!(sys)
                 };
+            }
+            if let Some(effort) = opts.reasoning_effort.map(str::trim) {
+                let budget = match effort {
+                    "low" => Some(1024u64),
+                    "medium" => Some(4096u64),
+                    "high" | "xhigh" | "max" => Some(10240u64),
+                    _ => None,
+                };
+                if let Some(budget_tokens) = budget {
+                    body["thinking"] = json!({"type": "enabled", "budget_tokens": budget_tokens});
+                    if body["max_tokens"].as_u64().unwrap_or(0) <= budget_tokens {
+                        body["max_tokens"] = json!(budget_tokens + 4096);
+                    }
+                }
             }
             body
         }
@@ -404,11 +479,29 @@ pub fn build_chat_payload(
             for m in &masked_msgs {
                 msgs.push(json!({"role": m.role, "content": m.content}));
             }
-            json!({
+            let mut body = json!({
                 "model": model,
                 "messages": msgs,
                 "temperature": 0.2,
-            })
+            });
+            if cfg.prompt_caching && cfg.protocol == UniversalProtocol::OpenAiCompat && !cfg.is_local
+            {
+                let key = opts
+                    .prompt_cache_key
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| stable_prompt_cache_key(cfg, model, system_prompt, messages));
+                body["prompt_cache_key"] = json!(key);
+            }
+            if let Some(effort) = opts
+                .reasoning_effort
+                .map(str::trim)
+                .filter(|e| matches!(*e, "low" | "medium" | "high"))
+            {
+                body["reasoning_effort"] = json!(effort);
+            }
+            body
         }
     }
 }

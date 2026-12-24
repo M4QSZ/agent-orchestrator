@@ -33,7 +33,7 @@ internal fun CockpitActivity.renderState() {
         selected = thread?.optString("id")
     }
     chatDrafts.bind()
-    if (selected != null && node != null) {
+    if (selected != null && node != null && savedThreadId != selected) {
         store.put("last_thread:${node!!.url}", selected!!)
     }
 

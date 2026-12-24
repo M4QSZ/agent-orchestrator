@@ -105,6 +105,7 @@ class CockpitActivity : Activity() {
     internal var dictationLevel = 0f
     internal var dictationBaseDraft = ""
     private var adaptiveActionMode = ""
+    private var consecutivePollFailures = 0
 
     internal lateinit var dictationStrip: LinearLayout
     internal lateinit var dictationDot: View
@@ -817,6 +818,7 @@ class CockpitActivity : Activity() {
                 }
                 if (!isDestroyed) {
                     result.onSuccess { (state, trusted, pendingReq) ->
+                        consecutivePollFailures = 0
                         isConnected = true
                         if (trusted != null) isTrustedDevice = trusted
                         if (state != null) {
@@ -859,6 +861,7 @@ class CockpitActivity : Activity() {
                             handleDeviceRequest(target, pendingReq)
                         }
                     }.onFailure { err ->
+                        consecutivePollFailures = (consecutivePollFailures + 1).coerceAtMost(6)
                         isConnected = false
                         updateChatProgress(target)
                         updateTransportIndicator()
@@ -867,7 +870,11 @@ class CockpitActivity : Activity() {
                     }
                 }
                 ui.removeCallbacks(refreshTick)
-                val delayMs = if (isRunning) 1_800L else 5_000L
+                val delayMs = when {
+                    consecutivePollFailures > 0 -> (5_000L shl (consecutivePollFailures - 1).coerceAtMost(3)).coerceAtMost(30_000L)
+                    isRunning -> 1_800L
+                    else -> 5_000L
+                }
                 if (started && !isDestroyed) ui.postDelayed(refreshTick, delayMs)
             }
         }

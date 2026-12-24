@@ -324,6 +324,7 @@ pub fn start() {
                     disk_used_pct: cached_disk.1,
                 };
                 *SNAPSHOT.get_or_init(Default::default).lock().unwrap() = resources.clone();
+                let cpu_pct = resources.cpu_pct;
                 let blocked_now = resources.heavy_blocked(&limits());
                 let active_now = super::queue::has_active_work();
                 let should_write = should_persist_resources(
@@ -350,7 +351,14 @@ pub fn start() {
                     last_blocked = Some(blocked_now);
                 }
                 last_active = active_now;
-                std::thread::sleep(Duration::from_secs(3));
+                // Adaptive idle backoff: 3s while heavy/active work runs, 8s when idle to cut
+                // background CPU wakeups & battery draw on Windows/macOS/Linux laptops.
+                let sleep_secs = if active_now || blocked_now || cpu_pct >= 55.0 {
+                    3
+                } else {
+                    8
+                };
+                std::thread::sleep(Duration::from_secs(sleep_secs));
             }
         });
         // The second desktop worker sleeps unless cross-chat processing is enabled.

@@ -1160,7 +1160,7 @@ impl AgentCockpitApp {
             command_output: String::new(),
             compact_busy: false,
             last_stream_save: std::time::Instant::now(),
-            game_mode: orchestrator_runtime::offload::is_game_mode(),
+            game_mode: initial_game_mode,
             diff_loading: false,
             diff_files: Vec::new(),
             diff_selected_lines: Vec::new(),

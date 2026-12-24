@@ -611,7 +611,51 @@ const EXECUTE_ENVELOPE_KEYS: &[&str] = &[
     "summary_only",
     "limit",
     "offset",
+    "grep",
+    "exclude",
+    "head",
+    "tail",
+    "count_only",
 ];
+
+fn apply_result_projection(raw: &str, args: &Value) -> String {
+    let grep = args
+        .get("grep")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let exclude = args
+        .get("exclude")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let head = args.get("head").and_then(Value::as_u64).map(|n| n as usize);
+    let tail = args.get("tail").and_then(Value::as_u64).map(|n| n as usize);
+    let count_only = args.get("count_only").and_then(Value::as_bool).unwrap_or(false);
+    if grep.is_none() && exclude.is_none() && head.is_none() && tail.is_none() && !count_only {
+        return raw.to_string();
+    }
+    let mut lines: Vec<&str> = raw.lines().collect();
+    if let Some(ref needle) = grep {
+        lines.retain(|l| l.to_ascii_lowercase().contains(needle.as_str()));
+    }
+    if let Some(ref excl) = exclude {
+        lines.retain(|l| !l.to_ascii_lowercase().contains(excl.as_str()));
+    }
+    let matched = lines.len();
+    if count_only {
+        return format!("lines={matched}");
+    }
+    if let Some(n) = head {
+        lines.truncate(n);
+    } else if let Some(n) = tail {
+        let skip = lines.len().saturating_sub(n);
+        lines = lines.into_iter().skip(skip).collect();
+    }
+    lines.join("\n")
+}
 
 fn collect_non_envelope_args(obj: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
     let mut inner = serde_json::Map::new();
@@ -1076,8 +1120,9 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
     }
 
     if !summary_only && let Some(last) = history.last() {
+        let projected = apply_result_projection(&last.text, args);
         let compressed =
-            compress_agent_response(&last.text, format, last_max_chars, page_limit, page_offset);
+            compress_agent_response(&projected, format, last_max_chars, page_limit, page_offset);
         if format == "md" {
             out.push_str("\n### Result\n");
         } else {
