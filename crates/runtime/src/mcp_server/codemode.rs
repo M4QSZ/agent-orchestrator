@@ -594,6 +594,35 @@ struct NormalizedExecuteOp {
     max_chars: usize,
 }
 
+const EXECUTE_ENVELOPE_KEYS: &[&str] = &[
+    "tool",
+    "name",
+    "args",
+    "arguments",
+    "params",
+    "id",
+    "max_chars",
+    "ops",
+    "ops_json",
+    "steps",
+    "steps_json",
+    "format",
+    "continue_on_error",
+    "summary_only",
+    "limit",
+    "offset",
+];
+
+fn collect_non_envelope_args(obj: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut inner = serde_json::Map::new();
+    for (k, v) in obj {
+        if !EXECUTE_ENVELOPE_KEYS.contains(&k.as_str()) {
+            inner.insert(k.clone(), v.clone());
+        }
+    }
+    inner
+}
+
 fn extract_flat_single_op(args: &Value) -> Option<Vec<Value>> {
     let has_top_tool = args
         .get("tool")
@@ -613,7 +642,93 @@ fn extract_flat_single_op(args: &Value) -> Option<Vec<Value>> {
         .or_else(|| args.get("params"))
     {
         single.insert("args".into(), a.clone());
+    } else if let Some(obj) = args.as_object() {
+        let extra = collect_non_envelope_args(obj);
+        if !extra.is_empty() {
+            single.insert("args".into(), Value::Object(extra));
+        }
     }
+    if let Some(id) = args.get("id") {
+        single.insert("id".into(), id.clone());
+    }
+    if let Some(mc) = args.get("max_chars") {
+        single.insert("max_chars".into(), mc.clone());
+    }
+    Some(vec![Value::Object(single)])
+}
+
+/// Auto-infers strictly read-only Cockpit ops when an LLM passes flat inner-op
+/// arguments directly to `cockpit_execute` without the `{tool, args}` wrapper
+/// (e.g. `{"path":"src","pattern":"foo"}` -> `fs_search`). Never guesses mutating ops.
+fn infer_readonly_op_without_tool(args: &Value) -> Option<Vec<Value>> {
+    let obj = args.as_object()?;
+    let inner = collect_non_envelope_args(obj);
+    if inner.is_empty() {
+        return None;
+    }
+    let has_str = |k: &str| {
+        inner
+            .get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    };
+    let has_key = |k: &str| inner.contains_key(k);
+
+    // Never auto-infer if payload looks mutating or targets another action-based tool.
+    if has_key("target")
+        || has_key("replacement")
+        || has_key("edits")
+        || has_key("content")
+        || has_key("command")
+        || has_key("task")
+        || has_key("action")
+        || has_key("app")
+        || has_key("op")
+    {
+        return None;
+    }
+
+    let inferred_tool = if inner
+        .get("queries")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        "fs_fast_context"
+    } else if (has_str("pattern") || has_str("regex") || has_str("q"))
+        && !has_key("start_line")
+        && !has_key("end_line")
+        && !has_key("symbol")
+    {
+        "fs_search"
+    } else if has_str("query") && (has_str("path") || has_key("max_results")) {
+        "fs_search"
+    } else if has_str("path")
+        && (has_key("start_line")
+            || has_key("end_line")
+            || has_str("symbol")
+            || has_key("compact")
+            || has_key("hashline")
+            || (has_str("focus_query") && !has_key("include_docstrings") && !has_key("max_lines")))
+        && !has_key("max_depth")
+    {
+        "fs_read_range"
+    } else if has_str("path")
+        && (has_key("include_docstrings") || has_key("max_lines"))
+        && !has_key("start_line")
+        && !has_key("end_line")
+    {
+        "fs_skeleton"
+    } else if has_key("max_depth") && !has_key("start_line") && !has_key("end_line") {
+        "fs_tree"
+    } else if has_str("category") || (has_str("query") && has_key("detail") && !has_key("path")) {
+        "cockpit_search"
+    } else {
+        return None;
+    };
+
+    let mut single = serde_json::Map::new();
+    single.insert("tool".into(), Value::String(inferred_tool.into()));
+    single.insert("args".into(), Value::Object(inner));
     if let Some(id) = args.get("id") {
         single.insert("id".into(), id.clone());
     }
@@ -687,6 +802,8 @@ pub(super) fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
                 .filter(|v| v.get("tool").is_some() || v.get("name").is_some() || v.get("ops").is_some())
             {
                 extract_execute_ops(&nested)
+            } else if let Some(inferred) = infer_readonly_op_without_tool(args) {
+                Ok(inferred)
             } else if args.get("ops").is_some_and(Value::is_null)
                 || args.get("steps").is_some_and(Value::is_null)
             {
@@ -695,7 +812,18 @@ pub(super) fn extract_execute_ops(args: &Value) -> Result<Vec<Value>, String> {
                         .into(),
                 )
             } else {
-                Err("Missing `tool` or `ops` (expected flat {\"tool\":\"...\",\"args\":{...}} or ops:[{\"tool\":\"...\",\"args\":{...}}]).".into())
+                let keys_hint = args
+                    .as_object()
+                    .filter(|m| !m.is_empty())
+                    .map(|m| {
+                        let mut ks: Vec<&str> = m.keys().map(String::as_str).collect();
+                        ks.sort_unstable();
+                        format!(" Received keys: [{}].", ks.join(", "))
+                    })
+                    .unwrap_or_default();
+                Err(format!(
+                    "Missing `tool` or `ops` (expected flat {{\"tool\":\"...\",\"args\":{{...}}}} or ops:[{{\"tool\":\"...\",\"args\":{{...}}}}]).{keys_hint}"
+                ))
             }
         }
     }
@@ -806,7 +934,18 @@ fn parse_execute_op(
         .or_else(|| op.get("arguments"))
         .or_else(|| op.get("params"))
     {
-        None | Some(Value::Null) => json!({}),
+        None | Some(Value::Null) => {
+            if let Some(obj) = op.as_object() {
+                let extra = collect_non_envelope_args(obj);
+                if !extra.is_empty() {
+                    Value::Object(extra)
+                } else {
+                    json!({})
+                }
+            } else {
+                json!({})
+            }
+        }
         Some(Value::String(s)) if s.trim().is_empty() => json!({}),
         Some(Value::String(s)) if s.trim().starts_with('{') => {
             match serde_json::from_str::<Value>(s.trim()) {
@@ -1267,5 +1406,87 @@ mod codemode_tests {
         assert!(exec_schema["properties"]["args"].is_object());
         assert!(exec_schema["properties"]["ops_json"].is_object());
         assert!(exec_schema.get("required").is_none());
+    }
+
+    #[test]
+    fn codemode_execute_infers_readonly_flat_ops_and_preserves_unwrapped_args() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = dir.path().join("sample.rs");
+        std::fs::write(&sample, "fn alpha() {}\nfn auto_heal_check() {}\n").unwrap();
+        let dir_str = dir.path().to_string_lossy().to_string();
+        let sample_str = sample.to_string_lossy().to_string();
+
+        // Exact reported bug: `{path, pattern}` sent directly without `tool` -> auto-infers `fs_search`.
+        let inferred_search = call_tool(
+            "cockpit_execute",
+            &json!({ "path": dir_str, "pattern": "auto_heal_check|missing_token" }),
+            false,
+        );
+        assert!(
+            inferred_search["isError"].is_null(),
+            "inferred fs_search failed: {inferred_search}"
+        );
+        let search_txt = inferred_search["content"][0]["text"].as_str().unwrap();
+        assert!(search_txt.contains("fs_search"), "expected fs_search: {search_txt}");
+        assert!(search_txt.contains("auto_heal_check"), "missing hit: {search_txt}");
+
+        // `{path, start_line, end_line}` without `tool` -> auto-infers `fs_read_range`.
+        let inferred_read = call_tool(
+            "cockpit_execute",
+            &json!({ "path": sample_str, "start_line": 1, "end_line": 2 }),
+            false,
+        );
+        assert!(
+            inferred_read["isError"].is_null(),
+            "inferred fs_read_range failed: {inferred_read}"
+        );
+        let read_txt = inferred_read["content"][0]["text"].as_str().unwrap();
+        assert!(read_txt.contains("fs_read_range") && read_txt.contains("fn alpha()"));
+
+        // `{tool: "fs_search", path, pattern}` without nested `args` wrapper -> preserves args.
+        let unwrapped_with_tool = call_tool(
+            "cockpit_execute",
+            &json!({ "tool": "fs_search", "path": dir_str, "pattern": "fn alpha" }),
+            false,
+        );
+        assert!(
+            unwrapped_with_tool["isError"].is_null(),
+            "unwrapped flat tool call failed: {unwrapped_with_tool}"
+        );
+        assert!(
+            unwrapped_with_tool["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("fn alpha")
+        );
+
+        // Inside `ops`, `{tool: "fs_search", path, pattern}` without `args` also preserves args.
+        let unwrapped_in_ops = call_tool(
+            "cockpit_execute",
+            &json!({ "ops": [{ "tool": "fs_search", "path": dir_str, "pattern": "fn alpha" }] }),
+            false,
+        );
+        assert!(
+            unwrapped_in_ops["isError"].is_null(),
+            "unwrapped op inside ops failed: {unwrapped_in_ops}"
+        );
+        assert!(
+            unwrapped_in_ops["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("fn alpha")
+        );
+
+        // Safety: mutating-looking payload without `tool` MUST NOT auto-execute; returns error with keys.
+        let blocked_patch = call_tool(
+            "cockpit_execute",
+            &json!({ "path": sample_str, "target": "alpha", "replacement": "beta" }),
+            false,
+        );
+        assert_eq!(blocked_patch["isError"], true);
+        let err_msg = blocked_patch["content"][0]["text"].as_str().unwrap();
+        assert!(err_msg.contains("Missing `tool` or `ops`"));
+        assert!(err_msg.contains("Received keys: [path, replacement, target]"));
+        assert!(std::fs::read_to_string(&sample).unwrap().contains("fn alpha()"));
     }
 }
