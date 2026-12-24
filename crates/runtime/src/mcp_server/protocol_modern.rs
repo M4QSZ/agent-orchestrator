@@ -391,30 +391,60 @@ pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
     })
 }
 
-/// Adjunta `structuredContent` (MCP 2025-06-18+) cuando la salida de una tool es un objeto JSON válido.
+fn compact_structured_text_stub(map: &serde_json::Map<String, Value>) -> String {
+    if map.is_empty() {
+        return "[structuredContent: {}]".to_string();
+    }
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    let total = keys.len();
+    keys.truncate(6);
+    let extra = if total > 6 {
+        format!(",+{}", total - 6)
+    } else {
+        String::new()
+    };
+    format!("[structuredContent: {}{}]", keys.join(","), extra)
+}
+
+/// Adjunta `structuredContent` (MCP 2025-06-18+) cuando la salida de una tool es un objeto JSON válido
+/// y reemplaza el texto duplicado en `content[0].text` por un stub compacto para no enviar el JSON 2 veces.
 pub(super) fn attach_structured_content(result: &mut Value) {
     if result.get("isError").and_then(Value::as_bool) == Some(true)
         || result.get("structuredContent").is_some()
     {
         return;
     }
-    let Some(text) = result
-        .get("content")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|item| item.get("text"))
-        .and_then(Value::as_str)
-    else {
-        return;
+    let parsed = {
+        let Some(text) = result
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+        let trimmed = text.trim();
+        if trimmed.len() > 1_024 || !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+            return;
+        }
+        match serde_json::from_str::<Value>(trimmed) {
+            Ok(val) if val.is_object() => val,
+            _ => return,
+        }
     };
-    let trimmed = text.trim();
-    if trimmed.len() <= 1_024
-        && trimmed.starts_with('{')
-        && trimmed.ends_with('}')
-        && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
-        && parsed.is_object()
+    let stub = parsed
+        .as_object()
+        .map(compact_structured_text_stub)
+        .unwrap_or_else(|| "[structuredContent]".to_string());
+    result["structuredContent"] = parsed;
+    if let Some(first) = result
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .and_then(|arr| arr.first_mut())
+        .and_then(Value::as_object_mut)
     {
-        result["structuredContent"] = parsed;
+        first.insert("text".to_string(), Value::String(stub));
     }
 }
 
@@ -522,5 +552,31 @@ mod tests {
                 json!({"id":"local","name":"Local","category":"custom","transport":"stdio","enabled":false}),
             ]
         );
+    }
+
+    #[test]
+    fn attach_structured_content_replaces_verbatim_json_text_with_compact_stub() {
+        let raw = r#"{"ok":true,"count":3,"items":["alpha","beta","gamma"],"status":"ready"}"#;
+        let mut sample = json!({ "content": [{ "type": "text", "text": raw }] });
+        attach_structured_content(&mut sample);
+        assert_eq!(sample["structuredContent"]["count"], 3);
+        assert_eq!(sample["structuredContent"]["status"], "ready");
+        let text = sample["content"][0]["text"].as_str().unwrap();
+        assert_ne!(text, raw, "must not duplicate verbatim JSON in content[0].text");
+        assert!(text.starts_with("[structuredContent:"), "unexpected stub: {text}");
+        assert!(text.len() < raw.len());
+
+        // Oversized JSON (>1024 bytes) stays verbatim in content[0].text without structuredContent.
+        let big = format!(r#"{{"ok":true,"blob":"{}"}}"#, "x".repeat(1_200));
+        let mut big_sample = json!({ "content": [{ "type": "text", "text": big.clone() }] });
+        attach_structured_content(&mut big_sample);
+        assert!(big_sample.get("structuredContent").is_none());
+        assert_eq!(big_sample["content"][0]["text"].as_str().unwrap(), big);
+
+        // Error responses and non-JSON text remain untouched.
+        let mut err_sample = json!({ "isError": true, "content": [{ "type": "text", "text": raw }] });
+        attach_structured_content(&mut err_sample);
+        assert!(err_sample.get("structuredContent").is_none());
+        assert_eq!(err_sample["content"][0]["text"].as_str().unwrap(), raw);
     }
 }

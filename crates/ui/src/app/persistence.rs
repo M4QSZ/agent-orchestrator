@@ -12,6 +12,7 @@ const KEEP_FULL_RECENT_TURNS: usize = 4;
 const MAX_OLD_THINKING_CHARS: usize = 2_000;
 const MAX_OLD_SNIPPET_CHARS: usize = 600;
 const MAX_OLD_TOOLS: usize = 20;
+const MAX_SNAPSHOT_CACHE_THREADS: usize = 32;
 
 struct UiFnvHasher(u64);
 
@@ -376,6 +377,31 @@ fn cached_thread_turns(
     (full_fp, entries_arc)
 }
 
+fn build_uncached_thread_turns(
+    thread: &ChatThread,
+    thread_dir_str: &str,
+) -> (u64, Arc<Vec<CachedTurnEntry>>) {
+    let (full_fp, _) = thread_turns_fingerprint(&thread.turns);
+    let keep_from = thread.turns.len().saturating_sub(KEEP_FULL_RECENT_TURNS);
+    let mut entries = Vec::with_capacity(thread.turns.len());
+    for (idx, tu) in thread.turns.iter().enumerate() {
+        let fp = turn_fingerprint(tu);
+        let is_active = tu.status.is_active();
+        let compact_old = idx < keep_from && !is_active;
+        entries.push(CachedTurnEntry {
+            fp,
+            compacted: compact_old,
+            saved: Arc::new(convert_chat_turn(
+                tu,
+                compact_old,
+                &thread.working_dir,
+                thread_dir_str,
+            )),
+        });
+    }
+    (full_fp, Arc::new(entries))
+}
+
 struct PendingWorkspaceSnapshot {
     ws: SavedWorkspaceState,
     thread_turns: Vec<Arc<Vec<CachedTurnEntry>>>,
@@ -383,10 +409,16 @@ struct PendingWorkspaceSnapshot {
 
 fn materialize_pending_snapshot(mut pending: PendingWorkspaceSnapshot) -> SavedWorkspaceState {
     for (thread, entries_arc) in pending.ws.threads.iter_mut().zip(pending.thread_turns) {
-        thread.turns = entries_arc
-            .iter()
-            .map(|entry| (*entry.saved).clone())
-            .collect();
+        thread.turns = match Arc::try_unwrap(entries_arc) {
+            Ok(entries) => entries
+                .into_iter()
+                .map(|entry| Arc::try_unwrap(entry.saved).unwrap_or_else(|arc| (*arc).clone()))
+                .collect(),
+            Err(entries_arc) => entries_arc
+                .iter()
+                .map(|entry| (*entry.saved).clone())
+                .collect(),
+        };
     }
     pending.ws
 }
@@ -730,15 +762,27 @@ impl AgentCockpitApp {
 
         SNAPSHOT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
-            if cache.threads.len() > self.threads.len() {
-                let live_ids: HashSet<ThreadId> = self.threads.iter().map(|t| t.id).collect();
-                cache.threads.retain(|tid, _| live_ids.contains(tid));
-            }
+            let mut cached_live_ids: HashSet<ThreadId> = HashSet::with_capacity(
+                self.threads.len().min(MAX_SNAPSHOT_CACHE_THREADS + 1),
+            );
+            let mut cached_live_count = 0usize;
 
             for t in &self.threads {
                 let working_dir_str = t.working_dir.display().to_string();
-                let (turns_fp, turns_arc) =
-                    cached_thread_turns(t, &working_dir_str, &mut cache.threads);
+                let is_active_thread = Some(t.id) == self.active_thread;
+                let cacheable = !t.archived
+                    && !t.is_trashed()
+                    && (is_active_thread || cached_live_count < MAX_SNAPSHOT_CACHE_THREADS);
+                let (turns_fp, turns_arc) = if cacheable {
+                    cached_live_ids.insert(t.id);
+                    if !is_active_thread {
+                        cached_live_count += 1;
+                    }
+                    cached_thread_turns(t, &working_dir_str, &mut cache.threads)
+                } else {
+                    cache.threads.remove(&t.id);
+                    build_uncached_thread_turns(t, &working_dir_str)
+                };
                 thread_fps.push(turns_fp);
                 thread_turns.push(turns_arc);
 
@@ -810,6 +854,13 @@ impl AgentCockpitApp {
                     attention_dismissed_turns: t.attention_dismissed_turns,
                     turns: Vec::new(),
                 });
+            }
+
+            if cache.threads.len() > cached_live_ids.len() {
+                cache.threads.retain(|tid, _| cached_live_ids.contains(tid));
+                if cache.threads.capacity() > MAX_SNAPSHOT_CACHE_THREADS * 2 {
+                    cache.threads.shrink_to(MAX_SNAPSHOT_CACHE_THREADS);
+                }
             }
         });
 

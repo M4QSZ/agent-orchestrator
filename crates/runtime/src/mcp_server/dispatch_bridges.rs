@@ -5,56 +5,155 @@ use super::*;
 pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: bool) -> Value {
     match name {
         "cockpit_list_connections" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            let category = args
+                .get("category")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            let has_filter = query.is_some() || category.is_some();
+            let enabled_only = args
+                .get("enabled_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(!has_filter);
+            let include_skills = args
+                .get("include_skills")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
             let state = bridges::load_state();
-            let bridge_rows: Vec<Vec<String>> = bridges::CATALOG
-                .iter()
-                .map(|b| {
-                    let st = state.get(b.id);
-                    let enabled = st.is_some_and(|s| s.enabled);
-                    let configured = st.is_some_and(|s| !s.value.trim().is_empty());
-                    let missing = missing_requirement(b).unwrap_or_default();
-                    let live = bridges::live_bridge_status(b.id, enabled);
-                    vec![
-                        b.id.to_string(),
-                        b.category.to_string(),
-                        if enabled { "on" } else { "off" }.to_string(),
-                        live,
-                        if configured { "cfg" } else { "-" }.to_string(),
-                        missing,
-                    ]
-                })
-                .collect();
-            let custom_rows: Vec<Vec<String>> = bridges::load_custom_bridges()
-                .into_iter()
-                .map(|c| {
-                    vec![
-                        c.name,
-                        if c.enabled { "on" } else { "off" }.to_string(),
-                        c.kind,
-                    ]
-                })
-                .collect();
+            let mut disabled_builtin = 0usize;
+            let mut bridge_rows: Vec<Vec<String>> = Vec::new();
+            for b in bridges::CATALOG {
+                let st = state.get(b.id);
+                let enabled = st.is_some_and(|s| s.enabled);
+                if !enabled {
+                    disabled_builtin += 1;
+                }
+                if enabled_only && !enabled {
+                    continue;
+                }
+                if let Some(cat) = category.as_deref()
+                    && !b.category.to_ascii_lowercase().contains(cat)
+                {
+                    continue;
+                }
+                if let Some(q) = query.as_deref() {
+                    let matched = b.id.to_ascii_lowercase().contains(q)
+                        || b.name.to_ascii_lowercase().contains(q)
+                        || b.category.to_ascii_lowercase().contains(q)
+                        || b.description.to_ascii_lowercase().contains(q);
+                    if !matched {
+                        continue;
+                    }
+                }
+                let configured = st.is_some_and(|s| !s.value.trim().is_empty());
+                let missing = missing_requirement(b).unwrap_or_default();
+                let live = bridges::live_bridge_status(b.id, enabled);
+                bridge_rows.push(vec![
+                    b.id.to_string(),
+                    b.category.to_string(),
+                    if enabled { "on" } else { "off" }.to_string(),
+                    live,
+                    if configured { "cfg" } else { "-" }.to_string(),
+                    missing,
+                ]);
+            }
+
+            let all_custom = bridges::load_custom_bridges();
+            let mut disabled_custom = 0usize;
+            let mut custom_rows: Vec<Vec<String>> = Vec::new();
+            for c in all_custom {
+                if !c.enabled {
+                    disabled_custom += 1;
+                }
+                if enabled_only && !c.enabled {
+                    continue;
+                }
+                if let Some(cat) = category.as_deref()
+                    && cat != "custom"
+                {
+                    continue;
+                }
+                if let Some(q) = query.as_deref() {
+                    let matched = c.id.to_ascii_lowercase().contains(q)
+                        || c.name.to_ascii_lowercase().contains(q)
+                        || c.kind.to_ascii_lowercase().contains(q)
+                        || c.description.to_ascii_lowercase().contains(q);
+                    if !matched {
+                        continue;
+                    }
+                }
+                custom_rows.push(vec![
+                    c.name,
+                    if c.enabled { "on" } else { "off" }.to_string(),
+                    c.kind,
+                ]);
+            }
+
             let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-            let skill_rows: Vec<Vec<String>> = skills::discover_skills(&cwd)
-                .into_iter()
-                .map(|s| vec![s.name, s.source.to_string(), s.description.chars().take(64).collect()])
-                .collect();
-            let mut out = format!(
-                "pc_control: {}\n{}\n",
-                if allow_pc_control { "on" } else { "off" },
-                to_toon_table("bridges", &["id", "cat", "st", "live", "cfg", "missing"], &bridge_rows),
-            );
+            let all_skills = skills::discover_skills(&cwd);
+            let total_skills = all_skills.len();
+            let skill_rows: Vec<Vec<String>> = if include_skills {
+                all_skills
+                    .into_iter()
+                    .filter(|s| {
+                        query.as_deref().is_none_or(|q| {
+                            s.name.to_ascii_lowercase().contains(q)
+                                || s.source.to_ascii_lowercase().contains(q)
+                                || s.description.to_ascii_lowercase().contains(q)
+                        })
+                    })
+                    .map(|s| vec![s.name, s.source.to_string(), s.description.chars().take(64).collect()])
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            let mut out = format!("pc_control: {}\n", if allow_pc_control { "on" } else { "off" });
+            if !bridge_rows.is_empty() {
+                out.push_str(&to_toon_table(
+                    "bridges",
+                    &["id", "cat", "st", "live", "cfg", "missing"],
+                    &bridge_rows,
+                ));
+                out.push('\n');
+            } else {
+                out.push_str("bridges: none\n");
+            }
+            if enabled_only && (disabled_builtin > 0 || disabled_custom > 0) {
+                out.push_str(&format!(
+                    "disabled_bridges: {} built-in, {} custom (pass enabled_only:false, query, or category to list)\n",
+                    disabled_builtin, disabled_custom
+                ));
+            }
             let mut picker = crate::cli_catalog::Picker::default();
             picker.refresh();
-            out.push_str(&format!("cli_installed: {}\ncli_pinned: {}\n", picker.installed.join(","), picker.pins.join(",")));
+            out.push_str(&format!(
+                "cli_installed: {}\ncli_pinned: {}\n",
+                picker.installed.join(","),
+                picker.pins.join(",")
+            ));
             if !custom_rows.is_empty() {
                 out.push('\n');
                 out.push_str(&to_toon_table("custom", &["name", "st", "transport"], &custom_rows));
                 out.push('\n');
             }
-            if !skill_rows.is_empty() {
-                out.push('\n');
-                out.push_str(&to_toon_table("skills", &["name", "src", "desc"], &skill_rows));
+            if include_skills {
+                if !skill_rows.is_empty() {
+                    out.push('\n');
+                    out.push_str(&to_toon_table("skills", &["name", "src", "desc"], &skill_rows));
+                } else {
+                    out.push_str("skills: none\n");
+                }
+            } else {
+                out.push_str(&format!(
+                    "skills_available: {total_skills} (pass include_skills:true or cockpit_use_skill(name:\"list\") to inspect)\n"
+                ));
             }
             ok_text(out.trim_end().to_string())
         }

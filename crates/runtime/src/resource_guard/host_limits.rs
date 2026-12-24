@@ -196,12 +196,22 @@ fn detected_vram_gb() -> f64 {
     *VRAM_GB.get_or_init(detect_dedicated_vram_gb_once)
 }
 
-/// Muestrea la RAM libre y total actual en GiB mediante `sysinfo` nativo.
+/// Muestrea la RAM libre y total actual en GiB mediante `sysinfo` nativo,
+/// reutilizando una única instancia `System` con caché breve de 1s.
 pub fn current_ram_gb() -> (f64, f64) {
-    let mut sys = System::new();
-    sys.refresh_memory();
-    let free = sys.available_memory() as f64 / 1_073_741_824.0;
-    let total = sys.total_memory() as f64 / 1_073_741_824.0;
+    static RAM_SYS: OnceLock<Mutex<(System, Option<(std::time::Instant, (f64, f64))>)>> =
+        OnceLock::new();
+    let lock = RAM_SYS.get_or_init(|| Mutex::new((System::new(), None)));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, vals)) = guard.1
+        && at.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return vals;
+    }
+    guard.0.refresh_memory();
+    let free = guard.0.available_memory() as f64 / 1_073_741_824.0;
+    let total = guard.0.total_memory() as f64 / 1_073_741_824.0;
+    guard.1 = Some((std::time::Instant::now(), (free, total)));
     (free, total)
 }
 

@@ -197,16 +197,19 @@ fn read_job_in(root: &Path, id: &str) -> Option<QueuedCommand> {
 }
 
 // Bound each stream even if another client left an oversized log on disk.
-fn log_tail(path: &Path) -> std::io::Result<String> {
+fn log_tail_limit(path: &Path, limit: u64) -> std::io::Result<String> {
     use std::io::{Seek, SeekFrom};
-    const LIMIT: u64 = 8192;
     let mut file = std::fs::File::open(path)?;
-    let start = file.metadata()?.len().saturating_sub(LIMIT);
+    let start = file.metadata()?.len().saturating_sub(limit);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    file.take(LIMIT).read_to_end(&mut bytes)?;
+    file.take(limit).read_to_end(&mut bytes)?;
     let prefix = if start > 0 { "[…] " } else { "" };
     Ok(format!("{prefix}{}\n", String::from_utf8_lossy(&bytes)))
+}
+
+fn log_tail(path: &Path) -> std::io::Result<String> {
+    log_tail_limit(path, 8192)
 }
 
 fn queue_child_alive(pid: u32, started_at: Option<i64>) -> bool {
@@ -705,10 +708,11 @@ pub(super) fn run_next() -> Result<bool, String> {
         }
         let _ = reader.join();
         let _ = errors.join();
+        const FINISHED_STREAM_TAIL_BYTES: u64 = 16_384;
         job.output = format!(
             "{}\n{}",
-            String::from_utf8_lossy(&std::fs::read(out).unwrap_or_default()),
-            String::from_utf8_lossy(&std::fs::read(err).unwrap_or_default())
+            log_tail_limit(&out, FINISHED_STREAM_TAIL_BYTES).unwrap_or_default(),
+            log_tail_limit(&err, FINISHED_STREAM_TAIL_BYTES).unwrap_or_default()
         );
         Ok::<_, String>(())
     })();

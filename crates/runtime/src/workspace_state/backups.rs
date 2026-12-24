@@ -10,7 +10,7 @@ use super::io::{
     session_jsonl_restore_path_in, sessions_trash_dir_in, truncate_chars_in_place,
     workspace_index_bak_path_in,
 };
-use super::types::{SavedThread, SavedTurn, SavedUsageTotals, SavedWorkspaceState};
+use super::types::{SavedThread, SavedTurn, SavedUsageTotals};
 
 pub(super) fn parse_session_jsonl_str(raw: &str) -> Vec<SavedTurn> {
     raw.lines()
@@ -123,7 +123,10 @@ pub(super) fn rotate_session_jsonl_backup(
         }
     }
     if prev_bytes != new_bytes {
-        let same_bak = std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
+        let same_bak = std::fs::metadata(&bak_path)
+            .map(|m| m.len() == prev_bytes.len() as u64)
+            .unwrap_or(false)
+            && std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
         if !same_bak {
             let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
         }
@@ -140,7 +143,7 @@ pub(super) fn ensure_session_jsonl_backup_exists(base_dir: &Path, thread_id: &st
     }
     if let Ok(bytes) = std::fs::read(&spath)
         && !bytes.is_empty()
-        && std::str::from_utf8(&bytes).is_ok_and(|s| !parse_session_jsonl_str(s).is_empty())
+        && std::str::from_utf8(&bytes).is_ok_and(|s| count_jsonl_turn_lines(s) > 0)
     {
         let _ = atomic_write_bytes_inner(&bak_path, &bytes, true);
     }
@@ -309,35 +312,77 @@ pub(super) fn reconstruct_thread_from_turns(
     }
 }
 
+/// Caché en memoria del último `workspace_index.json` persistido para evitar releer y
+/// deserializar el índice completo en cada rotación de respaldos.
+#[derive(Default)]
+pub(super) struct IndexBackupCache {
+    pub last_bytes: Option<Vec<u8>>,
+    pub last_thread_count: Option<usize>,
+    pub last_periodic_at: Option<std::time::Instant>,
+}
+
+#[derive(serde::Deserialize)]
+struct IndexThreadCountOnly {
+    #[serde(default)]
+    threads: Vec<serde::de::IgnoredAny>,
+}
+
+#[allow(dead_code)]
 pub(super) fn rotate_index_backups(
     base_dir: &Path,
     new_bytes: &[u8],
     new_thread_count: usize,
     durable: bool,
 ) {
-    let index_path = base_dir.join("workspace_index.json");
-    let Ok(prev_bytes) = std::fs::read(&index_path) else {
-        return;
-    };
-    if prev_bytes.is_empty() || prev_bytes == new_bytes {
-        return;
-    }
-    let Ok(prev_state) = serde_json::from_slice::<SavedWorkspaceState>(&prev_bytes) else {
-        return;
-    };
+    rotate_index_backups_cached(base_dir, new_bytes, new_thread_count, durable, None);
+}
+
+pub(super) fn rotate_index_backups_cached(
+    base_dir: &Path,
+    new_bytes: &[u8],
+    new_thread_count: usize,
+    durable: bool,
+    mut cache: Option<&mut IndexBackupCache>,
+) {
+    let owned_prev: Vec<u8>;
+    let (prev_bytes, prev_thread_count): (&[u8], usize) =
+        if let Some(c) = cache.as_deref()
+            && let (Some(bytes), Some(count)) = (c.last_bytes.as_deref(), c.last_thread_count)
+        {
+            if bytes.is_empty() || bytes == new_bytes {
+                return;
+            }
+            (bytes, count)
+        } else {
+            let index_path = base_dir.join("workspace_index.json");
+            let Ok(bytes) = std::fs::read(&index_path) else {
+                return;
+            };
+            if bytes.is_empty() || bytes == new_bytes {
+                return;
+            }
+            let Ok(meta) = serde_json::from_slice::<IndexThreadCountOnly>(&bytes) else {
+                return;
+            };
+            let count = meta.threads.len();
+            owned_prev = bytes;
+            (&owned_prev, count)
+        };
 
     // Mantener siempre el último índice válido conocido en `workspace_index.json.bak`.
     let bak_path = workspace_index_bak_path_in(base_dir);
-    let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
+    let _ = atomic_write_bytes_inner(&bak_path, prev_bytes, durable);
 
     // Conservar hasta 15 instantáneas con marca de tiempo en `backups/`.
     let bdir = backups_dir_in(base_dir);
     let ts = Utc::now().timestamp();
-    let shrunk = prev_state.threads.len() > new_thread_count;
-    let changed_count = prev_state.threads.len() != new_thread_count;
+    let shrunk = prev_thread_count > new_thread_count;
+    let changed_count = prev_thread_count != new_thread_count;
 
     let need_periodic = if shrunk || changed_count {
         true
+    } else if let Some(at) = cache.as_deref().and_then(|c| c.last_periodic_at) {
+        at.elapsed() >= std::time::Duration::from_secs(600)
     } else {
         let latest_mtime = std::fs::read_dir(&bdir)
             .ok()
@@ -365,7 +410,10 @@ pub(super) fn rotate_index_backups(
         } else {
             format!("workspace_index-{ts}.json")
         };
-        let _ = atomic_write_bytes_inner(&bdir.join(fname), &prev_bytes, durable);
+        let _ = atomic_write_bytes_inner(&bdir.join(fname), prev_bytes, durable);
+        if let Some(c) = cache.as_deref_mut() {
+            c.last_periodic_at = Some(std::time::Instant::now());
+        }
         prune_old_index_backups(&bdir, 15);
     }
 }

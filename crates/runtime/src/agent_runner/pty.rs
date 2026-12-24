@@ -304,17 +304,22 @@ fn read_pty_stream(
                 }
 
                 if appended {
-                    while let Some(newline_pos) = line_buf.find('\n') {
-                        let line = line_buf[..=newline_pos].to_string();
-                        line_buf.drain(..=newline_pos);
+                    let mut cursor = 0usize;
+                    while let Some(rel_pos) = line_buf[cursor..].find('\n') {
+                        let end = cursor + rel_pos + 1;
+                        let line = &line_buf[cursor..end];
                         emit_normalized_line(
                             agent_id,
                             kind,
                             StreamChannel::Stdout,
-                            &line,
+                            line,
                             &mut parse_state,
                             tx,
                         );
+                        cursor = end;
+                    }
+                    if cursor > 0 {
+                        line_buf.drain(..cursor);
                     }
                 }
             }
@@ -372,10 +377,9 @@ pub(super) fn emit_normalized_line_with_cleaned(
     }
 
     let trimmed = cleaned.trim();
-    if channel == StreamChannel::Stdout
-        && trimmed.starts_with('{')
-        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
-    {
+    let is_json_obj = trimmed.starts_with('{')
+        && serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok();
+    if channel == StreamChannel::Stdout && is_json_obj {
         // Valid stdout NDJSON frame that produced no UI events (metadata/keepalive):
         // omit AnsiOutput so GPUI never parses 50KB NDJSON blobs via AnsiParser.
         return;
@@ -390,7 +394,7 @@ pub(super) fn emit_normalized_line_with_cleaned(
 
     if !trimmed.is_empty() {
         if trimmed.starts_with('{') {
-            if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
+            if is_json_obj {
                 return;
             }
             if channel == StreamChannel::Stdout {

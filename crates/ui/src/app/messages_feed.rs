@@ -69,9 +69,14 @@ impl AgentCockpitApp {
             .iter()
             .filter(|t| t.markdown_state.is_some())
             .count();
-        if hydrated_count > 12 {
+        if hydrated_count > 40 {
+            let vis_top = self.chat_list_state.logical_scroll_top().item_ix;
+            let keep_lo = vis_top.min(turn_ix).saturating_sub(16);
+            let keep_hi = turn_ix
+                .max(vis_top.saturating_add(24))
+                .saturating_add(16);
             for (ix, t) in self.threads[t_ix].turns.iter_mut().enumerate() {
-                if ix.abs_diff(turn_ix) > 6 {
+                if ix < keep_lo || ix > keep_hi {
                     t.evict_heavy_ui_state();
                 }
             }

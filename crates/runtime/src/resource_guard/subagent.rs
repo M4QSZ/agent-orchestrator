@@ -7,7 +7,7 @@ use crate::skills::app_data_dir;
 use super::host_limits::{
     CRITICAL_RAM_FREE_GB, EXCLUSIVE_BRIDGES, current_ram_gb, host_limits_cached, round_1dp,
 };
-use super::metrics::{for_path, limits, persisted_snapshot};
+use super::metrics::{for_path, limits, persisted_snapshot, snapshot};
 
 /// Devuelve los puentes exclusivos ordenados y deduplicados requeridos explícitamente en `allowed_bridges`.
 pub fn exclusive_bridges_for_spec_with_mode(
@@ -173,9 +173,16 @@ pub fn try_subagent_permit_scoped(
 ) -> SubagentAdmitOutcome {
     let host = host_limits_cached();
     let (live_free_gb, _) = current_ram_gb();
-    let res = for_path(persisted_snapshot(), cwd);
+    let now_ts = chrono::Utc::now().timestamp();
+    let mem_snap = snapshot();
+    let base_snap = if mem_snap.sampled_at > 0 && now_ts - mem_snap.sampled_at <= 25 {
+        mem_snap
+    } else {
+        persisted_snapshot()
+    };
+    let res = for_path(base_snap, cwd);
     let lim = limits();
-    let fresh = res.sampled_at > 0 && chrono::Utc::now().timestamp() - res.sampled_at <= 25;
+    let fresh = res.sampled_at > 0 && now_ts - res.sampled_at <= 25;
     let effective_free_gb = if live_free_gb > 0.0 {
         live_free_gb
     } else if fresh {

@@ -34,8 +34,10 @@ fn is_pid_alive(pid: u32) -> bool {
         return true;
     }
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    static PID_SYS: std::sync::OnceLock<std::sync::Mutex<System>> = std::sync::OnceLock::new();
     let target = Pid::from_u32(pid);
-    let mut sys = System::new();
+    let lock = PID_SYS.get_or_init(|| std::sync::Mutex::new(System::new()));
+    let mut sys = lock.lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[target]),
         true,
@@ -168,17 +170,43 @@ pub(super) fn load_bg_delegate_job(task_id: &str) -> Option<BackgroundDelegateJo
 }
 
 pub(super) fn list_recent_bg_delegate_jobs(limit: usize) -> Vec<BackgroundDelegateJob> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let mut by_id = BTreeMap::<String, BackgroundDelegateJob>::new();
+    let mut running_ids = std::collections::HashSet::<String>::new();
     if let Ok(guard) = bg_delegate_store().lock() {
         for (k, v) in guard.iter() {
+            if v.status == "running" {
+                running_ids.insert(k.clone());
+            }
             by_id.insert(k.clone(), v.clone());
         }
     }
     if let Ok(rd) = std::fs::read_dir(bg_delegates_dir()) {
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("json")
-                && let Ok(raw) = std::fs::read_to_string(&p)
+        let mut entries: Vec<(std::time::SystemTime, std::path::PathBuf, String)> = rd
+            .flatten()
+            .filter_map(|entry| {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                    return None;
+                }
+                let stem = p.file_stem()?.to_str()?.to_string();
+                let mtime = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                Some((mtime, p, stem))
+            })
+            .collect();
+        entries.sort_by(|a, b| b.0.cmp(&a.0));
+        let top_n = limit.saturating_add(4);
+        for (idx, (_, p, stem)) in entries.into_iter().enumerate() {
+            if idx >= top_n && !running_ids.contains(&stem) {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(&p)
                 && let Ok(job) = serde_json::from_str::<BackgroundDelegateJob>(&raw)
             {
                 by_id.insert(job.task_id.clone(), job);

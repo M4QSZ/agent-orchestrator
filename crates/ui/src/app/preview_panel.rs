@@ -688,9 +688,10 @@ impl AgentCockpitApp {
             return;
         }
         let task = cx.spawn(async move |weak, cx| {
+            let mut poll_ms = 160u64;
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(160))
+                    .timer(std::time::Duration::from_millis(poll_ms))
                     .await;
                 let grant = weak.read_with(cx, |this, _| {
                     this.native_browser.reader.as_ref().map(Arc::downgrade)
@@ -700,15 +701,17 @@ impl AgentCockpitApp {
                         orchestrator_runtime::browser_snapshot::Request::pending(grant)
                     }).await
                 } else { None };
-                let keep_going = weak
+                let next_ms = weak
                     .update(cx, |this, cx| {
                         if !this.right_panel_open || !this.right_panel_preview_open {
                             this.native_browser_poll_task = None;
-                            return false;
+                            return None;
                         }
-                        if this.browser_reader_thread().is_some()
-                            && this.active_modal.is_none() && this.subagent_view.is_none()
-                            && !this.right_panel_menu_open
+                        let active_reader = this.browser_reader_thread().is_some()
+                            && this.active_modal.is_none()
+                            && this.subagent_view.is_none()
+                            && !this.right_panel_menu_open;
+                        if active_reader
                             && let Some(request) = request
                             && request.is_active()
                         {
@@ -724,15 +727,26 @@ impl AgentCockpitApp {
                                 _ => {}
                             }
                         }
-                        if this.preview_tab == PreviewTab::NativeBrowser && this.native_browser.active.host.has_pending_updates() {
+                        let has_updates = this.preview_tab == PreviewTab::NativeBrowser
+                            && this.native_browser.active.host.has_pending_updates();
+                        if has_updates {
                             cx.notify();
                         }
-                        true
+                        let next = if (!this.window_active && !active_reader)
+                            || (!active_reader && !has_updates)
+                        {
+                            1000
+                        } else {
+                            160
+                        };
+                        Some(next)
                     })
-                    .unwrap_or(false);
-                if !keep_going {
+                    .ok()
+                    .flatten();
+                let Some(next) = next_ms else {
                     break;
-                }
+                };
+                poll_ms = next;
             }
         });
         self.native_browser_poll_task = Some(task);

@@ -73,11 +73,33 @@ mod palette_tests {
     }
 }
 
+#[derive(Clone)]
+struct QuickSearchHit {
+    tid: ThreadId,
+    title: String,
+    project: String,
+    turn_label: String,
+    snippet: String,
+}
+
+struct QuickSearchCache {
+    query: String,
+    lang: crate::i18n::UiLanguage,
+    threads_sig: u64,
+    hits: Vec<QuickSearchHit>,
+}
+
+thread_local! {
+    static QUICK_SEARCH_CACHE: std::cell::RefCell<Option<QuickSearchCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_quick_search_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query_raw = self.quick_search_input.read(cx).value().to_string();
         let query_trimmed = query_raw.trim();
         let query = query_trimmed.to_lowercase();
+        let lang = crate::i18n::current();
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let surface = modal_surface_bg(is_dark);
@@ -85,111 +107,150 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
 
-        struct Hit {
-            tid: ThreadId,
-            title: String,
-            project: String,
-            turn_label: String,
-            snippet: String,
-        }
-
-        let mut hits: Vec<Hit> = Vec::new();
-        let mut seen_fts: HashSet<(ThreadId, usize)> = HashSet::new();
-        if !query.is_empty()
-            && let Ok(fts_hits) = orchestrator_runtime::memory_db::search_threads(query_raw.trim(), 24)
-        {
-            for fh in fts_hits {
-                if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
-                    && self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed())
-                    && seen_fts.insert((tid, fh.turn_idx))
-                {
-                    hits.push(Hit {
-                        tid,
-                        title: fh.title,
-                        project: fh.project,
-                        turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                            format!("FTS5 · Turn #{} ({})", fh.turn_idx + 1, fh.role)
-                        } else {
-                            format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role)
-                        },
-                        snippet: fh.snippet,
-                    });
+        let threads_sig = {
+            let mut h: u64 = 0xcbf29ce484222325;
+            let mix = |h: &mut u64, v: u64| {
+                *h ^= v;
+                *h = h.wrapping_mul(0x100000001b3);
+            };
+            mix(&mut h, self.threads.len() as u64);
+            for th in &self.threads {
+                if !self.visible_chat(th) || th.is_trashed() {
+                    continue;
                 }
-            }
-        }
-        for th in &self.threads {
-            if !self.visible_chat(th) || th.is_trashed() { continue; }
-            let proj = th
-                .working_dir
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| th.working_dir.display().to_string());
-            if query.is_empty() {
-                let last_snip = th
-                    .turns
-                    .last()
-                    .map(|t| {
-                        let s = if t.is_user { &t.user_text } else { &t.markdown_text };
-                        s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()
-                    })
-                    .unwrap_or_else(|| crate::i18n::t("(no messages)", "(sin mensajes)").into());
-                hits.push(Hit {
-                    tid: th.id,
-                    title: th.title.clone(),
-                    project: proj,
-                    turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                        format!("{} turns", th.turns.len())
+                mix(&mut h, th.turns.len() as u64);
+                mix(&mut h, th.title.len() as u64);
+                if let Some(last) = th.turns.last() {
+                    let last_len = if last.is_user {
+                        last.user_text.len()
                     } else {
-                        format!("{} turnos", th.turns.len())
-                    },
-                    snippet: last_snip,
-                });
-                if hits.len() >= 24 {
-                    break;
-                }
-                continue;
-            }
-            if th.title.to_lowercase().contains(&query) || proj.to_lowercase().contains(&query) {
-                hits.push(Hit {
-                    tid: th.id,
-                    title: th.title.clone(),
-                    project: proj.clone(),
-                    turn_label: crate::i18n::t("Title / Project", "Título / Proyecto").into(),
-                    snippet: if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                        format!("{} turns in {}", th.turns.len(), proj)
-                    } else {
-                        format!("{} turnos en {}", th.turns.len(), proj)
-                    },
-                });
-            }
-            for (ix, turn) in th.turns.iter().enumerate() {
-                let hay = if turn.is_user { &turn.user_text } else { &turn.markdown_text };
-                if let Some(snip) = extract_search_snippet(hay, query_trimmed) {
-                    let who = if turn.is_user {
-                        crate::i18n::t("You", "Tú")
-                    } else {
-                        turn.model_label.as_str()
+                        last.markdown_text.len()
                     };
-                    hits.push(Hit {
-                        tid: th.id,
-                        title: th.title.clone(),
-                        project: proj.clone(),
-                        turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                            format!("Turn #{} ({who})", ix + 1)
-                        } else {
-                            format!("Turno #{} ({who})", ix + 1)
-                        },
-                        snippet: snip,
-                    });
-                    if hits.len() >= 40 {
-                        break;
+                    mix(&mut h, last.id as u64);
+                    mix(&mut h, last_len as u64);
+                }
+            }
+            h
+        };
+
+        let cached_hits = QUICK_SEARCH_CACHE.with(|cell| {
+            let guard = cell.borrow();
+            guard
+                .as_ref()
+                .filter(|c| c.query == query_trimmed && c.lang == lang && c.threads_sig == threads_sig)
+                .map(|c| c.hits.clone())
+        });
+
+        let hits: Vec<QuickSearchHit> = if let Some(cached) = cached_hits {
+            cached
+        } else {
+            let mut hits: Vec<QuickSearchHit> = Vec::new();
+            let mut seen_fts: HashSet<(ThreadId, usize)> = HashSet::new();
+            if !query.is_empty()
+                && let Ok(fts_hits) = orchestrator_runtime::memory_db::search_threads(query_trimmed, 24)
+            {
+                for fh in fts_hits {
+                    if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
+                        && self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed())
+                        && seen_fts.insert((tid, fh.turn_idx))
+                    {
+                        hits.push(QuickSearchHit {
+                            tid,
+                            title: fh.title,
+                            project: fh.project,
+                            turn_label: if lang == crate::i18n::UiLanguage::En {
+                                format!("FTS5 · Turn #{} ({})", fh.turn_idx + 1, fh.role)
+                            } else {
+                                format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role)
+                            },
+                            snippet: fh.snippet,
+                        });
                     }
                 }
             }
-            if hits.len() >= 40 {
-                break;
+            for th in &self.threads {
+                if !self.visible_chat(th) || th.is_trashed() { continue; }
+                let proj = th
+                    .working_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| th.working_dir.display().to_string());
+                if query.is_empty() {
+                    let last_snip = th
+                        .turns
+                        .last()
+                        .map(|t| {
+                            let s = if t.is_user { &t.user_text } else { &t.markdown_text };
+                            s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()
+                        })
+                        .unwrap_or_else(|| crate::i18n::t("(no messages)", "(sin mensajes)").into());
+                    hits.push(QuickSearchHit {
+                        tid: th.id,
+                        title: th.title.clone(),
+                        project: proj,
+                        turn_label: if lang == crate::i18n::UiLanguage::En {
+                            format!("{} turns", th.turns.len())
+                        } else {
+                            format!("{} turnos", th.turns.len())
+                        },
+                        snippet: last_snip,
+                    });
+                    if hits.len() >= 24 {
+                        break;
+                    }
+                    continue;
+                }
+                if th.title.to_lowercase().contains(&query) || proj.to_lowercase().contains(&query) {
+                    hits.push(QuickSearchHit {
+                        tid: th.id,
+                        title: th.title.clone(),
+                        project: proj.clone(),
+                        turn_label: crate::i18n::t("Title / Project", "Título / Proyecto").into(),
+                        snippet: if lang == crate::i18n::UiLanguage::En {
+                            format!("{} turns in {}", th.turns.len(), proj)
+                        } else {
+                            format!("{} turnos en {}", th.turns.len(), proj)
+                        },
+                    });
+                }
+                for (ix, turn) in th.turns.iter().enumerate() {
+                    let hay = if turn.is_user { &turn.user_text } else { &turn.markdown_text };
+                    if let Some(snip) = extract_search_snippet(hay, query_trimmed) {
+                        let who = if turn.is_user {
+                            crate::i18n::t("You", "Tú")
+                        } else {
+                            turn.model_label.as_str()
+                        };
+                        hits.push(QuickSearchHit {
+                            tid: th.id,
+                            title: th.title.clone(),
+                            project: proj.clone(),
+                            turn_label: if lang == crate::i18n::UiLanguage::En {
+                                format!("Turn #{} ({who})", ix + 1)
+                            } else {
+                                format!("Turno #{} ({who})", ix + 1)
+                            },
+                            snippet: snip,
+                        });
+                        if hits.len() >= 40 {
+                            break;
+                        }
+                    }
+                }
+                if hits.len() >= 40 {
+                    break;
+                }
             }
-        }
+            QUICK_SEARCH_CACHE.with(|cell| {
+                *cell.borrow_mut() = Some(QuickSearchCache {
+                    query: query_trimmed.to_string(),
+                    lang,
+                    threads_sig,
+                    hits: hits.clone(),
+                });
+            });
+            hits
+        };
 
         v_flex()
             .w_full()

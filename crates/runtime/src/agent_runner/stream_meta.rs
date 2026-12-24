@@ -2,14 +2,25 @@
 
 use orchestrator_core::AgentKind;
 
-/// Devuelve `Some(ok)` cuando una línea `stream-json` corresponde al evento terminal del turno
-/// (`agy` `event:"result"`, `claude` `type:"result"`, `codex` `turn.*`).
-pub(super) fn terminal_headless_result_ok(kind: AgentKind, raw_line: &str) -> Option<bool> {
-    let trimmed = raw_line.trim();
+/// Comprobación rápida sin parseo JSON para saber si una línea puede ser un evento terminal.
+pub(super) fn line_may_be_terminal_result(kind: AgentKind, trimmed: &str) -> bool {
     if !trimmed.starts_with('{') {
-        return None;
+        return false;
     }
-    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    match kind {
+        AgentKind::Antigravity | AgentKind::ClaudeCode => trimmed.contains("\"result\""),
+        AgentKind::CodexCli => {
+            trimmed.contains("\"turn.completed\"") || trimmed.contains("\"turn.failed\"")
+        }
+        AgentKind::OpenCode => false,
+    }
+}
+
+/// Evalúa si un `serde_json::Value` ya parseado corresponde al evento terminal del turno.
+pub(super) fn terminal_headless_result_ok_value(
+    kind: AgentKind,
+    value: &serde_json::Value,
+) -> Option<bool> {
     match kind {
         AgentKind::Antigravity => {
             if value.get("event").and_then(|v| v.as_str()) == Some("result") {
@@ -54,6 +65,17 @@ pub(super) fn terminal_headless_result_ok(kind: AgentKind, raw_line: &str) -> Op
         },
         AgentKind::OpenCode => None,
     }
+}
+
+/// Devuelve `Some(ok)` cuando una línea `stream-json` corresponde al evento terminal del turno
+/// (`agy` `event:"result"`, `claude` `type:"result"`, `codex` `turn.*`).
+pub(super) fn terminal_headless_result_ok(kind: AgentKind, raw_line: &str) -> Option<bool> {
+    let trimmed = raw_line.trim();
+    if !line_may_be_terminal_result(kind, trimmed) {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    terminal_headless_result_ok_value(kind, &value)
 }
 
 pub(crate) fn is_capture_media_path(path: &str) -> bool {
@@ -103,14 +125,36 @@ pub(super) fn extract_media_paths_from_text(text: &str) -> Vec<String> {
     found
 }
 
-pub(super) fn extract_media_paths_from_stream_line(raw_line: &str) -> Vec<String> {
-    let trimmed = raw_line.trim();
-    if !trimmed.starts_with('{') {
-        return Vec::new();
+fn contains_media_ext_ascii(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'.' {
+            continue;
+        }
+        let rest = &bytes[i + 1..];
+        if rest.len() >= 3
+            && (rest[..3].eq_ignore_ascii_case(b"png") || rest[..3].eq_ignore_ascii_case(b"jpg"))
+        {
+            return true;
+        }
+        if rest.len() >= 4
+            && (rest[..4].eq_ignore_ascii_case(b"jpeg") || rest[..4].eq_ignore_ascii_case(b"webp"))
+        {
+            return true;
+        }
     }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        return Vec::new();
-    };
+    false
+}
+
+/// Comprobación rápida sin parseo JSON para saber si una línea puede contener rutas multimedia
+/// en `/step_update/tool_info/...` o `/result/response`.
+pub(super) fn line_may_have_media(trimmed: &str) -> bool {
+    trimmed.starts_with('{')
+        && (trimmed.contains("\"step_update\"") || trimmed.contains("\"result\""))
+        && contains_media_ext_ascii(trimmed)
+}
+
+pub(super) fn extract_media_paths_from_stream_value(val: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     let mut collect_str = |s: &str, cap: usize| {
         for p in extract_media_paths_from_text(s) {
@@ -164,4 +208,16 @@ pub(super) fn extract_media_paths_from_stream_line(raw_line: &str) -> Vec<String
         collect_str(s, 12);
     }
     out
+}
+
+#[allow(dead_code)]
+pub(super) fn extract_media_paths_from_stream_line(raw_line: &str) -> Vec<String> {
+    let trimmed = raw_line.trim();
+    if !line_may_have_media(trimmed) {
+        return Vec::new();
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    extract_media_paths_from_stream_value(&val)
 }

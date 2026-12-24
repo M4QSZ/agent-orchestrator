@@ -126,11 +126,14 @@ impl AgentCockpitApp {
             .rev()
             .map(|t| {
                 let text = if t.is_user {
-                    t.user_text.clone()
+                    clip_chars(&t.user_text, 1400)
                 } else if !t.markdown_text.is_empty() {
-                    t.markdown_text.clone()
+                    clip_chars(&t.markdown_text, 1400)
                 } else {
-                    t.error_text.clone().unwrap_or_default()
+                    t.error_text
+                        .as_deref()
+                        .map(|e| clip_chars(e, 1400))
+                        .unwrap_or_default()
                 };
                 let label = if t.is_user {
                     crate::i18n::t("You", "Tú").to_string()
@@ -238,7 +241,7 @@ impl AgentCockpitApp {
                                         div()
                                             .text_xs()
                                             .whitespace_normal()
-                                            .child(clip_chars(&body, 1400)),
+                                            .child(body),
                                     )
                             })),
                     ),

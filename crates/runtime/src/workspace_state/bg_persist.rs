@@ -30,6 +30,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                 let mut thread_turn_cache: std::collections::HashMap<String, (usize, u64)> =
                     std::collections::HashMap::new();
                 let mut persistent_db = PersistentWorkspaceDb::new();
+                let mut index_backup_cache = super::backups::IndexBackupCache::default();
                 let mut last_index_hash: Option<u64> = None;
                 let mut last_durable_flush = std::time::Instant::now();
                 let mut last_peer_mirror = std::time::Instant::now()
@@ -151,6 +152,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             durable,
                             Some(&mut thread_turn_cache),
                             Some(&mut persistent_db),
+                            Some(&mut index_backup_cache),
                             edit.as_ref().map(|(id, _)| id.as_str()),
                         );
                         if durable {

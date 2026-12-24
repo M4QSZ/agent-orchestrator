@@ -2,13 +2,149 @@
 
 use crate::readability::ui_px;
 use super::*;
-use orchestrator_runtime::code_intel::{HighlightState, TokenKind, highlight_code_line_stateful};
+use orchestrator_runtime::code_intel::{
+    HighlightSpan, HighlightState, TokenKind, highlight_code_line_stateful,
+};
 
-fn render_syntax_diff_line(
+#[inline]
+fn strip_diff_sigil(raw_line: &str, kind: u8) -> (&'static str, &str) {
+    match raw_line.chars().next() {
+        Some('+') if kind == 1 => ("+", &raw_line[1..]),
+        Some('-') if kind == 2 => ("-", &raw_line[1..]),
+        Some(' ') if kind == 0 => (" ", &raw_line[1..]),
+        _ => ("", raw_line),
+    }
+}
+
+struct CachedUnifiedHighlights {
+    key: u64,
+    spans: std::sync::Arc<Vec<Vec<HighlightSpan>>>,
+}
+
+struct CachedSplitHighlights {
+    key: u64,
+    spans: std::sync::Arc<Vec<(Option<Vec<HighlightSpan>>, Option<Vec<HighlightSpan>>)>>,
+}
+
+thread_local! {
+    static DIFF_UNIFIED_HL_CACHE: std::cell::RefCell<Option<CachedUnifiedHighlights>> =
+        const { std::cell::RefCell::new(None) };
+    static DIFF_SPLIT_HL_CACHE: std::cell::RefCell<Option<CachedSplitHighlights>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn diff_lines_cache_key(file_path: &str, lines: &[ParsedDiffLine]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mix_bytes = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    let mix_u64 = |h: &mut u64, v: u64| mix_bytes(h, &v.to_le_bytes());
+    mix_bytes(&mut h, file_path.as_bytes());
+    mix_u64(&mut h, lines.len() as u64);
+    for pl in lines {
+        mix_bytes(&mut h, &[pl.kind]);
+        mix_u64(&mut h, pl.line_no.unwrap_or(usize::MAX) as u64);
+        mix_u64(&mut h, pl.text.len() as u64);
+        mix_bytes(&mut h, pl.text.as_bytes());
+    }
+    h
+}
+
+fn cached_unified_diff_highlights(
     file_path: &str,
+    all_lines: &[ParsedDiffLine],
+) -> std::sync::Arc<Vec<Vec<HighlightSpan>>> {
+    let key = diff_lines_cache_key(file_path, all_lines);
+    if let Some(hit) = DIFF_UNIFIED_HL_CACHE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .filter(|c| c.key == key && c.spans.len() == all_lines.len())
+            .map(|c| std::sync::Arc::clone(&c.spans))
+    }) {
+        return hit;
+    }
+    let mut hl_old = HighlightState::Normal;
+    let mut hl_new = HighlightState::Normal;
+    let mut out = Vec::with_capacity(all_lines.len());
+    for pl in all_lines {
+        if pl.kind == 3 {
+            hl_old = HighlightState::Normal;
+            hl_new = HighlightState::Normal;
+            out.push(Vec::new());
+            continue;
+        }
+        let hl_state = match pl.kind {
+            2 => &mut hl_old,
+            1 => &mut hl_new,
+            _ => {
+                hl_old = hl_new;
+                &mut hl_new
+            }
+        };
+        let (_, code_body) = strip_diff_sigil(&pl.text, pl.kind);
+        out.push(highlight_code_line_stateful(file_path, code_body, hl_state));
+    }
+    let spans = std::sync::Arc::new(out);
+    DIFF_UNIFIED_HL_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(CachedUnifiedHighlights {
+            key,
+            spans: std::sync::Arc::clone(&spans),
+        });
+    });
+    spans
+}
+
+fn cached_split_diff_highlights(
+    file_path: &str,
+    all_lines: &[ParsedDiffLine],
+    pairs: &[(Option<(Option<usize>, String, u8)>, Option<(Option<usize>, String, u8)>)],
+) -> std::sync::Arc<Vec<(Option<Vec<HighlightSpan>>, Option<Vec<HighlightSpan>>)>> {
+    let key = diff_lines_cache_key(file_path, all_lines);
+    if let Some(hit) = DIFF_SPLIT_HL_CACHE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .filter(|c| c.key == key && c.spans.len() == pairs.len())
+            .map(|c| std::sync::Arc::clone(&c.spans))
+    }) {
+        return hit;
+    }
+    let mut hl_left = HighlightState::Normal;
+    let mut hl_right = HighlightState::Normal;
+    let mut out = Vec::with_capacity(pairs.len());
+    for (left, right) in pairs {
+        if left.as_ref().is_some_and(|(_, _, k)| *k == 3) {
+            hl_left = HighlightState::Normal;
+            hl_right = HighlightState::Normal;
+            out.push((None, None));
+            continue;
+        }
+        let l_spans = left.as_ref().map(|(_, t, k)| {
+            let (_, code_body) = strip_diff_sigil(t, *k);
+            highlight_code_line_stateful(file_path, code_body, &mut hl_left)
+        });
+        let r_spans = right.as_ref().map(|(_, t, k)| {
+            let (_, code_body) = strip_diff_sigil(t, *k);
+            highlight_code_line_stateful(file_path, code_body, &mut hl_right)
+        });
+        out.push((l_spans, r_spans));
+    }
+    let spans = std::sync::Arc::new(out);
+    DIFF_SPLIT_HL_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(CachedSplitHighlights {
+            key,
+            spans: std::sync::Arc::clone(&spans),
+        });
+    });
+    spans
+}
+
+fn render_syntax_diff_line_cached(
     raw_line: &str,
     kind: u8,
-    state: &mut HighlightState,
+    spans: &[HighlightSpan],
     is_dark: bool,
     high_contrast: bool,
     add_col: gpui::Hsla,
@@ -19,7 +155,6 @@ fn render_syntax_diff_line(
     font_px: f32,
 ) -> gpui::AnyElement {
     if kind == 3 {
-        *state = HighlightState::Normal;
         return div()
             .flex_1()
             .min_w_0()
@@ -30,12 +165,7 @@ fn render_syntax_diff_line(
             .child(raw_line.to_string())
             .into_any_element();
     }
-    let (sigil, code_body) = match raw_line.chars().next() {
-        Some('+') if kind == 1 => ("+", &raw_line[1..]),
-        Some('-') if kind == 2 => ("-", &raw_line[1..]),
-        Some(' ') if kind == 0 => (" ", &raw_line[1..]),
-        _ => ("", raw_line),
-    };
+    let (sigil, _) = strip_diff_sigil(raw_line, kind);
     let sigil_col = match kind {
         1 => add_col,
         2 => del_col,
@@ -77,7 +207,6 @@ fn render_syntax_diff_line(
             TokenKind::Operator => gpui::rgb_to_hsla(if is_dark { rgb(0x94a3b8) } else { rgb(0x475569) }),
         }
     };
-    let spans = highlight_code_line_stateful(file_path, code_body, state);
     h_flex()
         .flex_1()
         .min_w_0()
@@ -95,7 +224,7 @@ fn render_syntax_diff_line(
                     .child(sigil),
             )
         })
-        .children(spans.into_iter().map(|sp| div().text_color(token_color(sp.kind)).child(sp.text)))
+        .children(spans.iter().map(|sp| div().text_color(token_color(sp.kind)).child(sp.text.clone())))
         .into_any_element()
 }
 
@@ -125,6 +254,12 @@ impl AgentCockpitApp {
         let add_row_bg = crate::theme::rgba_with_alpha(pal.ok_hex, row_tint_a);
         let del_row_bg = crate::theme::rgba_with_alpha(pal.err_hex, row_tint_a);
         let comment_count = self.diff_line_comments.len();
+        let mut line_comment_counts: HashMap<usize, usize> = HashMap::new();
+        for (cf, cl, _) in &self.diff_line_comments {
+            if cf == &sel_for_lines {
+                *line_comment_counts.entry(*cl).or_insert(0) += 1;
+            }
+        }
         v_flex()
             .w_full()
             .gap_0p5()
@@ -133,8 +268,7 @@ impl AgentCockpitApp {
                                     })
                                     .when(!file_loading && !self.diff_split_view, |box_v| {
                                         let all_lines = &self.diff_selected_lines;
-                                        let mut hl_old = HighlightState::Normal;
-                                        let mut hl_new = HighlightState::Normal;
+                                        let unified_spans = cached_unified_diff_highlights(&sel_for_lines, all_lines);
                                         box_v.children(all_lines.iter().enumerate().map(|(l_ix, pl)| {
                                             let line_no = pl.line_no;
                                             let row_bg = match pl.kind {
@@ -142,44 +276,20 @@ impl AgentCockpitApp {
                                                 2 => Some(del_row_bg),
                                                 _ => None,
                                             };
-                                            let hl_state = match pl.kind {
-                                                3 => {
-                                                    hl_old = HighlightState::Normal;
-                                                    hl_new = HighlightState::Normal;
-                                                    &mut hl_new
-                                                }
-                                                2 => &mut hl_old,
-                                                1 => &mut hl_new,
-                                                _ => {
-                                                    hl_old = hl_new;
-                                                    &mut hl_new
-                                                }
-                                            };
                                             let fname = sel_for_lines.clone();
                                             let snip = pl.text.clone();
                                             let is_hunk = pl.kind == 3 && pl.text.trim_start().starts_with("@@");
-                                            let hunk_payload: Option<(String, String, Vec<String>, PathBuf)> = if is_hunk {
-                                                let body: Vec<String> = all_lines[l_ix + 1..]
-                                                    .iter()
-                                                    .take_while(|x| x.kind != 3 && !x.text.starts_with("diff --git "))
-                                                    .map(|x| x.text.clone())
-                                                    .collect();
-                                                Some((fname.clone(), pl.text.clone(), body, ws_for_sel.clone()))
-                                            } else {
-                                                None
-                                            };
                                             let is_targeted = line_no.is_some()
                                                 && active_target
                                                     .as_ref()
                                                     .is_some_and(|(f, ln, _)| f == &fname && Some(*ln) == line_no);
                                             let line_note_count = line_no
-                                                .map(|ln| {
-                                                    self.diff_line_comments
-                                                        .iter()
-                                                        .filter(|(cf, cl, _)| cf == &fname && *cl == ln)
-                                                        .count()
-                                                })
+                                                .and_then(|ln| line_comment_counts.get(&ln).copied())
                                                 .unwrap_or(0);
+                                            let spans = unified_spans
+                                                .get(l_ix)
+                                                .map(Vec::as_slice)
+                                                .unwrap_or(&[]);
                                             h_flex()
                                                 .id(("diff-line-row", l_ix))
                                                 .w_full()
@@ -211,11 +321,10 @@ impl AgentCockpitApp {
                                                         .text_color(muted)
                                                         .child(line_no.map(|n| format!("{n}")).unwrap_or_default()),
                                                 )
-                                                .child(render_syntax_diff_line(
-                                                    &sel_for_lines,
+                                                .child(render_syntax_diff_line_cached(
                                                     &pl.text,
                                                     pl.kind,
-                                                    hl_state,
+                                                    spans,
                                                     is_dark,
                                                     hc_mode,
                                                     add_col,
@@ -238,7 +347,9 @@ impl AgentCockpitApp {
                                                             .child(format!("{}×{line_note_count}", crate::i18n::t("note", "nota"))),
                                                     )
                                                 })
-                                                .when_some(hunk_payload, |row, (h_file, h_hdr, h_body, h_root)| {
+                                                .when(is_hunk, |row| {
+                                                    let h_file = sel_for_lines.clone();
+                                                    let h_root = ws_for_sel.clone();
                                                     row.child(
                                                         Button::new(("diff-discard-hunk", l_ix))
                                                             .xsmall()
@@ -250,9 +361,22 @@ impl AgentCockpitApp {
                                                             ))
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
+                                                                let Some(hdr) = this
+                                                                    .diff_selected_lines
+                                                                    .get(l_ix)
+                                                                    .map(|p| p.text.clone())
+                                                                else {
+                                                                    return;
+                                                                };
+                                                                let body: Vec<String> = this
+                                                                    .diff_selected_lines
+                                                                    .get(l_ix + 1..)
+                                                                    .unwrap_or(&[])
+                                                                    .iter()
+                                                                    .take_while(|x| x.kind != 3 && !x.text.starts_with("diff --git "))
+                                                                    .map(|x| x.text.clone())
+                                                                    .collect();
                                                                 let f = h_file.clone();
-                                                                let hdr = h_hdr.clone();
-                                                                let body = h_body.clone();
                                                                 let root = h_root.clone();
                                                                 this.diff_status_note = Some(crate::i18n::t("Discarding hunk…", "Descartando bloque…").into());
                                                                 cx.notify();
@@ -333,13 +457,10 @@ impl AgentCockpitApp {
                                         }
                                         let del_bg = del_row_bg;
                                         let add_bg = add_row_bg;
-                                        let mut hl_left = HighlightState::Normal;
-                                        let mut hl_right = HighlightState::Normal;
+                                        let split_spans = cached_split_diff_highlights(&sel_for_lines, lines_ref, &pairs);
                                         box_v.children(pairs.into_iter().enumerate().map(|(p_ix, (left, right))| {
                                             let is_hunk = left.as_ref().is_some_and(|(_, _, k)| *k == 3);
                                             if is_hunk {
-                                                hl_left = HighlightState::Normal;
-                                                hl_right = HighlightState::Normal;
                                                 let txt = left.map(|(_, t, _)| t).unwrap_or_default();
                                                 return div()
                                                     .w_full()
@@ -351,6 +472,10 @@ impl AgentCockpitApp {
                                                     .child(txt)
                                                     .into_any_element();
                                             }
+                                            let (l_spans, r_spans) = split_spans
+                                                .get(p_ix)
+                                                .map(|(l, r)| (l.as_deref().unwrap_or(&[]), r.as_deref().unwrap_or(&[])))
+                                                .unwrap_or((&[], &[]));
                                             let r_ln = right.as_ref().and_then(|(ln, _, _)| *ln);
                                             let r_txt = right.as_ref().map(|(_, t, _)| t.clone()).unwrap_or_default();
                                             let fname = sel_for_lines.clone();
@@ -378,7 +503,7 @@ impl AgentCockpitApp {
                                                         .rounded(crate::theme::radius::micro())
                                                         .when(left.as_ref().is_some_and(|(_, _, k)| *k == 2), |d| d.bg(del_bg))
                                                 .child(match left {
-                                                    Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_left, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
+                                                    Some((_, t, k)) => render_syntax_diff_line_cached(&t, k, l_spans, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
                                                     None => div().into_any_element(),
                                                 }),
                                         )
@@ -391,7 +516,7 @@ impl AgentCockpitApp {
                                                 .rounded(crate::theme::radius::micro())
                                                 .when(right.as_ref().is_some_and(|(_, _, k)| *k == 1), |d| d.bg(add_bg))
                                                 .child(match right {
-                                                    Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_right, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
+                                                    Some((_, t, k)) => render_syntax_diff_line_cached(&t, k, r_spans, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
                                                     None => div().into_any_element(),
                                                 }),
                                                 )

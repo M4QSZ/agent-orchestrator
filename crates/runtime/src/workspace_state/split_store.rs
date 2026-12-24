@@ -7,9 +7,9 @@ use chrono::Utc;
 use crate::skills::app_data_dir;
 
 use super::backups::{
-    ensure_session_jsonl_backup_exists, move_session_to_trash, read_session_jsonl_safe,
-    reconstruct_thread_from_turns, rotate_index_backups, rotate_session_jsonl_backup,
-    serialize_turns_jsonl,
+    IndexBackupCache, ensure_session_jsonl_backup_exists, move_session_to_trash,
+    read_session_jsonl_safe, reconstruct_thread_from_turns, rotate_index_backups_cached,
+    rotate_session_jsonl_backup, serialize_turns_jsonl,
 };
 use super::io::{
     atomic_write_bytes_inner, backups_dir_in, compact_cow, hash_turns, load_workspace_state_from,
@@ -50,12 +50,14 @@ pub(super) fn save_split_with_edit(
         durable,
         thread_cache,
         None,
+        None,
         edited,
     )
 }
 
 /// Persiste un `SavedWorkspaceState` ya compactado pasando `turn_hashes` precomputados y
 /// reutilizando opcionalmente una conexión SQLite persistente (sin clonar `state`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn save_split_precompacted(
     base_dir: &Path,
     state: &SavedWorkspaceState,
@@ -63,6 +65,7 @@ pub(super) fn save_split_precompacted(
     durable: bool,
     thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
     persistent_db: Option<&mut PersistentWorkspaceDb>,
+    mut index_cache: Option<&mut IndexBackupCache>,
     edited: Option<&str>,
 ) -> Result<(), String> {
     use std::io::Write as _;
@@ -156,7 +159,7 @@ pub(super) fn save_split_precompacted(
                     if ok
                         && f.write_all(&append_buf).is_ok()
                         && f.flush().is_ok()
-                        && f.sync_all().is_ok()
+                        && (!durable || f.sync_all().is_ok())
                     {
                         if let Some(m) = cache_ref.as_deref_mut() {
                             m.insert(thread.id.clone(), (new_len, full_hash));
@@ -167,22 +170,31 @@ pub(super) fn save_split_precompacted(
             }
         }
 
-        // Reescritura completa duradera con respaldo `.jsonl.bak` y guardia anti-borrado.
+        // Reescritura completa con respaldo `.jsonl.bak` y guardia anti-borrado.
         let buf = serialize_turns_jsonl(&thread.turns);
-        if rotate_session_jsonl_backup(base_dir, &thread.id, &buf, new_len, true) {
-            atomic_write_bytes_inner(&spath, &buf, true)?;
+        if rotate_session_jsonl_backup(base_dir, &thread.id, &buf, new_len, durable) {
+            atomic_write_bytes_inner(&spath, &buf, durable)?;
             if let Some(m) = cache_ref.as_deref_mut() {
                 m.insert(thread.id.clone(), (new_len, full_hash));
             }
         }
     }
 
-    // Escribir el índice ligero `workspace_index.json` siempre con `sync_all` anti-apagón
+    // Escribir el índice ligero `workspace_index.json` respetando el flag `durable`
     // sin clonar `state` ni mutar `turns`.
     let index_bytes = serialize_workspace_index_bytes(state)?;
-    let _ = durable;
-    rotate_index_backups(base_dir, &index_bytes, state.threads.len(), true);
-    atomic_write_bytes_inner(&base_dir.join("workspace_index.json"), &index_bytes, true)?;
+    rotate_index_backups_cached(
+        base_dir,
+        &index_bytes,
+        state.threads.len(),
+        durable,
+        index_cache.as_deref_mut(),
+    );
+    atomic_write_bytes_inner(&base_dir.join("workspace_index.json"), &index_bytes, durable)?;
+    if let Some(c) = index_cache {
+        c.last_bytes = Some(index_bytes);
+        c.last_thread_count = Some(state.threads.len());
+    }
 
     // Mover sesiones no referenciadas a `sessions/trash/` para evitar pérdida permanente.
     if let Ok(rd) = std::fs::read_dir(&sdir) {

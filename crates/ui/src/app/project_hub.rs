@@ -43,6 +43,172 @@ use orchestrator_runtime::project_config::{
     ProjectCloudLink, ProjectConfig, load_project_config, save_project_config,
 };
 
+const PROJECT_UI_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(4);
+const PROJECT_UI_CACHE_MAX_ENTRIES: usize = 64;
+
+#[derive(Default)]
+struct ProjectUiCache {
+    configs: HashMap<PathBuf, (std::time::Instant, ProjectConfig)>,
+    learned_rules: HashMap<PathBuf, (std::time::Instant, Vec<String>)>,
+    memories: HashMap<String, (std::time::Instant, Vec<memory_db::MemoryEntry>)>,
+    hooks_state: HashMap<PathBuf, (std::time::Instant, orchestrator_runtime::hooks::TrustStatus, bool)>,
+}
+
+thread_local! {
+    static PROJECT_UI_CACHE: std::cell::RefCell<ProjectUiCache> =
+        std::cell::RefCell::new(ProjectUiCache::default());
+}
+
+pub(super) fn cached_project_config(dir: &Path) -> ProjectConfig {
+    let now = std::time::Instant::now();
+    if let Some(hit) = PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow()
+            .configs
+            .get(dir)
+            .filter(|(ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL)
+            .map(|(_, cfg)| cfg.clone())
+    }) {
+        return hit;
+    }
+    let fresh = load_project_config(dir);
+    PROJECT_UI_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.configs.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+            cache.configs.retain(|_, (ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL);
+            if cache.configs.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+                cache.configs.clear();
+            }
+        }
+        cache.configs.insert(dir.to_path_buf(), (now, fresh.clone()));
+    });
+    fresh
+}
+
+pub(super) fn invalidate_project_config_cache(dir: &Path) {
+    PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow_mut().configs.remove(dir);
+    });
+}
+
+pub(super) fn cached_project_learned_rules(dir: &Path) -> Vec<String> {
+    let now = std::time::Instant::now();
+    if let Some(hit) = PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow()
+            .learned_rules
+            .get(dir)
+            .filter(|(ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL)
+            .map(|(_, rules)| rules.clone())
+    }) {
+        return hit;
+    }
+    let fresh = orchestrator_runtime::pinned_rules::load_project_learned_rules(dir);
+    PROJECT_UI_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.learned_rules.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+            cache
+                .learned_rules
+                .retain(|_, (ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL);
+            if cache.learned_rules.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+                cache.learned_rules.clear();
+            }
+        }
+        cache.learned_rules.insert(dir.to_path_buf(), (now, fresh.clone()));
+    });
+    fresh
+}
+
+pub(super) fn invalidate_project_learned_rules_cache(dir: &Path) {
+    PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow_mut().learned_rules.remove(dir);
+    });
+}
+
+pub(super) fn cached_project_memories(scope: &str) -> Vec<memory_db::MemoryEntry> {
+    let now = std::time::Instant::now();
+    if let Some(hit) = PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow()
+            .memories
+            .get(scope)
+            .filter(|(ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL)
+            .map(|(_, mems)| mems.clone())
+    }) {
+        return hit;
+    }
+    let fresh: Vec<memory_db::MemoryEntry> = memory_db::list_memories(Some(scope), 30)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| {
+            m.scope == scope
+                && !m.category.eq_ignore_ascii_case("rule")
+                && !m.category.eq_ignore_ascii_case("rules")
+                && !m.category.eq_ignore_ascii_case("pinned_rule")
+        })
+        .collect();
+    PROJECT_UI_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.memories.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+            cache
+                .memories
+                .retain(|_, (ts, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL);
+            if cache.memories.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+                cache.memories.clear();
+            }
+        }
+        cache.memories.insert(scope.to_string(), (now, fresh.clone()));
+    });
+    fresh
+}
+
+pub(super) fn invalidate_project_memories_cache(scope: Option<&str>) {
+    PROJECT_UI_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        match scope {
+            Some(s) => {
+                cache.memories.remove(s);
+            }
+            None => cache.memories.clear(),
+        }
+    });
+}
+
+pub(super) fn cached_workspace_hooks_state(
+    dir: &Path,
+) -> (orchestrator_runtime::hooks::TrustStatus, bool) {
+    let now = std::time::Instant::now();
+    if let Some(hit) = PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow()
+            .hooks_state
+            .get(dir)
+            .filter(|(ts, _, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL)
+            .map(|(_, trust, has_hooks)| (trust.clone(), *has_hooks))
+    }) {
+        return hit;
+    }
+    let trust = orchestrator_runtime::hooks::check_workspace_trust(dir);
+    let has_hooks = orchestrator_runtime::hooks::workspace_has_executable_hooks(dir);
+    PROJECT_UI_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.hooks_state.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+            cache
+                .hooks_state
+                .retain(|_, (ts, _, _)| now.duration_since(*ts) < PROJECT_UI_CACHE_TTL);
+            if cache.hooks_state.len() >= PROJECT_UI_CACHE_MAX_ENTRIES {
+                cache.hooks_state.clear();
+            }
+        }
+        cache
+            .hooks_state
+            .insert(dir.to_path_buf(), (now, trust.clone(), has_hooks));
+    });
+    (trust, has_hooks)
+}
+
+pub(super) fn invalidate_workspace_hooks_cache(dir: &Path) {
+    PROJECT_UI_CACHE.with(|cell| {
+        cell.borrow_mut().hooks_state.remove(dir);
+    });
+}
+
 #[derive(Debug, Clone)]
 pub(in crate::app) struct ProjectFileItem {
     pub(in crate::app) name: String,
@@ -223,7 +389,11 @@ impl AgentCockpitApp {
         } else {
             self.reveal_project_in_sidebar(&dir);
         }
-        let cfg = load_project_config(&dir);
+        invalidate_project_config_cache(&dir);
+        invalidate_project_learned_rules_cache(&dir);
+        let mem_scope_open = memory_db::normalize_project_scope(&dir);
+        invalidate_project_memories_cache(Some(&mem_scope_open));
+        let cfg = cached_project_config(&dir);
         if cfg.pinned {
             self.pinned_projects.insert(dir.clone());
         } else {
@@ -294,6 +464,7 @@ impl AgentCockpitApp {
         f(&mut cfg);
         match save_project_config(dir, &cfg) {
             Ok(()) => {
+                invalidate_project_config_cache(dir);
                 if cfg.pinned {
                     self.pinned_projects.insert(dir.to_path_buf());
                 } else {
@@ -387,6 +558,7 @@ impl AgentCockpitApp {
         let title: String = raw.chars().take(64).collect();
         match memory_db::remember(&scope, "project", &title, &raw, "project-hub") {
             Ok(_) => {
+                invalidate_project_memories_cache(Some(&scope));
                 self.project_hub_memory_input
                     .update(cx, |i, cx| i.set_value(String::new(), window, cx));
                 self.attach_notice = None;
@@ -466,7 +638,7 @@ impl AgentCockpitApp {
             .map(|n| n.to_string_lossy().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| dir.display().to_string());
-        let cfg = load_project_config(&dir);
+        let cfg = cached_project_config(&dir);
         let cloud_drive_provider = detect_cloud_drive_provider(&dir);
 
         // Threads belonging to this project (pinned first, then recent).
@@ -500,18 +672,8 @@ impl AgentCockpitApp {
 
         // Memory & learned rules for this project (strictly separated: never mix rules into Memory).
         let mem_scope = memory_db::normalize_project_scope(&dir);
-        let project_memories: Vec<memory_db::MemoryEntry> = memory_db::list_memories(Some(&mem_scope), 30)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| {
-                m.scope == mem_scope
-                    && !m.category.eq_ignore_ascii_case("rule")
-                    && !m.category.eq_ignore_ascii_case("rules")
-                    && !m.category.eq_ignore_ascii_case("pinned_rule")
-            })
-            .collect();
-        let learned_rules =
-            orchestrator_runtime::pinned_rules::load_project_learned_rules(&dir);
+        let project_memories = cached_project_memories(&mem_scope);
+        let learned_rules = cached_project_learned_rules(&dir);
 
         // Cached local files for this project.
         let cached_files: &[ProjectFileItem] = if self.project_hub_cached_files.0.as_ref() == Some(&dir) {
@@ -1682,6 +1844,7 @@ impl AgentCockpitApp {
                                                 .tooltip(crate::i18n::tr(lang, "Forget", "Olvidar"))
                                                 .on_click(cx.listener(move |_this, _, _, cx| {
                                                     let _ = memory_db::forget(mem_id);
+                                                    invalidate_project_memories_cache(None);
                                                     cx.notify();
                                                 })),
                                         )
