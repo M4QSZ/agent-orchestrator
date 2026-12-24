@@ -7,6 +7,22 @@
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(tool) = args
+        .first()
+        .and_then(|arg0| std::path::Path::new(arg0).file_stem())
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|stem| {
+            orchestrator_runtime::cli_filter::SHIMMED_CLI_TOOLS.contains(&stem.as_str())
+        })
+    {
+        let mut forward = Vec::with_capacity(args.len());
+        forward.push(tool);
+        forward.extend(args.iter().skip(1).cloned());
+        std::process::exit(orchestrator_runtime::cli_filter::run_cli_filter_exec(
+            &forward,
+        ));
+    }
     if matches!(
         args.get(1).map(String::as_str),
         Some("--mcp-auth-check" | "--mcp-login")

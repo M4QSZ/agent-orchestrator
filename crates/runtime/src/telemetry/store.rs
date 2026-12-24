@@ -269,27 +269,18 @@ pub(super) fn append_jsonl<T: Serialize>(path: &Path, item: &T) {
     append_jsonl_capped(path, item, 0, 0);
 }
 
-/// Añade una línea JSONL y, si `max_bytes > 0` y el archivo supera el umbral,
-/// conserva atómicamente solo las últimas `keep_lines` líneas para evitar crecimiento infinito.
-pub(super) fn append_jsonl_capped<T: Serialize>(
-    path: &Path,
-    item: &T,
-    max_bytes: u64,
-    keep_lines: usize,
-) {
+fn write_jsonl_capped_sync(path: &Path, line: &str, max_bytes: u64, keep_lines: usize) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut buf) = serde_json::to_string(item)
-        && let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
     {
         use std::io::Write;
-        buf.push('\n');
         let _ = f.lock();
-        let _ = f.write_all(buf.as_bytes());
+        let _ = f.write_all(line.as_bytes());
         let _ = f.flush();
     }
     if max_bytes > 0
@@ -298,6 +289,46 @@ pub(super) fn append_jsonl_capped<T: Serialize>(
         && meta.len() > max_bytes
     {
         compact_jsonl_tail(path, keep_lines);
+    }
+}
+
+fn telemetry_io_tx() -> &'static std::sync::mpsc::SyncSender<(std::path::PathBuf, String, u64, usize)> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<(std::path::PathBuf, String, u64, usize)>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(std::path::PathBuf, String, u64, usize)>(256);
+        let _ = std::thread::Builder::new()
+            .name("cockpit-telemetry-io".into())
+            .spawn(move || {
+                while let Ok((path, line, max_bytes, keep_lines)) = rx.recv() {
+                    write_jsonl_capped_sync(&path, &line, max_bytes, keep_lines);
+                }
+            });
+        tx
+    })
+}
+
+/// Añade una línea JSONL y, si `max_bytes > 0` y el archivo supera el umbral,
+/// conserva atómicamente solo las últimas `keep_lines` líneas para evitar crecimiento infinito.
+pub(super) fn append_jsonl_capped<T: Serialize>(
+    path: &Path,
+    item: &T,
+    max_bytes: u64,
+    keep_lines: usize,
+) {
+    let Ok(mut buf) = serde_json::to_string(item) else {
+        return;
+    };
+    buf.push('\n');
+    if cfg!(test) {
+        write_jsonl_capped_sync(path, &buf, max_bytes, keep_lines);
+        return;
+    }
+    if telemetry_io_tx()
+        .try_send((path.to_path_buf(), buf, max_bytes, keep_lines))
+        .is_err()
+    {
+        // Drop telemetry on full channel rather than blocking hot MCP/UI paths.
     }
 }
 

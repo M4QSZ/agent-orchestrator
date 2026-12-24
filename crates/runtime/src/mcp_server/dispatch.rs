@@ -12,13 +12,47 @@ pub(crate) fn call_tool_from_hook(name: &str, args: &Value) -> Value {
     dispatch_tool_with_depth(name, args, false, 1)
 }
 
+fn cached_hook_root(path_hint: Option<&std::path::Path>, cwd_hint: &std::path::Path) -> (std::path::PathBuf, bool) {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, (std::path::PathBuf, bool, Instant)>>> =
+        OnceLock::new();
+    const TTL: Duration = Duration::from_secs(15);
+
+    let key = path_hint
+        .and_then(|p| if p.is_dir() { Some(p) } else { p.parent() })
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(cwd_hint)
+        .to_path_buf();
+    if !cfg!(test)
+        && let Ok(guard) = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+        && let Some((root, has_hooks, at)) = guard.get(&key)
+        && at.elapsed() < TTL
+    {
+        return (root.clone(), *has_hooks);
+    }
+    let root = crate::hooks::detect_hook_root(path_hint, cwd_hint);
+    let has_hooks = root.join(".cockpit").join("hooks.json").is_file();
+    if !cfg!(test)
+        && let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+    {
+        if guard.len() > 128 {
+            guard.clear();
+        }
+        guard.insert(key, (root.clone(), has_hooks, Instant::now()));
+    }
+    (root, has_hooks)
+}
+
 pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: bool, depth: u32) -> Value {
     let mut result = dispatch_tool_with_depth(name, args, allow_pc_control, depth);
     // Ejecuta PostToolUse solo cuando el proyecto tiene `.cockpit/hooks.json` (0 overhead por defecto).
     let cwd_hint = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let path_hint = args.get("path").and_then(Value::as_str).map(std::path::Path::new);
-    let hook_root = crate::hooks::detect_hook_root(path_hint, &cwd_hint);
-    if hook_root.join(".cockpit").join("hooks.json").is_file() {
+    let (hook_root, has_hooks) = cached_hook_root(path_hint, &cwd_hint);
+    if has_hooks {
         let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
         let outcome = crate::hooks::run_lifecycle_hooks(
             &hook_root,

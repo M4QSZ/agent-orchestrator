@@ -335,24 +335,47 @@ pub fn sessions() -> Vec<ActiveSession> {
     overlay_live_sessions(disk)
 }
 
-/// Ruta rápida para polling de UI: omite archivos antiguos por `mtime` antes de leer JSON.
+/// Ruta rápida para polling de UI: cachea por `mtime` del directorio `active_sessions/`
+/// y omite archivos antiguos por `mtime` antes de leer JSON.
 pub fn recent_delegated_sessions(max_age_secs: u64) -> Vec<ActiveSession> {
-    let cutoff = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(max_age_secs));
-    let disk: Vec<ActiveSession> = std::fs::read_dir(app_data_dir().join("active_sessions"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter(|e| {
-            let Some(cutoff) = cutoff else { return true };
-            e.metadata()
-                .and_then(|m| m.modified())
-                .map(|mtime| mtime >= cutoff)
-                .unwrap_or(true)
-        })
-        .filter_map(|e| read_file(&e.path()))
-        .collect();
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant, SystemTime};
+
+    static DISK_CACHE: OnceLock<Mutex<Option<(Option<SystemTime>, u64, Instant, Vec<ActiveSession>)>>> =
+        OnceLock::new();
+    let dir = app_data_dir().join("active_sessions");
+    let dir_mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    let disk: Vec<ActiveSession> = if !cfg!(test)
+        && let Ok(guard) = DISK_CACHE.get_or_init(|| Mutex::new(None)).lock()
+        && let Some((prev_mtime, prev_age, at, ref cached)) = *guard
+        && prev_mtime == dir_mtime
+        && prev_age == max_age_secs
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        cached.clone()
+    } else {
+        let cutoff = SystemTime::now().checked_sub(Duration::from_secs(max_age_secs));
+        let fresh: Vec<ActiveSession> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter(|e| {
+                let Some(cutoff) = cutoff else { return true };
+                e.metadata()
+                    .and_then(|m| m.modified())
+                    .map(|mtime| mtime >= cutoff)
+                    .unwrap_or(true)
+            })
+            .filter_map(|e| read_file(&e.path()))
+            .collect();
+        if !cfg!(test)
+            && let Ok(mut guard) = DISK_CACHE.get_or_init(|| Mutex::new(None)).lock()
+        {
+            *guard = Some((dir_mtime, max_age_secs, Instant::now(), fresh.clone()));
+        }
+        fresh
+    };
     overlay_live_sessions(disk)
         .into_iter()
         .filter(|s| s.parent_run.is_some())

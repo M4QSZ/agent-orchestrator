@@ -136,12 +136,21 @@ pub enum OffloadDecision {
 
 /// Detecta si `sccache` está instalado en `PATH`, Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`)
 /// o `$CARGO_HOME/bin` para configurar `RUSTC_WRAPPER` de forma oportunista en Windows, macOS y Linux.
+/// Resultado cacheado con `OnceLock` (fuera de tests) para evitar escanear `PATH` en cada comando.
 pub fn detect_sccache_path() -> Option<String> {
     if let Ok(existing) = std::env::var("RUSTC_WRAPPER")
         && !existing.trim().is_empty()
     {
         return Some(existing);
     }
+    if cfg!(test) {
+        return detect_sccache_path_uncached();
+    }
+    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(detect_sccache_path_uncached).clone()
+}
+
+fn detect_sccache_path_uncached() -> Option<String> {
     let exe_name = if cfg!(windows) {
         "sccache.exe"
     } else {

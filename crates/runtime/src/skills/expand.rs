@@ -291,7 +291,11 @@ pub fn expand_skills_with_options(
         if let Some(skill) = skill_opt
             && let Ok(text) = std::fs::read_to_string(&skill.path)
         {
-            let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+            const AUTO_SKILL_MAX_CHARS: usize = 4_000;
+            let body: String = strip_yaml_frontmatter(&text)
+                .chars()
+                .take(AUTO_SKILL_MAX_CHARS)
+                .collect();
             let base = skill
                 .path
                 .parent()
@@ -349,7 +353,11 @@ pub fn expand_skills_with_options(
                 continue;
             }
             if let Ok(text) = std::fs::read_to_string(&skill.path) {
-                let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+                const AUTO_SKILL_MAX_CHARS: usize = 4_000;
+                let body: String = strip_yaml_frontmatter(&text)
+                    .chars()
+                    .take(AUTO_SKILL_MAX_CHARS)
+                    .collect();
                 let base = skill
                     .path
                     .parent()

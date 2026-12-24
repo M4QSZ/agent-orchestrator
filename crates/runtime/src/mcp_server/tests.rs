@@ -282,13 +282,16 @@ fn mcp_http_discover_and_tasks_work() {
         );
     }
     // Discovery-first clients list tools without sending initialize.
+    // Subagents (depth > 0) default to 2-tool Code Mode to minimize Turn-1 token overhead.
     let params = json!({"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}});
     let list = handle_request_with_depth(json!("list"), "tools/list", &params, false, 1);
     assert_eq!(list["id"], "list");
     assert_eq!(list["result"]["ttlMs"], 300_000);
     assert_eq!(list["result"]["cacheScope"], "private");
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert!(tools.iter().any(|t| t["name"] == "fs_read_range"));
+    assert_eq!(tools.len(), 2);
+    assert!(tools.iter().any(|t| t["name"] == "cockpit_search"));
+    assert!(tools.iter().any(|t| t["name"] == "cockpit_execute"));
     assert!(!tools.iter().any(|t| t["name"] == "cockpit_delegate_agent"));
 
     let tasks_rpc = handle_request(json!(3), "tasks/list", &json!({}), false);

@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 
 use super::core::filter_cli_output;
 
+/// Herramientas CLI envueltas por los shims automáticos de PATH.
+pub const SHIMMED_CLI_TOOLS: &[&str] = &[
+    "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc",
+];
+
 /// Devuelve `true` cuando el comando CLI produce salida ruidosa segura de filtrar
 /// (nunca filtra flags de máquina como `--json`, `--porcelain`, `-z` ni `git diff`).
 pub fn should_filter_cli_command(program: &str, args: &[String]) -> bool {
@@ -165,21 +170,127 @@ fn write_file_if_changed(path: &Path, content: &str, make_executable: bool) -> b
     true
 }
 
-/// Crea o actualiza shims POSIX en macOS/Linux y limpia shims obsoletos en Windows
-/// (donde los `.cmd` provocarían destellos de consola bajo subsistema GUI).
+#[cfg(target_os = "windows")]
+const WINDOWS_SHIM_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[cfg(target_os = "windows")]
+static WINDOWS_SHIM_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn locate_cockpit_mcp_exe(current_exe: &Path) -> Option<PathBuf> {
+    let stem = current_exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if matches!(stem.as_deref(), Some("cockpit-mcp" | "cockpit_mcp")) && current_exe.is_file() {
+        return Some(current_exe.to_path_buf());
+    }
+    let parent = current_exe.parent()?;
+    for name in ["cockpit-mcp.exe", "cockpit_mcp.exe"] {
+        let candidate = parent.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remove_stale_batch_shims(dir: &Path) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn exe_matches_source(src: &Path, dst: &Path) -> bool {
+    let (Ok(src_meta), Ok(dst_meta)) = (std::fs::metadata(src), std::fs::metadata(dst)) else {
+        return false;
+    };
+    if !dst_meta.is_file() || src_meta.len() != dst_meta.len() {
+        return false;
+    }
+    match (src_meta.modified(), dst_meta.modified()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn install_windows_shim_exe(src: &Path, dst: &Path) -> bool {
+    if exe_matches_source(src, dst) {
+        return true;
+    }
+    if dst.exists() {
+        let _ = std::fs::remove_file(dst);
+    }
+    if std::fs::hard_link(src, dst).is_ok() {
+        return true;
+    }
+    std::fs::copy(src, dst).is_ok()
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn sync_windows_cli_shims(
+    dir: &Path,
+    source_exe: &Path,
+    path_var: Option<&std::ffi::OsStr>,
+) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    remove_stale_batch_shims(dir);
+    let Some(path_var) = path_var else {
+        return false;
+    };
+    let mut installed_any = false;
+    for &tool in SHIMMED_CLI_TOOLS {
+        let shim_path = dir.join(format!("{tool}.exe"));
+        if resolve_real_program_excluding_dir(tool, Some(path_var), dir).is_some() {
+            installed_any |= install_windows_shim_exe(source_exe, &shim_path);
+        } else if shim_path.exists() {
+            let _ = std::fs::remove_file(&shim_path);
+        }
+    }
+    installed_any
+}
+
+/// Crea o actualiza shims nativos `.exe` en Windows (enlazados a `cockpit-mcp.exe`
+/// sin destellos de consola `.cmd`) y shims POSIX en macOS/Linux.
 pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        let dir = cli_shims_dir();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    let _ = std::fs::remove_file(p);
-                }
-            }
+        let cache = WINDOWS_SHIM_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = cache.lock()
+            && let Some((checked_at, cached)) = guard.as_ref()
+            && checked_at.elapsed() < WINDOWS_SHIM_CACHE_TTL
+        {
+            return cached.clone();
         }
-        None
+        let dir = cli_shims_dir();
+        remove_stale_batch_shims(&dir);
+        let result = (|| {
+            let current_exe = std::env::current_exe().ok()?;
+            let source_exe = locate_cockpit_mcp_exe(&current_exe)?;
+            let current_path = std::env::var_os("PATH")?;
+            sync_windows_cli_shims(&dir, &source_exe, Some(current_path.as_os_str()))
+                .then_some(dir)
+        })();
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((std::time::Instant::now(), result.clone()));
+        }
+        result
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -192,12 +303,8 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
         std::fs::create_dir_all(&dir).ok()?;
         let current_path = std::env::var_os("PATH")?;
 
-        const TOOLS: &[&str] = &[
-            "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc",
-        ];
-
         let mut installed_any = false;
-        for &tool in TOOLS {
+        for &tool in SHIMMED_CLI_TOOLS {
             let posix_path = dir.join(tool);
             if let Some(real_tool) =
                 resolve_real_program_excluding_dir(tool, Some(current_path.as_os_str()), &dir)

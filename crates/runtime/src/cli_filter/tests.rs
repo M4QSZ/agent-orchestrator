@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use super::immunity::ImmunityEntry;
-use super::shims::format_cli_shim_script;
+use super::shims::{
+    SHIMMED_CLI_TOOLS, format_cli_shim_script, locate_cockpit_mcp_exe, sync_windows_cli_shims,
+};
 use super::*;
 
 #[test]
@@ -325,4 +327,92 @@ fn cli_shim_path_resolution_skips_shim_dir_to_prevent_recursion() {
     assert!(script.contains("COCKPIT_FILTER_ACTIVE"));
     assert!(script.contains("if not exist \"C:\\app\\orchestrator-ui.exe\" goto :direct"));
     assert!(script.contains("--filter-exec cargo"));
+}
+
+#[test]
+fn shimmed_cli_tools_lists_all_supported_tools() {
+    assert_eq!(
+        SHIMMED_CLI_TOOLS,
+        &[
+            "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc"
+        ]
+    );
+}
+
+#[test]
+fn locate_cockpit_mcp_exe_resolves_self_or_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui_exe = dir.path().join("orchestrator-ui.exe");
+    std::fs::write(&ui_exe, b"ui").unwrap();
+    assert_eq!(locate_cockpit_mcp_exe(&ui_exe), None);
+
+    let mcp_exe = dir.path().join("cockpit-mcp.exe");
+    std::fs::write(&mcp_exe, b"mcp").unwrap();
+    assert_eq!(locate_cockpit_mcp_exe(&ui_exe), Some(mcp_exe.clone()));
+    assert_eq!(locate_cockpit_mcp_exe(&mcp_exe), Some(mcp_exe));
+}
+
+#[test]
+fn windows_cli_shims_clean_batch_files_and_sync_exe_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let shim_dir = dir.path().join("cli_shims");
+    let real_dir = dir.path().join("real_bin");
+    let bin_dir = dir.path().join("app_bin");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    std::fs::create_dir_all(&real_dir).unwrap();
+    std::fs::create_dir_all(&bin_dir).unwrap();
+
+    // Stale legacy batch shims should be removed.
+    std::fs::write(shim_dir.join("cargo.cmd"), b"@echo off").unwrap();
+    std::fs::write(shim_dir.join("git.bat"), b"@echo off").unwrap();
+
+    let source_exe = bin_dir.join("cockpit-mcp.exe");
+    std::fs::write(&source_exe, b"cockpit-mcp-v1").unwrap();
+
+    #[cfg(target_os = "windows")]
+    let (real_cargo, real_git) = (real_dir.join("cargo.exe"), real_dir.join("git.exe"));
+    #[cfg(not(target_os = "windows"))]
+    let (real_cargo, real_git) = (real_dir.join("cargo"), real_dir.join("git"));
+
+    std::fs::write(&real_cargo, b"real-cargo").unwrap();
+    std::fs::write(&real_git, b"real-git").unwrap();
+
+    let joined_path = std::env::join_paths([&shim_dir, &real_dir]).unwrap();
+    assert!(sync_windows_cli_shims(
+        &shim_dir,
+        &source_exe,
+        Some(joined_path.as_os_str())
+    ));
+
+    assert!(!shim_dir.join("cargo.cmd").exists());
+    assert!(!shim_dir.join("git.bat").exists());
+    assert_eq!(
+        std::fs::read(shim_dir.join("cargo.exe")).unwrap(),
+        b"cockpit-mcp-v1"
+    );
+    assert_eq!(
+        std::fs::read(shim_dir.join("git.exe")).unwrap(),
+        b"cockpit-mcp-v1"
+    );
+    assert!(!shim_dir.join("pytest.exe").exists());
+
+    // Replacing source_exe with a new file (different size) updates existing shims.
+    let updated_tmp = bin_dir.join("cockpit-mcp-v2.exe");
+    std::fs::write(&updated_tmp, b"cockpit-mcp-v2-longer").unwrap();
+    std::fs::remove_file(&source_exe).unwrap();
+    std::fs::rename(&updated_tmp, &source_exe).unwrap();
+
+    // Removing real git removes its shim on the next sync.
+    std::fs::remove_file(&real_git).unwrap();
+
+    assert!(sync_windows_cli_shims(
+        &shim_dir,
+        &source_exe,
+        Some(joined_path.as_os_str())
+    ));
+    assert_eq!(
+        std::fs::read(shim_dir.join("cargo.exe")).unwrap(),
+        b"cockpit-mcp-v2-longer"
+    );
+    assert!(!shim_dir.join("git.exe").exists());
 }

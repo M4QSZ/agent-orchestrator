@@ -97,7 +97,8 @@ pub(super) fn effective_mcp_mode(depth: u32) -> String {
     {
         return profile;
     }
-    if depth > 0 { "lazy".into() } else { "codemode".into() }
+    let _ = depth;
+    "codemode".into()
 }
 
 /// Fixed 2-tool Code Mode schema (<=350 tokens total, 100% KV-cache stable regardless of catalog size).
@@ -877,10 +878,16 @@ fn inventory_matches_access_across_profiles() {
 }
 
 #[test]
-fn codemode_is_default_at_depth_zero_and_compresses_inventory() {
+fn codemode_is_default_at_all_depths_and_compresses_inventory() {
     assert_eq!(effective_mcp_mode(0), "codemode");
-    assert_eq!(effective_mcp_mode(1), "lazy");
+    assert_eq!(effective_mcp_mode(1), "codemode");
+    assert_eq!(effective_mcp_mode(2), "codemode");
     assert!(is_codemode_active());
+    let depth1_names: Vec<String> = tool_definitions_for_depth(false, 1)
+        .into_iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(depth1_names, vec!["cockpit_search", "cockpit_execute"]);
 
     let cm_inv = with_mcp_profile_for_test("codemode", || launch_inventory(true, false, true, true));
     let full_inv = with_mcp_profile_for_test("full", || launch_inventory(true, false, true, true));

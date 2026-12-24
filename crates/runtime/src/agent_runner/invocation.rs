@@ -43,22 +43,30 @@ fn resolve_bridge_policy(spec: &AgentLaunchSpec) -> ResolvedBridgePolicy {
     let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
+    let is_remote = spec
+        .env
+        .iter()
+        .any(|(key, value)| key == "COCKPIT_REMOTE_RUN" && (value == "1" || value.eq_ignore_ascii_case("true")));
+    let matched_optional = if is_fresh_session && !explicit_bridge_filter {
+        Some(requested_optional_bridges_for_turn(
+            &spec.prompt,
+            &spec.working_dir,
+        ))
+    } else {
+        None
+    };
     let allowed_bridges = if spec.allowed_bridges.is_none() && !proj_cfg.enabled_bridges.is_empty() {
         Some(proj_cfg.enabled_bridges.clone())
     } else if !explicit_bridge_filter
         && !spec.lean_mcp
         && proj_cfg.lean_mcp != Some(true)
-        && is_fresh_session
+        && let Some(matched) = matched_optional.as_ref()
+        && !matched.is_empty()
     {
-        let matched = requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir);
-        if !matched.is_empty() {
-            let mut list = Vec::with_capacity(1 + matched.len());
-            list.push("cockpit".to_string());
-            list.extend(matched);
-            Some(list)
-        } else {
-            spec.allowed_bridges.clone()
-        }
+        let mut list = Vec::with_capacity(1 + matched.len());
+        list.push("cockpit".to_string());
+        list.extend(matched.iter().cloned());
+        Some(list)
     } else {
         spec.allowed_bridges.clone()
     };
@@ -69,16 +77,13 @@ fn resolve_bridge_policy(spec: &AgentLaunchSpec) -> ResolvedBridgePolicy {
         true
     } else if has_bridge_filter {
         false
+    } else if is_remote {
+        true
     } else {
         proj_cfg.lean_mcp.unwrap_or(false)
-            || (is_fresh_session
-                && requested_optional_bridges_for_turn(&spec.prompt, &spec.working_dir).is_empty())
+            || matched_optional.as_ref().is_some_and(Vec::is_empty)
     };
     let is_subagent = super::nested(spec);
-    let is_remote = spec
-        .env
-        .iter()
-        .any(|(key, value)| key == "COCKPIT_REMOTE_RUN" && value == "1");
     let strip_offline_roblox =
         is_subagent && !cfg!(test) && !crate::bridges::is_roblox_studio_running();
     ResolvedBridgePolicy {
@@ -474,7 +479,7 @@ fn prepare_expanded_prompt(
         && !strip_offline_roblox
         && bridge_allows("roblox-studio")
         && (has_bridge_filter
-            || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
+            || (!effective_lean && bridge_state.get("roblox-studio").is_some_and(|s| s.enabled))
             || hint_request(&spec.prompt).to_ascii_lowercase().contains("roblox"))
     {
         expanded_prompt.push_str("\n\n[Studio] Call list_roblox_studios first, including on resume. Ignore Unavailable or closed places. Only use a current nonempty studio_id matching the intended place. If none, stay offline. Do not call skills or best practices with an empty ID. For Data Stores use https://create.roblox.com/docs/cloud-services/data-stores.md. For Assemblies use https://create.roblox.com/docs/en-us/physics/assemblies.md. On 404 consult https://create.roblox.com/docs/llms.txt instead of repeating the URL.");
@@ -545,7 +550,9 @@ fn prepare_expanded_prompt(
     }
     // Only infer optional command suggestions from the new request. The full
     // transcript, skill instructions and persistent rules still reach the model.
-    let active = |id: &str| has_bridge_filter || bridge_state.get(id).is_some_and(|s| s.enabled);
+    let active = |id: &str| {
+        has_bridge_filter || (!effective_lean && bridge_state.get(id).is_some_and(|s| s.enabled))
+    };
     let topic = request.to_ascii_lowercase();
     if ["drive", "sheets", "spreadsheet", "hoja de cálculo"].iter().any(|word| topic.contains(word)) {
         expanded_prompt.push_str("\n\n[Google Drive] For codex_apps check the live account link_id and required fields before each call. get_file_metadata needs link_id and fileId. Check MIME type and shortcut target before list_folder_page. Stop approval-blocked writes and report them without retrying.");

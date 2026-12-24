@@ -760,13 +760,30 @@ pub fn launch_scarlet_app() -> Result<String, String> {
 }
 
 /// Comprueba si Roblox Studio GUI está en ejecución para que StudioMCP tenga herramientas activas.
+/// Resultado cacheado 8 s para evitar enumerar todos los procesos del SO en cada turno/subagente.
 pub fn is_roblox_studio_running() -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+    const TTL: Duration = Duration::from_secs(8);
+    let cell = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cell.lock()
+        && let Some((at, val)) = *guard
+        && at.elapsed() < TTL
+    {
+        return val;
+    }
     let mut sys = sysinfo::System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().any(|proc_| {
+    let running = sys.processes().values().any(|proc_| {
         let name = proc_.name().to_string_lossy().to_ascii_lowercase();
         name.starts_with("robloxstudiobeta") || name == "robloxstudio"
-    })
+    });
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some((Instant::now(), running));
+    }
+    running
 }
 
 /// Diagnóstico del modo Chrome CDP disponible antes de lanzar herramientas de navegador.

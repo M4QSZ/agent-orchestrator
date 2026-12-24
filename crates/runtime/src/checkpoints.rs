@@ -148,16 +148,37 @@ fn is_disallowed_checkpoint_root(dir: &Path) -> bool {
     false
 }
 
+fn repo_index_hash(root: &Path) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in root.to_string_lossy().as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 fn with_worktree_index<T>(
     root: &Path,
     action: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
-    let index = app_data_dir()
-        .join("checkpoints")
-        .join(format!("index-{}", uuid_name()));
-    std::fs::create_dir_all(index.parent().unwrap()).map_err(|e| e.to_string())?;
+    let cp_dir = app_data_dir().join("checkpoints");
+    std::fs::create_dir_all(&cp_dir).map_err(|e| e.to_string())?;
+    let persistent = cp_dir.join(format!("index-{:016x}", repo_index_hash(root)));
+    let persistent_ok = (|| -> Result<(), String> {
+        if !persistent.is_file() {
+            git(root, Some(&persistent), &["read-tree", "--empty"])?;
+        }
+        // Incremental update against the persistent per-repo index avoids re-hashing unchanged files.
+        git(root, Some(&persistent), &["add", "-A", "--", "."])?;
+        Ok(())
+    })()
+    .is_ok();
+    if persistent_ok {
+        return action(&persistent);
+    }
+    // Fallback to an isolated temp index if the persistent index is locked by a parallel run or corrupt.
+    let index = cp_dir.join(format!("index-{}", uuid_name()));
     let result = (|| {
-        // An empty index followed by add -A includes untracked files and respects ignores.
         git(root, Some(&index), &["read-tree", "--empty"])?;
         git(root, Some(&index), &["add", "-A", "--", "."])?;
         action(&index)

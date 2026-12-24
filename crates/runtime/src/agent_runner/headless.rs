@@ -93,19 +93,27 @@ pub fn spawn_agent_headless(
         .find(|(k, _)| k == "COCKPIT_THREAD_ID")
         .map(|(_, v)| v.clone())
         .unwrap_or_default();
-    let cp_task_class = crate::router::classify_prompt(&spec.prompt, !spec.attachments.is_empty());
-    let checkpoint = match crate::checkpoints::begin_with_meta(
-        &spec.working_dir,
-        &spec.id.to_string(),
-        &thread_id_for_cp,
-        Some(spec.kind),
-        spec.model.clone(),
-        Some(cp_task_class),
-    ) {
-        Ok(cp) => Some(cp),
-        Err(e) => {
-            tracing::debug!("Sin checkpoint Git: {e}");
-            None
+    let skip_checkpoint = spec.permission_profile
+        == orchestrator_core::PermissionProfile::SafeReadOnly
+        || super::nested(&spec);
+    let checkpoint = if skip_checkpoint {
+        None
+    } else {
+        let cp_task_class =
+            crate::router::classify_prompt(&spec.prompt, !spec.attachments.is_empty());
+        match crate::checkpoints::begin_with_meta(
+            &spec.working_dir,
+            &spec.id.to_string(),
+            &thread_id_for_cp,
+            Some(spec.kind),
+            spec.model.clone(),
+            Some(cp_task_class),
+        ) {
+            Ok(cp) => Some(cp),
+            Err(e) => {
+                tracing::debug!("Sin checkpoint Git: {e}");
+                None
+            }
         }
     };
     let mut ignored_consoles = if cfg!(target_os = "windows") {
