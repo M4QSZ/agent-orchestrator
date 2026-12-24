@@ -46,7 +46,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
 
       - name: Package Cockpit portable zip (Windows)
         shell: pwsh
@@ -97,7 +97,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
 
       - name: Package Cockpit tarball (Linux)
         run: |
@@ -137,7 +137,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
 
       - name: Package Cockpit app, DMG, and tarball (macOS)
         shell: bash
