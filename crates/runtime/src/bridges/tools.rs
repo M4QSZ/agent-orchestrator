@@ -347,11 +347,11 @@ pub fn detect_chrome_attach_mode() -> ChromeAttachMode {
     mode
 }
 
-/// Versión con caché breve (1.5s) para renderizado UI sin bloquear frames GPUI.
+/// Versión con caché breve (5s) para renderizado UI y regeneración MCP sin bloquear frames/spawns.
 pub fn detect_chrome_attach_mode_cached() -> ChromeAttachMode {
     if let Ok(g) = CHROME_ATTACH_CACHE.lock()
         && let Some((ts, mode)) = *g
-        && ts.elapsed() < std::time::Duration::from_millis(1500)
+        && ts.elapsed() < std::time::Duration::from_secs(5)
     {
         return mode;
     }

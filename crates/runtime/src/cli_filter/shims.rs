@@ -170,11 +170,9 @@ fn write_file_if_changed(path: &Path, content: &str, make_executable: bool) -> b
     true
 }
 
-#[cfg(target_os = "windows")]
-const WINDOWS_SHIM_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const SHIM_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[cfg(target_os = "windows")]
-static WINDOWS_SHIM_CACHE: std::sync::OnceLock<
+static SHIM_CACHE: std::sync::OnceLock<
     std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>>,
 > = std::sync::OnceLock::new();
 
@@ -188,9 +186,20 @@ pub(super) fn locate_cockpit_mcp_exe(current_exe: &Path) -> Option<PathBuf> {
         return Some(current_exe.to_path_buf());
     }
     let parent = current_exe.parent()?;
+    let cur_mtime = std::fs::metadata(current_exe).ok().and_then(|m| m.modified().ok());
     for name in ["cockpit-mcp.exe", "cockpit_mcp.exe"] {
         let candidate = parent.join(name);
         if candidate.is_file() {
+            // Avoid hardlinking a stale pre-update cockpit-mcp.exe that predates argv[0] shim dispatch.
+            if !cfg!(test)
+                && let (Some(cur_t), Some(cand_t)) = (
+                    cur_mtime,
+                    std::fs::metadata(&candidate).ok().and_then(|m| m.modified().ok()),
+                )
+                && cur_t.duration_since(cand_t).is_ok_and(|age| age > std::time::Duration::from_secs(600))
+            {
+                continue;
+            }
             return Some(candidate);
         }
     }
@@ -269,31 +278,34 @@ pub(super) fn sync_windows_cli_shims(
 /// Crea o actualiza shims nativos `.exe` en Windows (enlazados a `cockpit-mcp.exe`
 /// sin destellos de consola `.cmd`) y shims POSIX en macOS/Linux.
 pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
+    let cache = SHIM_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if !cfg!(test)
+        && let Ok(guard) = cache.lock()
+        && let Some((checked_at, cached)) = guard.as_ref()
+        && checked_at.elapsed() < SHIM_CACHE_TTL
     {
-        let cache = WINDOWS_SHIM_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(guard) = cache.lock()
-            && let Some((checked_at, cached)) = guard.as_ref()
-            && checked_at.elapsed() < WINDOWS_SHIM_CACHE_TTL
-        {
-            return cached.clone();
-        }
+        return cached.clone();
+    }
+    #[cfg(target_os = "windows")]
+    let result = {
         let dir = cli_shims_dir();
         remove_stale_batch_shims(&dir);
-        let result = (|| {
+        let synced = (|| {
             let current_exe = std::env::current_exe().ok()?;
             let source_exe = locate_cockpit_mcp_exe(&current_exe)?;
             let current_path = std::env::var_os("PATH")?;
             sync_windows_cli_shims(&dir, &source_exe, Some(current_path.as_os_str()))
-                .then_some(dir)
+                .then_some(dir.clone())
         })();
-        if let Ok(mut guard) = cache.lock() {
-            *guard = Some((std::time::Instant::now(), result.clone()));
+        if synced.is_none() {
+            for &tool in SHIMMED_CLI_TOOLS {
+                let _ = std::fs::remove_file(dir.join(format!("{tool}.exe")));
+            }
         }
-        result
-    }
+        synced
+    };
     #[cfg(not(target_os = "windows"))]
-    {
+    let result = (|| {
         let exe = std::env::current_exe().ok()?;
         let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
         if !(stem.contains("orchestrator-ui") || stem == "cockpit") || !exe.is_file() {
@@ -316,7 +328,13 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
             }
         }
         installed_any.then_some(dir)
+    })();
+    if !cfg!(test)
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = Some((std::time::Instant::now(), result.clone()));
     }
+    result
 }
 
 /// Antepondrá `cli_shims` a `existing_path` (deduplicado) cuando los shims estén activos.

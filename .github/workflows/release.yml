@@ -46,7 +46,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin cockpit-mcp
 
       - name: Package Cockpit portable zip (Windows)
         shell: pwsh
@@ -54,6 +54,7 @@ jobs:
           $stage = "dist/Cockpit-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/orchestrator-ui.exe" "$stage/orchestrator-ui.exe"
+          Copy-Item "target/release/cockpit-mcp.exe" "$stage/cockpit-mcp.exe"
           & ./scripts/copy-webview-loader.ps1 -Executable target/release/orchestrator-ui.exe -Destination $stage
           python scripts/release_package.py stage "$stage"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -96,13 +97,14 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin cockpit-mcp
 
       - name: Package Cockpit tarball (Linux)
         run: |
           stage="dist/Cockpit-linux-x86_64"
           mkdir -p "$stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
+          cp target/release/cockpit-mcp "$stage/cockpit-mcp"
           python scripts/release_package.py stage "$stage"
           python scripts/release_package.py pack "$stage" dist/Cockpit-linux-x86_64.tar.gz
 
@@ -135,7 +137,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin cockpit-mcp
 
       - name: Package Cockpit app, DMG, and tarball (macOS)
         shell: bash
@@ -153,8 +155,10 @@ jobs:
           dmg_stage="$package_tmp/dmg"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$iconset" "$dmg_stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
+          cp target/release/cockpit-mcp "$stage/cockpit-mcp"
           cp target/release/orchestrator-ui "$app/Contents/MacOS/Cockpit"
-          chmod +x "$stage/orchestrator-ui" "$app/Contents/MacOS/Cockpit"
+          cp target/release/cockpit-mcp "$app/Contents/MacOS/cockpit-mcp"
+          chmod +x "$stage/orchestrator-ui" "$stage/cockpit-mcp" "$app/Contents/MacOS/Cockpit" "$app/Contents/MacOS/cockpit-mcp"
           python scripts/release_package.py stage "$stage"
           cp -R "$stage/scripts" "$app/Contents/Resources/scripts"
           cat > "$app/Contents/Info.plist" <<'EOF'

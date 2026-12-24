@@ -248,7 +248,7 @@ pub fn expand_skills_with_options(
             continue;
         }
         if let Ok(text) = std::fs::read_to_string(&skill.path) {
-            let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+            let body: String = strip_yaml_frontmatter(&text).chars().take(6_000).collect();
             let base = skill
                 .path
                 .parent()

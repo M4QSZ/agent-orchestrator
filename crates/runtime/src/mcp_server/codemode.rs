@@ -948,8 +948,9 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
     }
 
     if out.len() > MAX_EXECUTE_OUTPUT_CHARS {
-        let clipped: String = out.chars().take(MAX_EXECUTE_OUTPUT_CHARS).collect();
-        out = format!("{clipped}\n…[capped at 8KB]");
+        let cut = out.floor_char_boundary(MAX_EXECUTE_OUTPUT_CHARS);
+        out.truncate(cut);
+        out.push_str("\n…[capped at 8KB]");
     }
 
     with_media(if aborted { err_text(out) } else { ok_text(out) }, media)

@@ -10,7 +10,7 @@ use super::sync::resolve_unix_npx_command;
 use super::tools::find_npx_exe;
 use super::tools::{
     ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path, is_chrome_work_cdp_live,
-    detect_chrome_attach_mode, expand, find_chrome_executable, find_roblox_studio_mcp_exe,
+    detect_chrome_attach_mode_cached, expand, find_chrome_executable, find_roblox_studio_mcp_exe,
     find_scarlet_mcp_exe, find_uvx_exe, missing_requirement, needs_input,
     playwright_work_profile_dir,
 };
@@ -48,7 +48,7 @@ pub fn build_all_servers(
     let chrome_mode = if cfg!(test) || !needs_chrome {
         ChromeAttachMode::IsolatedProfile
     } else {
-        detect_chrome_attach_mode()
+        detect_chrome_attach_mode_cached()
     };
 
     if include_cockpit && let Some(exe) = cockpit_exe_path() {

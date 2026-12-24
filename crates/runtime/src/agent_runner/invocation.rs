@@ -95,12 +95,12 @@ fn resolve_bridge_policy(spec: &AgentLaunchSpec) -> ResolvedBridgePolicy {
     }
 }
 
-/// Variables de entorno por turno para el gating sin spawn (`cockpit-mcp --exec-hidden`)
-/// de servidores MCP externos en `mcp_config.json` (Win / macOS / Linux).
-pub(super) fn mcp_gate_env(spec: &AgentLaunchSpec) -> Vec<(&'static str, String)> {
+fn mcp_gate_env_from_policy(
+    spec: &AgentLaunchSpec,
+    policy: &ResolvedBridgePolicy,
+) -> Vec<(&'static str, String)> {
     use crate::bridges::mcp_gate::{ENV_ALLOWED, ENV_DENY, ENV_GATE, ENV_LEAN};
 
-    let policy = resolve_bridge_policy(spec);
     let mut env = vec![(ENV_GATE, "1".to_string())];
     if let Some(list) = policy.allowed_bridges.as_deref().filter(|b| !b.is_empty()) {
         let mut normalized: Vec<String> = list
@@ -136,9 +136,24 @@ pub(super) fn mcp_gate_env(spec: &AgentLaunchSpec) -> Vec<(&'static str, String)
     env
 }
 
+/// Variables de entorno por turno para el gating sin spawn (`cockpit-mcp --exec-hidden`)
+/// de servidores MCP externos en `mcp_config.json` (Win / macOS / Linux).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn mcp_gate_env(spec: &AgentLaunchSpec) -> Vec<(&'static str, String)> {
+    let policy = resolve_bridge_policy(spec);
+    mcp_gate_env_from_policy(spec, &policy)
+}
+
 /// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
 /// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
 pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<String>, String)> {
+    let (program, args, display, _) = build_headless_invocation_with_gate(spec)?;
+    Ok((program, args, display))
+}
+
+pub(super) fn build_headless_invocation_with_gate(
+    spec: &AgentLaunchSpec,
+) -> Result<(String, Vec<String>, String, Vec<(&'static str, String)>)> {
     if super::scoped_turn(spec) && !super::coordinator_enabled(spec)
         && spec.kind == AgentKind::Antigravity
         && spec.model.as_deref().is_some_and(|id| id.to_ascii_lowercase().contains("orchestrator"))
@@ -146,6 +161,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
         anyhow::bail!("Antigravity Orchestrator requires Coordinator. Select a single model.");
     }
     let policy = resolve_bridge_policy(spec);
+    let gate_env = mcp_gate_env_from_policy(spec, &policy);
     let effective_spec_owned;
     let spec = if policy.allowed_bridges != spec.allowed_bridges {
         let mut cloned = spec.clone();
@@ -221,7 +237,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
     let exe_name = spec.kind.executable_name();
     let (program, final_args) = resolve_executable_for_pty(exe_name, &args);
     let display_cmd = format_redacted_display_cmd(exe_name, &args);
-    Ok((program, final_args, display_cmd))
+    Ok((program, final_args, display_cmd, gate_env))
 }
 
 fn request_mentions_suite(request: &str) -> bool {
@@ -554,7 +570,11 @@ fn prepare_expanded_prompt(
         has_bridge_filter || (!effective_lean && bridge_state.get(id).is_some_and(|s| s.enabled))
     };
     let topic = request.to_ascii_lowercase();
-    if ["drive", "sheets", "spreadsheet", "hoja de cálculo"].iter().any(|word| topic.contains(word)) {
+    if is_fresh
+        && ["drive", "sheets", "spreadsheet", "hoja de cálculo"]
+            .iter()
+            .any(|word| topic.contains(word))
+    {
         expanded_prompt.push_str("\n\n[Google Drive] For codex_apps check the live account link_id and required fields before each call. get_file_metadata needs link_id and fileId. Check MIME type and shortcut target before list_folder_page. Stop approval-blocked writes and report them without retrying.");
     }
     if is_fresh
