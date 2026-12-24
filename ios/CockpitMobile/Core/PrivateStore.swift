@@ -5,8 +5,17 @@ import Security
 /// equivalente a `PrivateStore.kt` (Android Keystore AES-256-GCM).
 final class PrivateStore {
     private let service = "com.cockpit.mobile.private-store"
+    private let lock = NSLock()
+    private var cache: [String: String?] = [:]
 
     func get(_ key: String) -> String? {
+        lock.lock()
+        if let hit = cache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -16,11 +25,23 @@ final class PrivateStore {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let resolved: String? = (status == errSecSuccess)
+            ? (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+            : nil
+        lock.lock()
+        cache[key] = resolved
+        lock.unlock()
+        return resolved
     }
 
     func put(_ key: String, value: String) {
+        lock.lock()
+        if let existing = cache[key], existing == value {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
         guard let data = value.data(using: .utf8) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -38,6 +59,9 @@ final class PrivateStore {
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             SecItemAdd(addQuery as CFDictionary, nil)
         }
+        lock.lock()
+        cache[key] = value
+        lock.unlock()
     }
 
     func remove(_ key: String) {
@@ -47,6 +71,9 @@ final class PrivateStore {
             kSecAttrAccount as String: key,
         ]
         SecItemDelete(query as CFDictionary)
+        lock.lock()
+        cache[key] = .some(nil)
+        lock.unlock()
     }
 
     func loadNodes() -> [Node] {

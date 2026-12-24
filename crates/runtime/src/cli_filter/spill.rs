@@ -29,6 +29,9 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     h
 }
 
+const MAX_SPILL_FILES: usize = 96;
+const MAX_SPILL_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Persiste `raw` en el almacén `@spill` y devuelve su identificador `<id>`.
 pub fn save_spill_ticket(raw: &str) -> Option<String> {
     let dir = spill_dir();
@@ -40,19 +43,30 @@ pub fn save_spill_ticket(raw: &str) -> Option<String> {
         std::fs::write(&path, raw.as_bytes()).ok()?;
     }
     if let Ok(rd) = std::fs::read_dir(&dir) {
-        let mut entries: Vec<(std::time::SystemTime, PathBuf)> = rd
+        let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
             .flatten()
             .filter_map(|e| {
                 let p = e.path();
-                let mt = e.metadata().ok()?.modified().ok()?;
-                Some((mt, p))
+                let meta = e.metadata().ok()?;
+                let mt = meta.modified().ok()?;
+                Some((mt, meta.len(), p))
             })
             .collect();
-        if entries.len() > 24 {
-            entries.sort_by_key(|(mt, _)| *mt);
-            let drop_n = entries.len() - 24;
-            for (_, old) in entries.into_iter().take(drop_n) {
-                let _ = std::fs::remove_file(old);
+        let mut total_bytes: u64 = entries.iter().map(|(_, len, _)| *len).sum();
+        if entries.len() > MAX_SPILL_FILES || total_bytes > MAX_SPILL_TOTAL_BYTES {
+            entries.sort_by_key(|(mt, _, _)| *mt);
+            let mut remaining = entries.len();
+            for (_, len, old) in entries {
+                if remaining <= MAX_SPILL_FILES && total_bytes <= MAX_SPILL_TOTAL_BYTES {
+                    break;
+                }
+                if old == path {
+                    continue;
+                }
+                if std::fs::remove_file(&old).is_ok() {
+                    remaining = remaining.saturating_sub(1);
+                    total_bytes = total_bytes.saturating_sub(len);
+                }
             }
         }
     }

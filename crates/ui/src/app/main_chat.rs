@@ -31,12 +31,17 @@ pub(super) fn chat_scrim(
             if width > 2. * edge {
                 paint(edge, width - 2. * edge, 1.);
             }
-            for i in 0..edge as usize {
-                let x = i as f32;
-                let t = (x + 0.5) / edge;
-                let strength = t * t * (3. - 2. * t);
-                paint(x, 1., strength);
-                paint(width - x - 1., 1., strength);
+            // 4-step smoothstep approximation (9 quads total vs 49–97 1px strips per scrim).
+            if edge >= 1. {
+                const STEPS: usize = 4;
+                let step_w = edge / STEPS as f32;
+                for i in 0..STEPS {
+                    let x = i as f32 * step_w;
+                    let t = (i as f32 + 0.5) / STEPS as f32;
+                    let strength = t * t * (3. - 2. * t);
+                    paint(x, step_w, strength);
+                    paint(width - x - step_w, step_w, strength);
+                }
             }
         },
     )

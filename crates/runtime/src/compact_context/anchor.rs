@@ -89,7 +89,8 @@ pub struct AnchorTurnInput {
 }
 
 /// Decide si conviene refrescar el `CompactionAnchor` en background tras completar un turno.
-/// Evita spawns innecesarios en hilos triviales o recién sincronizados.
+/// Evita spawns innecesarios en hilos triviales o recién sincronizados (gatillado por presión
+/// real de turnos + bytes en lugar de un contador fijo).
 pub fn should_refresh_anchor(
     prev: Option<&CompactionAnchor>,
     total_turns: usize,
@@ -103,7 +104,9 @@ pub fn should_refresh_anchor(
     if prev.is_none() {
         delta >= 4
     } else {
-        delta >= 4
+        // Tras el primer ancla: refrescar cada 4 turnos si ya hay masa real de contexto (>= 4 KB)
+        // o como máximo cada 8 turnos en hilos ligeros para evitar llamadas de fondo redundantes.
+        delta >= 8 || (delta >= 4 && total_bytes >= 4_000)
     }
 }
 

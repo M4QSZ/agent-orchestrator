@@ -47,6 +47,7 @@ final class CockpitStore: ObservableObject {
                 stateEtag = nil
                 helloDoneForNodeUrl = nil
                 lastPendingCheckAt = .distantPast
+                consecutivePollFailures = 0
             }
             bindDraft()
         }
@@ -101,6 +102,7 @@ final class CockpitStore: ObservableObject {
     @Published private(set) var drafts: [Draft] = []
     private var restoringDraft = false
     private var draftWrite: Task<Void, Never>?
+    private var consecutivePollFailures = 0
     @Published var composerText = "" {
         didSet {
             guard !restoringDraft, oldValue != composerText, let owner = draftOwner else { return }
@@ -552,7 +554,14 @@ final class CockpitStore: ObservableObject {
             while !Task.isCancelled, let self {
                 await self.refreshNow()
                 let hasRunning = self.snapshot.threads.contains(where: { $0.running })
-                let delayNs: UInt64 = hasRunning ? 1_800_000_000 : 5_000_000_000
+                let delayNs: UInt64
+                if self.consecutivePollFailures > 0 {
+                    let shift = min(self.consecutivePollFailures - 1, 3)
+                    let secs = min(UInt64(5) << shift, 30)
+                    delayNs = secs * 1_000_000_000
+                } else {
+                    delayNs = hasRunning ? 1_800_000_000 : 5_000_000_000
+                }
                 try? await Task.sleep(nanoseconds: delayNs)
             }
         }
@@ -744,6 +753,7 @@ final class CockpitStore: ObservableObject {
                 updateChatProgress(for: target)
             }
 
+            consecutivePollFailures = 0
             isConnected = true
             activeTransportTag = transport.activeTransportTag
             activeEndpoint = transport.activeEndpoint
@@ -783,6 +793,7 @@ final class CockpitStore: ObservableObject {
             // Suspending the app cancels polling without changing connectivity.
             guard node == target, !Task.isCancelled, !(error is CancellationError),
                   (error as? URLError)?.code != .cancelled else { return }
+            consecutivePollFailures = min(consecutivePollFailures + 1, 6)
             isConnected = false
             updateChatProgress(for: target)
             statusBanner = CockpitTransport.shortNetError(error)

@@ -57,15 +57,18 @@ pub fn build_or_load_repomap(workspace_root: &Path) -> String {
     }
 
     let dirty_set: HashSet<&str> = dirty_files.iter().map(|s| s.as_str()).collect();
+    // KV-cache stable base ranking: keep dirty files out of the prefix score so editing a file
+    // does not reshuffle the top of `# Repomap` and invalidate prompt KV-cache prefixes.
+    let mut dirty_entries: Vec<(String, Vec<String>)> = Vec::new();
     let mut ranked: Vec<(i32, String, Vec<String>)> = entries
         .into_iter()
         .filter(|(_, syms)| !syms.is_empty())
         .map(|(rel, syms)| {
+            if dirty_set.contains(rel.as_str()) {
+                dirty_entries.push((rel.clone(), syms.clone()));
+            }
             let mut score = (syms.len().min(8) as i32) * 2;
             score += import_refs.get(&rel).copied().unwrap_or(0).min(8) * 4;
-            if dirty_set.contains(rel.as_str()) {
-                score += 100;
-            }
             if rel.ends_with("/lib.rs")
                 || rel.ends_with("/main.rs")
                 || rel.ends_with("/mod.rs")
@@ -78,18 +81,33 @@ pub fn build_or_load_repomap(workspace_root: &Path) -> String {
         })
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    dirty_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
+    let base_budget = if dirty_entries.is_empty() { 5_500 } else { 4_600 };
     let mut out = String::from("# Repomap\n");
     for (_, rel, syms) in ranked.into_iter().take(45) {
         let line = format!(
             "- {rel}: {}\n",
             syms.into_iter().take(6).collect::<Vec<_>>().join(", ")
         );
-        if out.len() + line.len() > 5_500 {
+        if out.len() + line.len() > base_budget {
             out.push_str("... [repomap truncado]\n");
             break;
         }
         out.push_str(&line);
+    }
+    if !dirty_entries.is_empty() {
+        out.push_str("\n# Dirty\n");
+        for (rel, syms) in dirty_entries.into_iter().take(12) {
+            let line = format!(
+                "- {rel}: {}\n",
+                syms.into_iter().take(6).collect::<Vec<_>>().join(", ")
+            );
+            if out.len() + line.len() > 5_500 {
+                break;
+            }
+            out.push_str(&line);
+        }
     }
 
     if let Some(path) = cache_path {
@@ -147,7 +165,7 @@ fn collect_source_symbols_with_headers(
             );
         } else if matches!(
             path.extension().and_then(|e| e.to_str()),
-            Some("rs" | "ts" | "tsx" | "py" | "kt")
+            Some("rs" | "ts" | "tsx" | "py" | "kt" | "swift")
         ) && let Ok(content) = std::fs::read_to_string(&path)
         {
             let rel = path

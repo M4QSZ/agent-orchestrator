@@ -13,7 +13,7 @@ pub fn run_stdio(allow_pc_control: bool) {
     let stdin = std::io::stdin();
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
     const MAX_MCP_TOOL_WORKERS: usize = 8;
-    let (job_tx, job_rx) = flume::unbounded::<(Value, String, Value)>();
+    let (job_tx, job_rx) = flume::bounded::<(Value, String, Value)>(64);
     let spawned_workers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let busy_workers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 

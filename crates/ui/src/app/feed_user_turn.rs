@@ -11,20 +11,40 @@ fn cached_attachment_image_exists(path: &Path) -> bool {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = OnceLock::new();
     let now = Instant::now();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(map) = cache.lock()
-        && let Some((ts, exists)) = map.get(path)
-        && now.saturating_duration_since(*ts) < TTL
-    {
-        return *exists;
-    }
-    let exists = path.is_file();
+    let mut should_probe = false;
+    let mut cached_val = None;
     if let Ok(mut map) = cache.lock() {
-        if map.len() >= 256 && !map.contains_key(path) {
-            map.clear();
+        if let Some(&(ts, exists)) = map.get(path) {
+            cached_val = Some(exists);
+            if now.saturating_duration_since(ts) >= TTL {
+                should_probe = true;
+                // Refresh timestamp immediately so concurrent frames don't spawn duplicate probes.
+                map.insert(path.to_path_buf(), (now, exists));
+            }
+        } else {
+            should_probe = true;
+            if map.len() >= 256 {
+                map.clear();
+            }
+            // Optimistic default while background thread probes without stalling the UI frame
+            // (protects against OneDrive/iCloud/SMB stat latency on Windows/macOS/Linux).
+            map.insert(path.to_path_buf(), (now, true));
         }
-        map.insert(path.to_path_buf(), (now, exists));
     }
-    exists
+    if should_probe {
+        let probe_path = path.to_path_buf();
+        let _ = std::thread::Builder::new()
+            .name("cockpit-att-probe".into())
+            .spawn(move || {
+                let exists = probe_path.is_file();
+                if let Some(c) = CACHE.get()
+                    && let Ok(mut map) = c.lock()
+                {
+                    map.insert(probe_path, (Instant::now(), exists));
+                }
+            });
+    }
+    cached_val.unwrap_or(true)
 }
 
 impl AgentCockpitApp {
