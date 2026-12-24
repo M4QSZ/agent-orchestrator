@@ -363,6 +363,8 @@ pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[mo
     canonical
 }
 
+const MAX_DELEGATED_REPORT_BODY_CHARS: usize = 2_800;
+
 pub(super) fn format_delegated_report(header: &str, read_only: bool, res: &agent_runner::DelegatedResult) -> String {
     let mut out = String::from(header);
     for warn in &res.runtime_warnings {
@@ -372,7 +374,28 @@ pub(super) fn format_delegated_report(header: &str, read_only: bool, res: &agent
     let body = res.output.trim();
     if !body.is_empty() {
         out.push('\n');
-        out.push_str(body);
+        let total_chars = body.chars().count();
+        if total_chars > MAX_DELEGATED_REPORT_BODY_CHARS {
+            let head_chars = 1_600;
+            let tail_chars = 900;
+            let head: String = body.chars().take(head_chars).collect();
+            let tail: String = body
+                .chars()
+                .skip(total_chars.saturating_sub(tail_chars))
+                .collect();
+            let omitted = total_chars.saturating_sub(head_chars + tail_chars);
+            let spill_hint = match crate::cli_filter::save_spill_ticket(body) {
+                Some(id) => format!(
+                    "completo en @spill:{id} · usa fs_read_range(path=\"@spill:{id}\")"
+                ),
+                None => "salida larga truncada".to_string(),
+            };
+            out.push_str(&format!(
+                "{head}\n\n[... {omitted} chars omitidos ({total_chars} total); {spill_hint} ...]\n\n{tail}"
+            ));
+        } else {
+            out.push_str(body);
+        }
     } else if res.exit_code == Some(0) {
         out.push_str("\n(El subagente completó acciones sin texto final; revisa el reporte de cambios.)");
     }

@@ -506,8 +506,8 @@ pub(super) fn handle_request_with_depth(
     response
 }
 
-const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 16_000;
-const MAX_JSON_TOOL_OUTPUT_BYTES: usize = 48_000;
+const MAX_PLAIN_TOOL_OUTPUT_CHARS: usize = 8_000;
+const MAX_JSON_TOOL_OUTPUT_BYTES: usize = 16_000;
 
 /// Caps oversized MCP tool responses so giant logs/JSON outputs never bloat
 /// model context windows or process RAM, spilling full output to `@spill:<id>`.
@@ -774,6 +774,37 @@ mod verify_loop_guard_tests {
         assert!(!f2["content"][0]["text"].as_str().unwrap().contains("[LoopGuard"));
         assert!(f3["content"][0]["text"].as_str().unwrap().contains("[LoopGuard DEGRADED]"));
         reset_session_loop_guard();
+    }
+
+    #[test]
+    fn cap_oversized_tool_output_enforces_lower_plain_and_json_limits() {
+        // Plain text within 8_000 chars stays untouched; >8_000 spills to @spill:<id>.
+        let mut ok_plain = ok_text("p".repeat(7_900));
+        cap_oversized_tool_output(&mut ok_plain);
+        let ok_plain_txt = ok_plain["content"][0]["text"].as_str().unwrap();
+        assert_eq!(ok_plain_txt.len(), 7_900);
+        assert!(!ok_plain_txt.contains("@spill:"));
+
+        let mut big_plain = ok_text(format!("HEAD_MARK\n{}\nTAIL_MARK", "x".repeat(8_500)));
+        cap_oversized_tool_output(&mut big_plain);
+        let big_plain_txt = big_plain["content"][0]["text"].as_str().unwrap();
+        assert!(big_plain_txt.contains("HEAD_MARK"));
+        assert!(big_plain_txt.contains("TAIL_MARK"));
+        assert!(big_plain_txt.contains("@spill:"));
+
+        // JSON within 16_000 bytes stays untouched; >16_000 spills to @spill:<id>.
+        let mut ok_json = ok_text(format!(r#"{{"data":"{}"}}"#, "j".repeat(15_000)));
+        cap_oversized_tool_output(&mut ok_json);
+        let ok_json_val: Value =
+            serde_json::from_str(ok_json["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(ok_json_val.get("truncated").is_none());
+
+        let mut big_json = ok_text(format!(r#"{{"data":"{}"}}"#, "j".repeat(17_000)));
+        cap_oversized_tool_output(&mut big_json);
+        let big_json_val: Value =
+            serde_json::from_str(big_json["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(big_json_val["truncated"], true);
+        assert!(big_json_val["spill"].as_str().unwrap().starts_with("@spill:"));
     }
 }
 

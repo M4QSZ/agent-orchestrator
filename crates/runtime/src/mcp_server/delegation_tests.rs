@@ -456,3 +456,61 @@ fn subagent_effort_policy_auto_inherit_fixed_and_explicit_override() {
         );
     }
 }
+
+#[test]
+fn format_delegated_report_caps_long_body_with_spill_and_preserves_metadata() {
+    let header = "[Subagente: Codex CLI (gpt-6.2-sol) · modo: edición · 10ms]";
+
+    // Short body (<= 2_800 chars) is kept verbatim without spilling.
+    let short_body = "Resumen corto de cambios.".to_string();
+    let short_report = format_delegated_report(
+        header,
+        false,
+        &agent_runner::DelegatedResult {
+            output: short_body.clone(),
+            exit_code: Some(0),
+            ..Default::default()
+        },
+    );
+    assert!(short_report.contains(&short_body));
+    assert!(!short_report.contains("@spill:"));
+
+    // Long body (> 2_800 chars, including UTF-8) spills full text and keeps head+tail + metadata.
+    let long_body = format!(
+        "INICIO_DEL_REPORTE\n{}\nFIN_DEL_REPORTE",
+        "ábcdefghij".repeat(450)
+    );
+    let long_report = format_delegated_report(
+        header,
+        false,
+        &agent_runner::DelegatedResult {
+            output: long_body.clone(),
+            exit_code: Some(0),
+            runtime_warnings: vec!["[WARN] cuota baja".into()],
+            modified_files: vec!["crates/runtime/src/mcp_server/protocol.rs".into()],
+            diff_summary: Some(" protocol.rs | 4 ++--".into()),
+            analyzed_files: vec![
+                "src/a.rs".into(),
+                "C:/tmp/capture_media_0.jpg".into(),
+            ],
+            ..Default::default()
+        },
+    );
+    assert!(long_report.contains("[WARN] cuota baja"));
+    assert!(long_report.contains("INICIO_DEL_REPORTE"));
+    assert!(long_report.contains("FIN_DEL_REPORTE"));
+    assert!(long_report.contains("Archivos modificados (1): crates/runtime/src/mcp_server/protocol.rs"));
+    assert!(long_report.contains("Resumen diff:\n protocol.rs | 4 ++--"));
+    assert!(long_report.contains("C:/tmp/capture_media_0.jpg"));
+
+    let spill_pos = long_report.find("@spill:").expect("expected @spill:<id> pointer");
+    let ticket: String = long_report[spill_pos..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | ':' | '-' | '_'))
+        .collect();
+    let spill_path = crate::cli_filter::resolve_spill_path(&ticket)
+        .expect("spill ticket should resolve to saved file");
+    let saved = std::fs::read_to_string(&spill_path).unwrap();
+    assert_eq!(saved, long_body);
+    assert!(long_report.chars().count() < long_body.chars().count());
+}

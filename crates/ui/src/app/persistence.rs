@@ -611,7 +611,32 @@ impl AgentCockpitApp {
 
     fn sync_history_search(&self) {
         let settings_snap = self.build_app_settings_snapshot();
-        workspace_state::save_app_settings_async(settings_snap);
+        {
+            static LAST_SETTINGS_HASH: std::sync::OnceLock<std::sync::Mutex<Option<u64>>> =
+                std::sync::OnceLock::new();
+            let mut h: u64 = 0xcbf29ce484222325;
+            if let Ok(bytes) = serde_json::to_vec(&settings_snap) {
+                for &b in &bytes {
+                    h ^= u64::from(b);
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+            }
+            let changed = LAST_SETTINGS_HASH
+                .get_or_init(|| std::sync::Mutex::new(None))
+                .lock()
+                .map(|mut prev| {
+                    if *prev == Some(h) {
+                        false
+                    } else {
+                        *prev = Some(h);
+                        true
+                    }
+                })
+                .unwrap_or(true);
+            if changed {
+                workspace_state::save_app_settings_async(settings_snap);
+            }
+        }
         // Indexa el hilo activo en SQLite FTS5 en segundo plano solo cuando no está en streaming
         // y hubo cambios reales en los turnos (evita reescribir FTS5 cada 12s en disco).
         if let Some(active_id) = self.active_thread

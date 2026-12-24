@@ -654,9 +654,22 @@ pub(super) fn reconcile_playwright_args(
 /// con Chrome Trabajo (`:9223`), el Chrome abierto del usuario (`DevToolsActivePort`) o perfil aislado,
 /// y en Windows reescribe `npx.cmd`/`cmd.exe` para evitar ventanas de consola visibles.
 pub fn sanitize_antigravity_mcp_config() {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static LAST_RUN: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    if !cfg!(test)
+        && let Ok(guard) = LAST_RUN.get_or_init(|| Mutex::new(None)).lock()
+        && guard.is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+    {
+        return;
+    }
     let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
         return;
     };
+    if let Ok(mut guard) = LAST_RUN.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(Instant::now());
+    }
     let home = PathBuf::from(home);
     let paths = [
         home.join(".gemini").join("config").join("mcp_config.json"),

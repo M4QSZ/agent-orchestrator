@@ -23,8 +23,9 @@ pub use immunity::{
     record_compiler_outcome, record_dead_end,
 };
 pub use shims::{
-    cleaned_path_excluding_dir, cli_shims_dir, ensure_cli_shim_dir, prepend_cli_shims_to_path,
-    resolve_real_program_excluding_dir, run_cli_filter_exec, should_filter_cli_command,
+    SHIMMED_CLI_TOOLS, cleaned_path_excluding_dir, cli_shims_dir, ensure_cli_shim_dir,
+    prepend_cli_shims_to_path, resolve_real_program_excluding_dir, run_cli_filter_exec,
+    should_filter_cli_command,
 };
 pub use spill::{resolve_spill_path, save_spill_ticket};
 

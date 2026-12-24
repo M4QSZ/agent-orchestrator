@@ -157,29 +157,85 @@ pub fn save_state_with_pc(state: &State, allow_pc_control: bool) -> Result<(), S
     regenerate_mcp_file(state, &custom, allow_pc_control)
 }
 
+fn hash_mcp_regen_signature(next_json: &str, state: &State, allow_pc_control: bool) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    feed(next_json.as_bytes());
+    feed(&[u8::from(allow_pc_control)]);
+    for (id, s) in state {
+        feed(id.as_bytes());
+        feed(&[u8::from(s.enabled)]);
+        feed(s.value.as_bytes());
+    }
+    h
+}
+
 /// Regenera `bridges-mcp.json` y sincroniza `opencode.jsonc` y `mcp_config.json`.
 pub fn regenerate_mcp_file(
     state: &State,
     custom: &[CustomBridge],
     allow_pc_control: bool,
 ) -> Result<(), String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static LAST_REGEN: OnceLock<Mutex<Option<(u64, Instant)>>> = OnceLock::new();
+    static LAST_SKILLS_SYNC: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
     let servers = build_all_servers(state, custom, true, true, allow_pc_control);
     let path = mcp_path();
+    let next = if servers.is_empty() {
+        String::new()
+    } else {
+        servers_to_claude_json(&servers)
+    };
+    let sig = hash_mcp_regen_signature(&next, state, allow_pc_control);
+    let file_matches_empty = if servers.is_empty() {
+        !path.exists()
+    } else {
+        path.is_file()
+    };
+    if !cfg!(test)
+        && file_matches_empty
+        && let Ok(guard) = LAST_REGEN.get_or_init(|| Mutex::new(None)).lock()
+        && let Some((prev_sig, at)) = *guard
+        && prev_sig == sig
+        && at.elapsed() < Duration::from_secs(60)
+    {
+        return Ok(());
+    }
+
     let existing = std::fs::read_to_string(&path).ok();
     let previous = existing.as_deref().map(previous_servers).unwrap_or_default();
     if servers.is_empty() {
         let _ = std::fs::remove_file(&path);
-    } else {
-        let next = servers_to_claude_json(&servers);
-        if existing.as_deref() != Some(next.as_str()) {
-            std::fs::write(&path, next).map_err(|e| e.to_string())?;
-        }
+    } else if existing.as_deref() != Some(next.as_str()) {
+        std::fs::write(&path, &next).map_err(|e| e.to_string())?;
     }
     sync_opencode_config_mcp(&servers, &previous);
     sync_antigravity_config_mcp(state, &servers);
     sync_codex_config_mcp(&servers, &previous);
     sync_claude_config_mcp(&servers);
-    let _ = crate::skills::sync_user_skills_across_engines();
+    let should_sync_skills = cfg!(test)
+        || LAST_SKILLS_SYNC
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .ok()
+            .is_none_or(|g| g.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)));
+    if should_sync_skills {
+        let _ = crate::skills::sync_user_skills_across_engines();
+        if let Ok(mut g) = LAST_SKILLS_SYNC.get_or_init(|| Mutex::new(None)).lock() {
+            *g = Some(Instant::now());
+        }
+    }
+    if let Ok(mut guard) = LAST_REGEN.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some((sig, Instant::now()));
+    }
     Ok(())
 }
 

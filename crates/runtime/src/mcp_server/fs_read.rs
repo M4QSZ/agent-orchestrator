@@ -50,23 +50,90 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
             )
         });
     }
+    let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+    let (dedup_scope, persist_dedup) = current_dedup_scope();
+    let canon = canon_path.to_string_lossy().to_string();
+    let (mtime, len) = file_stamp(path);
+    let sym_arg = args
+        .get("symbol")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let compact = args.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
+    let hashline = args.get("hashline").and_then(|v| v.as_bool()).unwrap_or(false);
+    let focus_query = args
+        .get("focus_query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let dedup_canon_early = if hashline {
+        format!("{canon}#hashline")
+    } else if compact {
+        format!("{canon}#compact")
+    } else {
+        canon.clone()
+    };
+    // Fast-path dedup BEFORE reading file contents when an explicit line range is requested.
+    if sym_arg.is_none() && !force && focus_query.is_none() && !thread_id.is_empty() && mtime > 0 {
+        let raw_start = args.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
+        let req_start = usize::try_from(raw_start).unwrap_or(usize::MAX);
+        if let Some(re) = args.get("end_line").and_then(|v| v.as_u64()) {
+            let req_end = usize::try_from(re)
+                .unwrap_or(usize::MAX)
+                .min(req_start.saturating_add(250));
+            if req_end >= req_start {
+                if let Ok(mut map) = read_dedup_cache().lock()
+                    && let Some((cs, ce, saved_len)) = find_covering_cached_range(
+                        &mut map,
+                        &thread_id,
+                        &dedup_scope,
+                        &dedup_canon_early,
+                        req_start,
+                        req_end,
+                        mtime,
+                        len,
+                    )
+                {
+                    crate::telemetry::record_token_saving("read_dedup", saved_len.max(len as usize), 110, path);
+                    let note = if cs == req_start && ce == req_end {
+                        "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
+                    } else {
+                        format!(
+                            "[Sin cambios; ya cubierto por lectura previa L{cs}-L{ce} en esta sesión; pasa force=true para re-leer]"
+                        )
+                    };
+                    return ok_text(format!("# {path} (L{req_start}-L{req_end})\n{note}"));
+                }
+                if persist_dedup
+                    && let Some((cs, ce)) = lookup_persisted_dedup(
+                        &thread_id,
+                        &dedup_scope,
+                        &dedup_canon_early,
+                        req_start,
+                        req_end,
+                        mtime,
+                        len,
+                    )
+                {
+                    crate::telemetry::record_token_saving("read_dedup", len as usize, 110, path);
+                    let note = if cs == req_start && ce == req_end {
+                        "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
+                    } else {
+                        format!(
+                            "[Sin cambios; ya cubierto por lectura previa L{cs}-L{ce} en esta sesión; pasa force=true para re-leer]"
+                        )
+                    };
+                    return ok_text(format!("# {path} (L{req_start}-L{req_end})\n{note}"));
+                }
+            }
+        }
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => return err_text(read_error_text(raw_path, path_ref, &e)),
     };
-    let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-    let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
-    let (dedup_scope, persist_dedup) = current_dedup_scope();
-    let canon = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| path.to_string());
-    let (mtime, len) = file_stamp(path);
-    if let Some(sym) = args
-        .get("symbol")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(sym) = sym_arg {
         return match crate::code_intel::extract_symbol_source(std::path::Path::new(path), &text, sym) {
             Ok((span, body)) => {
                 let s_start = span.start_line;
