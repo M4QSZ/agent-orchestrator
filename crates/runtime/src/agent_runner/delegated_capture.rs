@@ -13,8 +13,9 @@ use orchestrator_core::{
 use super::delegated::{RESULT_ERR, RESULT_OK};
 use super::proxy::DelegatedResult;
 use super::stream_meta::{
-    extract_media_paths_from_stream_line, extract_media_paths_from_text,
-    is_internal_mcp_schema_path, terminal_headless_result_ok,
+    extract_media_paths_from_stream_value, extract_media_paths_from_text,
+    is_internal_mcp_schema_path, line_may_be_terminal_result, line_may_have_media,
+    terminal_headless_result_ok_value,
 };
 use super::worktree_diff::{
     FileFingerprint, changed_files_between, extract_non_json_subagent_lines,
@@ -23,6 +24,18 @@ use super::worktree_diff::{
 
 const MAX_CAPTURE_MD_BYTES: usize = 256 * 1024;
 const MAX_CAPTURE_FILES: usize = 256;
+
+fn push_read_file_capped(read_files: &mut Vec<String>, path: String) {
+    if read_files.len() >= MAX_CAPTURE_FILES {
+        return;
+    }
+    if !read_files
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(&path))
+    {
+        read_files.push(path);
+    }
+}
 
 #[derive(Default, Clone)]
 pub(super) struct OutCapture {
@@ -68,7 +81,22 @@ pub(super) fn spawn_stdout_capture(
             for line in std::io::BufReader::new(s).lines().map_while(Result::ok) {
                 last_activity_ms.store(started_at.elapsed().as_millis() as u64, Ordering::Relaxed);
                 let mut aborted = false;
-                let line_media = extract_media_paths_from_stream_line(&line);
+                let trimmed = line.trim();
+                let need_media = line_may_have_media(trimmed);
+                let need_term = line_may_be_terminal_result(kind, trimmed);
+                let meta_value = if need_media || need_term {
+                    serde_json::from_str::<serde_json::Value>(trimmed).ok()
+                } else {
+                    None
+                };
+                let line_media = if need_media {
+                    meta_value
+                        .as_ref()
+                        .map(extract_media_paths_from_stream_value)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let parsed = parse_stream_json_line_with_state(
                     agent_id,
                     kind,
@@ -78,7 +106,7 @@ pub(super) fn spawn_stdout_capture(
                 );
                 if let Ok(mut cap) = out_shared.lock() {
                     for media_path in line_media {
-                        cap.read_files.push(media_path);
+                        push_read_file_capped(&mut cap.read_files, media_path);
                     }
                     if let Some(evs) = parsed {
                         for ev in evs {
@@ -210,7 +238,9 @@ pub(super) fn spawn_stdout_capture(
                         }
                     }
                     if !aborted
-                        && let Some(res_ok) = terminal_headless_result_ok(kind, &line)
+                        && let Some(res_ok) = meta_value
+                            .as_ref()
+                            .and_then(|v| terminal_headless_result_ok_value(kind, v))
                     {
                         if res_ok && !fatal_err && !cap.md.trim().is_empty() {
                             cap.err_msg = None;
@@ -232,7 +262,9 @@ pub(super) fn spawn_stdout_capture(
         if let Ok(mut cap) = out_shared.lock() {
             cap.thinking_chars = think_guard.total_chars();
             let extra_media = extract_media_paths_from_text(&cap.md);
-            cap.read_files.extend(extra_media);
+            for media_path in extra_media {
+                push_read_file_capped(&mut cap.read_files, media_path);
+            }
         }
         let _ = done_tx.send(());
     });

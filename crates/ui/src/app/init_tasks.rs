@@ -102,6 +102,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 });
             }
             let mut fast_tick = false;
+            let mut last_timer_display_sig: Option<u64> = None;
             let mut last_quota_refresh = std::time::Instant::now();
             let mut last_models_refresh = std::time::Instant::now();
             let mut last_update_check = std::time::Instant::now();
@@ -420,9 +421,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             .detach();
                     }
                 }
+                let now_for_timers = chrono::Utc::now().timestamp();
+                let has_imminent_timer = active_timers
+                    .iter()
+                    .any(|t| t.fire_at - now_for_timers <= 120);
                 fast_tick = has_auto_resume
                     || has_running_threads
-                    || !active_timers.is_empty()
+                    || has_imminent_timer
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
                 let should_refresh_quotas = !crate::showcase_mode() && !bg_throttled
                     && wants_quota_tick
@@ -605,16 +610,27 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             false
                         };
                         let active_tid_str = this.active_thread.map(|id| id.to_string());
-                        let active_has_timer = active_tid_str
-                            .as_deref()
-                            .is_some_and(|tid| this.agent_timers.iter().any(|t| t.thread_id == tid));
+                        let timer_display_sig = active_tid_str.as_deref().and_then(|tid| {
+                            let mut any = false;
+                            let mut sig = 0u64;
+                            for t in this.agent_timers.iter().filter(|t| t.thread_id == tid) {
+                                any = true;
+                                let rem = (t.fire_at - now_for_timers).max(0) as u64;
+                                let bucket = if rem >= 3600 { rem / 60 } else { rem };
+                                sig = sig.wrapping_mul(31).wrapping_add(bucket);
+                            }
+                            any.then_some(sig)
+                        });
+                        let timer_display_changed = timer_display_sig.is_some()
+                            && timer_display_sig != last_timer_display_sig;
+                        last_timer_display_sig = timer_display_sig;
                         if !suppress_notify
                             && (delegated_changed
                                 || roblox_changed
                                 || colab_changed
                                 || timers_changed
                                 || procs_changed
-                                || active_has_timer
+                                || timer_display_changed
                                 || agy_changed)
                         {
                             cx.notify();

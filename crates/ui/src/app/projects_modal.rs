@@ -9,6 +9,11 @@ use super::*;
 use orchestrator_runtime::project_config::{
     ProjectConfig, load_project_config, save_project_config,
 };
+use super::project_hub::{
+    cached_project_config, cached_project_learned_rules, cached_workspace_hooks_state,
+    invalidate_project_config_cache, invalidate_project_learned_rules_cache,
+    invalidate_workspace_hooks_cache,
+};
 
 const QUICK_PROJECT_BRIDGES: &[&str] = &[
     "roblox-studio",
@@ -74,7 +79,10 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cfg = load_project_config(&dir);
+        invalidate_project_config_cache(&dir);
+        invalidate_project_learned_rules_cache(&dir);
+        invalidate_workspace_hooks_cache(&dir);
+        let cfg = cached_project_config(&dir);
         let verify_val = cfg.verify_command.clone().unwrap_or_default();
         let instr_val = cfg.custom_instructions.clone().unwrap_or_default();
         self.project_modal_selected = Some(dir.clone());
@@ -109,6 +117,7 @@ impl AgentCockpitApp {
         f(&mut cfg);
         match save_project_config(&dir, &cfg) {
             Ok(()) => {
+                invalidate_project_config_cache(&dir);
                 self.attach_notice = None;
             }
             Err(e) => {
@@ -219,12 +228,12 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| selected_dir.display().to_string());
 
         let cfg = if is_real_project {
-            load_project_config(&selected_dir)
+            cached_project_config(&selected_dir)
         } else {
             ProjectConfig::default()
         };
         let proj_rules = if is_real_project {
-            orchestrator_runtime::pinned_rules::load_project_learned_rules(&selected_dir)
+            cached_project_learned_rules(&selected_dir)
         } else {
             Vec::new()
         };
@@ -250,13 +259,12 @@ impl AgentCockpitApp {
             }
         }
 
-        let trust_status = if is_real_project {
-            Some(orchestrator_runtime::hooks::check_workspace_trust(&selected_dir))
+        let (trust_status, has_hooks) = if is_real_project {
+            let (trust, hooks) = cached_workspace_hooks_state(&selected_dir);
+            (Some(trust), hooks)
         } else {
-            None
+            (None, false)
         };
-        let has_hooks = is_real_project
-            && orchestrator_runtime::hooks::workspace_has_executable_hooks(&selected_dir);
         let is_trusted_hooks = matches!(
             trust_status,
             Some(orchestrator_runtime::hooks::TrustStatus::Trusted)
@@ -348,12 +356,8 @@ impl AgentCockpitApp {
                                     .map(|n| n.to_string_lossy().to_string())
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or_else(|| proj.display().to_string());
-                                let p_rules =
-                                    orchestrator_runtime::pinned_rules::load_project_learned_rules(
-                                        proj,
-                                    )
-                                    .len();
-                                let p_has_cfg = !load_project_config(proj).is_empty();
+                                let p_rules = cached_project_learned_rules(proj).len();
+                                let p_has_cfg = !cached_project_config(proj).is_empty();
                                 let badge = if p_rules > 0 {
                                     format!("{p_rules}")
                                 } else if p_has_cfg {
@@ -568,6 +572,7 @@ impl AgentCockpitApp {
                                                         &dir,
                                                         &ProjectConfig::default(),
                                                     );
+                                                    invalidate_project_config_cache(&dir);
                                                     this.select_project_in_modal(dir, window, cx);
                                                 })),
                                         )
@@ -1101,6 +1106,7 @@ impl AgentCockpitApp {
                                                                 &dir_trust,
                                                             );
                                                         }
+                                                        invalidate_workspace_hooks_cache(&dir_trust);
                                                         cx.notify();
                                                     })),
                                             )

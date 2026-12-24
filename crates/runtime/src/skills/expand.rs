@@ -46,6 +46,23 @@ pub fn expand_skills_in_prompt_scoped(
     .prompt
 }
 
+const AUTO_SKILL_MAX_CHARS: usize = 4_000;
+
+fn trim_auto_skill_body(name: &str, raw: &str) -> String {
+    if raw.chars().count() <= AUTO_SKILL_MAX_CHARS {
+        return raw.to_string();
+    }
+    let clipped: String = raw.chars().take(AUTO_SKILL_MAX_CHARS).collect();
+    let cut = clipped
+        .rfind('\n')
+        .filter(|&i| i >= clipped.len() / 2)
+        .unwrap_or(clipped.len());
+    format!(
+        "{}\n\n[Truncated auto-skill; call `cockpit_use_skill(name: \"{name}\")` for the full instructions.]",
+        clipped[..cut].trim_end()
+    )
+}
+
 fn is_muted(muted: &[String], name: &str) -> bool {
     let canonical = super::builtins::canonical_builtin_name(name).unwrap_or(name);
     muted.iter().any(|m| {
@@ -291,11 +308,7 @@ pub fn expand_skills_with_options(
         if let Some(skill) = skill_opt
             && let Ok(text) = std::fs::read_to_string(&skill.path)
         {
-            const AUTO_SKILL_MAX_CHARS: usize = 4_000;
-            let body: String = strip_yaml_frontmatter(&text)
-                .chars()
-                .take(AUTO_SKILL_MAX_CHARS)
-                .collect();
+            let body = trim_auto_skill_body(&skill.name, strip_yaml_frontmatter(&text));
             let base = skill
                 .path
                 .parent()
@@ -307,6 +320,7 @@ pub fn expand_skills_with_options(
                 skill.name
             ));
         } else if let Some(body) = super::builtins::builtin_skill_body(auto_name) {
+            let body = trim_auto_skill_body(auto_name, body);
             blocks.push(format!(
                 "### Skill: {auto_name} (Cockpit auto-skill)\n{body}"
             ));
@@ -353,11 +367,7 @@ pub fn expand_skills_with_options(
                 continue;
             }
             if let Ok(text) = std::fs::read_to_string(&skill.path) {
-                const AUTO_SKILL_MAX_CHARS: usize = 4_000;
-                let body: String = strip_yaml_frontmatter(&text)
-                    .chars()
-                    .take(AUTO_SKILL_MAX_CHARS)
-                    .collect();
+                let body = trim_auto_skill_body(&skill.name, strip_yaml_frontmatter(&text));
                 let base = skill
                     .path
                     .parent()

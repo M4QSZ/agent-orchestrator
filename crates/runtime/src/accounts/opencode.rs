@@ -158,6 +158,24 @@ pub(super) fn read_opencode_stats_7d(
     profile: Option<&str>,
     proxy: Option<&str>,
 ) -> Vec<ModelTokenStat> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const STATS_CACHE_TTL: Duration = Duration::from_secs(90);
+    type CacheKey = (Option<String>, Option<String>);
+    static STATS_CACHE: OnceLock<Mutex<HashMap<CacheKey, (Instant, Vec<ModelTokenStat>)>>> =
+        OnceLock::new();
+
+    let key = (profile.map(str::to_string), proxy.map(str::to_string));
+    if !cfg!(test)
+        && let Ok(guard) = STATS_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+        && let Some((at, stats)) = guard.get(&key)
+        && at.elapsed() < STATS_CACHE_TTL
+    {
+        return stats.clone();
+    }
+
     let raw_args: Vec<String> = [
         "stats",
         "--models",
@@ -178,16 +196,28 @@ pub(super) fn read_opencode_stats_7d(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let Ok(out) = super::profiles::run_command_output_timeout(
+    let stats = match super::profiles::run_command_output_timeout(
         &mut cmd,
-        std::time::Duration::from_secs(8),
-    ) else {
-        return Vec::new();
+        Duration::from_secs(8),
+    ) {
+        Ok(out) => {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            let json_stats = parse_opencode_stats_json(&raw);
+            if !json_stats.is_empty() {
+                json_stats
+            } else {
+                parse_opencode_stats_output(&raw)
+            }
+        }
+        Err(_) => Vec::new(),
     };
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let json_stats = parse_opencode_stats_json(&raw);
-    if !json_stats.is_empty() {
-        return json_stats;
+    if !cfg!(test)
+        && let Ok(mut guard) = STATS_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock()
+    {
+        if guard.len() >= 16 && !guard.contains_key(&key) {
+            guard.retain(|_, (at, _)| at.elapsed() < STATS_CACHE_TTL);
+        }
+        guard.insert(key, (Instant::now(), stats.clone()));
     }
-    parse_opencode_stats_output(&raw)
+    stats
 }

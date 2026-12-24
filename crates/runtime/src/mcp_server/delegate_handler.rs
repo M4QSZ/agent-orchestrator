@@ -118,7 +118,7 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
             if let Some(obj) = sub_args.as_object_mut() {
                 obj.insert("background".into(), Value::Bool(true));
                 // Inherit shared batch defaults if omitted on individual worker item.
-                for shared_key in ["working_dir", "read_only", "permission_profile", "engine", "model", "effort", "bridges", "concise", "lean", "isolate_worktree", "timeout_secs"] {
+                for shared_key in ["working_dir", "read_only", "permission_profile", "engine", "model", "effort", "bridges", "concise", "lean", "expand_skills", "isolate_worktree", "timeout_secs"] {
                     if !obj.contains_key(shared_key)
                         && let Some(val) = args.get(shared_key)
                     {
@@ -438,6 +438,11 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
         task.trim()
     );
     let mut spec = orchestrator_core::AgentLaunchSpec::new(kind, final_task, exec_cwd);
+    // Avoid auto-expanding 3–5KB built-in skill bodies on delegated subagent briefs unless explicitly requested.
+    spec.skills_expanded = !args
+        .get("expand_skills")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     spec.lean_mcp = if explicit_empty_bridges {
         true
     } else if allowed_bridges.is_some() {

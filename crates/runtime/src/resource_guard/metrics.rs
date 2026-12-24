@@ -201,12 +201,19 @@ pub fn is_low_disk_pressure() -> bool {
         || s.disk_used_pct.is_some_and(|pct| pct >= 90.0)
 }
 
-/// Lee la instantánea persistida en disco (útil desde subprocesos MCP independientes).
+static PERSISTED_CACHE: OnceLock<Mutex<MtimeFileCache<Resources>>> = OnceLock::new();
+
+/// Lee la instantánea persistida en disco (útil desde subprocesos MCP independientes),
+/// cacheada por `(path, mtime, len)` para evitar releer/parsear `resources.json` en cada sondeo.
 pub fn persisted_snapshot() -> Resources {
-    serde_json::from_slice(
-        &std::fs::read(app_data_dir().join("resources.json")).unwrap_or_default(),
+    let path = app_data_dir().join("resources.json");
+    let cache = PERSISTED_CACHE.get_or_init(|| Mutex::new(MtimeFileCache::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_load(
+        &path,
+        |bytes| serde_json::from_slice(bytes).unwrap_or_default(),
+        Resources::default,
     )
-    .unwrap_or_default()
 }
 
 static LIMITS_CACHE: OnceLock<Mutex<MtimeFileCache<Thresholds>>> = OnceLock::new();
@@ -236,17 +243,39 @@ fn on_mount(path: &Path, mount: &Path) -> bool {
     }
 }
 
-/// Enriquece `resources` con el espacio libre/usado del volumen que contiene `path`.
+/// Enriquece `resources` con el espacio libre/usado del volumen que contiene `path`,
+/// cacheando la lista de volúmenes durante 20s para evitar refrescos continuos del SO.
 pub fn for_path(mut resources: Resources, path: &Path) -> Resources {
-    let disks = Disks::new_with_refreshed_list();
-    let disk = disks
+    const DISK_CACHE_TTL: Duration = Duration::from_secs(20);
+    static DISK_CACHE: OnceLock<Mutex<(Instant, Vec<(PathBuf, u64, u64)>)>> = OnceLock::new();
+    let sample_disks = || -> Vec<(PathBuf, u64, u64)> {
+        let disks = Disks::new_with_refreshed_list();
+        disks
+            .iter()
+            .map(|d| {
+                (
+                    d.mount_point().to_path_buf(),
+                    d.available_space(),
+                    d.total_space(),
+                )
+            })
+            .collect()
+    };
+    let lock = DISK_CACHE.get_or_init(|| Mutex::new((Instant::now(), sample_disks())));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.0.elapsed() >= DISK_CACHE_TTL {
+        guard.1 = sample_disks();
+        guard.0 = Instant::now();
+    }
+    let disk = guard
+        .1
         .iter()
-        .filter(|d| on_mount(path, d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len());
-    resources.disk_free_gb = disk.map(|d| d.available_space() as f64 / 1_073_741_824.);
+        .filter(|(mount, _, _)| on_mount(path, mount))
+        .max_by_key(|(mount, _, _)| mount.as_os_str().len());
+    resources.disk_free_gb = disk.map(|(_, avail, _)| *avail as f64 / 1_073_741_824.);
     resources.disk_used_pct = disk
-        .filter(|d| d.total_space() > 0)
-        .map(|d| 100. * (1. - d.available_space() as f32 / d.total_space() as f32));
+        .filter(|(_, _, total)| *total > 0)
+        .map(|(_, avail, total)| 100. * (1. - *avail as f32 / *total as f32));
     resources
 }
 
@@ -309,6 +338,12 @@ pub fn start() {
                 if should_write {
                     if let Ok(data) = serde_json::to_vec(&resources) {
                         let _ = atomic_write_bytes(&resources_path, &data);
+                        if let Some(cache) = PERSISTED_CACHE.get() {
+                            cache
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .store_known(&resources_path, resources.clone());
+                        }
                     }
                     last_write_at = Instant::now();
                     last_written = Some(resources);

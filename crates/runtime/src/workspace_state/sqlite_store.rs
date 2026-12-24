@@ -612,6 +612,7 @@ mod wave3a_tests {
             Some(&mut split_cache),
             Some(&mut db),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(db.open_count(), 1, "first save must open SQLite once");
@@ -631,6 +632,7 @@ mod wave3a_tests {
             Some(&mut split_cache),
             Some(&mut db),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -647,6 +649,7 @@ mod wave3a_tests {
             true,
             Some(&mut split_cache),
             Some(&mut db),
+            None,
             None,
         )
         .unwrap();

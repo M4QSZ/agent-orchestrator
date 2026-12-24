@@ -17,6 +17,9 @@ use crate::workspace_state::atomic_write_bytes;
 const MAX_SLASH_ENTRIES: usize = 160;
 const MAX_FILE_ENTRIES: usize = 300;
 const MAX_PHRASE_ENTRIES: usize = 240;
+const MAX_BIGRAM_KEYS: usize = 512;
+const MAX_TRIGRAM_KEYS: usize = 512;
+const MAX_NEXT_WORDS_PER_KEY: usize = 6;
 const MIN_PHRASE_CHARS: usize = 8;
 const MAX_PHRASE_CHARS: usize = 160;
 
@@ -35,6 +38,13 @@ pub struct PhraseEntry {
     pub project_dir: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NextWordEntry {
+    pub word: String,
+    pub count: u32,
+    pub last_used_secs: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AutocompleteUsage {
     #[serde(default)]
@@ -43,6 +53,10 @@ pub struct AutocompleteUsage {
     pub files: HashMap<String, UsageEntry>,
     #[serde(default)]
     pub phrases: HashMap<String, PhraseEntry>,
+    #[serde(default)]
+    pub next_word_bigrams: HashMap<String, Vec<NextWordEntry>>,
+    #[serde(default)]
+    pub next_word_trigrams: HashMap<String, Vec<NextWordEntry>>,
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -215,13 +229,40 @@ impl AutocompleteUsage {
             last_used_secs: now_secs,
             project_dir: project_dir.to_string(),
         });
-        entry.text = clean;
+        entry.text = clean.clone();
         entry.count = entry.count.saturating_add(1);
         entry.last_used_secs = now_secs;
         if !project_dir.is_empty() {
             entry.project_dir = project_dir.to_string();
         }
         prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+        self.learn_ngrams(&clean, now_secs);
+    }
+
+    /// Aprende transiciones de palabras (bigramas y trigramas) desde una frase del usuario
+    /// manteniendo límites estrictos de memoria (`MAX_BIGRAM_KEYS` / `MAX_TRIGRAM_KEYS` × `MAX_NEXT_WORDS_PER_KEY`).
+    fn learn_ngrams(&mut self, clean_phrase: &str, now_secs: u64) {
+        let words: Vec<WordSpan<'_>> = extract_word_spans(clean_phrase)
+            .into_iter()
+            .filter(|w| is_valid_ngram_word(w.raw))
+            .collect();
+        if words.len() < 2 {
+            return;
+        }
+        for pair in words.windows(2) {
+            upsert_next_word(
+                &mut self.next_word_bigrams,
+                pair[0].folded.clone(),
+                pair[1].raw,
+                now_secs,
+            );
+        }
+        for triple in words.windows(3) {
+            let key = format!("{} {}", triple[0].folded, triple[1].folded);
+            upsert_next_word(&mut self.next_word_trigrams, key, triple[2].raw, now_secs);
+        }
+        prune_ngram_map(&mut self.next_word_bigrams, MAX_BIGRAM_KEYS, now_secs);
+        prune_ngram_map(&mut self.next_word_trigrams, MAX_TRIGRAM_KEYS, now_secs);
     }
 
     pub fn slash_bonus(&self, name: &str, now_secs: u64) -> i32 {
@@ -238,8 +279,8 @@ impl AutocompleteUsage {
             .map_or(0, |e| frecency_score(e.count, e.last_used_secs, now_secs))
     }
 
-    /// Devuelve el mejor sufijo ghost-text desde frases persistidas por *frecency*,
-    /// dando prioridad suave al proyecto actual sin ocultar frases muy usadas.
+    /// Tier 1: Devuelve el mejor sufijo ghost-text por prefijo exacto/sin tildes desde frases
+    /// persistidas ordenadas por *frecency*, priorizando suavemente el proyecto actual.
     pub fn best_phrase_match(
         &self,
         folded_query: &str,
@@ -274,6 +315,644 @@ impl AutocompleteUsage {
         }
         best
     }
+
+    /// Tier 2: Coincidencia por similitud (palabras omitidas, typos de distancia 1 en palabras >=4,
+    /// prefijos por palabra y continuación por ancla de últimas 2–3 palabras en mitad de una frase).
+    pub fn suggest_similar_phrase(
+        &self,
+        draft: &str,
+        active_project_dir: &str,
+        now_secs: u64,
+    ) -> Option<(i32, String)> {
+        if self.phrases.is_empty() {
+            return None;
+        }
+        let phrases: Vec<(String, i32)> = self
+            .phrases
+            .values()
+            .map(|entry| {
+                let same_proj_bonus = if !active_project_dir.is_empty()
+                    && entry.project_dir == active_project_dir
+                {
+                    24
+                } else {
+                    0
+                };
+                let base = frecency_score(entry.count, entry.last_used_secs, now_secs)
+                    + same_proj_bonus;
+                (entry.text.clone(), base)
+            })
+            .collect();
+        suggest_similar_in_phrases(draft, &phrases)
+    }
+
+    /// Combina Tier 1 (prefijo exacto/sin tildes) y Tier 2 (similitud / ancla en mitad de frase).
+    pub fn suggest_phrase(
+        &self,
+        draft: &str,
+        active_project_dir: &str,
+        now_secs: u64,
+    ) -> Option<(i32, String)> {
+        let trimmed = draft.trim_start();
+        let query_chars = trimmed.chars().count();
+        if query_chars >= 3 {
+            let folded = fold_spanish(trimmed);
+            if let Some(hit) =
+                self.best_phrase_match(&folded, query_chars, active_project_dir, now_secs)
+            {
+                return Some(hit);
+            }
+        }
+        self.suggest_similar_phrase(trimmed, active_project_dir, now_secs)
+    }
+
+    /// Predictor Markov personal (trigramas -> bigramas + *frecency*):
+    /// a partir de las últimas 1–2 palabras del borrador (o una palabra parcial tras otra conocida),
+    /// encadena de forma voraz 1–4 palabras probables devolviendo el sufijo ghost-text exacto.
+    pub fn predict_next_phrase(&self, draft: &str, now_secs: u64) -> Option<String> {
+        if self.next_word_bigrams.is_empty() && self.next_word_trigrams.is_empty() {
+            return None;
+        }
+        let trimmed = draft.trim_start();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let ends_with_space = trimmed.ends_with(char::is_whitespace);
+        let spans = extract_word_spans(trimmed);
+        if spans.is_empty() {
+            return None;
+        }
+
+        let mut used_folded = std::collections::HashSet::<String>::new();
+        for s in spans.iter().rev().take(3) {
+            used_folded.insert(s.folded.clone());
+        }
+
+        if ends_with_space {
+            let mut prev1 = spans.last()?.folded.clone();
+            let mut prev2 = if spans.len() >= 2 {
+                Some(spans[spans.len() - 2].folded.clone())
+            } else {
+                None
+            };
+            let mut chain: Vec<String> = Vec::with_capacity(4);
+            for step in 0..4 {
+                let Some((word, from_trigram, strong_bigram)) =
+                    self.pick_best_next_word(prev2.as_deref(), &prev1, None, now_secs)
+                else {
+                    break;
+                };
+                if step > 0 && !from_trigram && !strong_bigram {
+                    break;
+                }
+                let folded_w = fold_spanish(&word);
+                if !used_folded.insert(folded_w.clone()) {
+                    break;
+                }
+                chain.push(word);
+                prev2 = Some(prev1);
+                prev1 = folded_w;
+            }
+            (!chain.is_empty()).then(|| chain.join(" "))
+        } else {
+            // Palabra parcial tras al menos 1 palabra previa conocida.
+            if spans.len() < 2 {
+                return None;
+            }
+            let partial = spans.last()?;
+            let partial_chars = partial.raw.chars().count();
+            if partial_chars == 0 {
+                return None;
+            }
+            let prev1 = spans[spans.len() - 2].folded.clone();
+            let prev2 = if spans.len() >= 3 {
+                Some(spans[spans.len() - 3].folded.clone())
+            } else {
+                None
+            };
+            let (first_word, _, _) = self.pick_best_next_word(
+                prev2.as_deref(),
+                &prev1,
+                Some((&partial.folded, partial_chars)),
+                now_secs,
+            )?;
+            let word_suffix: String = first_word.chars().skip(partial_chars).collect();
+            if word_suffix.is_empty() {
+                return None;
+            }
+            let first_folded = fold_spanish(&first_word);
+            used_folded.insert(first_folded.clone());
+
+            let mut cur_prev2 = Some(prev1);
+            let mut cur_prev1 = first_folded;
+            let mut rest: Vec<String> = Vec::with_capacity(3);
+            for _ in 0..3 {
+                let Some((word, from_trigram, strong_bigram)) =
+                    self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
+                else {
+                    break;
+                };
+                if !from_trigram && !strong_bigram {
+                    break;
+                }
+                let folded_w = fold_spanish(&word);
+                if !used_folded.insert(folded_w.clone()) {
+                    break;
+                }
+                rest.push(word);
+                cur_prev2 = Some(cur_prev1);
+                cur_prev1 = folded_w;
+            }
+            if rest.is_empty() {
+                Some(word_suffix)
+            } else {
+                Some(format!("{word_suffix} {}", rest.join(" ")))
+            }
+        }
+    }
+
+    fn pick_best_next_word(
+        &self,
+        prev2: Option<&str>,
+        prev1: &str,
+        partial_prefix: Option<(&str, usize)>,
+        now_secs: u64,
+    ) -> Option<(String, bool, bool)> {
+        // 1. Trigram lookup first (higher context precision).
+        if let Some(p2) = prev2 {
+            let tri_key = format!("{p2} {prev1}");
+            if let Some(entries) = self.next_word_trigrams.get(&tri_key)
+                && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
+            {
+                return Some((best.word.clone(), true, true));
+            }
+        }
+        // 2. Backoff to bigram lookup.
+        if let Some(entries) = self.next_word_bigrams.get(prev1)
+            && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
+        {
+            let strong = best.count >= 2 || entries.len() == 1;
+            return Some((best.word.clone(), false, strong));
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+struct WordSpan<'a> {
+    raw: &'a str,
+    folded: String,
+    start_byte: usize,
+    end_byte: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WordMatch {
+    Exact,
+    Prefix,
+    Typo,
+}
+
+fn clean_word_token(raw: &str) -> &str {
+    raw.trim_matches(|c: char| {
+        matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | '¿' | '¡'
+                | '(' | ')' | '[' | ']' | '{' | '}'
+                | '"' | '\'' | '“' | '”' | '`' | '*'
+        )
+    })
+}
+
+fn is_valid_ngram_word(w: &str) -> bool {
+    !w.is_empty()
+        && w.chars().count() <= 40
+        && !w.starts_with("http://")
+        && !w.starts_with("https://")
+        && w.chars().any(char::is_alphabetic)
+}
+
+fn extract_word_spans(text: &str) -> Vec<WordSpan<'_>> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let ws_len: usize = text[i..]
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf8)
+            .sum();
+        i += ws_len;
+        if i >= bytes.len() {
+            break;
+        }
+        let tok_len: usize = text[i..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .map(char::len_utf8)
+            .sum();
+        let tok_start = i;
+        let tok_end = i + tok_len;
+        i = tok_end;
+
+        let raw_tok = &text[tok_start..tok_end];
+        let cleaned = clean_word_token(raw_tok);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let offset_in_tok = cleaned.as_ptr() as usize - raw_tok.as_ptr() as usize;
+        let start_byte = tok_start + offset_in_tok;
+        let end_byte = start_byte + cleaned.len();
+        out.push(WordSpan {
+            raw: cleaned,
+            folded: fold_spanish(cleaned),
+            start_byte,
+            end_byte,
+        });
+    }
+    out
+}
+
+/// Damerau-Levenshtein <= 1 (1 sustitución, 1 inserción/borrado o 1 transposición adyacente).
+fn edit_distance_le_1(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let la = ac.len();
+    let lb = bc.len();
+    if la.abs_diff(lb) > 1 {
+        return false;
+    }
+    if la == lb {
+        let mut i = 0;
+        let mut diffs = 0;
+        while i < la {
+            if ac[i] != bc[i] {
+                diffs += 1;
+                if diffs > 1 {
+                    return false;
+                }
+                if i + 1 < la && ac[i] == bc[i + 1] && ac[i + 1] == bc[i] {
+                    i += 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        diffs <= 1
+    } else {
+        let (short, long) = if la < lb { (&ac, &bc) } else { (&bc, &ac) };
+        let mut si = 0;
+        let mut li = 0;
+        let mut skipped = false;
+        while si < short.len() && li < long.len() {
+            if short[si] == long[li] {
+                si += 1;
+                li += 1;
+            } else if !skipped {
+                skipped = true;
+                li += 1;
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn match_word(q: &str, cand: &str, allow_prefix: bool) -> Option<WordMatch> {
+    if q == cand {
+        return Some(WordMatch::Exact);
+    }
+    if allow_prefix && cand.starts_with(q) && cand.len() > q.len() {
+        return Some(WordMatch::Prefix);
+    }
+    if q.chars().count() >= 4 && cand.chars().count() >= 4 && edit_distance_le_1(q, cand) {
+        return Some(WordMatch::Typo);
+    }
+    None
+}
+
+fn is_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        "el" | "la"
+            | "los"
+            | "las"
+            | "un"
+            | "una"
+            | "unos"
+            | "unas"
+            | "de"
+            | "del"
+            | "al"
+            | "a"
+            | "en"
+            | "y"
+            | "o"
+            | "que"
+            | "con"
+            | "por"
+            | "para"
+            | "es"
+            | "se"
+            | "lo"
+            | "le"
+            | "su"
+            | "mi"
+            | "no"
+            | "si"
+            | "the"
+            | "an"
+            | "of"
+            | "to"
+            | "in"
+            | "on"
+            | "at"
+            | "for"
+            | "with"
+            | "and"
+            | "or"
+            | "is"
+            | "it"
+            | "this"
+            | "that"
+    )
+}
+
+fn extract_continuation_suffix(
+    text: &str,
+    span: &WordSpan<'_>,
+    last_q_folded: &str,
+    last_match: WordMatch,
+    ends_with_space: bool,
+) -> Option<String> {
+    if !ends_with_space && matches!(last_match, WordMatch::Prefix) {
+        let q_chars = last_q_folded.chars().count();
+        let word_rest: String = span.raw.chars().skip(q_chars).collect();
+        let tail = text.get(span.end_byte..).unwrap_or("");
+        let combined = format!("{word_rest}{tail}");
+        return (combined.trim().chars().count() >= 2).then_some(combined);
+    }
+    let tail = text.get(span.end_byte..).unwrap_or("");
+    if tail.trim().chars().count() < 3 {
+        return None;
+    }
+    if ends_with_space {
+        Some(tail.trim_start().to_string())
+    } else if tail.starts_with(char::is_whitespace)
+        || tail.starts_with([',', '.', ';', ':', '?', '!'])
+    {
+        Some(tail.to_string())
+    } else {
+        Some(format!(" {tail}"))
+    }
+}
+
+/// Busca una continuación natural en una lista de frases `(texto, puntaje_base)` tolerando:
+/// - palabras omitidas entre medias (ej. `"revisa errores"` -> `" y corre los tests"`),
+/// - typos menores (distancia de edición 1 en palabras >= 4 caracteres) o prefijo por palabra,
+/// - ancla en mitad de una frase (últimas 2–3 palabras del borrador coinciden en medio de una frase recordada).
+pub fn suggest_similar_in_phrases(
+    draft: &str,
+    phrases: &[(String, i32)],
+) -> Option<(i32, String)> {
+    let trimmed_start = draft.trim_start();
+    let ends_with_space = trimmed_start.ends_with(char::is_whitespace);
+    let q_spans = extract_word_spans(trimmed_start);
+    if q_spans.is_empty() {
+        return None;
+    }
+    if q_spans.len() == 1 {
+        let min_len = if ends_with_space { 3 } else { 4 };
+        if q_spans[0].folded.chars().count() < min_len {
+            return None;
+        }
+    }
+
+    let mut best: Option<(i32, String)> = None;
+
+    for (phrase_text, base_score) in phrases {
+        let c_spans = extract_word_spans(phrase_text);
+        if c_spans.len() < 2 {
+            continue;
+        }
+
+        // Estrategia A: subsecuencia ordenada de tokens con saltos (<=2 palabras) y tolerancia a typos.
+        let max_start = 3usize.min(c_spans.len().saturating_sub(1));
+        for start_ix in 0..=max_start {
+            let first_allow_prefix =
+                (q_spans.len() == 1 && !ends_with_space) || q_spans[0].folded.chars().count() >= 3;
+            let Some(first_m) = match_word(
+                &q_spans[0].folded,
+                &c_spans[start_ix].folded,
+                first_allow_prefix,
+            ) else {
+                continue;
+            };
+            // Para 1 palabra exacta sin espacio, Tier 1 ya lo cubre mejor.
+            if q_spans.len() == 1 && !ends_with_space && first_m == WordMatch::Exact {
+                continue;
+            }
+            let mut exact_cnt = usize::from(first_m == WordMatch::Exact);
+            let mut prefix_cnt = usize::from(first_m == WordMatch::Prefix);
+            let mut typo_cnt = usize::from(first_m == WordMatch::Typo);
+            let mut skipped = 0usize;
+            let mut cur_ci = start_ix;
+            let mut last_match = first_m;
+            let mut all_ok = true;
+
+            for (qi, q_tok) in q_spans.iter().enumerate().skip(1) {
+                let is_last = qi + 1 == q_spans.len();
+                let allow_prefix =
+                    (is_last && !ends_with_space) || q_tok.folded.chars().count() >= 3;
+                let search_end = (cur_ci + 3).min(c_spans.len().saturating_sub(1));
+                let mut found: Option<(usize, WordMatch)> = None;
+                for ci in (cur_ci + 1)..=search_end {
+                    if let Some(m) = match_word(&q_tok.folded, &c_spans[ci].folded, allow_prefix) {
+                        found = Some((ci, m));
+                        break;
+                    }
+                }
+                if let Some((next_ci, m)) = found {
+                    skipped += next_ci - cur_ci - 1;
+                    cur_ci = next_ci;
+                    last_match = m;
+                    match m {
+                        WordMatch::Exact => exact_cnt += 1,
+                        WordMatch::Prefix => prefix_cnt += 1,
+                        WordMatch::Typo => typo_cnt += 1,
+                    }
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+
+            let max_typos = (q_spans.len() / 2).max(1);
+            if all_ok
+                && typo_cnt <= max_typos
+                && let Some(suffix) = extract_continuation_suffix(
+                    phrase_text,
+                    &c_spans[cur_ci],
+                    &q_spans[q_spans.len() - 1].folded,
+                    last_match,
+                    ends_with_space,
+                )
+            {
+                let score = base_score
+                    + 120
+                    + (exact_cnt as i32 * 22)
+                    + (prefix_cnt as i32 * 12)
+                    - (typo_cnt as i32 * 18)
+                    - (skipped as i32 * 10)
+                    - (start_ix as i32 * 8);
+                if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                    best = Some((score, suffix));
+                }
+                break;
+            }
+        }
+
+        // Estrategia B: continuación por ancla de las últimas 2–3 palabras en mitad de la frase.
+        if q_spans.len() >= 2 {
+            for anchor_len in [3usize, 2usize] {
+                if q_spans.len() < anchor_len || c_spans.len() <= anchor_len {
+                    continue;
+                }
+                let anchor = &q_spans[q_spans.len() - anchor_len..];
+                if anchor_len == 2 && anchor.iter().all(|w| is_stopword(&w.folded)) {
+                    continue;
+                }
+                let max_window_start = c_spans.len() - anchor_len;
+                for start in 0..max_window_start {
+                    let mut typos = 0usize;
+                    let mut last_m = WordMatch::Exact;
+                    let mut matched = true;
+                    for k in 0..anchor_len {
+                        let is_last = k + 1 == anchor_len;
+                        let allow_prefix = is_last && !ends_with_space;
+                        if let Some(m) = match_word(
+                            &anchor[k].folded,
+                            &c_spans[start + k].folded,
+                            allow_prefix,
+                        ) {
+                            if m == WordMatch::Typo {
+                                typos += 1;
+                                if typos > 1 {
+                                    matched = false;
+                                    break;
+                                }
+                            }
+                            last_m = m;
+                        } else {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if matched {
+                        let end_ci = start + anchor_len - 1;
+                        if let Some(suffix) = extract_continuation_suffix(
+                            phrase_text,
+                            &c_spans[end_ci],
+                            &anchor[anchor_len - 1].folded,
+                            last_m,
+                            ends_with_space,
+                        ) {
+                            let score = base_score + 90 + (anchor_len as i32 * 30)
+                                - (typos as i32 * 18);
+                            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                                best = Some((score, suffix));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    best
+}
+
+fn best_entry_matching<'a>(
+    entries: &'a [NextWordEntry],
+    partial_prefix: Option<(&str, usize)>,
+    now_secs: u64,
+) -> Option<&'a NextWordEntry> {
+    let mut best: Option<(i32, &NextWordEntry)> = None;
+    for e in entries {
+        if let Some((folded_pref, pref_chars)) = partial_prefix {
+            if e.word.chars().count() <= pref_chars {
+                continue;
+            }
+            if !fold_spanish(&e.word).starts_with(folded_pref) {
+                continue;
+            }
+        }
+        let sc = frecency_score(e.count, e.last_used_secs, now_secs);
+        if best.as_ref().is_none_or(|(b, _)| sc > *b) {
+            best = Some((sc, e));
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+fn upsert_next_word(
+    map: &mut HashMap<String, Vec<NextWordEntry>>,
+    key: String,
+    next_word: &str,
+    now_secs: u64,
+) {
+    let next_folded = fold_spanish(next_word);
+    let list = map.entry(key).or_default();
+    if let Some(existing) = list.iter_mut().find(|e| fold_spanish(&e.word) == next_folded) {
+        existing.count = existing.count.saturating_add(1);
+        existing.last_used_secs = now_secs;
+        existing.word = next_word.to_string();
+    } else {
+        list.push(NextWordEntry {
+            word: next_word.to_string(),
+            count: 1,
+            last_used_secs: now_secs,
+        });
+    }
+    if list.len() > MAX_NEXT_WORDS_PER_KEY {
+        list.sort_by(|a, b| {
+            frecency_score(b.count, b.last_used_secs, now_secs)
+                .cmp(&frecency_score(a.count, a.last_used_secs, now_secs))
+        });
+        list.truncate(MAX_NEXT_WORDS_PER_KEY);
+    }
+}
+
+fn prune_ngram_map(
+    map: &mut HashMap<String, Vec<NextWordEntry>>,
+    max_keys: usize,
+    now_secs: u64,
+) {
+    if map.len() <= max_keys {
+        return;
+    }
+    let mut ranked: Vec<(String, i32)> = map
+        .iter()
+        .map(|(k, list)| {
+            let best_sc = list
+                .iter()
+                .map(|e| frecency_score(e.count, e.last_used_secs, now_secs))
+                .max()
+                .unwrap_or(0);
+            (k.clone(), best_sc)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1));
+    let keep: std::collections::HashSet<String> = ranked
+        .into_iter()
+        .take(max_keys)
+        .map(|(k, _)| k)
+        .collect();
+    map.retain(|k, _| keep.contains(k));
 }
 
 fn prune_usage_map(map: &mut HashMap<String, UsageEntry>, max_entries: usize, now_secs: u64) {
@@ -351,5 +1030,121 @@ mod tests {
         assert_eq!(suffix, " el edificio en Blender y Roblox");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn similar_phrase_matches_skipped_words_typos_and_partial_last_word() {
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        usage.record_phrase_at("revisa los errores y corre los tests", "/proj/a", now - 20);
+        usage.record_phrase_at("revisa los errores y corre los tests", "/proj/a", now - 10);
+
+        // Skipped word ("los")
+        let (_, sfx) = usage
+            .suggest_similar_phrase("revisa errores", "/proj/a", now)
+            .expect("should match with skipped word");
+        assert_eq!(sfx, " y corre los tests");
+
+        // With trailing space -> no double leading space
+        let (_, sfx_sp) = usage
+            .suggest_similar_phrase("revisa errores ", "/proj/a", now)
+            .expect("should match with trailing space");
+        assert_eq!(sfx_sp, "y corre los tests");
+
+        // Partial last word after skipped word
+        let (_, sfx_part) = usage
+            .suggest_similar_phrase("revisa err", "/proj/a", now)
+            .expect("should complete partial word + tail");
+        assert_eq!(sfx_part, "ores y corre los tests");
+
+        // Typo (transposition / edit distance 1 on >=4 char word)
+        let (_, sfx_typo) = usage
+            .suggest_similar_phrase("revsia los errores", "/proj/a", now)
+            .expect("should tolerate edit distance 1 typo");
+        assert_eq!(sfx_typo, " y corre los tests");
+    }
+
+    #[test]
+    fn similar_phrase_continues_from_mid_phrase_anchor_and_ignores_stopword_anchors() {
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        usage.record_phrase_at(
+            "siempre corre los tests antes de subir al PR",
+            "/proj/a",
+            now - 10,
+        );
+        usage.record_phrase_at("el estado de la ventana principal", "/proj/a", now - 5);
+
+        let (_, sfx) = usage
+            .suggest_similar_phrase("por favor corre los tests", "/proj/a", now)
+            .expect("should anchor on last 3 words mid-phrase");
+        assert_eq!(sfx, " antes de subir al PR");
+
+        // Pure stopword 2-word anchor ("de la") should not fire noisy mid-phrase matches
+        assert!(
+            usage
+                .suggest_similar_phrase("cambia algo de la", "/proj/a", now)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn markov_ngram_predicts_next_phrase_and_partial_word_with_trigram_priority() {
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        for _ in 0..3 {
+            usage.record_phrase_at("corre los tests de integracion ahora", "/proj/a", now - 10);
+        }
+        usage.record_phrase_at("abre los archivos del proyecto", "/proj/a", now - 5);
+
+        // Trigram ("corre los" -> "tests ...") beats bigram ("los" -> "archivos")
+        let pred = usage
+            .predict_next_phrase("corre los ", now)
+            .expect("should predict next phrase after trailing space");
+        assert!(
+            pred.starts_with("tests de integracion"),
+            "expected trigram chain, got: {pred}"
+        );
+
+        // Partial word completion after known previous words
+        let part = usage
+            .predict_next_phrase("corre los te", now)
+            .expect("should complete partial word + chain");
+        assert!(
+            part.starts_with("sts de"),
+            "expected partial word completion + chain, got: {part}"
+        );
+
+        // Cycle prevention: repeating words should never loop infinitely
+        usage.record_phrase_at("alpha beta alpha beta alpha", "/proj/a", now);
+        let cyc = usage.predict_next_phrase("alpha ", now).unwrap_or_default();
+        assert!(cyc.split_whitespace().count() <= 4);
+    }
+
+    #[test]
+    fn serde_backwards_compat_and_ngram_memory_caps() {
+        let legacy_json = r#"{
+            "slash": {"undo": {"count": 2, "last_used_secs": 100}},
+            "files": {"src/main.rs": {"count": 1, "last_used_secs": 100}},
+            "phrases": {}
+        }"#;
+        let loaded: AutocompleteUsage =
+            serde_json::from_str(legacy_json).expect("legacy JSON must deserialize cleanly");
+        assert!(loaded.next_word_bigrams.is_empty());
+        assert!(loaded.next_word_trigrams.is_empty());
+        assert_eq!(loaded.slash.get("undo").map(|e| e.count), Some(2));
+
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        // Feed > MAX_BIGRAM_KEYS distinct words and > MAX_NEXT_WORDS_PER_KEY continuations
+        for i in 0..600 {
+            let prompt = format!("seedword next{i} tail{i} extra{i}");
+            usage.record_phrase_at(&prompt, "/proj", now + i as u64);
+        }
+        assert!(usage.next_word_bigrams.len() <= MAX_BIGRAM_KEYS);
+        assert!(usage.next_word_trigrams.len() <= MAX_TRIGRAM_KEYS);
+        if let Some(entries) = usage.next_word_bigrams.get("seedword") {
+            assert!(entries.len() <= MAX_NEXT_WORDS_PER_KEY);
+        }
     }
 }

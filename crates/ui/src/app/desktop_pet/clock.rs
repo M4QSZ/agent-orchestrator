@@ -101,7 +101,7 @@ impl DesktopPet {
                     .timer(Duration::from_millis(match state {
                         Some((_, _, false, _)) => 160,
                         Some((_, _, true, _)) => 550,
-                        None => 360,
+                        None => 2000,
                     }))
                     .await;
             }
@@ -180,7 +180,7 @@ impl DesktopPet {
                     // No active displays during sleep. Don't invent a primary
                     // screen or integrate a long step on wake.
                     if s.desktop.empty() {
-                        return Duration::from_millis(200);
+                        return Duration::from_millis(2000);
                     }
                     if s.desktop.settling() {
                         let actual = native::global_bounds(w);
@@ -452,18 +452,24 @@ impl DesktopPet {
                     }
                     // Stationary reactions still tick Playback. Only physical
                     // movement, smooth card expansion, or a pointer gesture needs the fast timer.
-                    // When resting/stationary with no active interaction, back off to 250ms to cut idle CPU wakeups.
+                    // Park (>=2s) when paused or reduce_motion is active with no interaction;
+                    // otherwise back off to 250ms when resting/stationary to cut idle CPU wakeups.
                     let animating_card = expanding || s.is_expanding();
                     let base_ms = s.tick_delay(moving || animating_card, greeting, reduced);
-                    let hint_ms = if !moving
+                    let fully_stationary = !moving
                         && !animating_card
                         && !greeting
                         && !s.dragging
                         && s.pressed.is_none()
                         && s.reaction.is_none()
-                        && matches!(s.play.motion, Motion::Rest)
-                        && base_ms < 250
+                        && matches!(s.play.motion, Motion::Rest);
+                    let hint_ms = if fully_stationary
+                        && (s.paused || reduced)
+                        && !s.desktop.crossing()
+                        && !s.desktop.settling()
                     {
+                        base_ms.max(2000)
+                    } else if fully_stationary && base_ms < 250 {
                         250
                     } else {
                         base_ms

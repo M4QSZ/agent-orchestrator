@@ -38,16 +38,28 @@ fn strip_cockpit_injected_boilerplate(prompt: &str) -> String {
 // Trim only the generated history section. The current request can be longer
 // than the normal context budget, so preserve it for the CLI spill path.
 pub(super) fn budget_history(full: String, budget: usize) -> String {
+    const PRIOR_MARKER: &str = "[Cockpit prior context";
     const BOUNDARY: &str = "\n[Current request]\n";
-    if full.len() <= budget || !full.starts_with("[Cockpit prior context") {
+    if full.len() <= budget || full.chars().count() <= budget {
         return full;
     }
-    let Some((prior, request)) = full.split_once(BOUNDARY) else {
+    let Some(prior_start) = full.find(PRIOR_MARKER) else {
         return full;
     };
-    let room = budget.saturating_sub(request.chars().count() + BOUNDARY.len());
+    let Some(rel_boundary) = full[prior_start..].find(BOUNDARY) else {
+        return full;
+    };
+    let prefix = &full[..prior_start];
+    let prior = &full[prior_start..prior_start + rel_boundary];
+    let request = &full[prior_start + rel_boundary + BOUNDARY.len()..];
+    let fixed_chars = prefix.chars().count() + request.chars().count() + BOUNDARY.len();
+    let room = budget.saturating_sub(fixed_chars);
     if room < 120 {
-        return request.to_owned();
+        return if prefix.is_empty() {
+            request.to_owned()
+        } else {
+            format!("{}{BOUNDARY}{request}", prefix.trim_end())
+        };
     }
     let Some((end, _)) = prior.char_indices().nth(room) else {
         return full;
@@ -55,9 +67,9 @@ pub(super) fn budget_history(full: String, budget: usize) -> String {
     let excerpt = &prior[..end];
     let cut = excerpt
         .rfind('\n')
-        .filter(|i| *i >= room / 2)
+        .filter(|i| *i >= end / 2)
         .unwrap_or(end);
-    format!("{}{BOUNDARY}{request}", &prior[..cut])
+    format!("{prefix}{}{BOUNDARY}{request}", &prior[..cut])
 }
 
 #[test]
@@ -73,6 +85,25 @@ fn history_budget_keeps_the_current_request_including_unicode() {
     assert_eq!(budget_history(standalone.clone(), 100), standalone);
 }
 
+#[test]
+fn history_budget_preserves_static_prefix_before_prior_context() {
+    let prefix = "[Active Preset]\nRust dev\n\n[Concise] Be direct.\n\n";
+    let prior = format!("[Cockpit prior context; summary]\n{}", "linea previa\n".repeat(400));
+    let current = "Arregla el bug en prompt.rs";
+    let body = format!("{prefix}{prior}\n[Current request]\n{current}");
+
+    let reduced = budget_history(body.clone(), 600);
+    assert!(reduced.starts_with(prefix), "must preserve static prefix: {reduced}");
+    assert!(reduced.contains("[Cockpit prior context; summary]"));
+    assert!(reduced.ends_with(&format!("\n[Current request]\n{current}")));
+    assert!(reduced.chars().count() <= 600);
+
+    let tight = budget_history(body, 80);
+    assert!(tight.starts_with("[Active Preset]\nRust dev\n\n[Concise] Be direct."));
+    assert!(!tight.contains("[Cockpit prior context"));
+    assert!(tight.ends_with(&format!("\n[Current request]\n{current}")));
+}
+
 pub(super) fn hint_request(prompt: &str) -> &str {
     let request = prompt
         .split_once("\n[Current request]\n")
@@ -82,6 +113,8 @@ pub(super) fn hint_request(prompt: &str) -> &str {
         "\n[Cockpit Memory (",
         "\n[Active Preset]",
         "\n[Coordinator]",
+        "\n\n---\nFollow these skill instructions where relevant:",
+        "\n\n---\nAttached workspace context",
     ]
     .iter()
     .filter_map(|marker| request.find(marker))
@@ -99,6 +132,14 @@ fn old_preferences_do_not_add_hints_to_an_unrelated_turn() {
         "Activa Turbo"
     );
     assert_eq!(hint_request("first\nsecond"), "first\nsecond");
+
+    let with_skill = "Corrige el parser\n\n---\nFollow these skill instructions where relevant:\n\n### Skill: blender-3d\nUsa Blender y Chrome DevTools.";
+    assert_eq!(hint_request(with_skill), "Corrige el parser");
+    assert!(!prompt_needs_optional_bridges(with_skill));
+
+    let with_attached = "Revisa la función\n\n---\nAttached workspace context\nArchivo menciona Roblox Studio y Supabase";
+    assert_eq!(hint_request(with_attached), "Revisa la función");
+    assert!(!prompt_needs_optional_bridges(with_attached));
 }
 
 fn has_word(low: &str, needle: &str) -> bool {

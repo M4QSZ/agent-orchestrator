@@ -3,6 +3,15 @@
 use crate::readability::ui_px;
 use super::*;
 
+type TerminalSessionKey = (Option<ThreadId>, PathBuf, Option<&'static str>);
+
+const MAX_PARKED_TERMINAL_SESSIONS: usize = 6;
+
+thread_local! {
+    static TERMINAL_SESSION_LRU: std::cell::RefCell<std::collections::VecDeque<TerminalSessionKey>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn open_terminal_panel(&mut self, cx: &mut Context<Self>) {
         if self.right_panel_open && !self.right_panel_menu_open && self.right_panel_terminal_open {
@@ -187,7 +196,8 @@ impl AgentCockpitApp {
         if let Some(term) = self.embedded_terminal.take()
             && retain_previous && term.snapshot(1).running
         {
-            self.terminal_sessions.insert((previous, term.working_dir().to_owned(), self.cli_active), term);
+            let key = (previous, term.working_dir().to_owned(), self.cli_active);
+            self.park_terminal_session(key, term);
         }
         self.terminal_history.clear();
         self.cli_active = None;
@@ -195,7 +205,7 @@ impl AgentCockpitApp {
         if let Some((text, history, cli, dir)) = self.terminal_drafts.remove(&self.active_thread) {
             draft = text;
             self.terminal_history = history;
-            self.embedded_terminal = self.terminal_sessions.remove(&(self.active_thread, dir, cli));
+            self.embedded_terminal = self.take_parked_terminal_session(&(self.active_thread, dir, cli));
             if self.embedded_terminal.is_some() { self.cli_active = cli; }
         }
         self.terminal_input.update(cx, |input,cx| input.set_value(&draft, window, cx));
@@ -254,6 +264,44 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    fn park_terminal_session(
+        &mut self,
+        key: TerminalSessionKey,
+        term: std::sync::Arc<orchestrator_runtime::embedded_terminal::EmbeddedTerminal>,
+    ) {
+        self.terminal_sessions.retain(|_, t| t.snapshot(1).running);
+        self.terminal_sessions.insert(key.clone(), term);
+        TERMINAL_SESSION_LRU.with(|cell| {
+            let mut lru = cell.borrow_mut();
+            lru.retain(|k| k != &key && self.terminal_sessions.contains_key(k));
+            lru.push_back(key);
+            while self.terminal_sessions.len() > MAX_PARKED_TERMINAL_SESSIONS {
+                let victim = lru
+                    .pop_front()
+                    .or_else(|| self.terminal_sessions.keys().next().cloned());
+                match victim {
+                    Some(v) => {
+                        self.terminal_sessions.remove(&v);
+                    }
+                    None => break,
+                }
+            }
+        });
+    }
+
+    fn take_parked_terminal_session(
+        &mut self,
+        key: &TerminalSessionKey,
+    ) -> Option<std::sync::Arc<orchestrator_runtime::embedded_terminal::EmbeddedTerminal>> {
+        let removed = self.terminal_sessions.remove(key);
+        if removed.is_some() {
+            TERMINAL_SESSION_LRU.with(|cell| {
+                cell.borrow_mut().retain(|k| k != key);
+            });
+        }
+        removed
+    }
+
     fn switch_session(&mut self, dir: PathBuf, active: Option<&'static str>) {
         use orchestrator_runtime::embedded_terminal::EmbeddedTerminal;
         if self.cli_active == active && self.embedded_terminal.as_ref()
@@ -262,7 +310,7 @@ impl AgentCockpitApp {
             return;
         }
         self.terminal_sessions.retain(|_, term| term.snapshot(1).running);
-        let next = self.terminal_sessions.remove(&(self.active_thread, dir.clone(), active)).map(Ok)
+        let next = self.take_parked_terminal_session(&(self.active_thread, dir.clone(), active)).map(Ok)
             .unwrap_or_else(|| match active {
                 None => EmbeddedTerminal::spawn(&dir),
                 Some(id) => EmbeddedTerminal::spawn_cli(&dir, id),
@@ -272,7 +320,8 @@ impl AgentCockpitApp {
                 self.terminal_poll_task = None;
                 if let Some(old) = self.embedded_terminal.replace(next) {
                     if old.snapshot(1).running {
-                        self.terminal_sessions.insert((self.active_thread, old.working_dir().to_owned(), self.cli_active), old);
+                        let key = (self.active_thread, old.working_dir().to_owned(), self.cli_active);
+                        self.park_terminal_session(key, old);
                     }
                 }
                 self.cli_active = active;

@@ -582,6 +582,10 @@ impl AgentCockpitApp {
             base_env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
         }
         base_env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
+        base_env.push((
+            "COCKPIT_THREAD_EPOCH".into(),
+            self.threads[t_ix].cli_epoch_start[slot].to_string(),
+        ));
         if let Some(prof) = self.mcp_profile.as_deref().filter(|s| !s.trim().is_empty()) {
             base_env.push(("COCKPIT_MCP_PROFILE".into(), prof.to_string()));
         }
@@ -716,7 +720,7 @@ impl AgentCockpitApp {
                     let activated_skills = skill_outcome.activated;
                     let requested_bridges =
                         orchestrator_runtime::agent_runner::requested_optional_bridges_for_turn(
-                            if is_fresh_turn { &request } else { &effective_user_prompt },
+                            &effective_user_prompt,
                             &bg_cwd,
                         );
                     let mut cli_base = String::new();
