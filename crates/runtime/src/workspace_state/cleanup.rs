@@ -48,13 +48,18 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let attach_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     report.pruned_attachments = prune_unreferenced_attachments(&dir, attach_max_age);
 
-    // 6. Recortar `self-update.log` a 128 KB si supera 256 KB.
+    // 6. Recortar `self-update.log` y `crash.log` a 128 KB si superan 256 KB.
     if cap_log_file(&dir.join("self-update.log"), 256 * 1024, 128 * 1024) {
         report.truncated_logs += 1;
     }
+    if cap_log_file(&dir.join("crash.log"), 256 * 1024, 128 * 1024) {
+        report.truncated_logs += 1;
+    }
 
-    // 7. Purgar papelera de sesiones e índices/sesiones corruptos antiguos.
+    // 7. Purgar papelera de sesiones, snapshots de compactación antiguos e índices corruptos.
     let trash_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
+    let compact_max_age = if low_disk { 3 * 86_400 } else { 7 * 86_400 };
+    let _ = prune_old_files_by_age(&dir.join("compaction-snapshots"), compact_max_age);
     let _ = prune_old_files_by_age(&sessions_trash_dir_in(&dir), trash_max_age);
     let bdir = backups_dir_in(&dir);
     prune_old_index_backups(&bdir, 15);
@@ -64,6 +69,9 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
 
     // 8. Limpiar copias antiguas `bin/cockpit-mcp.old.*.exe` (> 1h) que no estén en uso.
     let _ = prune_stale_mcp_backups(&dir.join("bin"), 3600);
+
+    // 9. Compactar WAL y páginas libres de `workspace.db` para minimizar disco y RAM.
+    super::sqlite_store::compact_workspace_db_in(&dir);
 
     report
 }

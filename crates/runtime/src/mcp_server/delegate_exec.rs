@@ -8,45 +8,106 @@ fn reported_blocker(output: &str) -> bool {
     output.trim_start().starts_with("[COCKPIT_BLOCKED]")
 }
 
-/// Detects non-retryable account/subscription/billing/auth failures on a delegated subagent
+const ENGINE_BILLING_COOLDOWN_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn engine_billing_cooldown_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<orchestrator_core::AgentKind, Instant>> {
+    static MAP: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<orchestrator_core::AgentKind, Instant>>,
+    > = std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(super) fn mark_engine_billing_cooldown(kind: orchestrator_core::AgentKind) {
+    if let Ok(mut map) = engine_billing_cooldown_map().lock() {
+        map.insert(kind, Instant::now());
+    }
+}
+
+pub(super) fn is_engine_in_billing_cooldown(kind: orchestrator_core::AgentKind) -> bool {
+    let Ok(mut map) = engine_billing_cooldown_map().lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    map.retain(|_, ts| now.saturating_duration_since(*ts) < ENGINE_BILLING_COOLDOWN_TTL);
+    map.contains_key(&kind)
+}
+
+fn agent_kind_slot(kind: orchestrator_core::AgentKind) -> usize {
+    match kind {
+        orchestrator_core::AgentKind::ClaudeCode => 0,
+        orchestrator_core::AgentKind::CodexCli => 1,
+        orchestrator_core::AgentKind::Antigravity => 2,
+        orchestrator_core::AgentKind::OpenCode => 3,
+    }
+}
+
+/// Removes engines currently in billing/credit/plan cooldown from live telemetry so
+/// `engine:"auto"` immediately skips broken accounts instead of failing first.
+pub(super) fn filter_billing_cooled_telemetry(
+    tel: &mut [Option<accounts::AccountTelemetry>; 4],
+) {
+    for kind in [
+        orchestrator_core::AgentKind::ClaudeCode,
+        orchestrator_core::AgentKind::CodexCli,
+        orchestrator_core::AgentKind::Antigravity,
+        orchestrator_core::AgentKind::OpenCode,
+    ] {
+        if is_engine_in_billing_cooldown(kind) {
+            tel[agent_kind_slot(kind)] = None;
+        }
+    }
+}
+
+/// Detects non-retryable account/subscription/billing/credit/auth failures on a delegated subagent
 /// engine so Cockpit can automatically fail over to another healthy engine instead of failing.
 fn is_fatal_account_or_billing_error(output: &str) -> bool {
     let low = output.to_ascii_lowercase();
-    [
-        "can't use your claude subscription",
+    if [
+        "can't use your claude",
+        "cannot use your claude",
         "plan has ended",
         "payment is past due",
         "account can't receive replies",
         "oauth session expired",
         "credit balance is too low",
+        "credits balance is too low",
+        "out of ai credits",
+        "no ai credits",
+        "insufficient credits",
+        "purchase more credits",
         "insufficient_quota",
+        "quota exceeded",
         "billing hard limit",
         "not logged in",
         "please run `claude login`",
         "authentication failed",
+        "not enabled for your plan",
+        "upgrade your plan",
     ]
     .iter()
     .any(|needle| low.contains(needle))
+    {
+        return true;
+    }
+    low.contains("ai credits") && (low.contains("too low") || low.contains("exhausted"))
 }
 
 fn pick_fallback_delegate_target(
-    failed_kind: orchestrator_core::AgentKind,
+    excluded_kinds: &[orchestrator_core::AgentKind],
     task: &str,
     read_only: bool,
     proxy: Option<&str>,
 ) -> Option<(orchestrator_core::AgentKind, String, String)> {
     let mut tel = collect_live_telemetry_array_cached(proxy);
-    let failed_slot = match failed_kind {
-        orchestrator_core::AgentKind::ClaudeCode => 0,
-        orchestrator_core::AgentKind::CodexCli => 1,
-        orchestrator_core::AgentKind::Antigravity => 2,
-        orchestrator_core::AgentKind::OpenCode => 3,
-    };
-    tel[failed_slot] = None;
+    filter_billing_cooled_telemetry(&mut tel);
+    for &kind in excluded_kinds {
+        tel[agent_kind_slot(kind)] = None;
+    }
     let bench = router::load_benchmarks();
     let disc = models::load_discovered_models();
     router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc)
-        .filter(|(k, _, _)| *k != failed_kind)
+        .filter(|(k, _, _)| !excluded_kinds.contains(k))
 }
 
 #[test]
@@ -56,6 +117,12 @@ fn delegate_blocker_is_an_explicit_status_not_a_keyword_search() {
     assert!(!reported_blocker("No blockers."));
     assert!(is_fatal_account_or_billing_error(
         "Error: Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due"
+    ));
+    assert!(is_fatal_account_or_billing_error(
+        "Error: Claude Code can't use your Claude Pro plan with this bridge"
+    ));
+    assert!(is_fatal_account_or_billing_error(
+        "Error: AI credits balance is too low to run this model"
     ));
     assert!(!is_fatal_account_or_billing_error("error[E0308]: mismatched types"));
 }
@@ -94,6 +161,9 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                             && !draft_res.output.starts_with("Error:")
                             && !draft_res.output.contains("[Error:"))))
                     || (draft_clean && !draft_res.modified_files.is_empty()));
+                if !draft_ok && is_fatal_account_or_billing_error(&draft_res.output) {
+                    mark_engine_billing_cooldown(plan.draft_kind);
+                }
                 let verify_err = if draft_ok && !p.read_only {
                     p.verify_cmd
                         .as_deref()
@@ -213,24 +283,37 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                         && !res.output.starts_with("Error:")
                         && !res.output.contains("[Error:"))))
                 || (has_clean_output && !res.modified_files.is_empty()));
-            // Automatic 1-shot failover if the selected subagent engine failed immediately due to
-            // a suspended subscription, billing/past-due, or expired OAuth error (with 0 edits).
+            // Automatic multi-hop failover if the selected subagent engine failed immediately due
+            // to low AI credits, rejected subscription/plan, billing/past-due, or expired OAuth
+            // (with 0 edits). Records each broken engine in a short billing cooldown so subsequent
+            // `engine:"auto"` calls skip it immediately.
             if !ok
                 && res.modified_files.is_empty()
                 && is_fatal_account_or_billing_error(&res.output)
-                && let Some((fb_kind, fb_model, fb_why)) = pick_fallback_delegate_target(
-                    p.kind,
-                    &p.task_text,
-                    p.read_only,
-                    spec_backup_for_failover.proxy_url.as_deref(),
-                )
             {
-                let mut fb_spec = spec_backup_for_failover;
-                fb_spec.kind = fb_kind;
-                fb_spec.model = Some(fb_model.clone());
-                let fb_started = Instant::now();
-                if let Ok(fb_res) = agent_runner::run_delegated_subagent(fb_spec, p.timeout_secs) {
+                mark_engine_billing_cooldown(p.kind);
+                let mut excluded_kinds = vec![p.kind];
+                let mut total_fb_elapsed = 0u64;
+                for _attempt in 0..3 {
+                    let Some((fb_kind, fb_model, fb_why)) = pick_fallback_delegate_target(
+                        &excluded_kinds,
+                        &p.task_text,
+                        p.read_only,
+                        spec_backup_for_failover.proxy_url.as_deref(),
+                    ) else {
+                        break;
+                    };
+                    excluded_kinds.push(fb_kind);
+                    let mut fb_spec = spec_backup_for_failover.clone();
+                    fb_spec.kind = fb_kind;
+                    fb_spec.model = Some(fb_model.clone());
+                    let fb_started = Instant::now();
+                    let Ok(fb_res) = agent_runner::run_delegated_subagent(fb_spec, p.timeout_secs)
+                    else {
+                        continue;
+                    };
                     let fb_elapsed = fb_started.elapsed().as_millis() as u64;
+                    total_fb_elapsed = total_fb_elapsed.saturating_add(fb_elapsed);
                     let fb_clean = !fb_res.output.trim().is_empty()
                         && !fb_res.output.starts_with("Error:")
                         && !fb_res.output.contains("[Error:")
@@ -259,9 +342,16 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                             tool_steps: fb_res.tool_steps,
                             input_tokens: fb_res.input_tokens,
                             output_tokens: fb_res.output_tokens,
-                            elapsed_ms: elapsed_ms + fb_elapsed,
+                            elapsed_ms: elapsed_ms + total_fb_elapsed,
                         };
                     }
+                    if fb_res.modified_files.is_empty()
+                        && is_fatal_account_or_billing_error(&fb_res.output)
+                    {
+                        mark_engine_billing_cooldown(fb_kind);
+                        continue;
+                    }
+                    break;
                 }
             }
             router::record_turn_observation_for_task(

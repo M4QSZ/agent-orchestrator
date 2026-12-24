@@ -1747,7 +1747,7 @@ impl AgentCockpitApp {
                 } else {
                     last_failed_live_stamp = None;
                     cx.background_executor()
-                        .timer(Duration::from_millis(1000))
+                        .timer(Duration::from_millis(2000))
                         .await;
                 }
             }

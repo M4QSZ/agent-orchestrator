@@ -305,7 +305,8 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
             Err(e) => return err_text(e),
         }
     } else if engine_raw.eq_ignore_ascii_case("auto") {
-        let tel = collect_live_telemetry_array_cached(proxy.as_deref());
+        let mut tel = collect_live_telemetry_array_cached(proxy.as_deref());
+        delegate_exec::filter_billing_cooled_telemetry(&mut tel);
         let bench = router::load_benchmarks();
         let disc = models::load_discovered_models();
         let Some((k, m, why)) = router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc) else { return err_text("No hay modelos disponibles con cuota sana y login activo.".into()); };

@@ -144,7 +144,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         }
                         let durable = flush_durable
                             || edit.is_some()
-                            || last_durable_flush.elapsed() >= std::time::Duration::from_secs(30);
+                            || last_durable_flush.elapsed() >= std::time::Duration::from_secs(45);
                         let result = save_split_precompacted(
                             &app_data_dir(),
                             &w,
