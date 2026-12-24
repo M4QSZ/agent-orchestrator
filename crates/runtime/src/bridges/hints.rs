@@ -123,6 +123,20 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     if !office_active.is_empty() {
         parts.push("Design: cockpit_canva_studio / Canva MCP".into());
     }
+    if !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() {
+        let live = crate::mcp_server::suite_live::discover_live_app_names_fast();
+        if !live.is_empty() {
+            parts.push(format!(
+                "Suite-IPC[LIVE: {}]: usa `cockpit_suite_live` (app,op,args) — IPC nativo en vivo (0ms, viewport/estado compartido); prefiere esto sobre MCP stdio (inertia/obliterate/orbit/tess/kepler)",
+                live.join(",")
+            ));
+        } else {
+            parts.push(
+                "Suite-IPC[READY]: `cockpit_suite_live` (app:\"discover\"|\"inertia\"|\"orbit\"|\"tess\"|\"kepler\",op,args) — IPC nativo en vivo; prefiere esto sobre MCP stdio cuando la app esté abierta"
+                    .into(),
+            );
+        }
+    }
     let tail = if pc_control {
         "; PC: `pc_ui_tree` -> `pc_act` first, then `pc_screenshot(low, diff_prev:true)`."
     } else {

@@ -97,17 +97,19 @@ fn mcp_modes_skeleton_search_and_batch_respect_security_guards() {
     let full = tool_definitions_for_depth_full(true, 0);
     let code_tools = apply_mcp_mode(full.clone(), "code");
     let code_names: Vec<&str> = code_tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(code_names.len(), 5);
-    for name in ["cockpit_tool_search", "cockpit_batch", "cockpit_tasks", "cluster", "cockpit_suite_releases"] {
+    assert_eq!(code_names.len(), 6);
+    for name in ["cockpit_tool_search", "cockpit_batch", "cockpit_tasks", "cluster", "cockpit_suite_releases", "cockpit_suite_live"] {
         assert!(code_names.contains(&name));
     }
 
     let lazy_tools = apply_mcp_mode(full, "lazy");
-    assert!(lazy_tools.len() <= 13);
+    assert!(lazy_tools.len() <= 14);
     assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_suite_releases"));
+    assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_suite_live"));
     for mode in ["lazy", "code", "full"] {
         let restricted = apply_mcp_mode(tool_definitions_for_depth_full(false, 0), mode);
         assert!(!restricted.iter().any(|t| t["name"] == "cockpit_suite_releases"));
+        assert!(!restricted.iter().any(|t| t["name"] == "cockpit_suite_live"));
     }
     assert!(lazy_tools.iter().any(|t| t["name"] == "cluster"));
     assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_tasks"));

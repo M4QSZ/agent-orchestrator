@@ -847,6 +847,11 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
             "configured(OAuth unverified)".into()
         } else { "check Gmail OAuth".into() },
         "windows" => "redundant(usa cockpit pc_*)".into(),
+        "obliterate" | "orbit" | "inertia" | "tess" | "kepler"
+            if !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() =>
+        {
+            "redundant(usa cockpit_suite_live)".into()
+        }
         id if super::catalog::CATALOG.iter().find(|b| b.id == id)
             .is_some_and(|b| super::oauth::is_oauth_remote_bridge(b, &super::storage::load_state())) => {
             if super::oauth::has_oauth_token(id) { "token(unverified)".into() }
