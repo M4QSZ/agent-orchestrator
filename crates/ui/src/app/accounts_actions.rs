@@ -173,7 +173,11 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn vpn_proxy(&self) -> Option<&str> {
-        self.vpn_info.proxy_url.as_deref()
+        if self.vpn_info.state == orchestrator_core::VpnConnectionState::Connected {
+            self.vpn_info.proxy_url.as_deref()
+        } else {
+            None
+        }
     }
 
     pub(in crate::app) fn merge_account_telemetry(
@@ -182,19 +186,46 @@ impl AgentCockpitApp {
     ) -> accounts::AccountTelemetry {
         let now_utc = chrono::Utc::now().timestamp();
         accounts::normalize_expired_quota_windows(&mut next.windows, now_utc);
-        if next.windows.is_empty()
-            && next.logged_in
-            && let Some(mut prev) = prev
-            && !prev.windows.is_empty()
-        {
+        let next_is_transient = next
+            .auth_state
+            .as_ref()
+            .is_some_and(accounts::AuthState::is_transient);
+        if let Some(mut prev) = prev {
             accounts::normalize_expired_quota_windows(&mut prev.windows, now_utc);
-            next.windows = prev.windows;
-            if next
-                .note
-                .as_deref()
-                .is_some_and(|n| n.contains("no devolvió cuotas"))
-            {
-                next.note = None;
+            if prev.logged_in && next_is_transient {
+                let was_downgraded = !next.logged_in;
+                next.logged_in = true;
+                if next.email.is_none() {
+                    next.email = prev.email;
+                }
+                if next.plan_label.is_none() {
+                    next.plan_label = prev.plan_label;
+                }
+                if (was_downgraded || next.account_label.trim().is_empty())
+                    && !prev.account_label.trim().is_empty()
+                {
+                    next.account_label = prev.account_label;
+                }
+                if next.providers.is_empty() && !prev.providers.is_empty() {
+                    next.providers = prev.providers;
+                }
+                if next.windows.is_empty() && !prev.windows.is_empty() {
+                    next.windows = prev.windows;
+                }
+                if next.models_usage.is_empty() && !prev.models_usage.is_empty() {
+                    next.models_usage = prev.models_usage;
+                }
+                return next;
+            }
+            if next.windows.is_empty() && next.logged_in && !prev.windows.is_empty() {
+                next.windows = prev.windows;
+                if next
+                    .note
+                    .as_deref()
+                    .is_some_and(|n| n.contains("no devolvió cuotas"))
+                {
+                    next.note = None;
+                }
             }
         }
         next
@@ -355,7 +386,28 @@ impl AgentCockpitApp {
                 let merged = Self::merge_account_telemetry(this.account_telemetry[slot].take(), t);
                 if !preserve_notice && this.account_tab == kind {
                     let status_line = if !merged.logged_in {
-                        "Sin sesión activa".into()
+                        if let Some(accounts::AuthState::ProbeError {
+                            transient: true,
+                            proxy_error,
+                        }) = merged.auth_state.as_ref()
+                        {
+                            if *proxy_error {
+                                crate::i18n::t("Waiting for VPN…", "Esperando VPN…").into()
+                            } else {
+                                merged
+                                    .note
+                                    .clone()
+                                    .unwrap_or_else(|| {
+                                        crate::i18n::t(
+                                            "Temporary check error; retrying soon.",
+                                            "Error temporal al comprobar; se reintentará pronto.",
+                                        )
+                                        .into()
+                                    })
+                            }
+                        } else {
+                            crate::i18n::t("No active session", "Sin sesión activa").into()
+                        }
                     } else {
                         match (&merged.email, &merged.plan_label) {
                             (Some(e), Some(p)) => format!("{e} ({p})"),
@@ -385,7 +437,7 @@ impl AgentCockpitApp {
         }
         self.account_notice = Some(crate::i18n::t("Checking session and quota…", "Comprobando sesión y cuota…").into());
         cx.notify();
-        self.refresh_account_telemetry_inner(kind, true, false, true, cx);
+        self.refresh_account_telemetry_inner(kind, true, false, false, cx);
     }
 
     fn begin_account_action(&mut self, kind: AgentKind) -> bool {
@@ -398,24 +450,152 @@ impl AgentCockpitApp {
         true
     }
 
+    fn handle_login_launch_result(
+        &mut self,
+        kind: AgentKind,
+        res: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.check_new_clis(cx);
+        if self.account_tab == kind {
+            self.account_notice = Some(match res {
+                Ok(msg) | Err(msg) => msg,
+            });
+        }
+        if kind == AgentKind::Antigravity {
+            self.agy_login_status = accounts::agy_login_status();
+            if self.agy_login_status.phase.is_active() {
+                if self.account_busy == Some(AgentKind::Antigravity) {
+                    self.account_busy = None;
+                }
+                cx.notify();
+                return;
+            }
+            if self.agy_login_status.phase == accounts::AgyLoginPhase::Succeeded {
+                self.agy_login_handled_gen = self.agy_login_status.generation;
+                self.sync_discovered_models_async(cx);
+            }
+        } else {
+            let status = accounts::engine_login_status(kind);
+            if status.phase.is_active() {
+                if self.account_busy == Some(kind) {
+                    self.account_busy = None;
+                }
+                self.watch_engine_login_status(kind, status.generation, cx);
+                cx.notify();
+                return;
+            }
+            if status.phase == accounts::EngineLoginPhase::Succeeded {
+                self.sync_discovered_models_async(cx);
+            }
+        }
+        self.refresh_account_telemetry_inner(kind, true, true, false, cx);
+        cx.notify();
+    }
+
+    fn watch_engine_login_status(
+        &mut self,
+        kind: AgentKind,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |weak_self, cx| {
+            let mut last = accounts::engine_login_status(kind);
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(800))
+                    .await;
+                let current = accounts::engine_login_status(kind);
+                if current.generation != generation {
+                    break;
+                }
+                let changed = current != last;
+                let active = current.phase.is_active();
+                last = current.clone();
+                let alive = weak_self
+                    .update(cx, |this, cx| {
+                        if !active {
+                            if this.account_busy == Some(kind) {
+                                this.account_busy = None;
+                            }
+                            match current.phase {
+                                accounts::EngineLoginPhase::Succeeded => {
+                                    let engine = kind.display_name();
+                                    let msg = current.message.clone().unwrap_or_else(|| {
+                                        crate::i18n::format_text!(
+                                            "Signed in to {engine}!",
+                                            "¡Sesión iniciada correctamente en {engine}!"
+                                        )
+                                    });
+                                    if this.account_tab == kind {
+                                        this.account_notice = Some(msg);
+                                    }
+                                    this.refresh_account_telemetry_inner(
+                                        kind, true, true, false, cx,
+                                    );
+                                    this.sync_discovered_models_async(cx);
+                                }
+                                accounts::EngineLoginPhase::Failed => {
+                                    if this.account_tab == kind
+                                        && let Some(err) = current.error.clone()
+                                    {
+                                        this.account_notice = Some(err);
+                                    }
+                                }
+                                accounts::EngineLoginPhase::Cancelled => {
+                                    if this.account_tab == kind
+                                        && let Some(msg) = current.message.clone()
+                                    {
+                                        this.account_notice = Some(msg);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            cx.notify();
+                        } else if changed {
+                            if this.account_tab == kind
+                                && let Some(msg) = current.message.clone()
+                            {
+                                this.account_notice = Some(msg);
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive || !active {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(in crate::app) fn select_account(&mut self, profile: Option<String>, cx: &mut Context<Self>) {
         if self.account_busy.is_some() {
             return;
         }
-        self.account_choice[kind_slot(self.account_tab)] = profile;
+        let slot = kind_slot(self.account_tab);
+        if self.account_choice[slot] != profile {
+            self.account_telemetry[slot] = None;
+        }
+        self.account_choice[slot] = profile;
+        self.save_workspace_snapshot();
         self.check_account_status(cx);
         self.sync_discovered_models_async(cx);
     }
 
     pub(in crate::app) fn add_account(&mut self, cx: &mut Context<Self>) {
-        if self.account_busy.is_some() {
+        let kind = self.account_tab;
+        if !self.begin_account_action(kind) {
             return;
         }
-        let kind = self.account_tab;
         match accounts::create_profile(kind) {
             Ok(name) => {
-                self.account_list[kind_slot(kind)] = accounts::list_profiles(kind);
-                self.account_choice[kind_slot(kind)] = Some(name.clone());
+                let slot = kind_slot(kind);
+                self.account_list[slot] = accounts::list_profiles(kind);
+                self.account_choice[slot] = Some(name.clone());
+                self.account_telemetry[slot] = None;
+                self.save_workspace_snapshot();
                 let proxy = self.vpn_proxy().map(str::to_string);
                 self.account_notice = Some(crate::i18n::format_text!(
                     "Created {name}. Opening sign-in in your browser…",
@@ -427,19 +607,17 @@ impl AgentCockpitApp {
                 cx.spawn(async move |weak_self, cx| {
                     let res = task.await;
                     let _ = weak_self.update(cx, |this, cx| {
-                this.check_new_clis(cx);
-                        this.account_notice = Some(match res {
-                            Ok(msg) | Err(msg) => msg,
-                        });
-                        if this.account_busy != Some(kind) {
-                            this.refresh_account_telemetry_inner(kind, true, false, false, cx);
-                        }
-                        cx.notify();
+                        this.handle_login_launch_result(kind, res, cx);
                     });
                 })
                 .detach();
             }
-            Err(e) => self.account_notice = Some(e),
+            Err(e) => {
+                if self.account_busy == Some(kind) {
+                    self.account_busy = None;
+                }
+                self.account_notice = Some(e);
+            }
         }
         cx.notify();
     }
@@ -482,27 +660,90 @@ impl AgentCockpitApp {
         cx.spawn(async move |weak_self, cx| {
             let res = task.await;
             let _ = weak_self.update(cx, |this, cx| {
-                this.check_new_clis(cx);
+                this.handle_login_launch_result(kind, res, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn login_current_account_device_auth(
+        &mut self,
+        kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.begin_account_action(kind) {
+            return;
+        }
+        let slot = kind_slot(kind);
+        let profile = self.account_choice[slot].clone();
+        let currently_logged_in = self.account_telemetry[slot]
+            .as_ref()
+            .is_some_and(|telemetry| telemetry.logged_in);
+        let proxy = self.vpn_proxy().map(str::to_string);
+        let engine = kind.display_name();
+        self.account_notice = Some(crate::i18n::format_text!(
+            "Starting device-code sign-in for {engine}…",
+            "Iniciando acceso por código de dispositivo para {engine}…"
+        ));
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            accounts::open_login_device_auth(
+                kind,
+                profile.as_deref(),
+                proxy.as_deref(),
+                currently_logged_in,
+            )
+        });
+        cx.spawn(async move |weak_self, cx| {
+            let res = task.await;
+            let _ = weak_self.update(cx, |this, cx| {
+                this.handle_login_launch_result(kind, res, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn cancel_current_account_login(
+        &mut self,
+        kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) {
+        if kind == AgentKind::Antigravity {
+            self.cancel_agy_auth_login(cx);
+            return;
+        }
+        if self.account_busy == Some(kind) {
+            self.account_busy = None;
+        }
+        let engine = kind.display_name();
+        if self.account_tab == kind {
+            self.account_notice = Some(crate::i18n::format_text!(
+                "Cancelling {engine} sign-in…",
+                "Cancelando inicio de sesión de {engine}…"
+            ));
+        }
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            accounts::cancel_engine_login(kind);
+        });
+        cx.spawn(async move |weak_self, cx| {
+            task.await;
+            let _ = weak_self.update(cx, |this, cx| {
+                if this.account_busy == Some(kind) {
+                    this.account_busy = None;
+                }
                 if this.account_tab == kind {
-                    this.account_notice = Some(match res {
-                        Ok(msg) | Err(msg) => msg,
-                    });
+                    this.account_notice = Some(
+                        accounts::engine_login_status(kind)
+                            .message
+                            .unwrap_or_else(|| {
+                                crate::i18n::format_text!(
+                                    "{engine} sign-in cancelled.",
+                                    "Inicio de sesión de {engine} cancelado."
+                                )
+                            }),
+                    );
                 }
-                if kind == AgentKind::Antigravity {
-                    this.agy_login_status = accounts::agy_login_status();
-                    if this.agy_login_status.phase.is_active() {
-                        if this.account_busy == Some(AgentKind::Antigravity) {
-                            this.account_busy = None;
-                        }
-                        cx.notify();
-                        return;
-                    }
-                    if this.agy_login_status.phase == accounts::AgyLoginPhase::Succeeded {
-                        this.agy_login_handled_gen = this.agy_login_status.generation;
-                        this.sync_discovered_models_async(cx);
-                    }
-                }
-                this.refresh_account_telemetry_inner(kind, true, true, false, cx);
                 cx.notify();
             });
         })
@@ -726,15 +967,140 @@ impl AgentCockpitApp {
         let kind = self.account_tab;
         let slot = kind_slot(kind);
         if let Some(name) = self.account_choice[slot].take() {
+            self.account_telemetry[slot] = None;
             self.account_notice = Some(match accounts::delete_profile(kind, &name) {
                 Ok(()) => format!("{name} eliminada (Default seleccionada)"),
                 Err(e) => e,
             });
             self.account_list[slot] = accounts::list_profiles(kind);
+            self.save_workspace_snapshot();
             self.refresh_account_telemetry_inner(kind, true, false, false, cx);
         }
         cx.notify();
     }
 
     // --- Skills ---
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchestrator_runtime::accounts::{AccountTelemetry, AuthState, PlanQuotaWindow};
+
+    fn sample_connected_telemetry() -> AccountTelemetry {
+        AccountTelemetry {
+            logged_in: true,
+            account_label: "Claude (claude.ai)".into(),
+            email: Some("dev@example.com".into()),
+            plan_label: Some("Claude Pro".into()),
+            providers: vec!["anthropic".into()],
+            windows: vec![PlanQuotaWindow {
+                label: "5h".into(),
+                used_percent: 25.0,
+                reset_label: Some("en 3h".into()),
+                reset_at_epoch: Some(chrono::Utc::now().timestamp() + 3600),
+                window_minutes: Some(300),
+            }],
+            models_usage: Vec::new(),
+            note: None,
+            auth_state: Some(AuthState::Connected),
+        }
+    }
+
+    #[test]
+    fn merge_account_telemetry_preserves_session_on_transient_probe_error() {
+        let prev = sample_connected_telemetry();
+        let next = AccountTelemetry {
+            logged_in: false,
+            account_label: "Claude CLI no responde".into(),
+            email: None,
+            plan_label: None,
+            providers: Vec::new(),
+            windows: Vec::new(),
+            models_usage: Vec::new(),
+            note: Some("Proxy VPN conectando".into()),
+            auth_state: Some(AuthState::ProbeError {
+                transient: true,
+                proxy_error: true,
+            }),
+        };
+
+        let merged = AgentCockpitApp::merge_account_telemetry(Some(prev), next);
+        assert!(merged.logged_in, "transient probe error must never downgrade valid session");
+        assert_eq!(merged.email.as_deref(), Some("dev@example.com"));
+        assert_eq!(merged.plan_label.as_deref(), Some("Claude Pro"));
+        assert_eq!(merged.account_label, "Claude (claude.ai)");
+        assert_eq!(merged.windows.len(), 1);
+        assert_eq!(merged.providers, vec!["anthropic"]);
+        assert_eq!(
+            merged.auth_state,
+            Some(AuthState::ProbeError {
+                transient: true,
+                proxy_error: true,
+            })
+        );
+        assert_eq!(merged.note.as_deref(), Some("Proxy VPN conectando"));
+    }
+
+    #[test]
+    fn merge_account_telemetry_preserves_session_on_token_needs_refresh() {
+        let prev = sample_connected_telemetry();
+        let future_ts = chrono::Utc::now().timestamp() + 86_400 * 20;
+        let next = AccountTelemetry {
+            logged_in: false,
+            account_label: String::new(),
+            email: None,
+            plan_label: None,
+            providers: Vec::new(),
+            windows: Vec::new(),
+            models_usage: Vec::new(),
+            note: Some("Token pendiente de renovación automática".into()),
+            auth_state: Some(AuthState::TokenNeedsRefresh {
+                refresh_valid_until: Some(future_ts),
+            }),
+        };
+
+        let merged = AgentCockpitApp::merge_account_telemetry(Some(prev), next);
+        assert!(merged.logged_in, "TokenNeedsRefresh must preserve logged_in=true");
+        assert_eq!(merged.email.as_deref(), Some("dev@example.com"));
+        assert_eq!(merged.plan_label.as_deref(), Some("Claude Pro"));
+        assert_eq!(merged.account_label, "Claude (claude.ai)");
+        assert_eq!(merged.windows.len(), 1);
+        assert_eq!(
+            merged.auth_state,
+            Some(AuthState::TokenNeedsRefresh {
+                refresh_valid_until: Some(future_ts),
+            })
+        );
+        assert_eq!(
+            merged.note.as_deref(),
+            Some("Token pendiente de renovación automática")
+        );
+    }
+
+    #[test]
+    fn merge_account_telemetry_downgrades_on_real_signout_or_expired() {
+        for terminal_state in [
+            AuthState::SignedOut,
+            AuthState::SessionExpired,
+            AuthState::ProbeError {
+                transient: false,
+                proxy_error: false,
+            },
+        ] {
+            let prev = sample_connected_telemetry();
+            let next = AccountTelemetry {
+                logged_in: false,
+                account_label: "Sin sesión".into(),
+                auth_state: Some(terminal_state.clone()),
+                ..Default::default()
+            };
+            let merged = AgentCockpitApp::merge_account_telemetry(Some(prev), next);
+            assert!(
+                !merged.logged_in,
+                "state {terminal_state:?} should downgrade logged_in to false"
+            );
+            assert_eq!(merged.auth_state, Some(terminal_state));
+        }
+    }
 }

@@ -152,9 +152,6 @@ impl OrchestratorRuntime {
             let event_tx = event_tx.clone();
             let guard_policy = guard_policy.clone();
             async move {
-                // Start real-time VPN monitor (every 2 seconds).
-                vpn_manager.spawn_monitor(Duration::from_secs(2), event_tx.clone());
-
                 // Auto-connect built-in WireGuard tunnel on launch ONLY when `.conf` exists
                 // and no Proton VPN tunnel is already active on Windows.
                 let initial = vpn_manager.refresh_status().await;
@@ -169,7 +166,12 @@ impl OrchestratorRuntime {
                     }));
                     let refreshed = vpn_manager.refresh_status().await;
                     let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(refreshed)));
+                } else {
+                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(initial)));
                 }
+
+                // Start adaptive VPN monitor (45s idle/disconnected, 12s connected, immediate wakeup on VPN commands).
+                vpn_manager.spawn_monitor(event_tx.clone());
 
                 let active_agents: Arc<tokio::sync::Mutex<HashMap<AgentId, RunningAgent>>> =
                     Arc::new(tokio::sync::Mutex::new(HashMap::new()));
@@ -241,7 +243,18 @@ impl OrchestratorRuntime {
                                         if was_cancelled {
                                             let _ = running.input_tx.send(AgentInputCommand::Kill).await;
                                         } else {
+                                            let input_tx_watch = running.input_tx.clone();
                                             agents_map.lock().await.insert(agent_id, running);
+                                            // Reap `agent_id` automatically when the agent task exits
+                                            // and drops `input_rx` so `active_agents` never leaks.
+                                            input_tx_watch.closed().await;
+                                            let mut map = agents_map.lock().await;
+                                            if map
+                                                .get(&agent_id)
+                                                .is_some_and(|entry| entry.input_tx.same_channel(&input_tx_watch))
+                                            {
+                                                map.remove(&agent_id);
+                                            }
                                         }
                                     }
                                     Ok(Err(err)) => {
@@ -322,6 +335,7 @@ impl OrchestratorRuntime {
                                 }));
                                 let info = vpn_mgr.refresh_status().await;
                                 let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                                vpn_mgr.notify_monitor();
                             });
                         }
                         OrchestratorCommand::VpnDisconnect => {
@@ -336,6 +350,7 @@ impl OrchestratorRuntime {
                                 }));
                                 let info = vpn_mgr.refresh_status().await;
                                 let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                                vpn_mgr.notify_monitor();
                             });
                         }
                         OrchestratorCommand::ImportVpnProfile { source_path } => {
@@ -366,11 +381,17 @@ impl OrchestratorRuntime {
                                 }
                                 let info = vpn_mgr.refresh_status().await;
                                 let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                                vpn_mgr.notify_monitor();
                             });
                         }
                         OrchestratorCommand::VpnRefresh => {
-                            let info = vpn_manager.refresh_status().await;
-                            let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                let info = vpn_mgr.refresh_status().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                                vpn_mgr.notify_monitor();
+                            });
                         }
                         OrchestratorCommand::VpnScanDownloads => {
                             let vpn_mgr = vpn_manager.clone();
@@ -400,6 +421,7 @@ impl OrchestratorRuntime {
                                 }
                                 let info = vpn_mgr.refresh_status().await;
                                 let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                                vpn_mgr.notify_monitor();
                             });
                         }
                         OrchestratorCommand::VpnOpenDesktop => {

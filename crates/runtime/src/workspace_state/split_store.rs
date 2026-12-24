@@ -12,11 +12,12 @@ use super::backups::{
     serialize_turns_jsonl,
 };
 use super::io::{
-    atomic_write_bytes_inner, backups_dir_in, compact_state_for_disk, hash_turns,
-    load_workspace_state_from, session_jsonl_bak_path_in, session_jsonl_path_in, sessions_dir_in,
-    workspace_index_bak_path_in,
+    atomic_write_bytes_inner, backups_dir_in, compact_cow, hash_turns, load_workspace_state_from,
+    serialize_workspace_index_bytes, session_jsonl_bak_path_in, session_jsonl_path_in,
+    sessions_dir_in, workspace_index_bak_path_in,
 };
 use super::recovery_agy::{hydrate_turns_from_agy_conv_in, user_home_dir};
+use super::sqlite_store::PersistentWorkspaceDb;
 use super::types::{SavedThread, SavedWorkspaceState};
 
 /// Guarda los metadatos en `workspace_index.json` y los turnos de cada hilo en
@@ -40,6 +41,30 @@ pub(super) fn save_split_with_edit(
     thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
     edited: Option<&str>,
 ) -> Result<(), String> {
+    let compacted = compact_cow(state);
+    let turn_hashes: Vec<u64> = compacted.threads.iter().map(|t| hash_turns(&t.turns)).collect();
+    save_split_precompacted(
+        base_dir,
+        &compacted,
+        &turn_hashes,
+        durable,
+        thread_cache,
+        None,
+        edited,
+    )
+}
+
+/// Persiste un `SavedWorkspaceState` ya compactado pasando `turn_hashes` precomputados y
+/// reutilizando opcionalmente una conexión SQLite persistente (sin clonar `state`).
+pub(super) fn save_split_precompacted(
+    base_dir: &Path,
+    state: &SavedWorkspaceState,
+    turn_hashes: &[u64],
+    durable: bool,
+    thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
+    persistent_db: Option<&mut PersistentWorkspaceDb>,
+    edited: Option<&str>,
+) -> Result<(), String> {
     use std::io::Write as _;
     if let Some(id) = edited
         && state.threads.iter().filter(|t| t.id == id).count() != 1
@@ -47,47 +72,59 @@ pub(super) fn save_split_with_edit(
         return Err("Invalid history edit target".into());
     }
     // Persistencia incremental rápida en SQLite WAL (`workspace.db`).
-    // En snapshots no durables (streaming cada 12s) evita clonar/fsync masivo de JSON si ya existe índice.
-    let sqlite_ok = super::sqlite_store::save_workspace_sqlite_in(base_dir, state, edited).is_ok();
+    // En snapshots no durables (streaming cada 12s) evita reescribir JSON si ya existe índice.
+    let sqlite_ok = match persistent_db {
+        Some(db) => db
+            .save_precompacted(base_dir, state, turn_hashes, edited)
+            .is_ok(),
+        None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
+            base_dir,
+            state,
+            turn_hashes,
+            edited,
+        )
+        .is_ok(),
+    };
     if sqlite_ok && !durable && edited.is_none() && base_dir.join("workspace_index.json").is_file() {
         return Ok(());
     }
-    let mut compacted = state.clone();
-    compact_state_for_disk(&mut compacted);
 
     let sdir = sessions_dir_in(base_dir);
     std::fs::create_dir_all(&sdir).map_err(|e| e.to_string())?;
 
-    let mut active_files = std::collections::HashSet::<PathBuf>::new();
-    let mut active_baks = std::collections::HashSet::<PathBuf>::new();
+    let mut active_files = std::collections::HashSet::<PathBuf>::with_capacity(state.threads.len());
+    let mut active_baks = std::collections::HashSet::<PathBuf>::with_capacity(state.threads.len());
     let mut cache_ref = thread_cache;
+    let mut append_buf: Vec<u8> = Vec::new();
 
-    for thread in &mut compacted.threads {
+    for (ord, thread) in state.threads.iter().enumerate() {
         let spath = session_jsonl_path_in(base_dir, &thread.id);
         let bak_path = session_jsonl_bak_path_in(base_dir, &thread.id);
         active_files.insert(spath.clone());
         active_baks.insert(bak_path.clone());
-        let full_hash = hash_turns(&thread.turns);
+        let full_hash = turn_hashes
+            .get(ord)
+            .copied()
+            .unwrap_or_else(|| hash_turns(&thread.turns));
         let new_len = thread.turns.len();
 
         if edited == Some(thread.id.as_str()) {
             // A pre-edit recovery file must never bring deleted turns back.
             // Serialize strictly: a malformed row must not drop a neighboring turn.
-            let mut buf = Vec::new();
+            append_buf.clear();
             for turn in &thread.turns {
-                serde_json::to_writer(&mut buf, turn).map_err(|e| e.to_string())?;
-                buf.push(b'\n');
+                serde_json::to_writer(&mut append_buf, turn).map_err(|e| e.to_string())?;
+                append_buf.push(b'\n');
             }
-            atomic_write_bytes_inner(&bak_path, &buf, true)?;
+            atomic_write_bytes_inner(&bak_path, &append_buf, true)?;
             let pending = super::io::session_jsonl_restore_path_in(base_dir, &thread.id);
             if pending.is_file() {
                 std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
             }
-            atomic_write_bytes_inner(&spath, &buf, true)?;
+            atomic_write_bytes_inner(&spath, &append_buf, true)?;
             if let Some(m) = cache_ref.as_deref_mut() {
                 m.insert(thread.id.clone(), (new_len, full_hash));
             }
-            thread.turns.clear();
             continue;
         }
 
@@ -97,7 +134,6 @@ pub(super) fn save_split_with_edit(
 
         if let Some((prev_len, prev_hash)) = prev {
             if prev_len == new_len && prev_hash == full_hash && spath.is_file() {
-                thread.turns.clear();
                 continue;
             }
             // Ruta rápida append-only: el prefijo no cambió y solo se agregaron turnos nuevos.
@@ -107,20 +143,24 @@ pub(super) fn save_split_with_edit(
             {
                 ensure_session_jsonl_backup_exists(base_dir, &thread.id);
                 if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&spath) {
+                    append_buf.clear();
                     let mut ok = true;
                     for turn in &thread.turns[prev_len..] {
-                        if let Ok(line) = serde_json::to_string(turn) {
-                            if writeln!(f, "{line}").is_err() {
-                                ok = false;
-                                break;
-                            }
+                        if serde_json::to_writer(&mut append_buf, turn).is_ok() {
+                            append_buf.push(b'\n');
+                        } else {
+                            ok = false;
+                            break;
                         }
                     }
-                    if ok && f.flush().is_ok() && f.sync_all().is_ok() {
+                    if ok
+                        && f.write_all(&append_buf).is_ok()
+                        && f.flush().is_ok()
+                        && f.sync_all().is_ok()
+                    {
                         if let Some(m) = cache_ref.as_deref_mut() {
                             m.insert(thread.id.clone(), (new_len, full_hash));
                         }
-                        thread.turns.clear();
                         continue;
                     }
                 }
@@ -135,13 +175,13 @@ pub(super) fn save_split_with_edit(
                 m.insert(thread.id.clone(), (new_len, full_hash));
             }
         }
-        thread.turns.clear();
     }
 
-    // Escribir el índice ligero `workspace_index.json` siempre con `sync_all` anti-apagón.
-    let index_bytes = serde_json::to_vec(&compacted).map_err(|e| e.to_string())?;
+    // Escribir el índice ligero `workspace_index.json` siempre con `sync_all` anti-apagón
+    // sin clonar `state` ni mutar `turns`.
+    let index_bytes = serialize_workspace_index_bytes(state)?;
     let _ = durable;
-    rotate_index_backups(base_dir, &index_bytes, compacted.threads.len(), true);
+    rotate_index_backups(base_dir, &index_bytes, state.threads.len(), true);
     atomic_write_bytes_inner(&base_dir.join("workspace_index.json"), &index_bytes, true)?;
 
     // Mover sesiones no referenciadas a `sessions/trash/` para evitar pérdida permanente.

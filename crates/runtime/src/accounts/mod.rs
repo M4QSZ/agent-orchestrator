@@ -32,7 +32,8 @@ pub(crate) const CURL_BIN: &str = "curl.exe";
 pub(crate) const CURL_BIN: &str = "curl";
 
 pub use agy::{
-    agy_quota_remaining_for_model, agy_quota_windows_for_model, invalidate_agy_quota_cache,
+    agy_quota_remaining_for_model, agy_quota_windows_for_model, invalidate_agy_all_caches,
+    invalidate_agy_models_cache, invalidate_agy_quota_cache,
 };
 pub use agy_auth::{
     AgyLoginPhase, AgyLoginStatus, agy_login_status, cancel_agy_login,
@@ -40,11 +41,14 @@ pub use agy_auth::{
     submit_agy_login_code,
 };
 pub use auth::{
-    account_status, disconnect_opencode_provider, extract_device_code, inspect_github_user,
-    logout_account, open_login, open_login_with_switch, setup_free_opencode_zero_config,
+    EngineLoginPhase, EngineLoginStatus, account_status, cancel_engine_login,
+    disconnect_opencode_provider, engine_login_status, extract_device_code, extract_oauth_url,
+    inspect_github_user, logout_account, open_login, open_login_device_auth,
+    open_login_with_switch, setup_free_opencode_zero_config,
 };
 pub use claude::{
-    claude_quota_windows_for_model, record_claude_quota_summary, upsert_claude_quota_window,
+    ClaudeCredentialsState, claude_quota_windows_for_model, read_claude_credentials_state,
+    record_claude_quota_summary, upsert_claude_quota_window,
 };
 pub use codex::{read_codex_quota_and_models_from_dir, read_codex_quota_from_dir};
 pub use health::{preflight_engine_health, sanitize_legacy_usage_stats_from_events};
@@ -55,12 +59,14 @@ pub use pricing::{
     estimate_api_cost_usd, estimate_cache_saved_usd, is_free_model_label, load_usage_events,
     load_usage_events_from, load_usage_stats, save_usage_stats,
 };
+pub(crate) use profiles::{apply_proxy_env, run_command_output_timeout};
 pub use profiles::{
-    create_profile, delete_profile, env_for, list_profiles, profile_dir, supports_profiles,
+    create_profile, delete_profile, effective_proxy_for, env_for, list_profiles, profile_dir,
+    supports_profiles,
 };
 pub use types::{
-    AccountTelemetry, EnginePreflight, ModelTokenStat, PeerStatsSnapshot, PersistedModelUsage,
-    PlanQuotaWindow, UsageCategoryRow, UsageEvent, UsagePeriod, UsagePeriodModelRow,
-    UsagePeriodSummary, UsageProjectRow, normalize_expired_quota_windows,
+    AccountTelemetry, AuthState, EnginePreflight, ModelTokenStat, PeerStatsSnapshot,
+    PersistedModelUsage, PlanQuotaWindow, UsageCategoryRow, UsageEvent, UsagePeriod,
+    UsagePeriodModelRow, UsagePeriodSummary, UsageProjectRow, normalize_expired_quota_windows,
 };
 pub use usage_summary::summarize_usage_period;

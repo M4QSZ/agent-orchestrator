@@ -4,6 +4,52 @@ use crate::readability::ui_px;
 use super::*;
 use gpui_kit::component::{FocusTrapElement as _, WindowExt as _};
 
+const WALLPAPER_EXISTS_TTL: Duration = Duration::from_secs(10);
+
+struct WallpaperExistsEntry {
+    path: PathBuf,
+    revision: u64,
+    exists: bool,
+    checked_at: std::time::Instant,
+}
+
+thread_local! {
+    static WALLPAPER_EXISTS_CACHE: std::cell::RefCell<Option<WallpaperExistsEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn cached_wallpaper_exists_with<F>(
+    path: &Path,
+    revision: u64,
+    now: std::time::Instant,
+    probe: F,
+) -> bool
+where
+    F: FnOnce(&Path) -> bool,
+{
+    WALLPAPER_EXISTS_CACHE.with(|cell| {
+        if let Some(entry) = cell.borrow().as_ref()
+            && entry.revision == revision
+            && entry.path.as_path() == path
+            && now.saturating_duration_since(entry.checked_at) < WALLPAPER_EXISTS_TTL
+        {
+            return entry.exists;
+        }
+        let exists = probe(path);
+        *cell.borrow_mut() = Some(WallpaperExistsEntry {
+            path: path.to_path_buf(),
+            revision,
+            exists,
+            checked_at: now,
+        });
+        exists
+    })
+}
+
+fn cached_wallpaper_exists(path: &Path, revision: u64) -> bool {
+    cached_wallpaper_exists_with(path, revision, std::time::Instant::now(), Path::is_file)
+}
+
 fn workspace_layer(covered: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id("cockpit-workspace")
@@ -412,7 +458,11 @@ impl Render for AgentCockpitApp {
         let max_right_panel_w = layout.max_right_panel_w;
         let right_panel_w = layout.right_panel_w;
 
-        let wallpaper_path = self.theme_wallpaper_path.clone().filter(|p| p.is_file());
+        let wallpaper_path = self
+            .theme_wallpaper_path
+            .as_ref()
+            .filter(|p| cached_wallpaper_exists(p, self.theme_wallpaper_revision))
+            .cloned();
         let has_wallpaper = wallpaper_path.is_some();
         let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
         // Keep Liquid Glass translucent even when unfocused (only fullscreen on non-Windows goes solid).
@@ -852,22 +902,7 @@ impl Render for AgentCockpitApp {
                             .min_w_0()
                             .h_full()
                             .min_h_0()
-                            .child(right_workspace)
-                            .when(self.sidebar_menu_open, |ws| {
-                                ws.child(
-                                    div()
-                                        .id("sidebar-menu-dismiss-backdrop")
-                                        .absolute()
-                                        .inset_0()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.sidebar_menu_open = false;
-                                                cx.notify();
-                                            }),
-                                        ),
-                                )
-                            }),
+                            .child(right_workspace),
                     ),
             )
             // Compact window overlay drawer: keeps the chat full-width instead of crushing it.
@@ -882,7 +917,6 @@ impl Render for AgentCockpitApp {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.sidebar_menu_open = false;
                                 this.sidebar_open = false;
                                 this.sidebar_auto_collapsed = false;
                                 cx.notify();
@@ -1215,13 +1249,7 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                // Escape closes the current menu or drawer.
-                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.sidebar_menu_open {
-                    this.sidebar_menu_open = false;
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
+                // Escape closes the current drawer.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.worktree_diff_open {
                     this.worktree_diff_open = false;
                     cx.notify();
@@ -1264,7 +1292,7 @@ impl Render for AgentCockpitApp {
                         .inset_0()
                         .overflow_hidden()
                         .child(
-                            gpui::img(wp)
+                            crate::thumb_cache::thumbnail_img(wp, vp_w.max(vp_h).max(720.0))
                                 .size_full()
                                 .object_fit(gpui::ObjectFit::Cover),
                         ),
@@ -1393,6 +1421,69 @@ mod responsive_layout_tests {
         assert!(lay.sidebar_w >= 270.0, "sidebar_w={} < 270", lay.sidebar_w);
         assert!(lay.right_panel_w >= 260.0, "right_panel_w={} < 260", lay.right_panel_w);
         assert!(lay.min_right_panel_w >= 260.0);
+    }
+
+    #[test]
+    fn wallpaper_exists_cache_memoizes_within_ttl_and_invalidates_on_revision_or_expiry() {
+        WALLPAPER_EXISTS_CACHE.with(|c| *c.borrow_mut() = None);
+        let t0 = std::time::Instant::now();
+        let p1 = Path::new("/tmp/cockpit-wp-1.png");
+        let p2 = Path::new("/tmp/cockpit-wp-2.png");
+        let mut probes = 0usize;
+
+        assert!(cached_wallpaper_exists_with(p1, 1, t0, |_| {
+            probes += 1;
+            true
+        }));
+        assert_eq!(probes, 1);
+
+        // Same path & revision within 10s TTL -> cached without calling probe.
+        assert!(cached_wallpaper_exists_with(
+            p1,
+            1,
+            t0 + Duration::from_secs(5),
+            |_| {
+                probes += 1;
+                false
+            }
+        ));
+        assert_eq!(probes, 1);
+
+        // Revision bump invalidates immediately.
+        assert!(!cached_wallpaper_exists_with(
+            p1,
+            2,
+            t0 + Duration::from_secs(5),
+            |_| {
+                probes += 1;
+                false
+            }
+        ));
+        assert_eq!(probes, 2);
+
+        // Different path invalidates immediately.
+        assert!(cached_wallpaper_exists_with(
+            p2,
+            2,
+            t0 + Duration::from_secs(6),
+            |_| {
+                probes += 1;
+                true
+            }
+        ));
+        assert_eq!(probes, 3);
+
+        // TTL expiry re-probes.
+        assert!(!cached_wallpaper_exists_with(
+            p2,
+            2,
+            t0 + Duration::from_secs(17),
+            |_| {
+                probes += 1;
+                false
+            }
+        ));
+        assert_eq!(probes, 4);
     }
 }
 

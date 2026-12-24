@@ -3,11 +3,43 @@
 use crate::readability::ui_px;
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChatContextAction {
+    Attach,
+    Mention,
+    Skills,
+    Rules,
+}
+
+pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 4] = [
+    ChatContextAction::Attach,
+    ChatContextAction::Mention,
+    ChatContextAction::Skills,
+    ChatContextAction::Rules,
+];
+
+fn chat_context_action_spec(
+    action: ChatContextAction,
+    lang: crate::i18n::UiLanguage,
+) -> (Option<LucideIconName>, &'static str) {
+    match action {
+        ChatContextAction::Attach => (
+            Some(LucideIconName::Paperclip),
+            crate::i18n::tr(lang, "Attach files or images", "Adjuntar archivos o imágenes"),
+        ),
+        ChatContextAction::Mention => (None, crate::i18n::tr(lang, "Mention", "Mencionar")),
+        ChatContextAction::Skills => (Some(LucideIconName::Sparkles), "Skills"),
+        ChatContextAction::Rules => (
+            Some(LucideIconName::Pin),
+            crate::i18n::tr(lang, "Chat rules", "Reglas del chat"),
+        ),
+    }
+}
+
 impl AgentCockpitApp {
     pub(super) fn render_chat_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::i18n::t;
-        #[derive(Clone, Copy, PartialEq)]
-        enum Action { Attach, Mention, Compare, Skills, Rules }
+        let lang = self.ui_language;
         let view = cx.entity().clone();
         let tip = t("AI tools", "Herramientas de IA");
         style_menu_popover(
@@ -28,23 +60,17 @@ impl AgentCockpitApp {
         .content(move |_, window, pop_cx| {
             let hover = crate::theme::current_palette().row_hover;
             let muted = pop_cx.theme().muted_foreground;
-            let items = [
-                (Action::Attach, Some(LucideIconName::Paperclip), t("Attach files or images", "Adjuntar archivos o imágenes")),
-                (Action::Mention, None, t("Mention", "Mencionar")),
-                (Action::Compare, Some(LucideIconName::Zap), t("Blind A/B comparison", "Comparativa A/B ciega")),
-                (Action::Skills, Some(LucideIconName::Sparkles), "Skills"),
-                (Action::Rules, Some(LucideIconName::Pin), t("Chat rules", "Reglas del chat")),
-            ];
             v_flex()
                 .w(clamped_popover_w(240., window))
                 .gap(ui_px(2.))
-                .children(items.into_iter().enumerate().filter_map(|(ix, (action, icon, label))| {
+                .children(CHAT_CONTEXT_ACTIONS.into_iter().enumerate().map(|(ix, action)| {
+                    let (icon, label) = chat_context_action_spec(action, lang);
                     let owner = view.clone();
                     let glyph = match icon {
                         Some(icon) => Icon::new(icon).size(ui_px(15.)).text_color(muted).into_any_element(),
                         None => div().text_color(muted).child("@").into_any_element(),
                     };
-                    Some(cockpit_button::keyboard_button(h_flex().id(("chat-action", ix)), label)
+                    cockpit_button::keyboard_button(h_flex().id(("chat-action", ix)), label)
                         .w_full().px_2().h(ui_px(32.)).gap_2().items_center()
                         .rounded(crate::theme::radius::control())
                         .cursor_pointer().hover(move |s| s.bg(hover))
@@ -54,15 +80,14 @@ impl AgentCockpitApp {
                             pop.dismiss(window, cx);
                             owner.update(cx, |this, cx| {
                                 match action {
-                                    Action::Attach => this.attach_files_dialog(cx),
-                                    Action::Mention => this.trigger_mention(window, cx),
-                                    Action::Rules => this.open_chat_rules_modal(true, window, cx),
-                                    Action::Skills => this.open_skill_picker(window, cx),
-                                    Action::Compare => this.open_blind_compare_modal("", window, cx),
+                                    ChatContextAction::Attach => this.attach_files_dialog(cx),
+                                    ChatContextAction::Mention => this.trigger_mention(window, cx),
+                                    ChatContextAction::Rules => this.open_chat_rules_modal(true, window, cx),
+                                    ChatContextAction::Skills => this.open_skill_picker(window, cx),
                                 }
                                 cx.notify();
                             });
-                        })))
+                        }))
                 }))
         })
     }
@@ -397,20 +422,30 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn render_skills_popover(
-        &self,
-        icon_only: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        Button::new("composer-skills-trigger")
-            .xsmall()
-            .ghost()
-            .rounded_full()
-            .icon(LucideIconName::Sparkles)
-            .when(icon_only, |b| b.size(ui_px(26.)).px_0())
-            .when(!icon_only, |b| b.label("Skills"))
-            .accessibility_label("Skills")
-            .tooltip("Skills")
-            .on_click(cx.listener(|this, _, window, cx| this.open_skill_picker(window, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CHAT_CONTEXT_ACTIONS, ChatContextAction, chat_context_action_spec};
+
+    #[test]
+    fn chat_actions_popover_has_strictly_four_context_actions_without_compare() {
+        assert_eq!(
+            CHAT_CONTEXT_ACTIONS,
+            [
+                ChatContextAction::Attach,
+                ChatContextAction::Mention,
+                ChatContextAction::Skills,
+                ChatContextAction::Rules,
+            ]
+        );
+        for lang in [crate::i18n::UiLanguage::En, crate::i18n::UiLanguage::Es] {
+            for action in CHAT_CONTEXT_ACTIONS {
+                let (_, label) = chat_context_action_spec(action, lang);
+                let lower = label.to_lowercase();
+                assert!(!lower.contains("compare"), "unexpected Compare action in `+` popover: {label}");
+                assert!(!lower.contains("comparativa"), "unexpected Comparativa action in `+` popover: {label}");
+            }
+        }
     }
 }

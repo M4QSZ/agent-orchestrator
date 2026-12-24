@@ -3,7 +3,7 @@
 use orchestrator_core::AgentKind;
 
 use super::pricing::{load_usage_events, load_usage_stats, save_usage_stats};
-use super::types::{AccountTelemetry, EnginePreflight, PersistedModelUsage};
+use super::types::{AccountTelemetry, AuthState, EnginePreflight, PersistedModelUsage};
 
 /// Verificación local rápida de la salud de un motor usando su última `AccountTelemetry`.
 /// Detecta sesión faltante, OAuth expirado, OpenCode inaccesible o ventanas agotadas (>=98%)
@@ -25,26 +25,88 @@ pub fn preflight_engine_health(
             reason: None,
         };
     };
-    let note_low = t.note.as_deref().unwrap_or("").to_ascii_lowercase();
-    if note_low.contains("expirad")
-        || note_low.contains("expired")
-        || note_low.contains("unauthenticated")
-        || note_low.contains("failed to authenticate")
-        || note_low.contains("econnrefused")
-        || note_low.contains("no encontrado")
-    {
-        return EnginePreflight {
-            kind_label,
-            healthy: false,
-            reason: t.note.clone().or_else(|| Some("Auth o servicio caído".into())),
-        };
+
+    let transient_auth = matches!(
+        t.auth_state,
+        Some(AuthState::TokenNeedsRefresh { .. } | AuthState::ProbeError { transient: true, .. })
+    );
+
+    if let Some(state) = &t.auth_state {
+        match state {
+            AuthState::Connected | AuthState::TokenNeedsRefresh { .. } => {}
+            AuthState::ProbeError { transient: true, .. } => {}
+            AuthState::ProbeError {
+                transient: false,
+                proxy_error,
+            } => {
+                if !t.logged_in && kind != AgentKind::OpenCode {
+                    return EnginePreflight {
+                        kind_label,
+                        healthy: false,
+                        reason: t.note.clone().or_else(|| {
+                            Some(if *proxy_error {
+                                "Error de proxy VPN al comprobar sesión".into()
+                            } else {
+                                "Error al comprobar sesión del CLI".into()
+                            })
+                        }),
+                    };
+                }
+            }
+            AuthState::SessionExpired => {
+                return EnginePreflight {
+                    kind_label,
+                    healthy: false,
+                    reason: t
+                        .note
+                        .clone()
+                        .or_else(|| Some("Sesión OAuth expirada (reconecta en Cuentas)".into())),
+                };
+            }
+            AuthState::SignedOut => {
+                if kind != AgentKind::OpenCode {
+                    return EnginePreflight {
+                        kind_label,
+                        healthy: false,
+                        reason: Some("Sin sesión activa (conecta en Cuentas)".into()),
+                    };
+                }
+            }
+            AuthState::CliUnavailable => {
+                return EnginePreflight {
+                    kind_label,
+                    healthy: false,
+                    reason: t
+                        .note
+                        .clone()
+                        .or_else(|| Some(format!("CLI de {kind_label} no encontrado"))),
+                };
+            }
+        }
     }
-    if !t.logged_in && kind != AgentKind::OpenCode {
-        return EnginePreflight {
-            kind_label,
-            healthy: false,
-            reason: Some("Sin sesión activa (conecta en Cuentas)".into()),
-        };
+
+    if !transient_auth {
+        let note_low = t.note.as_deref().unwrap_or("").to_ascii_lowercase();
+        if note_low.contains("expirad")
+            || note_low.contains("expired")
+            || note_low.contains("unauthenticated")
+            || note_low.contains("failed to authenticate")
+            || note_low.contains("econnrefused")
+            || note_low.contains("no encontrado")
+        {
+            return EnginePreflight {
+                kind_label,
+                healthy: false,
+                reason: t.note.clone().or_else(|| Some("Auth o servicio caído".into())),
+            };
+        }
+        if !t.logged_in && kind != AgentKind::OpenCode {
+            return EnginePreflight {
+                kind_label,
+                healthy: false,
+                reason: Some("Sin sesión activa (conecta en Cuentas)".into()),
+            };
+        }
     }
     let quota_exhausted = match kind {
         AgentKind::CodexCli => {

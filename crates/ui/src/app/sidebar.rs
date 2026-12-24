@@ -50,76 +50,157 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
+        let pal = crate::theme::current_palette();
+        let lang = self.ui_language;
+        let err_col = gpui::rgb_to_hsla(pal.err);
+        let warn_col = gpui::rgb_to_hsla(pal.warn);
+        let ok_col = gpui::rgb_to_hsla(pal.ok);
 
         let show_projects = self.space_display().timeline_and_projects;
-        let pinned_threads: Vec<&ChatThread> = self
-            .threads
-            .iter()
-            .filter(|t| self.visible_chat(t))
-            .filter(|t| t.pinned && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
-            .collect();
-        // Avoid duplicating threads already shown under any visible expanded project folder
-        // and keep assistant chats exclusively in the top-left assistant card.
-        let recent_threads: Vec<&ChatThread> = self
-            .threads
-            .iter()
-            .filter(|t| self.visible_chat(t))
-            .filter(|t| {
-                !t.is_assistant_bot
-                    && !t.archived
-                    && !t.is_trashed()
-                    && !t.pinned
-                    && (!show_projects || !self.is_project_folder_visible_expanded(&t.working_dir))
-            })
-            .collect();
-        let archived_threads: Vec<&ChatThread> = self
-            .threads
-            .iter()
-            .filter(|t| self.visible_chat(t))
-            .filter(|t| t.archived && !t.is_trashed() && !t.is_assistant_bot)
-            .collect();
-        let archived_count = archived_threads.len();
-        let starred_count: usize = self
-            .threads
-            .iter()
-            .filter(|t| self.visible_chat(t))
-            .filter(|t| !t.is_trashed())
-            .flat_map(|t| t.turns.iter())
-            .filter(|tu| !tu.is_user && tu.starred)
-            .count()
-            + self.favorite_images.len();
-        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
-        let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
-            + self.trashed_projects.len();
+        let expanded_visible_projects: HashSet<&Path> = if show_projects {
+            self.open_projects
+                .iter()
+                .filter(|p| self.is_project_folder_visible_expanded(p))
+                .map(PathBuf::as_path)
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         let mut project_folders: Vec<PathBuf> = Vec::new();
+        let mut seen_folders: HashSet<&Path> = HashSet::new();
         for p in &self.open_projects {
-            if !is_general_chat_dir(p) && !project_folders.contains(p) {
+            if !is_general_chat_dir(p) && self.in_space(p) && seen_folders.insert(p.as_path()) {
                 project_folders.push(p.clone());
             }
         }
-        if !is_general_chat_dir(&self.working_dir) && !project_folders.contains(&self.working_dir) {
+        if !is_general_chat_dir(&self.working_dir)
+            && self.in_space(&self.working_dir)
+            && seen_folders.insert(self.working_dir.as_path())
+        {
             project_folders.push(self.working_dir.clone());
         }
+
+        // Single pass over `self.threads`: compute pinned/recent/archived lists, starred & trash
+        // counts, attention inbox items, discovered project folders, and per-folder thread buckets.
+        let mut pinned_threads: Vec<&ChatThread> = Vec::new();
+        let mut recent_threads: Vec<&ChatThread> = Vec::new();
+        let mut archived_threads: Vec<&ChatThread> = Vec::new();
+        let mut starred_count: usize = self.favorite_images.len();
+        let mut trash_count: usize = self.trashed_projects.len();
+        let mut has_any_active_visible_chat = false;
+        let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
+        let mut folder_buckets: HashMap<&Path, sidebar_projects::FolderThreadBucket<'_>> =
+            HashMap::new();
+
         for t in &self.threads {
-            if !t.is_assistant_bot
-                && !t.archived
-                && !t.is_trashed()
-                && !is_general_chat_dir(&t.working_dir)
-                && !project_folders.contains(&t.working_dir)
+            if t.is_trashed() {
+                trash_count += 1;
+                continue;
+            }
+            if !t.is_assistant_bot && !t.archived && !is_general_chat_dir(&t.working_dir) {
+                if self.in_space(&t.working_dir) && seen_folders.insert(t.working_dir.as_path()) {
+                    project_folders.push(t.working_dir.clone());
+                }
+                if show_projects {
+                    let bucket = folder_buckets.entry(t.working_dir.as_path()).or_default();
+                    bucket.total_in_folder += 1;
+                    if !t.pinned {
+                        if let Some(ref att) = t.needs_attention {
+                            bucket.unread_ready += 1;
+                            if att == "Error" {
+                                bucket.any_error = true;
+                            }
+                        }
+                        if t.is_running() {
+                            bucket.any_running = true;
+                        }
+                        bucket.threads.push(t);
+                    }
+                }
+            }
+
+            if !self.visible_chat(t) {
+                continue;
+            }
+
+            starred_count += t
+                .turns
+                .iter()
+                .filter(|tu| !tu.is_user && tu.starred)
+                .count();
+
+            if t.archived {
+                if !t.is_assistant_bot {
+                    archived_threads.push(t);
+                }
+                continue;
+            }
+
+            // Attention Inbox: solo chats que requieren acción real (Error, Permiso/Autorización o Listo).
+            // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
+            let dismissed_cur = t.attention_dismissed_turns == Some(t.turns.len());
+            let last_ai = (!dismissed_cur)
+                .then(|| t.turns.iter().rev().find(|turn| !turn.is_user))
+                .flatten();
+            let is_err = last_ai.is_some_and(|turn| {
+                turn.status == AgentStatus::Error || turn.error_text.is_some()
+            });
+            if !t.is_running() && is_err {
+                let title = sidebar_rows::clean_sidebar_thread_title(&t.title, &t.working_dir);
+                attention_items.push((
+                    0,
+                    t.id,
+                    title,
+                    crate::i18n::tr(lang, "Error", "Error").into(),
+                    err_col,
+                ));
+            } else if !dismissed_cur
+                && let Some(ref attn) = t.needs_attention
             {
-                project_folders.push(t.working_dir.clone());
+                let title = sidebar_rows::clean_sidebar_thread_title(&t.title, &t.working_dir);
+                let lower_attn = attn.to_ascii_lowercase();
+                let needs_auth = lower_attn.contains("permis")
+                    || lower_attn.contains("aprob")
+                    || lower_attn.contains("autoriz");
+                let is_paused_or_offline = lower_attn.contains("unavailable")
+                    || lower_attn.contains("no está disponible")
+                    || lower_attn.contains("offline")
+                    || lower_attn.contains("pausado")
+                    || lower_attn.contains("interrump")
+                    || lower_attn.contains("corte/reinicio");
+                let (prio, tag, dot) = if needs_auth {
+                    (1, crate::i18n::tr(lang, "Approve", "Permiso").into(), warn_col)
+                } else if is_paused_or_offline {
+                    (2, crate::i18n::tr(lang, "Paused", "Pausado").into(), warn_col)
+                } else {
+                    (2, crate::i18n::tr(lang, "Ready", "Listo").into(), ok_col)
+                };
+                attention_items.push((prio, t.id, title, tag, dot));
+            }
+
+            if t.is_assistant_bot {
+                continue;
+            }
+            has_any_active_visible_chat = true;
+            if t.pinned {
+                pinned_threads.push(t);
+            } else if !show_projects || !expanded_visible_projects.contains(t.working_dir.as_path())
+            {
+                // Avoid duplicating threads already shown under any visible expanded project folder
+                // and keep assistant chats exclusively in the top-left assistant card.
+                recent_threads.push(t);
             }
         }
-        project_folders.retain(|p| self.in_space(p));
+        attention_items.sort_by_key(|x| x.0);
+
+        let archived_count = archived_threads.len();
+        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
         let can_close_project = project_folders.len() > 1;
 
-        let pal = crate::theme::current_palette();
         let row_hover_bg = pal.row_hover;
         let sidebar_card_bg = pal.glass_sidebar_bg();
         let sidebar_card_border = pal.glass_panel_border();
-
-        let lang = self.ui_language;
         let new_chat_shortcut = if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" };
         let search_shortcut = if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" };
 
@@ -186,7 +267,7 @@ impl AgentCockpitApp {
                     .gap_1p5()
                     .items_center()
                     .justify_between()
-                    .when(!left_traffic_inset && !self.sidebar_menu_open, |row| {
+                    .when(!left_traffic_inset, |row| {
                         row.child(
                             h_flex()
                                 .min_w_0()
@@ -242,38 +323,23 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_1()
-                            .when(self.sidebar_menu_open, |row| {
-                                row.child(
-                                    Button::new("sidebar-menu-close-btn")
-                                        .xsmall().size(ui_px(HEADER_SIZE)).px_0()
-                                        .ghost()
-                                        .icon(LucideIconName::Close)
-                                        .tooltip(crate::i18n::tr(lang, "Close menu", "Cerrar menú"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.sidebar_menu_open = false;
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .when(!self.sidebar_menu_open, |row| {
-                                row.child(
-                                    Button::new("sidebar-search-btn")
-                                        .xsmall().size(ui_px(HEADER_SIZE)).px_0()
-                                        .ghost()
-                                        .icon(LucideIconName::Search)
-                                        .tooltip(format!(
-                                            "{} ({search_shortcut})",
-                                            crate::i18n::tr(lang, "Search chats", "Buscar chats")
-                                        ))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.active_modal = Some(ActiveModal::QuickSearch);
-                                            this.quick_search_input.update(cx, |s, cx| {
-                                                s.focus(window, cx);
-                                            });
-                                            cx.notify();
-                                        })),
-                                )
-                            })
+                            .child(
+                                Button::new("sidebar-search-btn")
+                                    .xsmall().size(ui_px(HEADER_SIZE)).px_0()
+                                    .ghost()
+                                    .icon(LucideIconName::Search)
+                                    .tooltip(format!(
+                                        "{} ({search_shortcut})",
+                                        crate::i18n::tr(lang, "Search chats", "Buscar chats")
+                                    ))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.active_modal = Some(ActiveModal::QuickSearch);
+                                        this.quick_search_input.update(cx, |s, cx| {
+                                            s.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
                             .when(self.sidebar_open, |row| {
                                 row.children(self.simple_clear_chat_button("sidebar-clear-chat", cx))
                             })
@@ -289,7 +355,6 @@ impl AgentCockpitApp {
                                             .text_color(muted),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.sidebar_menu_open = false;
                                         this.sidebar_open = false;
                                         this.sidebar_auto_collapsed = false;
                                         this.save_workspace_snapshot();
@@ -298,39 +363,26 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
-            .when(self.sidebar_menu_open, |sb| {
-                // Cuando se abre el menú de cuenta/ajustes, ocupa directamente la barra lateral existente
-                // y oculta el pie de perfil inferior para no duplicar nombre, correo ni foto.
+            .when(left_traffic_inset, |sb| {
                 sb.child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .child(self.render_sidebar_menu_panel(is_fullscreen, cx))
-                        .map(|list| crate::theme::motion::reveal(list, ("sidebar-menu-in", self.sidebar_menu_anim_seq))),
+                    // #5: Align Cockpit brand dropdown cleanly with sidebar icon/label columns.
+                    h_flex()
+                        .id("sidebar-brand-row")
+                        .w_full()
+                        .flex_shrink_0()
+                        .pl(ui_px(BODY_INSET))
+                        .pr(ui_px(BODY_INSET))
+                        .pt_1()
+                        .pb_2p5()
+                        .items_center()
+                        .window_control_area(gpui::WindowControlArea::Drag)
+                        .child(self.render_brand_space_switcher(1, true, cx)),
                 )
             })
-            .when(!self.sidebar_menu_open, |sb| {
-                sb.when(left_traffic_inset, |sb| {
-                    sb.child(
-                        // #5: Align Cockpit brand dropdown cleanly with sidebar icon/label columns.
-                        h_flex()
-                            .id("sidebar-brand-row")
-                            .w_full()
-                            .flex_shrink_0()
-                            .pl(ui_px(BODY_INSET))
-                            .pr(ui_px(BODY_INSET))
-                            .pt_1()
-                            .pb_2p5()
-                            .items_center()
-                            .window_control_area(gpui::WindowControlArea::Drag)
-                            .child(self.render_brand_space_switcher(1, true, cx)),
-                    )
-                })
-                .when(!left_traffic_inset, |sb| {
-                    sb.child(div().h(ui_px(6.)).flex_shrink_0())
-                })
-                .child(
+            .when(!left_traffic_inset, |sb| {
+                sb.child(div().h(ui_px(6.)).flex_shrink_0())
+            })
+            .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
@@ -565,59 +617,8 @@ impl AgentCockpitApp {
                     .child({
                         let section_label_col = muted;
                         let has_pinned = !pinned_threads.is_empty();
-                        let err_col = gpui::rgb_to_hsla(pal.err);
-                        let warn_col = gpui::rgb_to_hsla(pal.warn);
-                        let ok_col = gpui::rgb_to_hsla(pal.ok);
                         let fg_col = cx.theme().foreground;
                         let has_pending_approval = !self.pending_approvals.is_empty();
-
-                        // Attention Inbox: solo chats que requieren acción real (Error, Permiso/Autorización o Listo).
-                        // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
-                        let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
-                        for th in &self.threads {
-                            if !self.visible_chat(th) || th.archived || th.is_trashed() {
-                                continue;
-                            }
-                            let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
-                            let dismissed_cur = th.attention_dismissed_turns == Some(th.turns.len());
-                            let is_err = !dismissed_cur
-                                && last_ai.is_some_and(|t| {
-                                    t.status == AgentStatus::Error || t.error_text.is_some()
-                                });
-                            let running = th.is_running();
-                            let title = sidebar_rows::clean_sidebar_thread_title(&th.title, &th.working_dir);
-                            if !running && is_err {
-                                attention_items.push((
-                                    0,
-                                    th.id,
-                                    title,
-                                    crate::i18n::tr(lang, "Error", "Error").into(),
-                                    err_col,
-                                ));
-                            } else if !dismissed_cur
-                                && let Some(ref attn) = th.needs_attention
-                            {
-                                let lower_attn = attn.to_ascii_lowercase();
-                                let needs_auth = lower_attn.contains("permis")
-                                    || lower_attn.contains("aprob")
-                                    || lower_attn.contains("autoriz");
-                                let is_paused_or_offline = lower_attn.contains("unavailable")
-                                    || lower_attn.contains("no está disponible")
-                                    || lower_attn.contains("offline")
-                                    || lower_attn.contains("pausado")
-                                    || lower_attn.contains("interrump")
-                                    || lower_attn.contains("corte/reinicio");
-                                let (prio, tag, dot) = if needs_auth {
-                                    (1, crate::i18n::tr(lang, "Approve", "Permiso").into(), warn_col)
-                                } else if is_paused_or_offline {
-                                    (2, crate::i18n::tr(lang, "Paused", "Pausado").into(), warn_col)
-                                } else {
-                                    (2, crate::i18n::tr(lang, "Ready", "Listo").into(), ok_col)
-                                };
-                                attention_items.push((prio, th.id, title, tag, dot));
-                            }
-                        }
-                        attention_items.sort_by_key(|x| x.0);
                         let attention_total = attention_items.len() + usize::from(has_pending_approval);
                         let show_attention = attention_total > 0;
                         let soft_pill = |c: gpui::Hsla| gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..c };
@@ -863,7 +864,7 @@ impl AgentCockpitApp {
                                     })
                                     // Section 2: Proyectos organizados por secciones editables (estilo ChatGPT / Slack)
                                     .when(show_projects, |col| {
-                                        let mut assigned_paths: HashSet<String> = HashSet::new();
+                                        let mut assigned_mask = vec![false; project_folders.len()];
                                         let mut section_blocks: Vec<(usize, Vec<(usize, PathBuf)>)> = Vec::new();
                                         for (s_ix, sec) in self.project_sections.iter().enumerate() {
                                             let mut matched = Vec::new();
@@ -871,9 +872,15 @@ impl AgentCockpitApp {
                                                 if let Some((f_ix, folder)) = project_folders
                                                     .iter()
                                                     .enumerate()
-                                                    .find(|(_, f)| f.display().to_string() == *p_key)
-                                                    && assigned_paths.insert(p_key.clone())
+                                                    .find(|(ix, f)| {
+                                                        !assigned_mask[*ix]
+                                                            && match f.to_str() {
+                                                                Some(s) => s == p_key.as_str(),
+                                                                None => f.to_string_lossy() == p_key.as_str(),
+                                                            }
+                                                    })
                                                 {
+                                                    assigned_mask[f_ix] = true;
                                                     matched.push((f_ix, folder.clone()));
                                                 }
                                             }
@@ -885,7 +892,7 @@ impl AgentCockpitApp {
                                         let mut pinned_unassigned: Vec<(usize, PathBuf)> = Vec::new();
                                         let mut unassigned_folders: Vec<(usize, PathBuf)> = Vec::new();
                                         for (f_ix, folder) in project_folders.iter().enumerate() {
-                                            if !assigned_paths.contains(&folder.display().to_string()) {
+                                            if !assigned_mask[f_ix] {
                                                 if self.pinned_projects.contains(folder) {
                                                     pinned_unassigned.push((f_ix, folder.clone()));
                                                 } else {
@@ -995,6 +1002,7 @@ impl AgentCockpitApp {
                                                         is_dark,
                                                         row_hover_bg,
                                                         muted,
+                                                        &folder_buckets,
                                                         cx,
                                                     )
                                                 }))
@@ -1008,6 +1016,7 @@ impl AgentCockpitApp {
                                                         is_dark,
                                                         row_hover_bg,
                                                         muted,
+                                                        &folder_buckets,
                                                         cx,
                                                     )
                                                 }))
@@ -1022,13 +1031,14 @@ impl AgentCockpitApp {
                                                         is_dark,
                                                         row_hover_bg,
                                                         muted,
+                                                        &folder_buckets,
                                                         cx,
                                                     )
                                                 })),
                                         )
                                     })
                                     // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
-                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| self.visible_chat(t) && !t.is_assistant_bot && !t.archived && !t.is_trashed()), |col| {
+                                    .when(!recent_threads.is_empty() || has_any_active_visible_chat, |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let recents_collapsed = self.recents_collapsed;
@@ -1424,7 +1434,6 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.render_sidebar_footer(is_fullscreen, cx))
-            })
     }
 
 }

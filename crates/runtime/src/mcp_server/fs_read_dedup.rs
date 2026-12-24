@@ -96,19 +96,316 @@ pub(super) fn read_dedup_store_path() -> Option<std::path::PathBuf> {
     Some(base.join("agent-orchestrator").join("read_dedup.json"))
 }
 
+pub(super) fn resolve_dedup_scope(
+    is_subagent: bool,
+    raw_scope: Option<&str>,
+    thread_id: Option<&str>,
+    thread_epoch: Option<&str>,
+) -> (String, bool) {
+    if is_subagent {
+        return (String::new(), false);
+    }
+    if let Some(trimmed) = raw_scope.map(str::trim).filter(|s| !s.is_empty()) {
+        // Thread-epoch scopes (e.g. `ClaudeCode:thread:<tid>:e0`) and native session scopes
+        // persist cleanly across T1->T2; explicit `turn:<id>` scopes stay single-turn.
+        let persist = !trimmed.starts_with("turn:");
+        return (trimmed.to_string(), persist);
+    }
+    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let ep = thread_epoch
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("0");
+        return (format!("thread:{tid}:e{ep}"), true);
+    }
+    (String::new(), false)
+}
+
 pub(super) fn current_dedup_scope() -> (String, bool) {
     let is_subagent = std::env::var("COCKPIT_DELEGATE_DEPTH")
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
         .is_some_and(|d| d > 0);
-    if is_subagent {
-        return (String::new(), false);
+    let raw_scope = std::env::var("COCKPIT_DEDUP_SCOPE").ok();
+    let thread_id = std::env::var("COCKPIT_THREAD_ID").ok();
+    let thread_epoch = std::env::var("COCKPIT_THREAD_EPOCH")
+        .or_else(|_| std::env::var("COCKPIT_SESSION_EPOCH"))
+        .ok();
+    resolve_dedup_scope(
+        is_subagent,
+        raw_scope.as_deref(),
+        thread_id.as_deref(),
+        thread_epoch.as_deref(),
+    )
+}
+
+const PERSISTED_DEDUP_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+#[derive(Default)]
+pub(super) struct PersistedDedupStore {
+    path: Option<std::path::PathBuf>,
+    disk_stamp: Option<(u64, u64)>,
+    entries: Vec<PersistedReadEntry>,
+    dirty: bool,
+    last_flush: Option<std::time::Instant>,
+    disk_reads: usize,
+    disk_writes: usize,
+}
+
+fn persisted_disk_stamp(path: &std::path::Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    Some((mtime, meta.len()))
+}
+
+fn read_persisted_entries_from(path: &std::path::Path) -> Vec<PersistedReadEntry> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<PersistedReadEntry>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_persisted_entries_to(path: &std::path::Path, entries: &mut Vec<PersistedReadEntry>) {
+    if entries.len() > 256 {
+        entries.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+        entries.truncate(256);
     }
-    let scope = std::env::var("COCKPIT_DEDUP_SCOPE").unwrap_or_default();
-    let trimmed = scope.trim().to_string();
-    // Only persist across turns when bound to an active native session (not single-turn or empty).
-    let persist = !trimmed.is_empty() && !trimmed.starts_with("turn:");
-    (trimmed, persist)
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(entries) {
+        let _ = crate::workspace_state::atomic_write_bytes(path, json.as_bytes());
+    }
+}
+
+fn merge_persisted_entries(
+    in_mem: &mut Vec<PersistedReadEntry>,
+    disk_entries: Vec<PersistedReadEntry>,
+) {
+    for disk in disk_entries {
+        if let Some(existing) = in_mem.iter_mut().find(|e| {
+            e.thread_id == disk.thread_id
+                && e.scope == disk.scope
+                && e.canon == disk.canon
+                && e.start == disk.start
+                && e.end == disk.end
+        }) {
+            if disk.updated_ms > existing.updated_ms {
+                *existing = disk;
+            }
+        } else {
+            in_mem.push(disk);
+        }
+    }
+    if in_mem.len() > 256 {
+        in_mem.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+        in_mem.truncate(256);
+    }
+}
+
+impl PersistedDedupStore {
+    fn sync_from_disk(&mut self, path: &std::path::Path) {
+        if self.path.as_deref() != Some(path) {
+            self.flush_now();
+            self.path = Some(path.to_path_buf());
+            self.entries = read_persisted_entries_from(path);
+            self.disk_reads += 1;
+            self.disk_stamp = persisted_disk_stamp(path);
+            self.dirty = false;
+            self.last_flush = None;
+            return;
+        }
+        let cur_stamp = persisted_disk_stamp(path);
+        if cur_stamp == self.disk_stamp {
+            return;
+        }
+        let disk_entries = read_persisted_entries_from(path);
+        self.disk_reads += 1;
+        if !self.dirty {
+            self.entries = disk_entries;
+        } else {
+            merge_persisted_entries(&mut self.entries, disk_entries);
+        }
+        self.disk_stamp = cur_stamp;
+    }
+
+    fn flush_now(&mut self) -> bool {
+        if !self.dirty {
+            return false;
+        }
+        let Some(path) = self.path.clone() else {
+            self.dirty = false;
+            return false;
+        };
+        write_persisted_entries_to(&path, &mut self.entries);
+        self.disk_writes += 1;
+        self.disk_stamp = persisted_disk_stamp(&path);
+        self.dirty = false;
+        self.last_flush = Some(std::time::Instant::now());
+        true
+    }
+
+    fn lookup(
+        &mut self,
+        path: &std::path::Path,
+        thread_id: &str,
+        scope: &str,
+        canon: &str,
+        start: usize,
+        end: usize,
+        mtime: u64,
+        len: u64,
+    ) -> Option<(usize, usize)> {
+        self.sync_from_disk(path);
+        self.entries.iter().find_map(|e| {
+            if e.thread_id == thread_id
+                && e.scope == scope
+                && e.canon == canon
+                && e.start <= start
+                && end <= e.end
+                && e.mtime == mtime
+                && e.len == len
+            {
+                Some((e.start, e.end))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Records an entry in RAM and flushes immediately if the debounce window elapsed.
+    /// Returns `true` if flushed immediately, `false` if deferred (dirty in RAM).
+    fn record(
+        &mut self,
+        path: &std::path::Path,
+        entry: PersistedReadEntry,
+        debounce: std::time::Duration,
+    ) -> bool {
+        self.sync_from_disk(path);
+        if let Some(existing) = self.entries.iter_mut().find(|e| {
+            e.thread_id == entry.thread_id
+                && e.scope == entry.scope
+                && e.canon == entry.canon
+                && e.start == entry.start
+                && e.end == entry.end
+        }) {
+            if existing.mtime == entry.mtime
+                && existing.len == entry.len
+                && entry.updated_ms.saturating_sub(existing.updated_ms) < 10_000
+            {
+                return false;
+            }
+            *existing = entry;
+        } else {
+            self.entries.push(entry);
+            if self.entries.len() > 256 {
+                self.entries.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+                self.entries.truncate(256);
+            }
+        }
+        self.dirty = true;
+        if self.last_flush.is_none_or(|t| t.elapsed() >= debounce) {
+            self.flush_now();
+            return true;
+        }
+        false
+    }
+
+    fn invalidate(&mut self, path: &std::path::Path, matches_canon: impl Fn(&str) -> bool) -> bool {
+        self.sync_from_disk(path);
+        let before = self.entries.len();
+        self.entries.retain(|e| !matches_canon(&e.canon));
+        if self.entries.len() != before {
+            self.dirty = true;
+            self.flush_now();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn persisted_dedup_store() -> &'static std::sync::Mutex<PersistedDedupStore> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<PersistedDedupStore>> =
+        std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(PersistedDedupStore::default()))
+}
+
+fn persisted_dedup_flusher_signal() -> &'static (std::sync::Mutex<bool>, std::sync::Condvar) {
+    static SIGNAL: std::sync::OnceLock<(std::sync::Mutex<bool>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    SIGNAL.get_or_init(|| (std::sync::Mutex::new(false), std::sync::Condvar::new()))
+}
+
+fn notify_persisted_dedup_flusher() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("cockpit-read-dedup-flusher".into())
+            .spawn(|| {
+                let (lock, cvar) = persisted_dedup_flusher_signal();
+                loop {
+                    let wait_for = {
+                        let store = persisted_dedup_store()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if !store.dirty {
+                            None
+                        } else {
+                            let elapsed = store
+                                .last_flush
+                                .map(|t| t.elapsed())
+                                .unwrap_or(PERSISTED_DEDUP_DEBOUNCE);
+                            Some(PERSISTED_DEDUP_DEBOUNCE.saturating_sub(elapsed))
+                        }
+                    };
+                    match wait_for {
+                        None => {
+                            let Ok(mut pending) = lock.lock() else {
+                                return;
+                            };
+                            while !*pending {
+                                pending = match cvar.wait(pending) {
+                                    Ok(g) => g,
+                                    Err(_) => return,
+                                };
+                            }
+                            *pending = false;
+                        }
+                        Some(delay) if !delay.is_zero() => {
+                            let Ok(mut pending) = lock.lock() else {
+                                return;
+                            };
+                            *pending = false;
+                            let _ = cvar.wait_timeout(pending, delay);
+                        }
+                        Some(_) => {
+                            let mut store = persisted_dedup_store()
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            store.flush_now();
+                        }
+                    }
+                }
+            });
+    });
+    let (lock, cvar) = persisted_dedup_flusher_signal();
+    if let Ok(mut pending) = lock.lock() {
+        *pending = true;
+        cvar.notify_one();
+    }
+}
+
+pub(super) fn flush_persisted_dedup_now() {
+    let mut store = persisted_dedup_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    store.flush_now();
 }
 
 pub(super) fn now_epoch_ms() -> u64 {
@@ -122,29 +419,24 @@ pub(super) fn load_persisted_dedup() -> Vec<PersistedReadEntry> {
     let Some(path) = read_dedup_store_path() else {
         return Vec::new();
     };
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<PersistedReadEntry>>(&raw).ok())
-        .unwrap_or_default()
+    let mut store = persisted_dedup_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    store.sync_from_disk(&path);
+    store.entries.clone()
 }
 
-pub(super) fn save_persisted_dedup(mut entries: Vec<PersistedReadEntry>) {
+pub(super) fn save_persisted_dedup(entries: Vec<PersistedReadEntry>) {
     let Some(path) = read_dedup_store_path() else {
         return;
     };
-    if entries.len() > 256 {
-        entries.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
-        entries.truncate(256);
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(&entries) {
-        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
+    let mut store = persisted_dedup_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    store.path = Some(path);
+    store.entries = entries;
+    store.dirty = true;
+    store.flush_now();
 }
 
 pub(super) fn lookup_persisted_dedup(
@@ -156,20 +448,11 @@ pub(super) fn lookup_persisted_dedup(
     mtime: u64,
     len: u64,
 ) -> Option<(usize, usize)> {
-    load_persisted_dedup().into_iter().find_map(|e| {
-        if e.thread_id == thread_id
-            && e.scope == scope
-            && e.canon == canon
-            && e.start <= start
-            && end <= e.end
-            && e.mtime == mtime
-            && e.len == len
-        {
-            Some((e.start, e.end))
-        } else {
-            None
-        }
-    })
+    let path = read_dedup_store_path()?;
+    let mut store = persisted_dedup_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    store.lookup(&path, thread_id, scope, canon, start, end, mtime, len)
 }
 
 /// Busca una lectura en memoria sin cambios que cubra exactamente o contenga `[start..=end]`.
@@ -217,15 +500,10 @@ pub(super) fn record_persisted_dedup(
     mtime: u64,
     len: u64,
 ) {
-    let mut entries = load_persisted_dedup();
-    entries.retain(|e| {
-        !(e.thread_id == thread_id
-            && e.scope == scope
-            && e.canon == canon
-            && e.start == start
-            && e.end == end)
-    });
-    entries.push(PersistedReadEntry {
+    let Some(path) = read_dedup_store_path() else {
+        return;
+    };
+    let entry = PersistedReadEntry {
         thread_id: thread_id.to_string(),
         scope: scope.to_string(),
         canon: canon.to_string(),
@@ -234,8 +512,16 @@ pub(super) fn record_persisted_dedup(
         mtime,
         len,
         updated_ms: now_epoch_ms(),
-    });
-    save_persisted_dedup(entries);
+    };
+    let flushed_now = {
+        let mut store = persisted_dedup_store()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        store.record(&path, entry, PERSISTED_DEDUP_DEBOUNCE)
+    };
+    if !flushed_now {
+        notify_persisted_dedup_flusher();
+    }
 }
 
 pub(super) fn invalidate_read_dedup_for(path: &str) {
@@ -251,11 +537,11 @@ pub(super) fn invalidate_read_dedup_for(path: &str) {
     if let Ok(mut map) = read_dedup_cache().lock() {
         map.retain(|(_, _, p, _, _), _| !matches_canon(p));
     }
-    let mut persisted = load_persisted_dedup();
-    let before = persisted.len();
-    persisted.retain(|e| !matches_canon(&e.canon));
-    if persisted.len() != before {
-        save_persisted_dedup(persisted);
+    if let Some(store_path) = read_dedup_store_path() {
+        let mut store = persisted_dedup_store()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        store.invalidate(&store_path, matches_canon);
     }
 }
 
@@ -375,6 +661,120 @@ mod dedup_upgrade_tests {
             find_covering_cached_range(&mut map, "t1", "s1", "/repo/a.rs", 25, 130, 1000, 4096),
             None
         );
+    }
+
+    #[test]
+    fn thread_epoch_dedup_scopes_persist_across_t1_to_t2_and_isolate_epochs() {
+        assert_eq!(
+            resolve_dedup_scope(false, Some("ClaudeCode:thread:t1:e0"), Some("t1"), None),
+            ("ClaudeCode:thread:t1:e0".into(), true)
+        );
+        assert_eq!(
+            resolve_dedup_scope(false, None, Some("t1"), Some("2")),
+            ("thread:t1:e2".into(), true)
+        );
+        assert_eq!(
+            resolve_dedup_scope(false, Some("turn:abc"), Some("t1"), None),
+            ("turn:abc".into(), false)
+        );
+        assert_eq!(
+            resolve_dedup_scope(true, Some("ClaudeCode:thread:t1:e0"), Some("t1"), None),
+            (String::new(), false)
+        );
+    }
+
+    #[test]
+    fn persisted_dedup_store_caches_by_mtime_and_debounces_dirty_writes() {
+        let uniq = format!(
+            "cockpit_dedup_cache_test_{}_{}.json",
+            std::process::id(),
+            now_epoch_ms()
+        );
+        let path = std::env::temp_dir().join(uniq);
+        let _ = std::fs::remove_file(&path);
+
+        let mut store = PersistedDedupStore::default();
+        let debounce = std::time::Duration::from_secs(60);
+
+        // First record loads (1 disk read) and flushes immediately (last_flush == None -> 1 disk write).
+        let e1 = PersistedReadEntry {
+            thread_id: "t1".into(),
+            scope: "s1".into(),
+            canon: "/repo/foo.rs".into(),
+            start: 1,
+            end: 80,
+            mtime: 100,
+            len: 2048,
+            updated_ms: 1_000,
+        };
+        assert!(store.record(&path, e1, debounce));
+        assert_eq!(store.disk_reads, 1);
+        assert_eq!(store.disk_writes, 1);
+
+        // Repeated lookups with unchanged mtime/len must NOT hit disk again.
+        for _ in 0..5 {
+            assert_eq!(
+                store.lookup(&path, "t1", "s1", "/repo/foo.rs", 10, 40, 100, 2048),
+                Some((1, 80))
+            );
+        }
+        assert_eq!(store.disk_reads, 1, "cache hit must avoid re-reading JSON");
+
+        // Second record within debounce window stays in RAM (dirty, zero extra disk writes).
+        let e2 = PersistedReadEntry {
+            thread_id: "t1".into(),
+            scope: "s1".into(),
+            canon: "/repo/bar.rs".into(),
+            start: 1,
+            end: 50,
+            mtime: 200,
+            len: 1024,
+            updated_ms: 1_500,
+        };
+        assert!(!store.record(&path, e2, debounce));
+        assert_eq!(store.disk_writes, 1, "debounced record must not rewrite immediately");
+        assert_eq!(
+            store.lookup(&path, "t1", "s1", "/repo/bar.rs", 1, 50, 200, 1024),
+            Some((1, 50))
+        );
+
+        // Explicit flush writes dirty state once; subsequent clean flush is a no-op.
+        assert!(store.flush_now());
+        assert_eq!(store.disk_writes, 2);
+        assert!(!store.flush_now());
+        assert_eq!(store.disk_writes, 2, "clean store must never rewrite disk");
+
+        // Unmatched invalidation must NOT rewrite disk (dirty-only).
+        assert!(!store.invalidate(&path, |c| c == "/repo/other.rs"));
+        assert_eq!(store.disk_writes, 2);
+
+        // External write to disk changes length/mtime and triggers reload on next lookup.
+        let external = vec![PersistedReadEntry {
+            thread_id: "t1".into(),
+            scope: "s1".into(),
+            canon: "/repo/ext.rs".into(),
+            start: 1,
+            end: 120,
+            mtime: 300,
+            len: 4096,
+            updated_ms: 2_000,
+        }];
+        std::fs::write(&path, serde_json::to_string(&external).unwrap()).unwrap();
+        assert_eq!(
+            store.lookup(&path, "t1", "s1", "/repo/ext.rs", 5, 25, 300, 4096),
+            Some((1, 120))
+        );
+        assert_eq!(store.disk_reads, 2, "external disk change must trigger reload");
+
+        // Matched invalidation removes entry and flushes immediately.
+        assert!(store.invalidate(&path, |c| c == "/repo/ext.rs"));
+        assert_eq!(store.disk_writes, 3);
+        assert_eq!(
+            store.lookup(&path, "t1", "s1", "/repo/ext.rs", 5, 25, 300, 4096),
+            None
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }
 

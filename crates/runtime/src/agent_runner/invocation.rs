@@ -333,11 +333,7 @@ fn prepare_expanded_prompt(
     is_subagent: bool,
     strip_offline_roblox: bool,
 ) -> (String, Option<PathBuf>) {
-    let dedup_scope = spec
-        .resume_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(|sid| format!("{:?}:{sid}", spec.kind));
+    let dedup_scope = super::stable_dedup_scope(spec);
     let prompt = expand_at_context_in_prompt(&spec.prompt, &spec.working_dir);
     let expanded_full = if spec.skills_expanded {
         prompt
@@ -402,7 +398,7 @@ fn prepare_expanded_prompt(
                         "\n\n[Suite] For Cockpit Suite version checks use cockpit_suite_releases(repo: agent-orchestrator or Agenda-Equipo, perPage: 16) via local gh. A GitHub bridge 404 can mean private repo access is missing. Never infer up-to-date from a failed lookup.",
                     );
                 }
-                if cfg!(target_os = "windows") && spec.kind == AgentKind::CodexCli {
+                if is_fresh && cfg!(target_os = "windows") && spec.kind == AgentKind::CodexCli {
                     append_once(
                         &mut expanded_prompt,
                         "[Windows]",
@@ -410,30 +406,35 @@ fn prepare_expanded_prompt(
                     );
                 }
             }
-            if spec.kind == AgentKind::CodexCli && !is_subagent {
+            if is_fresh && spec.kind == AgentKind::CodexCli && !is_subagent {
                 append_once(
                     &mut expanded_prompt,
                     "[Computer Use]",
                     "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. Use one input per call. After input_required, read state before continuing. If a helper is undefined, check typeof and recreate missing bindings from current state. Never retry a failed native pipe via node_repl. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Never send Shift alone or use key:'Shift'. Use documented modifiers. Verify effects before retrying clicks or writes.",
                 );
             }
-            if is_fresh || should_inject_host_state(dedup_scope.as_deref(), host_tier) {
+            let host_changed = should_inject_host_state(dedup_scope.as_deref(), host_tier);
+            if is_fresh || host_changed {
+                let host_block = if crate::mcp_server::is_codemode_active() {
+                    format!(
+                        "\n\n[Host] {state}. Before heavy work check cockpit_resources and submit via pc_run_command_queued (via cockpit_execute)."
+                    )
+                } else {
+                    format!(
+                        "\n\n[Host] {state}. Before heavy work check cockpit_resources and submit via pc_run_command_queued (via cockpit_batch if hidden)."
+                    )
+                };
+                append_once(&mut expanded_prompt, "[Host]", &host_block);
+            }
+        } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID") {
+            let host_changed = should_inject_host_state(dedup_scope.as_deref(), host_tier);
+            if is_fresh || host_changed {
                 append_once(
                     &mut expanded_prompt,
                     "[Host]",
-                    &format!(
-                        "\n\n[Host] {state}. Before heavy work check cockpit_resources and submit via pc_run_command_queued (via cockpit_batch if hidden)."
-                    ),
+                    &format!("\n\n[Host] {state}. Recheck cockpit_resources before heavy work."),
                 );
             }
-        } else if spec.env.iter().any(|(key, _)| key == "COCKPIT_THREAD_ID")
-            && (is_fresh || should_inject_host_state(dedup_scope.as_deref(), host_tier))
-        {
-            append_once(
-                &mut expanded_prompt,
-                "[Host]",
-                &format!("\n\n[Host] {state}. Recheck cockpit_resources before heavy work."),
-            );
         }
     }
 
@@ -469,8 +470,11 @@ fn prepare_expanded_prompt(
             &format!("\n\n{snap}"),
         );
     }
-    if !strip_offline_roblox && bridge_allows("roblox-studio")
-        && (has_bridge_filter || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
+    if is_fresh
+        && !strip_offline_roblox
+        && bridge_allows("roblox-studio")
+        && (has_bridge_filter
+            || bridge_state.get("roblox-studio").is_some_and(|s| s.enabled)
             || hint_request(&spec.prompt).to_ascii_lowercase().contains("roblox"))
     {
         expanded_prompt.push_str("\n\n[Studio] Call list_roblox_studios first, including on resume. Ignore Unavailable or closed places. Only use a current nonempty studio_id matching the intended place. If none, stay offline. Do not call skills or best practices with an empty ID. For Data Stores use https://create.roblox.com/docs/cloud-services/data-stores.md. For Assemblies use https://create.roblox.com/docs/en-us/physics/assemblies.md. On 404 consult https://create.roblox.com/docs/llms.txt instead of repeating the URL.");
@@ -546,7 +550,10 @@ fn prepare_expanded_prompt(
     if ["drive", "sheets", "spreadsheet", "hoja de cálculo"].iter().any(|word| topic.contains(word)) {
         expanded_prompt.push_str("\n\n[Google Drive] For codex_apps check the live account link_id and required fields before each call. get_file_metadata needs link_id and fileId. Check MIME type and shortcut target before list_folder_page. Stop approval-blocked writes and report them without retrying.");
     }
-    if bridge_allows("canva") && (active("canva") || request.to_ascii_lowercase().contains("canva")) {
+    if is_fresh
+        && bridge_allows("canva")
+        && (active("canva") || request.to_ascii_lowercase().contains("canva"))
+    {
         expanded_prompt.push_str(
             "\n\n[Canva] Prefer official Canva MCP over browser automation. For edit-design use current read-design IDs, page_index (1-based), locator_id for replace_text/format_text, page_id for add_text. For update_fill use locator_id, asset_id, alt_text and asset_type (image/video) directly, never nested fill. For page names use update_title with title, no page_id. Never guess formatting.font* fields. Verify source and target are paginated before merge-designs, use one operation per request and check page order after each change. Check replace_speaker_notes, never set_speaker_notes or set_sheet_range. Inspect drafts with read-design(transaction_id), never empty edits. Preview before commit and follow the current access profile and user instructions. On folder denial stop moves and check account, destination and write access.",
         );
@@ -557,14 +564,7 @@ fn prepare_expanded_prompt(
             expanded_prompt.push_str(" Before sending, check the live schema and use cockpit_canva_studio(action:'validate_edit',edit:{...}) or validate_merge with merge:{...} when available. Fix rejected fields locally.");
         }
     }
-    if bridge_allows("chrome-devtools")
-        && active("chrome-devtools")
-        && (is_fresh
-            || has_bridge_filter
-            || prompt::requested_optional_bridges_for_prompt(request)
-                .iter()
-                .any(|b| b == "chrome-devtools"))
-    {
+    if is_fresh && bridge_allows("chrome-devtools") && active("chrome-devtools") {
         expanded_prompt.push_str(
             "\n\n[Chrome DevTools] On Target.setDiscoverTargets closed, restore the browser connection before listing pages again. If a tab closed or none is selected, list_pages, select_page with the verified pageId, then take_snapshot. For upload_file use a fresh uid of the file input or chooser trigger. Check selection and uploaded files before retrying. Never bypass Cloudflare/CAPTCHA; ask the user to complete verification in the visible Chrome window.",
         );
@@ -686,11 +686,13 @@ fn prepare_expanded_prompt(
     }
     if super::scoped_turn(spec) {
         if !super::coordinator_enabled(spec) {
-            append_once(
-                &mut expanded_prompt,
-                "[Single agent]",
-                "\n\n[Single agent] Use only the selected model and effort. Work directly. No Auto routing, subagents, delegation, teams, peer dispatch, orchestration or other model calls, even if earlier turns suggested them.",
-            );
+            if is_fresh {
+                append_once(
+                    &mut expanded_prompt,
+                    "[Single agent]",
+                    "\n\n[Single agent] Use only the selected model and effort. Work directly. No Auto routing, subagents, delegation, teams, peer dispatch, orchestration or other model calls, even if earlier turns suggested them.",
+                );
+            }
         } else {
             if is_fresh && !expanded_prompt.contains("[Coordinator]") {
                 expanded_prompt.push_str("\n\n");
@@ -808,5 +810,52 @@ mod turn1_hygiene_tests {
         assert!(!resumed_prompt.contains("[Workspace Snapshot]"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t1_to_t2_thread_dedup_omits_repeated_host_preamble_and_fresh_gated_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge_state = crate::bridges::State::default();
+        let allow_all = |_: &str| true;
+        let tid = format!("t-dedup-w1a-{}", std::process::id());
+
+        let mut t1 = AgentLaunchSpec::new(
+            AgentKind::CodexCli,
+            "Roblox Canva Chrome check",
+            dir.path().to_path_buf(),
+        );
+        t1.pc_control = true;
+        t1.permission_profile = orchestrator_core::PermissionProfile::AcceptEdits;
+        t1.allowed_bridges = Some(vec![
+            "cockpit".into(),
+            "roblox-studio".into(),
+            "canva".into(),
+            "chrome-devtools".into(),
+        ]);
+        t1.env.push(("COCKPIT_THREAD_ID".into(), tid.clone()));
+        t1.env.push(("COCKPIT_COORDINATOR".into(), "0".into()));
+
+        let (p1, _) = prepare_expanded_prompt(&t1, &bridge_state, &allow_all, true, false, false, false);
+        assert!(p1.contains("[Host]"));
+        assert!(p1.contains("via cockpit_execute"), "Code Mode [Host] must reference cockpit_execute: {p1}");
+        assert!(!p1.contains("cockpit_batch if hidden"));
+        assert!(p1.contains("[Computer Use]"));
+        assert!(p1.contains("[Studio]"));
+        assert!(p1.contains("[Canva]"));
+        assert!(p1.contains("[Chrome DevTools]"));
+        assert!(p1.contains("[Single agent]"));
+        assert!(p1.contains("[Progress]"));
+
+        let mut t2 = t1.clone();
+        t2.resume_id = Some("codex-ses-1".into());
+        let (p2, _) = prepare_expanded_prompt(&t2, &bridge_state, &allow_all, true, false, false, false);
+        assert!(!p2.contains("[Host]"), "T2 must not duplicate [Host]: {p2}");
+        assert!(!p2.contains("[Progress]"), "T2 must not duplicate [Progress]: {p2}");
+        assert!(!p2.contains("[Windows]"), "T2 must gate [Windows] by is_fresh");
+        assert!(!p2.contains("[Computer Use]"), "T2 must gate [Computer Use] by is_fresh");
+        assert!(!p2.contains("[Studio]"), "T2 must gate [Studio] by is_fresh");
+        assert!(!p2.contains("[Canva]"), "T2 must gate [Canva] by is_fresh");
+        assert!(!p2.contains("[Chrome DevTools]"), "T2 must gate [Chrome DevTools] by is_fresh");
+        assert!(!p2.contains("[Single agent]"), "T2 must gate [Single agent] by is_fresh");
     }
 }

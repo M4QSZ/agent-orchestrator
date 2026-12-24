@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use super::activity::summarize_tool_input;
 use super::stream_helpers::{
-    StreamParseState, clip_lines_preview, extract_file_touch_event, extract_task_plan_event,
+    StreamParseState, clip_lines_preview, extract_file_touch_events, extract_task_plan_event,
     format_subagent_tool_summary, tool_error_text, usage_event,
 };
 use super::task_plan::{TaskNode, TaskPlan};
@@ -88,9 +88,9 @@ pub(super) fn parse_codex_event(
                 .and_then(|m| m.as_str())
                 .unwrap_or("Unknown agent error")
                 .to_string();
-            // Codex also emits "error" for each scheduled reconnect. A terminal
-            // event here detaches the live run and offers a duplicate retry.
-            if event_type == "error" && is_reconnect_notice(&msg) {
+            // Codex also emits "error" for scheduled reconnects and recoverable/transient warnings
+            // while the turn continues. A terminal AgentEvent::Error here would detach the live run.
+            if event_type == "error" && is_recoverable_codex_error(value, &msg) {
                 events.push(AgentEvent::StatusChanged {
                     agent_id,
                     status: AgentStatus::Thinking,
@@ -108,6 +108,46 @@ pub(super) fn parse_codex_event(
         }
         _ => false,
     }
+}
+
+fn is_recoverable_codex_error(value: &serde_json::Value, message: &str) -> bool {
+    if is_reconnect_notice(message) {
+        return true;
+    }
+    let bool_flag = |key: &str| {
+        value
+            .get(key)
+            .or_else(|| value.get("error").and_then(|e| e.get(key)))
+            .and_then(|v| v.as_bool())
+    };
+    if bool_flag("will_retry") == Some(true)
+        || bool_flag("recoverable") == Some(true)
+        || bool_flag("fatal") == Some(false)
+    {
+        return true;
+    }
+    let low = message.trim().to_ascii_lowercase();
+    if low.starts_with("warning:") || low.starts_with("[warn") {
+        return true;
+    }
+    if low.contains("retrying")
+        && !low.contains("failed")
+        && !low.contains("exhausted")
+        && !low.contains("gave up")
+    {
+        return true;
+    }
+    if low.contains("falling back")
+        || (low.contains("mcp")
+            && (low.contains("unavailable")
+                || low.contains("continuing")
+                || low.contains("skipped")))
+        || (low.contains("rate limit")
+            && (low.contains("backing off") || low.contains("waiting")))
+    {
+        return true;
+    }
+    false
 }
 
 fn is_reconnect_notice(message: &str) -> bool {
@@ -229,9 +269,7 @@ fn handle_mcp_tool_call(
             .unwrap_or_else(|| tool.to_string());
         (server.to_string(), d)
     };
-    if let Some(ft) = extract_file_touch_event(agent_id, tool, t_input, timestamp) {
-        events.push(ft);
-    }
+    events.extend(extract_file_touch_events(agent_id, tool, t_input, timestamp));
     if let Some(tp) = extract_task_plan_event(agent_id, tool, t_input, timestamp) {
         events.push(tp);
     }

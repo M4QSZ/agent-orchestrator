@@ -29,8 +29,52 @@ use crate::workspace_state::atomic_write_bytes;
 
 static TUNNEL_RUNNING: AtomicBool = AtomicBool::new(false);
 static TUNNEL_GEN: AtomicU64 = AtomicU64::new(0);
+static CONFIG_GEN: AtomicU64 = AtomicU64::new(0);
+static TUNNEL_WAKEUP: OnceLock<tokio::sync::Notify> = OnceLock::new();
 static RUSTLS_INIT: Once = Once::new();
 static LAST_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+type FileMetaSig = Option<(std::time::SystemTime, u64)>;
+type RelayFilesSig = (FileMetaSig, FileMetaSig);
+
+fn tunnel_wakeup() -> &'static tokio::sync::Notify {
+    TUNNEL_WAKEUP.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Bumps the monotonic relay configuration/license generation counter and wakes
+/// any active tunnel loop so config changes take effect without 2s disk polling.
+pub fn bump_config_generation() -> u64 {
+    let next = CONFIG_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    tunnel_wakeup().notify_waiters();
+    next
+}
+
+/// Returns the current monotonic relay configuration/license generation counter.
+pub fn config_generation() -> u64 {
+    CONFIG_GEN.load(Ordering::SeqCst)
+}
+
+fn file_meta_sig(path: &std::path::Path) -> FileMetaSig {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
+}
+
+fn relay_files_mtime_sig() -> RelayFilesSig {
+    (
+        file_meta_sig(&config_path()),
+        file_meta_sig(&crate::license::license_path()),
+    )
+}
+
+fn should_recheck_relay_config(
+    observed_gen: u64,
+    current_gen: u64,
+    observed_sig: RelayFilesSig,
+    current_sig: RelayFilesSig,
+) -> bool {
+    observed_gen != current_gen || observed_sig != current_sig
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RelayConfig {
@@ -209,7 +253,9 @@ pub fn save_config(cfg: &RelayConfig) -> Result<(), String> {
         return Err("La URL del Relay 4G debe usar HTTPS (ej. https://cockpit-relay.tu-cuenta.workers.dev).".into());
     }
     let bytes = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
-    atomic_write_bytes(&config_path(), &bytes).map_err(|e| e.to_string())
+    atomic_write_bytes(&config_path(), &bytes).map_err(|e| e.to_string())?;
+    bump_config_generation();
+    Ok(())
 }
 
 /// Resolves the effective active 4G Relay endpoint:
@@ -265,6 +311,7 @@ pub fn is_tunnel_running() -> bool {
 pub fn stop_tunnel() {
     TUNNEL_GEN.fetch_add(1, Ordering::SeqCst);
     TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+    bump_config_generation();
     set_last_error(None);
 }
 
@@ -627,23 +674,77 @@ async fn run_ws_tunnel_once(active: &ActiveRelay, local_port: u16, my_gen: u64) 
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
     let (reply_tx, mut reply_rx) = tokio::sync::mpsc::channel::<String>(64);
     let forward_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
-    let mut check_tick = tokio::time::interval(Duration::from_secs(2));
+    // Aligned with the 20s WebSocket ping: no 2s disk reads or SHA-256 hashing while idle.
+    let mut check_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(20),
+        Duration::from_secs(20),
+    );
     check_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    let mut observed_config_gen = config_generation();
+    let mut observed_files_sig = relay_files_mtime_sig();
+
+    // Tras suspender el PC o cambiar de red el socket puede quedar muerto sin dar error:
+    // el Worker responde "PC offline" mientras aquí sigue pareciendo conectado.
+    let mut last_rx = std::time::Instant::now();
+
     loop {
+        let wakeup = tunnel_wakeup().notified();
+        tokio::pin!(wakeup);
+        wakeup.as_mut().enable();
+
+        if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen {
+            let _ = ws_tx.close().await;
+            return WsOutcome::Stopped;
+        }
+        let gen_now = config_generation();
+        if gen_now != observed_config_gen {
+            observed_config_gen = gen_now;
+            observed_files_sig = relay_files_mtime_sig();
+            let Some(now_active) = resolve_active_relay() else {
+                let _ = ws_tx.close().await;
+                return WsOutcome::Stopped;
+            };
+            if now_active.base_url != active.base_url || now_active.license_token != active.license_token {
+                let _ = ws_tx.close().await;
+                return WsOutcome::Disconnected("relay config changed".into());
+            }
+        }
+
         tokio::select! {
+            _ = wakeup.as_mut() => {
+                // Re-checked at the top of the next iteration (stop or config_gen bump).
+            }
             _ = check_tick.tick() => {
                 if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen {
                     let _ = ws_tx.close().await;
                     return WsOutcome::Stopped;
                 }
-                let Some(now_active) = resolve_active_relay() else {
-                    let _ = ws_tx.close().await;
-                    return WsOutcome::Stopped;
-                };
-                if now_active.base_url != active.base_url || now_active.license_token != active.license_token {
-                    let _ = ws_tx.close().await;
-                    return WsOutcome::Disconnected("relay config changed".into());
+                let gen_now = config_generation();
+                let files_sig = relay_files_mtime_sig();
+                if should_recheck_relay_config(
+                    observed_config_gen,
+                    gen_now,
+                    observed_files_sig,
+                    files_sig,
+                ) {
+                    observed_config_gen = gen_now;
+                    observed_files_sig = files_sig;
+                    let Some(now_active) = resolve_active_relay() else {
+                        let _ = ws_tx.close().await;
+                        return WsOutcome::Stopped;
+                    };
+                    if now_active.base_url != active.base_url || now_active.license_token != active.license_token {
+                        let _ = ws_tx.close().await;
+                        return WsOutcome::Disconnected("relay config changed".into());
+                    }
+                }
+                if last_rx.elapsed() > Duration::from_secs(60) {
+                    return WsOutcome::Disconnected("relay sin respuesta".into());
+                }
+                let ping = ws_tx.send(Message::Ping(Vec::new().into()));
+                if !matches!(tokio::time::timeout(Duration::from_secs(5), ping).await, Ok(Ok(()))) {
+                    return WsOutcome::Disconnected("ws ping failed".into());
                 }
             }
             Some(reply_json) = reply_rx.recv() => {
@@ -652,6 +753,7 @@ async fn run_ws_tunnel_once(active: &ActiveRelay, local_port: u16, my_gen: u64) 
                 }
             }
             incoming = ws_rx.next() => {
+                last_rx = std::time::Instant::now();
                 match incoming {
                     Some(Ok(Message::Text(txt))) => {
                         if let Ok(req) = serde_json::from_str::<TunnelRequest>(&txt) {
@@ -768,6 +870,8 @@ pub fn start_tunnel_if_configured(local_port: u16) {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
+        // Notify an already-running tunnel in case license or relay config just changed.
+        bump_config_generation();
         return;
     }
     RUSTLS_INIT.call_once(|| {
@@ -806,15 +910,19 @@ pub fn start_tunnel_if_configured(local_port: u16) {
                         }
                         WsOutcome::AuthRejected(code, msg) => {
                             set_last_error(Some(msg));
+                            let auth_reject_gen = config_generation();
                             let sleep_s = if code == 402 || code == 4002 || code == 403 || code == 4003 {
                                 60
                             } else {
                                 15
                             };
                             for _ in 0..sleep_s {
-                                if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen || resolve_active_relay().is_none() {
+                                if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen {
                                     TUNNEL_RUNNING.store(false, Ordering::SeqCst);
                                     return;
+                                }
+                                if config_generation() != auth_reject_gen {
+                                    break;
                                 }
                                 std::thread::sleep(Duration::from_secs(1));
                             }
@@ -910,5 +1018,22 @@ mod tests {
             to_ws_tunnel_url("http://127.0.0.1:8787", "ckpt-abc").as_deref(),
             Some("ws://127.0.0.1:8787/tunnel/ckpt-abc")
         );
+    }
+
+    #[test]
+    fn config_generation_counter_is_monotonic_and_gates_rechecks() {
+        let g0 = config_generation();
+        let g1 = bump_config_generation();
+        assert!(g1 > g0);
+        assert_eq!(config_generation(), g1);
+
+        let g2 = bump_config_generation();
+        assert!(g2 > g1);
+
+        let sig_a: RelayFilesSig = (Some((std::time::UNIX_EPOCH, 128)), None);
+        let sig_b: RelayFilesSig = (Some((std::time::UNIX_EPOCH, 256)), None);
+        assert!(!should_recheck_relay_config(g2, g2, sig_a, sig_a));
+        assert!(should_recheck_relay_config(g2, g2 + 1, sig_a, sig_a));
+        assert!(should_recheck_relay_config(g2, g2, sig_a, sig_b));
     }
 }

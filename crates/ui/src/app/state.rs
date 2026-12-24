@@ -10,6 +10,65 @@ pub(in crate::app) enum PreviewTab {
     ChromeCdp,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum RightPanelMode {
+    Menu,
+    Usage,
+    Preview,
+    Diff,
+    Terminal,
+    Explorer,
+    Media,
+    Subagent,
+}
+
+impl RightPanelMode {
+    /// Resolves the active right-panel mode using the same priority order as
+    /// `render_right_panel` in `account_switcher.rs`.
+    pub(in crate::app) fn from_flags(
+        menu_open: bool,
+        has_subagent: bool,
+        terminal_open: bool,
+        preview_open: bool,
+        roblox_open: bool,
+        changes_open: bool,
+        media_open: bool,
+    ) -> Self {
+        if menu_open {
+            Self::Menu
+        } else if has_subagent {
+            Self::Subagent
+        } else if terminal_open {
+            Self::Terminal
+        } else if preview_open {
+            Self::Preview
+        } else if roblox_open {
+            Self::Explorer
+        } else if changes_open {
+            Self::Diff
+        } else if media_open {
+            Self::Media
+        } else {
+            Self::Usage
+        }
+    }
+
+    /// Returns `(menu, terminal, preview, roblox, changes, media)` boolean flags
+    /// corresponding to this mode.
+    pub(in crate::app) fn to_flags(self) -> (bool, bool, bool, bool, bool, bool) {
+        match self {
+            Self::Menu => (true, false, false, false, false, false),
+            Self::Usage => (false, false, false, false, false, false),
+            Self::Terminal => (false, true, false, false, false, false),
+            Self::Preview => (false, false, true, false, false, false),
+            Self::Explorer => (false, false, false, true, false, false),
+            Self::Diff => (false, false, false, false, true, false),
+            Self::Media => (false, false, false, false, false, true),
+            Self::Subagent => (false, false, false, false, false, false),
+        }
+    }
+}
+
 pub struct AgentCockpitApp {
     pub(in crate::app) orchestrator: OrchestratorHandle,
     pub(in crate::app) threads: Vec<ChatThread>,
@@ -437,6 +496,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) usage_events: Vec<accounts::UsageEvent>,
     pub(in crate::app) usage_period: accounts::UsagePeriod,
     pub(in crate::app) usage_tab: UsageModalTab,
+    pub(in crate::app) session_started_utc: i64,
+    pub(in crate::app) usage_breakdown_scope: BreakdownScope,
+    pub(in crate::app) right_panel_breakdown_scope: BreakdownScope,
     pub(in crate::app) peer_stats: Vec<accounts::PeerStatsSnapshot>,
     pub(in crate::app) telemetry_events: Vec<orchestrator_runtime::telemetry::TelemetryEvent>,
     pub(in crate::app) eval_cases: Vec<orchestrator_runtime::telemetry::EvalCase>,
@@ -533,4 +595,36 @@ pub struct AgentCockpitApp {
     pub(in crate::app) colab_busy: bool,
     pub(in crate::app) colab_notice: Option<String>,
     pub(in crate::app) colab_guide_open: bool,
+}
+
+
+impl AgentCockpitApp {
+    /// Returns the currently active right-panel mode synchronized with the legacy
+    /// `right_panel_*` booleans and `subagent_view`.
+    pub(in crate::app) fn right_panel_mode(&self) -> RightPanelMode {
+        RightPanelMode::from_flags(
+            self.right_panel_menu_open,
+            self.active_subagent_session().is_some(),
+            self.right_panel_terminal_open,
+            self.right_panel_preview_open,
+            self.right_panel_roblox_open,
+            self.right_panel_changes_open,
+            self.right_panel_media_open,
+        )
+    }
+
+    /// Updates all legacy `right_panel_*` booleans (and clears `subagent_view` when
+    /// switching away from `RightPanelMode::Subagent`) so untouched callers stay in sync.
+    pub(in crate::app) fn set_right_panel_mode(&mut self, mode: RightPanelMode) {
+        let (menu, terminal, preview, roblox, changes, media) = mode.to_flags();
+        self.right_panel_menu_open = menu;
+        self.right_panel_terminal_open = terminal;
+        self.right_panel_preview_open = preview;
+        self.right_panel_roblox_open = roblox;
+        self.right_panel_changes_open = changes;
+        self.right_panel_media_open = media;
+        if mode != RightPanelMode::Subagent {
+            self.subagent_view = None;
+        }
+    }
 }

@@ -7,7 +7,7 @@ import Security
 ///
 /// Formato de sobre en tránsito (`POST /v1/mesh`):
 /// - Solicitud: `{"v":1, "dev":"<device_id>", "ts":<epoch>, "nonce":"<b64u>", "ct":"<b64u>"}`
-/// - AAD solicitud: `"cockpit-mesh-v1:req:<node_id>:<device_id>:<ts>"`
+/// - AAD solicitud: `"cockpit-mesh-v1:req:<node_id>:<device_id>:<ts>:<nonce>"`
 /// - AAD respuesta: `"cockpit-mesh-v1:res:<node_id>:<device_id>:<ts>:<req_nonce>"`
 /// - `ct` contiene `ciphertext || tag(16 bytes)` igual que `aes-gcm` en Rust y JCE en Android.
 enum MeshCrypto {
@@ -71,8 +71,8 @@ enum MeshCrypto {
         return SymmetricKey(data: raw)
     }
 
-    static func reqAad(nodeId: String, deviceId: String, ts: Int64) -> Data {
-        Data("cockpit-mesh-v1:req:\(nodeId):\(deviceId):\(ts)".utf8)
+    static func reqAad(nodeId: String, deviceId: String, ts: Int64, nonce: String) -> Data {
+        Data("cockpit-mesh-v1:req:\(nodeId):\(deviceId):\(ts):\(nonce)".utf8)
     }
 
     static func resAad(nodeId: String, deviceId: String, ts: Int64, reqNonce: String) -> Data {
@@ -105,7 +105,7 @@ enum MeshCrypto {
         let plaintext = try JSONSerialization.data(withJSONObject: inner, options: [])
         let nonceData = randomBytes(nonceSize)
         let nonce = try AES.GCM.Nonce(data: nonceData)
-        let aad = reqAad(nodeId: nodeId, deviceId: deviceId, ts: ts)
+        let aad = reqAad(nodeId: nodeId, deviceId: deviceId, ts: ts, nonce: encodeB64Url(nonceData))
         let sealed = try AES.GCM.seal(plaintext, using: key, nonce: nonce, authenticating: aad)
 
         var combinedCt = Data()

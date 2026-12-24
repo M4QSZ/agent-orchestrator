@@ -101,6 +101,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         right_panel_open: false,
         right_panel_width: None,
         window_bounds: None,
+        account_choice: [Some("account-2".into()), None, None, None],
         threads: vec![SavedThread {
             id: "00000000-0000-0000-0000-000000000001".into(),
             title: "Refactor UI".into(),
@@ -184,6 +185,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
     save_workspace_state_to(&ws_path, &st).unwrap();
     let back = load_workspace_state_from(&ws_path).unwrap();
     assert_eq!(back.open_projects.len(), 2);
+    assert_eq!(back.account_choice, st.account_choice);
     assert_eq!(back.threads[0].queued_prompts.len(), 1);
     let selected = back.threads[0].model_selection.as_ref().unwrap();
     assert_eq!(selected.id, "gpt-6.1-sol");
@@ -346,6 +348,24 @@ fn simple_mode_defaults_false_and_round_trips() {
     assert!(decoded.simple_fast_mode);
     assert!(decoded.enter_starts_new_line);
     assert!(decoded.skip_list_delete_prompt);
+}
+
+#[test]
+fn account_choice_defaults_for_legacy_json_and_round_trips() {
+    let legacy_json = r#"{"open_projects":[],"active_working_dir":"C:/work","threads":[]}"#;
+    let legacy: SavedWorkspaceState = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(legacy.account_choice, [None, None, None, None]);
+
+    let mut st = SavedWorkspaceState::default();
+    st.account_choice = [
+        Some("work-claude".into()),
+        Some("account-2".into()),
+        None,
+        None,
+    ];
+    let encoded = serde_json::to_string(&st).unwrap();
+    let decoded: SavedWorkspaceState = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.account_choice, st.account_choice);
 }
 
 #[test]

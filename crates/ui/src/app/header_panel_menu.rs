@@ -33,6 +33,22 @@ impl AgentCockpitApp {
             .map(|t| t.id);
         let is_split = self.split_thread.is_some();
 
+        let lang = self.ui_language;
+        let active_chat_tokens = thread
+            .filter(|_| !hub_active)
+            .map_or(0, ChatThread::reported_total);
+        let usage_badge_tokens = if active_chat_tokens > 0 {
+            active_chat_tokens
+        } else {
+            aggregate_session_model_breakdown(
+                &self.usage_events,
+                self.session_started_utc,
+                &self.threads,
+            )
+            .total_tokens
+        };
+        let usage_active =
+            self.right_panel_open && self.right_panel_mode() == state::RightPanelMode::Usage;
         let changes_active = self.right_panel_changes_open;
         let media_active = self.right_panel_media_open;
         let explorer_open = self.right_panel_roblox_open;
@@ -59,6 +75,7 @@ impl AgentCockpitApp {
         let simple_mode = self.simple_mode;
 
         let view = cx.entity().clone();
+        let usage_view = view.clone();
         let v1 = view.clone();
         let v2 = view.clone();
         let clear_view = view.clone();
@@ -224,8 +241,27 @@ impl AgentCockpitApp {
                             .py_2()
                             .gap(ui_px(2.))
                             .child(menu_section_header(
-                                crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"),
+                                crate::i18n::tr(lang, "PANELS & VIEWS", "PANELES Y VISTAS"),
                                 pm,
+                            ))
+                            .child(panel_row(
+                                "rp-menu-usage",
+                                LucideIconName::Zap,
+                                crate::i18n::tr(lang, "Session & quotas", "Sesión y cuotas").into(),
+                                (usage_badge_tokens > 0)
+                                    .then(|| fmt_tokens(usage_badge_tokens)),
+                                usage_active,
+                                std::rc::Rc::new(move |_, cx| {
+                                    usage_view.update(cx, |this, cx| {
+                                        this.set_right_panel_mode(state::RightPanelMode::Usage);
+                                        this.right_panel_open = true;
+                                        this.right_panel_tab_seq =
+                                            this.right_panel_tab_seq.wrapping_add(1);
+                                        this.native_browser.hide_all();
+                                        this.refresh_all_accounts_telemetry(cx);
+                                        cx.notify();
+                                    });
+                                }),
                             ))
                             .child(panel_row(
                                 "rp-menu-preview",
@@ -337,16 +373,11 @@ impl AgentCockpitApp {
                                     media_active,
                                     std::rc::Rc::new(move |_, cx| {
                                         v3.update(cx, |this, cx| {
-                                            this.subagent_view = None;
-                                            this.right_panel_menu_open = false;
-                                            this.right_panel_changes_open = false;
-                                            this.right_panel_roblox_open = false;
-                                            this.right_panel_terminal_open = false;
-                                            this.right_panel_preview_open = false;
-                                            this.right_panel_media_open = true;
+                                            this.set_right_panel_mode(state::RightPanelMode::Media);
                                             this.right_panel_open = true;
                                             this.right_panel_tab_seq =
                                                 this.right_panel_tab_seq.wrapping_add(1);
+                                            this.native_browser.hide_all();
                                             if let Some(tid) = this.active_thread {
                                                 this.ensure_thread_images_indexed_async(tid, cx);
                                             }
@@ -365,16 +396,14 @@ impl AgentCockpitApp {
                                     std::rc::Rc::new(move |_, cx| {
                                         let sid = sid.clone();
                                         v7.update(cx, |this, cx| {
-                                            this.right_panel_menu_open = false;
-                                            this.right_panel_changes_open = false;
-                                            this.right_panel_media_open = false;
-                                            this.right_panel_roblox_open = false;
-                                            this.right_panel_terminal_open = false;
-                                            this.right_panel_preview_open = false;
+                                            this.set_right_panel_mode(
+                                                state::RightPanelMode::Subagent,
+                                            );
                                             this.set_active_subagent_view(Some(sid));
                                             this.right_panel_open = true;
                                             this.right_panel_tab_seq =
                                                 this.right_panel_tab_seq.wrapping_add(1);
+                                            this.native_browser.hide_all();
                                             cx.notify();
                                         });
                                     }),

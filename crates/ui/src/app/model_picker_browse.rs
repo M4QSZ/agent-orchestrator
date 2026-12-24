@@ -264,9 +264,10 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         .child(Icon::new(LucideIconName::Close).size(ui_px(11.))),
                                 )
                             })
-                            .child(
+                            .child({
+                                let view_ab = view_cmp.clone();
                                 div()
-                                    .id("pop-open-bench-btn")
+                                    .id("pop-compare-ab-btn")
                                     .flex_shrink_0()
                                     .size(ui_px(24.))
                                     .rounded_full()
@@ -278,7 +279,43 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
                                     .tooltip(|w, cx| {
                                         make_wrapped_tooltip(
-                                            crate::i18n::t("Comparison & real quotas", "Comparativa y cuotas reales").into(),
+                                            crate::i18n::t(
+                                                "Compare A/B · Blind comparison between 2 models",
+                                                "Comparar A/B · Comparativa ciega entre 2 modelos",
+                                            )
+                                            .into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                        view_ab.update(cx, |this, cx| {
+                                            this.model_picker_browse = false;
+                                            this.open_blind_compare_modal("", window, cx);
+                                        });
+                                        dismiss(pop, window, cx);
+                                    }))
+                                    .child(Icon::new(LucideIconName::GitCompare).size(ui_px(12.)))
+                            })
+                            .child(
+                                div()
+                                    .id("pop-usage-quotas-btn")
+                                    .flex_shrink_0()
+                                    .size(ui_px(24.))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                    .tooltip(|w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::t(
+                                                "Quotas & Usage · View 5h/7d limits",
+                                                "Cuotas y uso · Ver límites 5h/7d",
+                                            )
+                                            .into(),
                                             w,
                                             cx,
                                         )
@@ -286,13 +323,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         view_cmp.update(cx, |this, cx| {
                                             this.model_picker_browse = false;
+                                            this.modal_standalone = true;
                                             this.active_modal = Some(ActiveModal::Usage);
                                             this.refresh_all_accounts_telemetry(cx);
                                             cx.notify();
                                         });
                                         dismiss(pop, window, cx);
                                     }))
-                                    .child(Icon::new(LucideIconName::ExternalLink).size(ui_px(12.))),
+                                    .child(Icon::new(LucideIconName::Zap).size(ui_px(12.))),
                             ),
                     )
                     .child(

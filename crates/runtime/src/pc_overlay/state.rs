@@ -1,7 +1,8 @@
 //! Estado compartido entre procesos, geometría SDF y coordinación de Control PC.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -118,17 +119,107 @@ fn state_path() -> PathBuf {
     app_data_dir().join(STATE_FILE)
 }
 
+fn file_stamp(meta: &std::fs::Metadata) -> (Option<SystemTime>, u64, u64) {
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    #[cfg(not(unix))]
+    let ino = 0u64;
+    (meta.modified().ok(), meta.len(), ino)
+}
+
+fn load_state_from_path(path: &Path) -> PcControlState {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<PcControlState>(&s).ok())
+        .unwrap_or_default()
+}
+
 pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+impl PcControlState {
+    /// Returns `true` when Dive In Mode is actively live at timestamp `now_ms`.
+    pub fn is_live_at(&self, now_ms: i64) -> bool {
+        self.active && !self.aborted && (now_ms.saturating_sub(self.updated_at_ms) <= IDLE_TIMEOUT_MS)
+    }
+
+    /// Returns `true` when Dive In Mode is actively live right now.
+    pub fn is_live_now(&self) -> bool {
+        self.is_live_at(now_ms())
+    }
+
+    /// Cheap metadata stamp `(modified, len, ino)` for `pc_control_state.json`, or `None` if absent.
+    pub fn current_file_stamp() -> Option<(Option<SystemTime>, u64, u64)> {
+        std::fs::metadata(state_path()).ok().map(|m| file_stamp(&m))
+    }
+
+    /// Off-thread probe for `path`: skips opening/parsing JSON when the file is absent or its
+    /// metadata stamp matches `last_inactive_stamp` from a prior inactive read.
+    pub fn probe_path_is_live(
+        path: &Path,
+        last_inactive_stamp: &mut Option<(Option<SystemTime>, u64, u64)>,
+        now_ms: i64,
+    ) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            *last_inactive_stamp = None;
+            return false;
+        };
+        let stamp = file_stamp(&meta);
+        if last_inactive_stamp.as_ref() == Some(&stamp) {
+            return false;
+        }
+        let st = load_state_from_path(path);
+        if st.is_live_at(now_ms) {
+            *last_inactive_stamp = None;
+            true
+        } else {
+            *last_inactive_stamp = Some(stamp);
+            false
+        }
+    }
+
+    /// Off-thread probe for Cockpit's `pc_control_state.json` (zero main-thread wakeups while idle).
+    pub fn background_probe_is_live(
+        last_inactive_stamp: &mut Option<(Option<SystemTime>, u64, u64)>,
+    ) -> bool {
+        Self::probe_path_is_live(&state_path(), last_inactive_stamp, now_ms())
+    }
+}
+
 /// Carga el estado compartido de Control PC desde disco.
 pub fn load_state() -> PcControlState {
-    let path = state_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<PcControlState>(&s).ok())
-        .unwrap_or_default()
+    load_state_from_path(&state_path())
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", test)), allow(dead_code))]
+pub(super) fn load_state_cached_from_path(
+    path: &Path,
+    cache: &mut Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
+) -> PcControlState {
+    let stamp = std::fs::metadata(path).ok().map(|m| file_stamp(&m));
+    if let Some((cached_stamp, cached_state)) = cache.as_ref()
+        && *cached_stamp == stamp
+    {
+        return cached_state.clone();
+    }
+    let state = if stamp.is_some() {
+        load_state_from_path(path)
+    } else {
+        PcControlState::default()
+    };
+    *cache = Some((stamp, state.clone()));
+    state
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", test)), allow(dead_code))]
+pub(super) fn load_state_cached(
+    cache: &mut Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
+) -> PcControlState {
+    load_state_cached_from_path(&state_path(), cache)
 }
 
 fn save_state(state: &PcControlState) {
@@ -452,4 +543,82 @@ pub fn handle_tray_stop(main_hwnd: isize) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = main_hwnd;
+}
+
+#[cfg(test)]
+mod overlay_state_tests {
+    use super::*;
+
+    #[test]
+    fn is_live_at_respects_active_aborted_and_idle_timeout() {
+        let mut st = PcControlState::default();
+        assert!(!st.is_live_at(10_000));
+
+        st.active = true;
+        st.updated_at_ms = 10_000;
+        assert!(st.is_live_at(10_000));
+        assert!(st.is_live_at(10_000 + IDLE_TIMEOUT_MS));
+        assert!(!st.is_live_at(10_000 + IDLE_TIMEOUT_MS + 1));
+
+        st.aborted = true;
+        assert!(!st.is_live_at(10_000));
+    }
+
+    #[test]
+    fn probe_path_is_live_caches_inactive_stamp_and_detects_live_transitions() {
+        let dir = std::env::temp_dir().join(format!(
+            "cockpit_pc_overlay_probe_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("pc_control_state.json");
+        let mut inactive_stamp = None;
+
+        // Absent file -> false, stamp remains None.
+        assert!(!PcControlState::probe_path_is_live(&path, &mut inactive_stamp, 50_000));
+        assert!(inactive_stamp.is_none());
+
+        // Inactive file -> false, caches stamp so subsequent polls skip JSON parse.
+        let inactive = PcControlState {
+            active: false,
+            updated_at_ms: 50_000,
+            ..Default::default()
+        };
+        atomic_write_bytes(&path, &serde_json::to_vec(&inactive).unwrap()).unwrap();
+        assert!(!PcControlState::probe_path_is_live(&path, &mut inactive_stamp, 50_000));
+        let first_stamp = inactive_stamp;
+        assert!(first_stamp.is_some());
+        assert!(!PcControlState::probe_path_is_live(&path, &mut inactive_stamp, 50_500));
+        assert_eq!(inactive_stamp, first_stamp);
+
+        // Transition to active -> probe returns true and clears inactive stamp.
+        let active = PcControlState {
+            active: true,
+            action_label: "Click button".into(),
+            updated_at_ms: 60_000,
+            ..Default::default()
+        };
+        atomic_write_bytes(&path, &serde_json::to_vec(&active).unwrap()).unwrap();
+        assert!(PcControlState::probe_path_is_live(&path, &mut inactive_stamp, 61_000));
+        assert!(inactive_stamp.is_none());
+
+        // Once expired past IDLE_TIMEOUT_MS -> returns false and caches stamp again.
+        assert!(!PcControlState::probe_path_is_live(
+            &path,
+            &mut inactive_stamp,
+            60_000 + IDLE_TIMEOUT_MS + 100
+        ));
+        assert!(inactive_stamp.is_some());
+
+        // Cached loader reflects disk updates and returns default once removed.
+        let mut cache = None;
+        let loaded = load_state_cached_from_path(&path, &mut cache);
+        assert_eq!(loaded.action_label, "Click button");
+        let _ = std::fs::remove_file(&path);
+        let loaded_missing = load_state_cached_from_path(&path, &mut cache);
+        assert!(!loaded_missing.active);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

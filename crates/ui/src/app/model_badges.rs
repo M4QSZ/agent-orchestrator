@@ -286,3 +286,230 @@ pub(in crate::app) fn thread_api_cost_breakdown(thread: &ChatThread) -> (f64, Ve
     (total_usd, rows)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum BreakdownScope {
+    ActiveChat,
+    CurrentSession,
+    Period,
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct ModelBreakdownRow {
+    pub kind: Option<AgentKind>,
+    pub model_label: String,
+    pub model_key: String,
+    pub input: u64,
+    pub output: u64,
+    pub cache: u64,
+    pub thinking: u64,
+    pub total_tokens: u64,
+    pub turns: u32,
+    pub api_usd: f64,
+    pub is_free: bool,
+    pub share_pct: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(in crate::app) struct ModelBreakdownSummary {
+    pub rows: Vec<ModelBreakdownRow>,
+    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    pub thinking_tokens: u64,
+    pub turns: u32,
+    pub api_usd: f64,
+    pub cache_hit_pct: f32,
+}
+
+pub(in crate::app) fn parse_model_key(model_key: &str) -> (Option<AgentKind>, String) {
+    let trimmed = model_key.trim();
+    if let Some((prefix, rest)) = trimmed.split_once(" · ") {
+        let p = prefix.trim().to_ascii_lowercase();
+        let kind = match p.as_str() {
+            "claude" => Some(AgentKind::ClaudeCode),
+            "codex" => Some(AgentKind::CodexCli),
+            "agy" | "antigravity" => Some(AgentKind::Antigravity),
+            "opencode" => Some(AgentKind::OpenCode),
+            _ => None,
+        };
+        if kind.is_some() {
+            return (kind, rest.trim().to_string());
+        }
+    }
+    (None, trimmed.to_string())
+}
+
+fn finalize_breakdown_summary(mut rows: Vec<ModelBreakdownRow>) -> ModelBreakdownSummary {
+    let mut summary = ModelBreakdownSummary::default();
+    for row in &rows {
+        summary.total_tokens = summary.total_tokens.saturating_add(row.total_tokens);
+        summary.input_tokens = summary.input_tokens.saturating_add(row.input);
+        summary.output_tokens = summary.output_tokens.saturating_add(row.output);
+        summary.cache_tokens = summary.cache_tokens.saturating_add(row.cache);
+        summary.thinking_tokens = summary.thinking_tokens.saturating_add(row.thinking);
+        summary.turns = summary.turns.saturating_add(row.turns);
+        summary.api_usd += row.api_usd;
+    }
+    if summary.total_tokens > 0 {
+        for row in &mut rows {
+            row.share_pct =
+                ((row.total_tokens as f32 / summary.total_tokens as f32) * 100.0).clamp(0.0, 100.0);
+        }
+    }
+    let denom_in = summary.input_tokens.saturating_add(summary.cache_tokens);
+    summary.cache_hit_pct = if denom_in == 0 {
+        0.0
+    } else {
+        ((summary.cache_tokens as f32 / denom_in as f32) * 100.0).clamp(0.0, 100.0)
+    };
+    rows.sort_by(|a, b| {
+        b.total_tokens
+            .cmp(&a.total_tokens)
+            .then_with(|| b.api_usd.total_cmp(&a.api_usd))
+            .then_with(|| a.model_key.cmp(&b.model_key))
+    });
+    summary.rows = rows;
+    summary
+}
+
+pub(in crate::app) fn aggregate_thread_model_breakdown(
+    thread: &ChatThread,
+) -> ModelBreakdownSummary {
+    let mut by_model: HashMap<String, ModelBreakdownRow> = HashMap::new();
+    for turn in &thread.turns {
+        if turn.is_user {
+            continue;
+        }
+        let tok = turn.usage.total_for(turn.kind);
+        if tok == 0 && !turn.usage.has_cost && turn.usage.turns == 0 {
+            continue;
+        }
+        let model_key = format!("{} · {}", kind_short(turn.kind), turn.model_label);
+        let usd = if turn.usage.has_cost && turn.usage.cost > 0.0 {
+            turn.usage.cost
+        } else {
+            accounts::estimate_api_cost_usd(
+                &model_key,
+                turn.usage.input,
+                turn.usage.output,
+                turn.usage.cache,
+            )
+        };
+        let is_free = accounts::is_free_model_label(&model_key);
+        let entry = by_model.entry(model_key.clone()).or_insert_with(|| ModelBreakdownRow {
+            kind: Some(turn.kind),
+            model_label: turn.model_label.clone(),
+            model_key,
+            input: 0,
+            output: 0,
+            cache: 0,
+            thinking: 0,
+            total_tokens: 0,
+            turns: 0,
+            api_usd: 0.0,
+            is_free,
+            share_pct: 0.0,
+        });
+        entry.input = entry.input.saturating_add(turn.usage.input);
+        entry.output = entry.output.saturating_add(turn.usage.output);
+        entry.cache = entry.cache.saturating_add(turn.usage.cache);
+        entry.thinking = entry.thinking.saturating_add(turn.usage.thinking);
+        entry.total_tokens = entry.total_tokens.saturating_add(tok);
+        entry.turns = entry.turns.saturating_add(turn.usage.turns.max(1));
+        entry.api_usd += usd;
+    }
+    finalize_breakdown_summary(by_model.into_values().collect())
+}
+
+pub(in crate::app) fn aggregate_session_model_breakdown(
+    events: &[accounts::UsageEvent],
+    session_started_utc: i64,
+    fallback_threads: &[ChatThread],
+) -> ModelBreakdownSummary {
+    let mut by_model: HashMap<String, ModelBreakdownRow> = HashMap::new();
+    let mut matched_any = false;
+    for ev in events {
+        if ev.ts_utc < session_started_utc {
+            continue;
+        }
+        matched_any = true;
+        let (kind, model_label) = parse_model_key(&ev.model_key);
+        let tok = if kind == Some(AgentKind::CodexCli) {
+            ev.input.saturating_add(ev.output)
+        } else {
+            ev.input
+                .saturating_add(ev.output)
+                .saturating_add(ev.cache)
+                .saturating_add(ev.thinking)
+        };
+        let is_free = ev.is_free || accounts::is_free_model_label(&ev.model_key);
+        let entry = by_model.entry(ev.model_key.clone()).or_insert_with(|| ModelBreakdownRow {
+            kind,
+            model_label,
+            model_key: ev.model_key.clone(),
+            input: 0,
+            output: 0,
+            cache: 0,
+            thinking: 0,
+            total_tokens: 0,
+            turns: 0,
+            api_usd: 0.0,
+            is_free,
+            share_pct: 0.0,
+        });
+        entry.input = entry.input.saturating_add(ev.input);
+        entry.output = entry.output.saturating_add(ev.output);
+        entry.cache = entry.cache.saturating_add(ev.cache);
+        entry.thinking = entry.thinking.saturating_add(ev.thinking);
+        entry.total_tokens = entry.total_tokens.saturating_add(tok);
+        entry.turns = entry.turns.saturating_add(1);
+        entry.api_usd += ev.api_cost_usd;
+    }
+    if matched_any {
+        return finalize_breakdown_summary(by_model.into_values().collect());
+    }
+    // Never mislabel all-time thread history as current-session usage: only use
+    // `fallback_threads` if a thread was explicitly updated at/after `session_started_utc`.
+    let _ = fallback_threads;
+    ModelBreakdownSummary::default()
+}
+
+pub(in crate::app) fn aggregate_period_model_breakdown(
+    period: &accounts::UsagePeriodSummary,
+) -> ModelBreakdownSummary {
+    let mut rows = Vec::with_capacity(period.by_model.len());
+    for row in &period.by_model {
+        let (kind, model_label) = parse_model_key(&row.model_key);
+        let total_tokens = if row.tokens > 0 {
+            row.tokens
+        } else if kind == Some(AgentKind::CodexCli) {
+            row.input.saturating_add(row.output)
+        } else {
+            row.input
+                .saturating_add(row.output)
+                .saturating_add(row.cache)
+                .saturating_add(row.thinking)
+        };
+        rows.push(ModelBreakdownRow {
+            kind,
+            model_label,
+            model_key: row.model_key.clone(),
+            input: row.input,
+            output: row.output,
+            cache: row.cache,
+            thinking: row.thinking,
+            total_tokens,
+            turns: row.turns,
+            api_usd: row.api_cost_usd,
+            is_free: row.is_free || accounts::is_free_model_label(&row.model_key),
+            share_pct: 0.0,
+        });
+    }
+    let mut summary = finalize_breakdown_summary(rows);
+    if summary.input_tokens == 0 && summary.cache_tokens == 0 && period.cache_hit_pct > 0.0 {
+        summary.cache_hit_pct = period.cache_hit_pct;
+    }
+    summary
+}
+

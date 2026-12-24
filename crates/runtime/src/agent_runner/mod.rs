@@ -58,16 +58,52 @@ fn access_env(spec: &AgentLaunchSpec) -> [(&'static str, &'static str); 2] {
     [("COCKPIT_PERMISSION_PROFILE", profile), ("COCKPIT_INTERACTIVE_APPROVAL", approval)]
 }
 
-fn bridge_env(spec: &AgentLaunchSpec) -> Vec<(String,String)> {
+pub(super) fn stable_dedup_scope(spec: &AgentLaunchSpec) -> Option<String> {
+    if nested(spec) {
+        return None;
+    }
+    if let Some((_, explicit)) = spec.env.iter().rev().find(|(k, _)| k == "COCKPIT_DEDUP_SCOPE") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with("turn:") {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some((_, tid)) = spec.env.iter().rev().find(|(k, _)| k == "COCKPIT_THREAD_ID") {
+        let tid = tid.trim();
+        if !tid.is_empty() {
+            let epoch = spec
+                .env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "COCKPIT_THREAD_EPOCH" || k == "COCKPIT_SESSION_EPOCH")
+                .map(|(_, v)| v.trim())
+                .filter(|v| !v.is_empty())
+                .unwrap_or("0");
+            return Some(format!("{:?}:thread:{tid}:e{epoch}", spec.kind));
+        }
+    }
+    spec.resume_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|sid| format!("{:?}:{sid}", spec.kind))
+}
+
+fn bridge_env(spec: &AgentLaunchSpec) -> Vec<(String, String)> {
     let mut env = coordinator_env(spec);
-    env.extend(access_env(spec).map(|(k,v)| (k.into(), v.into())));
+    env.extend(access_env(spec).map(|(k, v)| (k.into(), v.into())));
     if !spec.working_dir.as_os_str().is_empty() {
         env.push(("COCKPIT_PROJECT_ROOT".into(), spec.working_dir.to_string_lossy().into_owned()));
     }
     for key in ["COCKPIT_THREAD_ID", "COCKPIT_REMOTE_RUN", "COCKPIT_MCP_PROFILE"] {
-        if let Some(pair) = spec.env.iter().rev().find(|(k,_)| k == key) {
+        if let Some(pair) = spec.env.iter().rev().find(|(k, _)| k == key) {
             env.push(pair.clone());
         }
+    }
+    if let Some(scope) = stable_dedup_scope(spec) {
+        env.push(("COCKPIT_DEDUP_SCOPE".into(), scope));
+    } else if let Some(pair) = spec.env.iter().rev().find(|(k, _)| k == "COCKPIT_DEDUP_SCOPE") {
+        env.push(pair.clone());
     }
     env
 }

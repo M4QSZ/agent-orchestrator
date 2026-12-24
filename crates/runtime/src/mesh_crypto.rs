@@ -159,6 +159,12 @@ pub fn req_aad(node_id: &str, device_id: &str, ts: i64, nonce: &str) -> String {
     format!("cockpit-mesh-v1:req:{node_id}:{device_id}:{ts}:{nonce}")
 }
 
+/// AAD de solicitud de las apps Android/iOS publicadas, que no incluyen el nonce.
+/// Aceptarlo no debilita nada: AES-GCM ya autentica el nonce al usarlo como IV.
+pub fn req_aad_mobile_legacy(node_id: &str, device_id: &str, ts: i64) -> String {
+    format!("cockpit-mesh-v1:req:{node_id}:{device_id}:{ts}")
+}
+
 pub fn res_aad(node_id: &str, device_id: &str, ts: i64, req_nonce: &str) -> String {
     format!("cockpit-mesh-v1:res:{node_id}:{device_id}:{ts}:{req_nonce}")
 }

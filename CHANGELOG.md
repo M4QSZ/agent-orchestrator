@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.157 (2026-12-23)
+
+- Stop premature turn-3 session rotations, fix Code Mode task/file tracking and silent persistent steps, and eliminate repeated prompt/read-dedup token leaks.
+- Fix Claude re-login on boot with local-first credential inspection, safe `/usage` probing, VPN-ready gating, atomic `~/.claude.json` writes, and unified cancellable multi-AI login flows.
+- Cut idle CPU, process spawns, and UI frame work across VPN monitoring, workspace SQLite persistence, streaming writers, macOS/Linux overlays, and shared 30 FPS animations.
+- Reorganize Usage & Quotas into a 2-column Live Quotas + Session Breakdown by Model view, move Blind A/B Comparison out of `+`, promote AI Accounts and Devices & QR in Settings, and add one-click device removal and install-on-exit auto-updates.
+
 ## 0.2.156 (2026-12-21)
 
 - Show the custom background photo in solid (non-glass) mode instead of painting the theme background over it.

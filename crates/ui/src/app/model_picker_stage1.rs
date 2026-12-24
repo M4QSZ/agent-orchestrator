@@ -675,20 +675,23 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                             )
                         })
                         .when(view.read(pop_cx).spaces.current().mode.is_programming(), |col| col.child({
-                            let (active_toggles, speed_badge): (usize, Option<&'static str>) = {
+                            let (active_toggles, total_toggles, speed_badge): (usize, usize, Option<&'static str>) = {
                                 let app = view.read(pop_cx);
-                                let count = usize::from(app.coordinating())
-                                    + usize::from(app.current_persistent_mode())
-                                    + usize::from(app.is_codemode_enabled())
-                                    + usize::from(app.lean_mcp)
-                                    + usize::from(app.cloud_no_mcp);
+                                // Mismos interruptores que pinta `render_model_picker_options`.
+                                let toggles = [
+                                    app.coordinating(),
+                                    app.current_persistent_mode(),
+                                    app.is_codemode_enabled(),
+                                    app.lean_mcp,
+                                    app.cloud_no_mcp,
+                                ];
                                 let speed = app.current_speed_tier().and_then(|tier| {
                                     routing::supported_speed_tiers(cur_m.kind)
                                         .iter()
                                         .find(|&&(k, _, _)| k == tier)
                                         .map(|&(_, en, es)| crate::i18n::t(en, es))
                                 });
-                                (count, speed)
+                                (toggles.iter().filter(|on| **on).count(), toggles.len(), speed)
                             };
                             let primary = pop_cx.theme().primary;
                             let v_opts = view.clone();
@@ -725,12 +728,9 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                 .child(
                                     h_flex()
                                         .items_center()
-                                        .gap_2()
-                                        .child(
-                                            Icon::new(LucideIconName::Settings)
-                                                .size(ui_px(13.5))
-                                                .text_color(muted),
-                                        )
+                                        .gap_2p5()
+                                        // Misma caja que el logo del modelo para que quede alineado.
+                                        .child(picker_chevron(LucideIconName::SlidersHorizontal, muted))
                                         .child(
                                             div()
                                                 .text_size(ui_px(12.))
@@ -771,7 +771,11 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                             div()
                                                 .text_size(ui_px(10.5))
                                                 .text_color(muted)
-                                                .child(format!("{active_toggles}/3")),
+                                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                    format!("{active_toggles} of {total_toggles} on")
+                                                } else {
+                                                    format!("{active_toggles} de {total_toggles} activas")
+                                                }),
                                         )
                                         .child(picker_chevron(LucideIconName::ChevronRight, muted)),
                                 )
@@ -845,24 +849,43 @@ pub(in crate::app) fn render_model_picker_options<V: 'static>(
                 ),
         )
         .child(div().w_full().h(ui_px(1.)).bg(hairline))
-        .when_some(
-            speed_tier_selector(
-                view.clone(),
-                kind,
-                is_dark,
-                muted,
-                fg,
-                hairline,
-                hover_bg,
-                cc_track_bg,
-                pop_cx,
-            ),
-            |col, bar| col.child(bar),
+        .child(
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(menu_section_header(
+                    crate::i18n::t("EXECUTION", "EJECUCIÓN"),
+                    muted,
+                ))
+                .when_some(
+                    speed_tier_selector(
+                        view.clone(),
+                        kind,
+                        is_dark,
+                        muted,
+                        fg,
+                        hairline,
+                        hover_bg,
+                        cc_track_bg,
+                        pop_cx,
+                    ),
+                    |col, bar| col.child(bar),
+                )
+                .child(coordinator_toggle(view.clone(), pop_cx))
+                .child(persistent_mode_toggle(view.clone(), pop_cx)),
         )
-        .child(coordinator_toggle(view.clone(), pop_cx))
-        .child(persistent_mode_toggle(view.clone(), pop_cx))
-        .child(codemode_toggle(view.clone(), pop_cx))
-        .child(mcp_toggle(false, view.clone(), pop_cx))
-        .child(mcp_toggle(true, view, pop_cx))
+        .child(div().w_full().h(ui_px(1.)).bg(hairline))
+        .child(
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(menu_section_header(
+                    crate::i18n::t("TOOLS & MCP", "HERRAMIENTAS Y MCP"),
+                    muted,
+                ))
+                .child(codemode_toggle(view.clone(), pop_cx))
+                .child(mcp_toggle(false, view.clone(), pop_cx))
+                .child(mcp_toggle(true, view, pop_cx)),
+        )
         .into_any_element()
 }

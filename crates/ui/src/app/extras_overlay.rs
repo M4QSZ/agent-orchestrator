@@ -36,6 +36,17 @@ pub(in crate::app) fn should_show_hub_sidebar(modal: ActiveModal, standalone: bo
     !standalone && is_menu_hub_modal(modal)
 }
 
+/// Returns `true` when switching via the hub rail should force standalone mode off
+/// so the persistent left navigation rail stays mounted across modal switches.
+pub(in crate::app) fn hub_rail_resets_standalone(modal: ActiveModal) -> bool {
+    is_menu_hub_modal(modal)
+}
+
+/// Returns the rail-matched header title for modals whose title must mirror the sidebar rail.
+pub(super) fn bridges_header_title(lang: crate::i18n::UiLanguage) -> &'static str {
+    crate::i18n::tr(lang, "Connections & MCP", "Conexiones y MCP")
+}
+
 /// Maps a modal belonging to a collapsible dropdown section in the settings sidebar.
 /// Core navigation items are always visible under clear headers (`ACCOUNT`, `AI & TOOLS`,
 /// `WORKSPACE`, `PREFERENCES`), so no submenu requires auto-expanding a hidden folder.
@@ -199,7 +210,7 @@ impl AgentCockpitApp {
         let (icon, title): (LucideIconName, String) = match modal {
             ActiveModal::Bridges => (
                 LucideIconName::Plug,
-                crate::i18n::tr(lang, "Providers, MCP & Skills", "Proveedores, MCP y Skills").into(),
+                bridges_header_title(lang).into(),
             ),
             ActiveModal::Skills => (
                 LucideIconName::Sparkles,
@@ -1224,5 +1235,17 @@ mod modal_hub_tests {
         assert!(!should_show_hub_sidebar(ActiveModal::ProjectSettings, false));
         assert_eq!(menu_group_for_modal(ActiveModal::Skills), None);
         assert_eq!(menu_group_for_modal(ActiveModal::Accounts), None);
+        assert_eq!(
+            bridges_header_title(crate::i18n::UiLanguage::En),
+            "Connections & MCP"
+        );
+        assert_eq!(
+            bridges_header_title(crate::i18n::UiLanguage::Es),
+            "Conexiones y MCP"
+        );
+        assert!(hub_rail_resets_standalone(ActiveModal::Bridges));
+        assert!(hub_rail_resets_standalone(ActiveModal::BugReport));
+        assert!(hub_rail_resets_standalone(ActiveModal::Accounts));
+        assert!(!hub_rail_resets_standalone(ActiveModal::QuickSearch));
     }
 }

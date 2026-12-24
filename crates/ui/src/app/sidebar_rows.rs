@@ -303,20 +303,16 @@ impl AgentCockpitApp {
         let has_status_dot = !is_running && attention.is_some();
 
         let lang = self.ui_language;
-        let _is_glass = pal.glass && !pal.high_contrast;
         let action_hover_bg = pal.row_active;
-        let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
         let nested_in_folder = section == 1;
         let row_h = ui_px(crate::readability::density(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H }).max(24.));
         let text_px = if nested_in_folder { ui_px(11.5) } else { ui_px(12.) };
-        let row_grp: gpui::SharedString = format!("sb-row-{row_id_key}").into();
         let is_hovered = self.hovered_sidebar_row == Some(row_id_key);
 
         div()
             .id(("thread-row", row_id_key))
             .child(crate::pet_surfaces::edge(("thread-row", row_id_key)))
-            .group(row_grp.clone())
             .relative()
             .h(row_h)
             .flex()
@@ -329,14 +325,23 @@ impl AgentCockpitApp {
             .when(!selected, |d| d.hover(move |s| s.bg(row_hover_bg)))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let next = if *hovered {
+                    if this.active_modal.is_some() || this.renaming_thread == Some((tid, section)) {
+                        return;
+                    }
                     Some(row_id_key)
                 } else if this.hovered_sidebar_row == Some(row_id_key) {
                     None
                 } else {
                     return;
                 };
-                if this.hovered_sidebar_row != next {
+                let cleared_other = *hovered
+                    && (this.hovered_folder_ix.is_some() || this.hovered_section_ix.is_some());
+                if this.hovered_sidebar_row != next || cleared_other {
                     this.hovered_sidebar_row = next;
+                    if *hovered {
+                        this.hovered_folder_ix = None;
+                        this.hovered_section_ix = None;
+                    }
                     cx.notify();
                 }
             }))
@@ -477,7 +482,6 @@ impl AgentCockpitApp {
                     .when(!is_renaming && is_hovered, |row| {
                         // In-flow hover actions so long chat titles cleanly truncate with `...`
                         // instead of sitting behind floating buttons.
-                        let _ = (actions_mask_bg, row_grp);
                         row.child(
                             h_flex()
                                 .flex_shrink_0()
@@ -656,6 +660,20 @@ pub(in crate::app) fn clean_sidebar_thread_title(raw: &str, working_dir: &Path) 
                 s = trimmed;
             }
         }
+    }
+    if s.is_empty() {
+        return base;
+    }
+    let bytes = s.as_bytes();
+    let needs_collapse = bytes
+        .windows(2)
+        .any(|w| w[0].is_ascii_whitespace() && w[1].is_ascii_whitespace())
+        || bytes.iter().any(|&b| matches!(b, b'\t' | b'\n' | b'\r'));
+    if !needs_collapse {
+        if s.len() == base.len() {
+            return base;
+        }
+        return s.to_owned();
     }
     let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {

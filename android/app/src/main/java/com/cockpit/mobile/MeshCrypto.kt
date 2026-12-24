@@ -57,7 +57,7 @@ object MeshCrypto {
         if (body != null) inner.put("body", body)
         if (!ifNoneMatch.isNullOrBlank()) inner.put("if_none_match", ifNoneMatch)
 
-        val aad = "cockpit-mesh-v1:req:$nodeId:$deviceId:$ts".toByteArray(Charsets.UTF_8)
+        val aad = "cockpit-mesh-v1:req:$nodeId:$deviceId:$ts:$nonceB64".toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, nonce))
         cipher.updateAAD(aad)

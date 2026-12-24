@@ -17,13 +17,15 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::null_mut;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use super::cursor_render::{
     CURSOR_CANVAS_LOGICAL, CURSOR_HOTSPOT_LOGICAL, CursorFlight, CursorRenderParams, PixelFormat,
     cg_to_appkit_rect, hex_to_rgb_f32, render_cursor_bitmap, render_target_highlight_bitmap,
 };
-use super::state::{IDLE_TIMEOUT_MS, abort_pc_control, format_overlay_subtitle, load_state, now_ms};
+use super::state::{
+    PcControlState, abort_pc_control, format_overlay_subtitle, load_state_cached, now_ms,
+};
 
 type Id = *mut c_void;
 type Sel = *mut c_void;
@@ -418,6 +420,7 @@ struct MacOverlayState {
     last_target_rect: Option<[i32; 4]>,
     esc_was_down: bool,
     visible: bool,
+    cached_state: Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
 }
 
 impl Default for MacOverlayState {
@@ -436,6 +439,7 @@ impl Default for MacOverlayState {
             last_target_rect: None,
             esc_was_down: false,
             visible: false,
+            cached_state: None,
         }
     }
 }
@@ -480,19 +484,19 @@ fn backing_scale_factor() -> f32 {
 
 /// Synchronizes Cockpit's native macOS click-through overlay panels on the AppKit main thread.
 ///
-/// Returns `true` while active so the UI poller can run at ~30fps during active Dive In Mode
-/// and drop back to a low-frequency idle check (~180ms, ~0% CPU) when inactive.
+/// Returns `true` while visibly active (~30fps during Dive In Mode) and `false` once hidden so
+/// the background poller can sleep off-thread without waking AppKit.
 pub fn sync_macos_overlay_on_main_thread() -> bool {
     if unsafe { pthread_main_np() } == 0 {
         return false;
     }
 
-    let st = load_state();
     let now = now_ms();
-    let is_live = st.active && !st.aborted && (now.saturating_sub(st.updated_at_ms) <= IDLE_TIMEOUT_MS);
 
     MAC_OVERLAY.with(|cell| {
         let mut ov = cell.borrow_mut();
+        let st = load_state_cached(&mut ov.cached_state);
+        let is_live = st.is_live_at(now);
 
         if !is_live {
             ov.esc_was_down = false;

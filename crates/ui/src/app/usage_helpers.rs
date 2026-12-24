@@ -664,3 +664,220 @@ mod quota_ring_tests {
         assert_eq!(classify_quota_ring_windows(&[&group]), (None, Some(80.0)));
     }
 }
+
+#[cfg(test)]
+mod breakdown_tests {
+    use super::super::state::RightPanelMode;
+    use super::*;
+
+    fn mk_turn(
+        id: usize,
+        is_user: bool,
+        kind: AgentKind,
+        model_label: &str,
+        input: u64,
+        output: u64,
+        cache: u64,
+        thinking: u64,
+        cost: f64,
+        has_cost: bool,
+    ) -> ChatTurn {
+        ChatTurn {
+            id,
+            is_user,
+            user_text: String::new(),
+            attachments: Vec::new(),
+            kind,
+            model_label: model_label.to_string(),
+            working_dir: PathBuf::from("."),
+            status: AgentStatus::Completed,
+            status_reason: None,
+            thinking_text: String::new(),
+            show_thinking: false,
+            analyzed_files: Vec::new(),
+            show_analyzed: false,
+            modified_files: Vec::new(),
+            show_diffs: false,
+            markdown_text: String::new(),
+            frozen_markdown: None,
+            markdown_state: None,
+            ansi_parser: None,
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: Vec::new(),
+            process_logs: Vec::new(),
+            show_tools: false,
+            usage: UsageTotals {
+                input,
+                output,
+                cache,
+                thinking,
+                cost,
+                has_cost,
+                turns: if is_user { 0 } else { 1 },
+            },
+            error_text: None,
+            cached_image_paths: Vec::new(),
+            task_plan: None,
+            show_tasks: false,
+            compacted_note: None,
+            starred: false,
+        }
+    }
+
+    #[test]
+    fn thread_breakdown_skips_codex_cache_double_count_and_sorts() {
+        let mut thread = ChatThread::blank(
+            ThreadId::new(),
+            "Test".into(),
+            PathBuf::from("."),
+            AgentKind::ClaudeCode,
+            "claude-sonnet-5-5".into(),
+        );
+        thread.turns = vec![
+            mk_turn(1, true, AgentKind::ClaudeCode, "opus", 999, 0, 0, 0, 0.0, false),
+            // Codex: input=200, output=100, cache=500 -> total_for must be 300 (cache NOT double-counted)
+            mk_turn(2, false, AgentKind::CodexCli, "gpt-6.2-sol", 200, 100, 500, 0, 0.05, true),
+            // Claude: input=100, output=200, cache=400, thinking=100 -> total_for = 800
+            mk_turn(3, false, AgentKind::ClaudeCode, "claude-sonnet-5-5", 100, 200, 400, 100, 0.02, true),
+            // OpenCode Free: input=50, output=50 -> total_for = 100
+            mk_turn(4, false, AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free", 50, 50, 0, 0, 0.0, false),
+        ];
+
+        let s = aggregate_thread_model_breakdown(&thread);
+        assert_eq!(s.rows.len(), 3);
+        assert_eq!(s.total_tokens, 800 + 300 + 100);
+        assert_eq!(s.input_tokens, 350);
+        assert_eq!(s.output_tokens, 350);
+        assert_eq!(s.cache_tokens, 900);
+        assert_eq!(s.thinking_tokens, 100);
+        assert_eq!(s.turns, 3);
+        // Sorted descending by total_tokens: Claude (800), Codex (300), OpenCode (100)
+        assert_eq!(s.rows[0].kind, Some(AgentKind::ClaudeCode));
+        assert_eq!(s.rows[0].total_tokens, 800);
+        assert_eq!(s.rows[1].kind, Some(AgentKind::CodexCli));
+        assert_eq!(s.rows[1].total_tokens, 300);
+        assert_eq!(s.rows[2].kind, Some(AgentKind::OpenCode));
+        assert_eq!(s.rows[2].total_tokens, 100);
+        assert!(s.rows[2].is_free);
+        let pct_sum: f32 = s.rows.iter().map(|r| r.share_pct).sum();
+        assert!((pct_sum - 100.0).abs() < 0.05, "share_pct sum was {pct_sum}");
+    }
+
+    #[test]
+    fn session_breakdown_filters_by_timestamp_and_never_mislables_history() {
+        let old = accounts::UsageEvent {
+            ts_utc: 1_000,
+            model_key: "Claude · claude-opus-5-5".into(),
+            input: 1000,
+            output: 500,
+            cache: 0,
+            thinking: 0,
+            api_cost_usd: 1.0,
+            is_free: false,
+            project: None,
+            latency_ms: 0,
+            succeeded: true,
+            undone: false,
+            steered: false,
+            task_category: None,
+        };
+        let cur = accounts::UsageEvent {
+            ts_utc: 2_500,
+            model_key: "AGY · gemini-4-neon".into(),
+            input: 400,
+            output: 100,
+            cache: 200,
+            thinking: 50,
+            api_cost_usd: 0.01,
+            is_free: false,
+            project: None,
+            latency_ms: 0,
+            succeeded: true,
+            undone: false,
+            steered: false,
+            task_category: None,
+        };
+        let s = aggregate_session_model_breakdown(&[old.clone(), cur], 2_000, &[]);
+        assert_eq!(s.rows.len(), 1);
+        assert_eq!(s.rows[0].kind, Some(AgentKind::Antigravity));
+        assert_eq!(s.rows[0].model_label, "gemini-4-neon");
+        assert_eq!(s.total_tokens, 750);
+
+        let empty = aggregate_session_model_breakdown(&[old], 2_000, &[]);
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.total_tokens, 0);
+    }
+
+    #[test]
+    fn period_breakdown_uses_per_model_token_splits() {
+        let period = accounts::UsagePeriodSummary {
+            by_model: vec![
+                accounts::UsagePeriodModelRow {
+                    model_key: "Codex · gpt-6.2-sol".into(),
+                    input: 300,
+                    output: 200,
+                    cache: 900,
+                    thinking: 0,
+                    tokens: 500,
+                    turns: 2,
+                    api_cost_usd: 0.04,
+                    is_free: false,
+                },
+                accounts::UsagePeriodModelRow {
+                    model_key: "Claude · claude-sonnet-5-5".into(),
+                    input: 100,
+                    output: 100,
+                    cache: 300,
+                    thinking: 0,
+                    tokens: 500,
+                    turns: 1,
+                    api_cost_usd: 0.08,
+                    is_free: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let s = aggregate_period_model_breakdown(&period);
+        assert_eq!(s.rows.len(), 2);
+        // Tie on total_tokens (500) breaks by api_usd descending -> Claude first.
+        assert_eq!(s.rows[0].kind, Some(AgentKind::ClaudeCode));
+        assert_eq!(s.rows[1].kind, Some(AgentKind::CodexCli));
+        assert_eq!(s.cache_tokens, 1_200);
+        assert_eq!(s.input_tokens, 400);
+        assert!((s.rows[0].share_pct - 50.0).abs() < 0.01);
+        assert!((s.cache_hit_pct - 75.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn right_panel_mode_syncs_flags_and_priority() {
+        for mode in [
+            RightPanelMode::Menu,
+            RightPanelMode::Usage,
+            RightPanelMode::Terminal,
+            RightPanelMode::Preview,
+            RightPanelMode::Explorer,
+            RightPanelMode::Diff,
+            RightPanelMode::Media,
+        ] {
+            let (menu, terminal, preview, roblox, changes, media) = mode.to_flags();
+            assert_eq!(
+                RightPanelMode::from_flags(menu, false, terminal, preview, roblox, changes, media),
+                mode
+            );
+        }
+        // Priority: Menu beats everything, Subagent beats Terminal/Preview/etc.
+        assert_eq!(
+            RightPanelMode::from_flags(true, true, true, true, true, true, true),
+            RightPanelMode::Menu
+        );
+        assert_eq!(
+            RightPanelMode::from_flags(false, true, true, true, true, true, true),
+            RightPanelMode::Subagent
+        );
+        assert_eq!(
+            RightPanelMode::from_flags(false, false, false, false, false, false, false),
+            RightPanelMode::Usage
+        );
+    }
+}

@@ -1209,6 +1209,15 @@ fn find_enclosing_mac_app(exe: &Path) -> Option<PathBuf> {
 /// Lanza el proceso helper desacoplado (`--apply-release-update`) para reemplazar la app en disco
 /// justo después de que la instancia actual cierre y relanzar automáticamente la versión nueva.
 pub fn spawn_release_update_installer(staged: &StagedRelease) -> Result<PathBuf, String> {
+    spawn_installer(staged, true)
+}
+
+/// Igual que `spawn_release_update_installer`, pero sin volver a abrir Cockpit: se usa al salir.
+pub fn spawn_release_update_installer_on_exit(staged: &StagedRelease) -> Result<PathBuf, String> {
+    spawn_installer(staged, false)
+}
+
+fn spawn_installer(staged: &StagedRelease, relaunch: bool) -> Result<PathBuf, String> {
     if !staged.payload_path.exists() {
         return Err("El paquete preparado ya no existe; vuelve a descargar.".into());
     }
@@ -1270,6 +1279,9 @@ pub fn spawn_release_update_installer(staged: &StagedRelease) -> Result<PathBuf,
         .arg(&staged.version);
     if is_mac_app {
         cmd.arg("--mac-app");
+    }
+    if !relaunch {
+        cmd.arg("--no-relaunch");
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1733,6 +1745,7 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
     let mut parent_pid: u32 = 0;
     let mut version = String::new();
     let mut is_mac_app = false;
+    let mut relaunch = true;
 
     let mut i = 0;
     while i < args.len() {
@@ -1762,6 +1775,7 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
                 }
             }
             "--mac-app" => is_mac_app = true,
+            "--no-relaunch" => relaunch = false,
             _ => {}
         }
         i += 1;
@@ -1816,14 +1830,16 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
             append_log(&log_path, &format!("ERROR: {e}"));
             return 1;
         }
-        append_log(&log_path, &format!("Launching {} via open -n...", dst.display()));
-        let _ = Command::new("open")
-            .arg("-n")
-            .arg(&dst)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        if relaunch {
+            append_log(&log_path, &format!("Launching {} via open -n...", dst.display()));
+            let _ = Command::new("open")
+                .arg("-n")
+                .arg(&dst)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         append_log(&log_path, "=== Cockpit OTA Release Update completed ===");
         return 0;
     }
@@ -1831,6 +1847,10 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
     let _ = is_mac_app;
     match swap_binary_dir(&src, &dst, &exe_name, &log_path) {
         Ok(launch_exe) => {
+            if !relaunch {
+                append_log(&log_path, "=== Cockpit OTA Release Update completed (on exit) ===");
+                return 0;
+            }
             append_log(&log_path, &format!("Launching updated Cockpit: {}", launch_exe.display()));
             let mut launch = Command::new(&launch_exe);
             launch

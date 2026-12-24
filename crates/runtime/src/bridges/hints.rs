@@ -56,9 +56,12 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     if !rbx && !bld && !uni && !gdt && !scr && !browser && office_active.is_empty() && !pc_control {
         return None;
     }
-    let mut parts = vec![
-        "Code: fs_fast_context, fs_read_range, fs_patch(verify:true), cockpit_batch. Discover tools with cockpit_tool_search.".to_owned(),
-    ];
+    let code_part = if crate::mcp_server::is_codemode_active() {
+        "Code (via cockpit_execute): fs_fast_context, fs_read_range, fs_patch(verify:true). Discover ops with cockpit_search."
+    } else {
+        "Code: fs_fast_context, fs_read_range, fs_patch(verify:true), cockpit_batch. Discover tools with cockpit_tool_search."
+    };
+    let mut parts = vec![code_part.to_owned()];
     if browser {
         let tag = if cfg!(test) {
             "persistent browser-work-profile".to_string()
@@ -370,4 +373,14 @@ fn explicit_chat_pins_are_actionable() {
         let hint = cockpit_self_config_hint(prompt).unwrap();
         assert!(hint.contains("rule_add") && hint.contains("scope=chat") && hint.contains("cockpit_tasks"));
     }
+}
+
+#[test]
+fn token_saving_bridge_hint_adapts_to_codemode() {
+    let st = State::new();
+    let hint = token_saving_bridge_hint(&st, true).expect("pc_control hint");
+    assert!(hint.contains("cockpit_execute"));
+    assert!(hint.contains("cockpit_search"));
+    assert!(!hint.contains("cockpit_batch"));
+    assert!(!hint.contains("cockpit_tool_search"));
 }

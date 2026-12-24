@@ -63,6 +63,7 @@ function applyI18n(lang) {
   }
   renderDownloadPanel();
   renderIosReleaseStatus();
+  renderCockpitNews();
   syncNavbarLayout(true);
   window.dispatchEvent(new CustomEvent("cockpit:lang", { detail: state.lang }));
 }
@@ -306,13 +307,46 @@ async function loadRealThemeTokens() {
   } catch {}
 }
 
+// The static card is the fallback; a newer GitHub release replaces its version, date and notes.
+function renderCockpitNews() {
+  const card = document.getElementById("cockpit-news");
+  const release = state.latestRelease;
+  if (!card || !release?.tag_name || !release.published_at) return;
+  const title = card.querySelector("h3");
+  const shown = title.textContent.split(" v")[1] || "";
+  const version = release.tag_name.replace(/^v/, "");
+  if (version.localeCompare(shown, undefined, { numeric: true }) < 0) return;
+  if (version === shown && !card.dataset.live) return;
+  card.dataset.live = "true";
+  title.textContent = "Cockpit v" + version;
+  const time = card.querySelector("time");
+  time.dateTime = release.published_at.slice(0, 10);
+  time.removeAttribute("data-i18n");
+  time.textContent = new Date(release.published_at).toLocaleDateString(state.lang, { year: "numeric", month: "short", day: "numeric" });
+  const notes = String(release.body || "").split(/\r?\n/)
+    .filter((line) => line.startsWith("- "))
+    .slice(0, 3)
+    .map((line) => line.slice(2).replaceAll("`", ""))
+    .join(" ");
+  const text = card.querySelector("p");
+  text.removeAttribute("data-i18n");
+  text.lang = notes ? "en" : state.lang;
+  text.textContent = notes || I18N[state.lang].newsFallback;
+}
+
+let releasesRequested = false;
+
 async function loadIosRelease() {
+  if (releasesRequested) return;
+  releasesRequested = true;
   try {
     const response = await fetch("https://api.github.com/repos/M4QSZ/agent-orchestrator/releases?per_page=8");
     if (!response.ok) return;
     const releases = await response.json();
     if (!Array.isArray(releases) || releases.length === 0) return;
 
+    state.latestRelease = releases[0];
+    renderCockpitNews();
     const latestTag = releases[0]?.tag_name || null;
     state.platformReleases = {};
     for (const [pid, pl] of Object.entries(PLATFORMS)) {
@@ -733,7 +767,10 @@ function init() {
     whenNear(document.getElementById("planes"), loadPlans, 1100);
   }
   if (getIosGuideTarget()) void loadIosRelease();
-  else whenNear(document.getElementById("descargar"), loadIosRelease, 850);
+  else {
+    whenNear(document.getElementById("descargar"), loadIosRelease, 850);
+    whenNear(document.getElementById("updates"), loadIosRelease, 850);
+  }
   setupResponsiveNavbar();
 
   bindLanguage(applyI18n);

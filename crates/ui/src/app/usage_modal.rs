@@ -1,4 +1,4 @@
-//! Modal de estadísticas globales, ahorro de tokens, cuotas y comparativa de modelos.
+//! Modal de estadísticas globales, ahorro de tokens, cuotas en vivo, desglose por modelo y benchmarks.
 
 use crate::readability::ui_px;
 use super::*;
@@ -15,17 +15,21 @@ impl AgentCockpitApp {
         let card_bg = cx.theme().sidebar;
         let track_bg = cx.theme().background;
         let border = cx.theme().border;
-        let claude_t = self.account_telemetry[0].clone().unwrap_or_default();
-        let codex_t = self.account_telemetry[1].clone().unwrap_or_default();
-        let agy_t = self.account_telemetry[2].clone().unwrap_or_default();
-        let oc_t = self.account_telemetry[3].clone().unwrap_or_default();
         let engine_tips = self.collect_usage_tips();
+        let lang = self.ui_language;
 
         let codex_prefix = format!("{} · ", kind_short(AgentKind::CodexCli));
-        let persisted_total: u64 = self.usage_per_model.iter().map(|(model, usage)| {
-            if model.starts_with(&codex_prefix) { usage.total_for(AgentKind::CodexCli) }
-            else { usage.total() }
-        }).sum();
+        let persisted_total: u64 = self
+            .usage_per_model
+            .iter()
+            .map(|(model, usage)| {
+                if model.starts_with(&codex_prefix) {
+                    usage.total_for(AgentKind::CodexCli)
+                } else {
+                    usage.total()
+                }
+            })
+            .sum();
         let persisted_cost: f64 = self.usage_per_model.values().map(|u| u.cost).sum();
         let now_ts = chrono::Utc::now().timestamp();
         let cache_key = (
@@ -45,53 +49,61 @@ impl AgentCockpitApp {
                 orchestrator_runtime::telemetry::TelemetrySummary,
             )>> = const { std::cell::RefCell::new(None) };
         }
-        let (persisted_usage_snap, period_summary, global_local, global_tel) = USAGE_MODAL_CACHE.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if let Some((k, snap, p, g, t)) = slot.as_ref()
-                && *k == cache_key
-            {
-                return (snap.clone(), p.clone(), g.clone(), t.clone());
-            }
-            let persisted_usage_snap: HashMap<String, accounts::PersistedModelUsage> = self
-                .usage_per_model
-                .iter()
-                .map(|(k, t)| {
-                    (
-                        k.clone(),
-                        accounts::PersistedModelUsage {
-                            input: t.input,
-                            output: t.output,
-                            cache: t.cache,
-                            thinking: t.thinking,
-                            cost: t.cost,
-                            has_cost: t.has_cost,
-                            turns: t.turns,
-                        },
-                    )
-                })
-                .collect();
-            let p = accounts::summarize_usage_period(
-                &self.usage_events,
-                &persisted_usage_snap,
-                self.usage_period,
-                now_ts,
-                40.0, // Claude Pro ($20) + Codex Plus ($20) baseline
-            );
-            let g = accounts::summarize_usage_period(
-                &self.usage_events,
-                &persisted_usage_snap,
-                accounts::UsagePeriod::All,
-                now_ts,
-                40.0,
-            );
-            let t = orchestrator_runtime::telemetry::summarize(
-                &self.telemetry_events,
-                &self.eval_cases,
-                None,
-            );
-            *slot = Some((cache_key, persisted_usage_snap.clone(), p.clone(), g.clone(), t.clone()));
-            (persisted_usage_snap, p, g, t)
-        });
+        let (persisted_usage_snap, period_summary, global_local, global_tel) =
+            USAGE_MODAL_CACHE.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if let Some((k, snap, p, g, t)) = slot.as_ref()
+                    && *k == cache_key
+                {
+                    return (snap.clone(), p.clone(), g.clone(), t.clone());
+                }
+                let persisted_usage_snap: HashMap<String, accounts::PersistedModelUsage> = self
+                    .usage_per_model
+                    .iter()
+                    .map(|(k, t)| {
+                        (
+                            k.clone(),
+                            accounts::PersistedModelUsage {
+                                input: t.input,
+                                output: t.output,
+                                cache: t.cache,
+                                thinking: t.thinking,
+                                cost: t.cost,
+                                has_cost: t.has_cost,
+                                turns: t.turns,
+                            },
+                        )
+                    })
+                    .collect();
+                let p = accounts::summarize_usage_period(
+                    &self.usage_events,
+                    &persisted_usage_snap,
+                    self.usage_period,
+                    now_ts,
+                    40.0, // Claude Pro ($20) + Codex Plus ($20) baseline
+                );
+                let g = accounts::summarize_usage_period(
+                    &self.usage_events,
+                    &persisted_usage_snap,
+                    accounts::UsagePeriod::All,
+                    now_ts,
+                    40.0,
+                );
+                let t = orchestrator_runtime::telemetry::summarize(
+                    &self.telemetry_events,
+                    &self.eval_cases,
+                    None,
+                );
+                *slot = Some((
+                    cache_key,
+                    persisted_usage_snap.clone(),
+                    p.clone(),
+                    g.clone(),
+                    t.clone(),
+                ));
+                (persisted_usage_snap, p, g, t)
+            });
+
         let peer_tokens: u64 = self.peer_stats.iter().map(|p| p.total_tokens).sum();
         let peer_turns: u32 = self.peer_stats.iter().map(|p| p.turns).sum();
         let peer_api: f64 = self.peer_stats.iter().map(|p| p.api_equivalent_usd).sum();
@@ -103,33 +115,27 @@ impl AgentCockpitApp {
         let global_cache_saved_usd = global_local.cache_saved_usd + peer_cache_saved;
         let global_free_turns = global_local.free_turns + peer_free;
         let global_net_saved_usd = (global_api_usd - 40.0).max(0.0);
-        let global_roi = if global_api_usd > 0.0 { global_api_usd / 40.0 } else { 0.0 };
+        let global_roi = if global_api_usd > 0.0 {
+            global_api_usd / 40.0
+        } else {
+            0.0
+        };
         let device_count = 1 + self.peer_stats.len();
         let green_col = theme_pal.ok;
         let amber_col = theme_pal.warn;
-        let sky_col = if is_dark { rgb(0x38bdf8) } else { rgb(0x0369a1) };
-        let lang = self.ui_language;
-        let active_session_stats = self.active_thread_ref().and_then(|t| {
-            let total: u64 = t.turns.iter().map(|turn| turn.usage.total_for(turn.kind)).sum();
-            let input: u64 = t.turns.iter().map(|turn| turn.usage.input).sum();
-            let output: u64 = t.turns.iter().map(|turn| turn.usage.output).sum();
-            let cache: u64 = t.turns.iter().map(|turn| turn.usage.cache).sum();
-            let (api_usd, _) = thread_api_cost_breakdown(t);
-            let turns_n = t.turns.iter().filter(|turn| !turn.is_user).count();
-            (total > 0).then_some((total, input, output, cache, api_usd, turns_n))
-        });
-
+        let sky_col = if theme_pal.monochrome {
+            theme_pal.primary
+        } else if is_dark {
+            rgb(0x38bdf8)
+        } else {
+            rgb(0x0369a1)
+        };
         let active_tab = self.usage_tab;
-        let tabs = [
-            (UsageModalTab::Quotas, crate::i18n::tr(lang, "Quotas", "Cuotas")),
-            (UsageModalTab::Savings, crate::i18n::tr(lang, "Savings", "Ahorro")),
-            (UsageModalTab::Performance, crate::i18n::tr(lang, "Performance", "Rendimiento")),
-        ];
         let row_hover = pal.row_hover;
 
         v_flex()
             .gap_3p5()
-            // --- BARRA DE SECCIONES LIMPIA (Cuotas | Ahorro | Rendimiento) + Acciones clave ---
+            // --- BARRA DE SECCIONES (Cuotas y Sesión | Ahorro y Tendencias | Benchmarks y A/B) ---
             .child(
                 h_flex()
                     .w_full()
@@ -145,7 +151,7 @@ impl AgentCockpitApp {
                             .bg(surface)
                             .border_1()
                             .border_color(pal.hairline)
-                            .children(tabs.into_iter().enumerate().map(|(ix, (tab, label))| {
+                            .children(UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
                                 let sel = active_tab == tab;
                                 div()
                                     .id(("usage-modal-tab", ix))
@@ -175,176 +181,135 @@ impl AgentCockpitApp {
                                         this.usage_tab = tab;
                                         cx.notify();
                                     }))
-                                    .child(label)
+                                    .child(tab.label(lang))
                             })),
                     )
                     .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(
-                                Button::new("usage-modal-open-benchmarks")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Sparkles)
-                                    .label(crate::i18n::t("Benchmarks", "Pruebas de rendimiento"))
-                                    .tooltip(crate::i18n::t("Open benchmarks, value rankings and measured results", "Abrir apartado dedicado de Benchmarks, ranking de valor y comparativa real"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::Benchmarks);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("usage-modal-refresh")
-                                    .xsmall()
-                                    .primary()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.refresh_all_accounts_telemetry_force(cx);
-                                        this.refresh_colab_status_async(cx);
-                                    })),
-                            ),
+                        Button::new("usage-modal-refresh")
+                            .xsmall()
+                            .primary()
+                            .icon(LucideIconName::RefreshCw)
+                            .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_all_accounts_telemetry_force(cx);
+                                this.refresh_colab_status_async(cx);
+                            })),
                     ),
             )
-            // --- SECCIÓN 1: CUOTAS EN VIVO + SESIÓN ACTUAL + SALUD PRE-FLIGHT ---
+            // --- PESTAÑA 1: CUOTAS Y SESIÓN (LAYOUT 2 COLUMNAS RESPONSIVO) ---
             .when(active_tab == UsageModalTab::Quotas, |col| {
-                let checks = [
-                    accounts::preflight_engine_health(AgentKind::ClaudeCode, self.account_telemetry[0].as_ref()),
-                    accounts::preflight_engine_health(AgentKind::CodexCli, self.account_telemetry[1].as_ref()),
-                    accounts::preflight_engine_health(AgentKind::Antigravity, self.account_telemetry[2].as_ref()),
-                    accounts::preflight_engine_health(AgentKind::OpenCode, self.account_telemetry[3].as_ref()),
-                ];
-                col.when_some(active_session_stats, |inner, (s_tot, s_in, s_out, s_cache, s_usd, s_turns)| {
-                    inner.child(
-                        h_flex()
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .rounded(crate::theme::radius::control())
-                            .bg(surface)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(status_dot(theme_pal.ok))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(crate::i18n::tr(lang, "Current session", "Sesión actual")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(format!("{} tok", fmt_tokens(s_tot))),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .text_color(muted)
-                                    .child(format!(
-                                        "{} in · {} out · {} cache · {}t{}",
-                                        fmt_tokens(s_in),
-                                        fmt_tokens(s_out),
-                                        fmt_tokens(s_cache),
-                                        s_turns,
-                                        if s_usd > 0.005 { format!(" · ~${s_usd:.2} API") } else { String::new() }
-                                    )),
-                            ),
-                    )
-                })
-                .child(
-                    v_flex()
-                        .gap_2()
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .flex_wrap()
+                        .gap_3()
+                        // Columna izquierda (~54%): Cuotas en vivo (4 motores en orden fijo) + Colab GPU
                         .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(modal_section_label("CUOTA DISPONIBLE POR MOTOR", muted))
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .flex_wrap()
-                                        .children(checks.into_iter().enumerate().map(|(ix, pf)| {
-                                            let dot = if pf.healthy { theme_pal.ok } else { theme_pal.warn };
-                                            let label = if pf.healthy {
-                                                pf.kind_label.to_string()
-                                            } else {
-                                                format!(
-                                                    "{} · {}",
-                                                    pf.kind_label,
-                                                    crate::i18n::tr(lang, "Connect", "Conectar")
-                                                )
-                                            };
-                                            h_flex()
-                                                .id(("pf-health-pill", ix))
-                                                .px_2()
-                                                .py(ui_px(2.5))
-                                                .gap_1p5()
-                                                .items_center()
-                                                .rounded_full()
-                                                .bg(tile_bg)
-                                                .border_1()
-                                                .border_color(pal.hairline)
-                                                .when(!pf.healthy, |el| {
-                                                    el.cursor_pointer()
-                                                        .hover(move |s| s.bg(row_hover))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.active_modal = Some(ActiveModal::Accounts);
-                                                            cx.notify();
-                                                        }))
-                                                })
-                                                .child(status_dot(dot))
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(10.))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(if pf.healthy { fg } else { muted })
-                                                        .child(label),
-                                                )
-                                        })),
-                                ),
+                            v_flex()
+                                .flex_1()
+                                .min_w(ui_px(300.))
+                                .gap_2p5()
+                                .child(modal_section_label(
+                                    crate::i18n::tr(lang, "LIVE QUOTAS", "CUOTAS EN VIVO"),
+                                    muted,
+                                ))
+                                .child(self.render_live_quota_cards(
+                                    &engine_tips,
+                                    is_dark,
+                                    track_bg,
+                                    muted,
+                                    cx,
+                                ))
+                                .child(self.render_colab_usage_card(is_dark, cx)),
                         )
-                        .child(render_usage_2x2_grid(
-                            "full",
-                            &claude_t,
-                            &codex_t,
-                            &agy_t,
-                            &oc_t,
-                            &self.usage_per_model,
-                            &engine_tips,
-                            5,
-                            true,
+                        // Columna derecha (~46%): Desglose de sesión por modelo
+                        .child(self.render_session_breakdown_panel(
+                            &period_summary,
                             is_dark,
-                            card_bg,
-                            track_bg,
-                            border,
                             muted,
+                            cx,
                         )),
                 )
-                .child(self.render_colab_usage_card(is_dark, cx))
             })
-            // --- SECCIÓN 2: AHORRO REAL ACUMULADO (MULTI-EQUIPO + KV-CACHE + ROI) ---
+            // --- PESTAÑA 2: AHORRO Y TENDENCIAS (RESUMEN GLOBAL + TENDENCIAS POR PERÍODO) ---
             .when(active_tab == UsageModalTab::Savings, |col| {
+                let global_hdr = if lang == crate::i18n::UiLanguage::En {
+                    format!(
+                        "GLOBAL SUMMARY · {device_count} DEVICE{}",
+                        if device_count == 1 { "" } else { "S" }
+                    )
+                } else {
+                    format!(
+                        "RESUMEN GLOBAL · {device_count} EQUIPO{}",
+                        if device_count == 1 { "" } else { "S" }
+                    )
+                };
+                let peers_subtitle = if self.peer_stats.is_empty() {
+                    if persisted_total > 0 {
+                        if lang == crate::i18n::UiLanguage::En {
+                            format!(
+                                "Local history: {} tok · ${:.4} direct · refresh to include paired devices",
+                                fmt_tokens(persisted_total),
+                                persisted_cost
+                            )
+                        } else {
+                            format!(
+                                "Histórico local: {} tok · ${:.4} directo · actualiza para sumar equipos conectados",
+                                fmt_tokens(persisted_total),
+                                persisted_cost
+                            )
+                        }
+                    } else {
+                        crate::i18n::tr(
+                            lang,
+                            "All-time local history · refresh to include paired devices in Devices",
+                            "Histórico total de esta PC · actualiza para sumar equipos conectados en Equipos",
+                        )
+                        .to_string()
+                    }
+                } else {
+                    let peers_lbl: Vec<String> = self
+                        .peer_stats
+                        .iter()
+                        .map(|p| format!("{} (${:.2})", p.host, p.api_equivalent_usd))
+                        .collect();
+                    if lang == crate::i18n::UiLanguage::En {
+                        format!(
+                            "This device (${:.2}) + {}",
+                            global_local.api_equivalent_usd,
+                            peers_lbl.join(" + ")
+                        )
+                    } else {
+                        format!(
+                            "Este equipo (${:.2}) + {}",
+                            global_local.api_equivalent_usd,
+                            peers_lbl.join(" + ")
+                        )
+                    }
+                };
+                let net_footer = if lang == crate::i18n::UiLanguage::En {
+                    format!(
+                        "{global_free_turns}t $0 · {} tools · {} failovers · {} saved",
+                        global_tel.total_tool_calls,
+                        global_tel.quota_failovers,
+                        fmt_tokens(global_tel.total_tokens_saved)
+                    )
+                } else {
+                    format!(
+                        "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
+                        global_tel.total_tool_calls,
+                        global_tel.quota_failovers,
+                        fmt_tokens(global_tel.total_tokens_saved)
+                    )
+                };
+
                 col.child(
                     v_flex()
                         .p_3p5()
                         .gap_3()
-                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
@@ -359,42 +324,23 @@ impl AgentCockpitApp {
                                         .flex_1()
                                         .min_w(ui_px(240.))
                                         .gap_0p5()
-                                        .child(modal_section_label(
-                                            format!(
-                                                "RESUMEN GLOBAL · {device_count} EQUIPO{}",
-                                                if device_count == 1 { "" } else { "S" }
-                                            ),
-                                            muted,
-                                        ))
+                                        .child(modal_section_label(global_hdr, muted))
                                         .child(
                                             div()
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .child(crate::i18n::t("Total measured savings", "Ahorro Real Acumulado")),
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Total measured savings",
+                                                    "Ahorro real acumulado",
+                                                )),
                                         )
                                         .child(
                                             div()
                                                 .text_size(ui_px(11.))
                                                 .text_color(muted)
-                                                .child(if self.peer_stats.is_empty() {
-                                                    if persisted_total > 0 {
-                                                        format!(
-                                                            "Histórico local: {} tok · ${:.4} directo · actualiza para sumar equipos conectados",
-                                                            fmt_tokens(persisted_total),
-                                                            persisted_cost
-                                                        )
-                                                    } else {
-                                                        "Histórico total de esta PC · actualiza para sumar equipos conectados en Equipos".into()
-                                                    }
-                                                } else {
-                                                    let peers_lbl: Vec<String> = self
-                                                        .peer_stats
-                                                        .iter()
-                                                        .map(|p| format!("{} (${:.2})", p.host, p.api_equivalent_usd))
-                                                        .collect();
-                                                    format!("Este equipo (${:.2}) + {}", global_local.api_equivalent_usd, peers_lbl.join(" + "))
-                                                }),
+                                                .child(peers_subtitle),
                                         ),
                                 )
                                 .child(
@@ -406,8 +352,16 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .icon(LucideIconName::ExternalLink)
-                                                .label(crate::i18n::t("Observatory", "Observatorio"))
-                                                .tooltip(crate::i18n::t("Rebuild and open the comparison report (docs/cockpit-observatory.html)", "Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)"))
+                                                .label(crate::i18n::tr(
+                                                    lang,
+                                                    "Observatory",
+                                                    "Observatorio",
+                                                ))
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Rebuild and open the comparison report (docs/cockpit-observatory.html)",
+                                                    "Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)",
+                                                ))
                                                 .on_click(cx.listener(|this, _, _, _| {
                                                     let repo = orchestrator_runtime::bridges::detect_cockpit_repo_root()
                                                         .unwrap_or_else(|| this.working_dir.clone());
@@ -428,9 +382,21 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .label(crate::i18n::tr(lang, "Clean", "Depurar"))
-                                                .tooltip(crate::i18n::t("Recalculate usage_stats.json after subtracting historical AGY/Codex cumulative counts", "Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex"))
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Recalculate usage_stats.json after subtracting historical AGY/Codex cumulative counts",
+                                                    "Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex",
+                                                ))
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.account_notice = Some(crate::i18n::t("Recalculating usage history…", "Recalculando historial de uso…").into());
+                                                    let cur_lang = this.ui_language;
+                                                    this.account_notice = Some(
+                                                        crate::i18n::tr(
+                                                            cur_lang,
+                                                            "Recalculating usage history…",
+                                                            "Recalculando historial de uso…",
+                                                        )
+                                                        .into(),
+                                                    );
                                                     cx.notify();
                                                     cx.spawn(async move |weak, cx| {
                                                         let res = cx
@@ -445,17 +411,25 @@ impl AgentCockpitApp {
                                                             if let Some((n, loaded)) = res {
                                                                 this.usage_per_model = loaded
                                                                     .into_iter()
-                                                                    .map(|(k, u)| (k, UsageTotals {
-                                                                        input: u.input,
-                                                                        output: u.output,
-                                                                        cache: u.cache,
-                                                                        thinking: u.thinking,
-                                                                        cost: u.cost,
-                                                                        has_cost: u.has_cost,
-                                                                        turns: u.turns,
-                                                                    }))
+                                                                    .map(|(k, u)| (
+                                                                        k,
+                                                                        UsageTotals {
+                                                                            input: u.input,
+                                                                            output: u.output,
+                                                                            cache: u.cache,
+                                                                            thinking: u.thinking,
+                                                                            cost: u.cost,
+                                                                            has_cost: u.has_cost,
+                                                                            turns: u.turns,
+                                                                        },
+                                                                    ))
                                                                     .collect();
-                                                                this.account_notice = Some(crate::i18n::format_text!("History cleared. Recalculated results for {n} models.", "Historial depurado ({n} modelos recalculados)."));
+                                                                this.account_notice = Some(
+                                                                    crate::i18n::format_text!(
+                                                                        "History cleared. Recalculated results for {n} models.",
+                                                                        "Historial depurado ({n} modelos recalculados)."
+                                                                    ),
+                                                                );
                                                             }
                                                             cx.notify();
                                                         });
@@ -479,7 +453,16 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("Total API value", "Valor API Global")))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Global API value",
+                                                    "Valor API global",
+                                                )),
+                                        )
                                         .child(
                                             div()
                                                 .text_lg()
@@ -487,11 +470,13 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("${global_api_usd:.2}")),
                                         )
-                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(format!(
-                                            "{} tok · {}t",
-                                            fmt_tokens(global_tokens),
-                                            global_turns
-                                        ))),
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(
+                                            format!(
+                                                "{} tok · {}t",
+                                                fmt_tokens(global_tokens),
+                                                global_turns
+                                            ),
+                                        )),
                                 )
                                 .child(
                                     v_flex()
@@ -503,7 +488,16 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("KV cache savings", "Ahorro KV-Cache")))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "KV-cache savings",
+                                                    "Ahorro KV-Cache",
+                                                )),
+                                        )
                                         .child(
                                             div()
                                                 .text_lg()
@@ -511,7 +505,16 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("+${global_cache_saved_usd:.2}")),
                                         )
-                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(crate::i18n::t("90% to 95% cache discount", "Descuento 90–95% caché"))),
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "90% to 95% cache discount",
+                                                    "Descuento 90–95% caché",
+                                                )),
+                                        ),
                                 )
                                 .child(
                                     v_flex()
@@ -523,7 +526,16 @@ impl AgentCockpitApp {
                                         .bg(tile_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .child(div().text_size(ui_px(10.5)).text_color(muted).child(crate::i18n::t("Total net savings", "Ahorro Neto Global")))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Global net savings",
+                                                    "Ahorro neto global",
+                                                )),
+                                        )
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -533,7 +545,9 @@ impl AgentCockpitApp {
                                                         .text_lg()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(fg)
-                                                        .child(format!("+${global_net_saved_usd:.2}")),
+                                                        .child(format!(
+                                                            "+${global_net_saved_usd:.2}"
+                                                        )),
                                                 )
                                                 .when(global_roi > 0.0, |row| {
                                                     row.child(menu_pill_badge(
@@ -546,39 +560,16 @@ impl AgentCockpitApp {
                                                     ))
                                                 }),
                                         )
-                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(format!(
-                                            "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
-                                            global_tel.total_tool_calls,
-                                            global_tel.quota_failovers,
-                                            fmt_tokens(global_tel.total_tokens_saved)
-                                        ))),
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .text_color(muted)
+                                                .child(net_footer),
+                                        ),
                                 ),
                         ),
                 )
-            })
-            // --- SECCIÓN 3: RENDIMIENTO, LATENCIAS Y DESGLOSE POR PERÍODO ---
-            .when(active_tab == UsageModalTab::Performance, |col| {
-                let parallel = orchestrator_runtime::resource_guard::parallel_chats();
-                let title = crate::i18n::tr(lang, "Parallel chat processes", "Procesos paralelos entre chats");
-                col.child(
-                    h_flex().w_full().flex_wrap().items_center().gap_2().p_3()
-                        .rounded(crate::theme::radius::surface()).border_1().border_color(border)
-                        .child(v_flex().flex_1().min_w(ui_px(148.)).gap_1()
-                            .child(div().text_sm().child(title))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(crate::i18n::tr(lang,
-                                "Run queued commands from two chats at once when resources allow. Each chat keeps its order. Turning this off lets active jobs finish.",
-                                "Ejecuta comandos de dos chats a la vez si hay recursos. Cada chat mantiene su orden. Al desactivar la opción, los procesos activos siguen hasta terminar."
-                            ))))
-                        .child(Button::new("parallel-chat-queue").small().tab_stop(true)
-                            .rounded_full().accessibility_label(title).toggled(parallel)
-                            .label(if parallel {crate::i18n::tr(lang,"On","Activado")} else {crate::i18n::tr(lang,"Off","Desactivado")})
-                            .on_click(cx.listener(move|this,_,_,cx|{
-                                if orchestrator_runtime::resource_guard::set_parallel_chats(!parallel).is_err(){
-                                    this.prompt_opt_notice=Some(crate::i18n::t("Could not save. Try again.","No se pudo guardar. Inténtalo de nuevo.").into());
-                                }
-                                cx.notify();
-                            })))
-                ).child(self.render_usage_stats_section(
+                .child(self.render_usage_stats_section(
                     &period_summary,
                     persisted_total,
                     persisted_cost,
@@ -593,6 +584,528 @@ impl AgentCockpitApp {
                     cx,
                 ))
             })
+            // --- PESTAÑA 3: BENCHMARKS Y A/B (RANKING + COMPARATIVA REAL + A/B 1-CLIC) ---
+            .when(active_tab == UsageModalTab::Performance, |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(crate::theme::radius::control())
+                        .bg(surface)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(ui_px(200.))
+                                .text_xs()
+                                .text_color(muted)
+                                .child(crate::i18n::tr(
+                                    lang,
+                                    "Value ranking by task, measured speed/accuracy, and side-by-side blind A/B tests.",
+                                    "Ranking de valor por tarea, velocidad/precisión real y pruebas A/B ciegas cara a cara.",
+                                )),
+                        )
+                        .child(
+                            Button::new("usage-tab-open-ab")
+                                .xsmall()
+                                .primary()
+                                .icon(LucideIconName::Sparkles)
+                                .label(crate::i18n::tr(
+                                    lang,
+                                    "Blind A/B comparison",
+                                    "Comparativa A/B ciega",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_modal = Some(ActiveModal::BlindCompare);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(self.render_model_value_ranking(cx))
+                .child(self.render_usage_bench_section(
+                    is_dark,
+                    card_bg,
+                    track_bg,
+                    border,
+                    muted,
+                    cx,
+                ))
+                .when_some(self.bench_notice.clone(), |inner, note| {
+                    inner.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(crate::theme::radius::control())
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .text_xs()
+                            .text_color(fg)
+                            .child(note),
+                    )
+                })
+            })
+    }
+
+    /// Columna derecha de `Cuotas y Sesión`: desglose de consumo por modelo con
+    /// selector de alcance (`Este chat | Sesión | Período`), hero de tokens/costo/caché
+    /// y filas ordenadas con logo de proveedor y barra proporcional.
+    fn render_session_breakdown_panel(
+        &self,
+        period_summary: &accounts::UsagePeriodSummary,
+        is_dark: bool,
+        muted: gpui::Hsla,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let surface = modal_surface_bg(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
+        let row_hover = pal.row_hover;
+        let bar_track = theme_pal.row_active;
+        let lang = self.ui_language;
+        let scope = self.usage_breakdown_scope;
+
+        let breakdown: ModelBreakdownSummary = match scope {
+            BreakdownScope::ActiveChat => self
+                .active_thread_ref()
+                .map(aggregate_thread_model_breakdown)
+                .unwrap_or_default(),
+            BreakdownScope::CurrentSession => aggregate_session_model_breakdown(
+                &self.usage_events,
+                self.session_started_utc,
+                &self.threads,
+            ),
+            BreakdownScope::Period => aggregate_period_model_breakdown(period_summary),
+        };
+
+        let scopes = [
+            (
+                BreakdownScope::ActiveChat,
+                crate::i18n::tr(lang, "This chat", "Este chat"),
+            ),
+            (
+                BreakdownScope::CurrentSession,
+                crate::i18n::tr(lang, "Session", "Sesión"),
+            ),
+            (
+                BreakdownScope::Period,
+                crate::i18n::tr(lang, "Period", "Período"),
+            ),
+        ];
+
+        let empty_text = match scope {
+            BreakdownScope::ActiveChat => crate::i18n::tr(
+                lang,
+                "No token usage recorded in this chat yet.",
+                "Sin consumo registrado en este chat todavía.",
+            ),
+            BreakdownScope::CurrentSession => crate::i18n::tr(
+                lang,
+                "No turns recorded since Cockpit started.",
+                "Sin turnos registrados desde que abriste Cockpit.",
+            ),
+            BreakdownScope::Period => crate::i18n::tr(
+                lang,
+                "No usage recorded in the selected period.",
+                "Sin consumo registrado en el período seleccionado.",
+            ),
+        };
+
+        let api_badge_label = if breakdown.total_tokens > 0 && breakdown.api_usd < 0.005 {
+            "$0".to_string()
+        } else {
+            format!("~${:.2} API", breakdown.api_usd)
+        };
+        let api_is_free = breakdown.total_tokens > 0 && breakdown.api_usd < 0.005;
+        let cache_lbl = format!(
+            "{:.0}% {}",
+            breakdown.cache_hit_pct,
+            crate::i18n::tr(lang, "cache", "caché")
+        );
+
+        let stat_cell = |lbl: &'static str, val: String| {
+            h_flex()
+                .flex_1()
+                .min_w(ui_px(76.))
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .px_2()
+                .py(ui_px(3.))
+                .rounded(crate::theme::radius::compact())
+                .bg(pal.pill_bg)
+                .child(div().text_size(ui_px(10.)).text_color(muted).child(lbl))
+                .child(
+                    div()
+                        .text_size(ui_px(10.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(val),
+                )
+        };
+
+        v_flex()
+            .flex_1()
+            .min_w(ui_px(280.))
+            .gap_2p5()
+            // Cabecera + selector de alcance
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(modal_section_label(
+                        crate::i18n::tr(lang, "BREAKDOWN BY MODEL", "DESGLOSE POR MODELO"),
+                        muted,
+                    ))
+                    .child(
+                        h_flex()
+                            .p(ui_px(2.))
+                            .gap(ui_px(2.))
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .children(scopes.into_iter().enumerate().map(|(ix, (s, label))| {
+                                let active = scope == s;
+                                div()
+                                    .id(("usage-breakdown-scope", ix))
+                                    .px_2()
+                                    .py(ui_px(2.5))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .text_size(ui_px(10.5))
+                                    .when(active, |d| {
+                                        d.bg(pal.pill_active_bg)
+                                            .text_color(fg)
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .when(!active, |d| {
+                                        d.text_color(muted)
+                                            .hover(move |st| st.bg(row_hover).text_color(fg))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.usage_breakdown_scope = s;
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            })),
+                    ),
+            )
+            // Contenedor principal del desglose
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_3()
+                    .gap_2p5()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .bg(surface)
+                    .border_1()
+                    .border_color(pal.hairline)
+                    // Hero tokens + ~$API + cache hit % + strip In/Out/Cache
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .p_2p5()
+                            .gap_2()
+                            .rounded(crate::theme::radius::control())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .items_baseline()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_lg()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(format!(
+                                                        "{} tok",
+                                                        fmt_tokens(breakdown.total_tokens)
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(10.5))
+                                                    .text_color(muted)
+                                                    .child(format!("{}t", breakdown.turns)),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(menu_pill_badge(
+                                                api_badge_label,
+                                                api_is_free || breakdown.api_usd > 0.0,
+                                                api_is_free,
+                                                is_dark,
+                                                fg,
+                                                muted,
+                                            ))
+                                            .child(menu_pill_badge(
+                                                cache_lbl,
+                                                breakdown.cache_hit_pct >= 50.0,
+                                                breakdown.cache_hit_pct >= 50.0,
+                                                is_dark,
+                                                fg,
+                                                muted,
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .flex_wrap()
+                                    .child(stat_cell(
+                                        crate::i18n::tr(lang, "In", "Entrada"),
+                                        fmt_tokens(breakdown.input_tokens),
+                                    ))
+                                    .child(stat_cell(
+                                        crate::i18n::tr(lang, "Out", "Salida"),
+                                        fmt_tokens(breakdown.output_tokens),
+                                    ))
+                                    .child(stat_cell(
+                                        crate::i18n::tr(lang, "Cache", "Caché"),
+                                        fmt_tokens(breakdown.cache_tokens),
+                                    ))
+                                    .when(breakdown.thinking_tokens > 0, |strip| {
+                                        strip.child(stat_cell(
+                                            crate::i18n::tr(lang, "Think", "Razon."),
+                                            fmt_tokens(breakdown.thinking_tokens),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    // Lista de modelos ordenados o estado vacío
+                    .when(breakdown.rows.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .w_full()
+                                .px_2p5()
+                                .py_3()
+                                .rounded(crate::theme::radius::control())
+                                .bg(tile_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .text_size(ui_px(11.))
+                                .text_color(muted)
+                                .child(empty_text),
+                        )
+                    })
+                    .when(!breakdown.rows.is_empty(), |card| {
+                        card.child(
+                            v_flex()
+                                .w_full()
+                                .gap_1p5()
+                                .children(breakdown.rows.iter().take(12).enumerate().map(
+                                    |(ix, row)| {
+                                        let bar_col = if theme_pal.monochrome {
+                                            theme_pal.primary
+                                        } else if let Some(kind) = row.kind {
+                                            kind_accent(kind, is_dark)
+                                        } else {
+                                            theme_pal.primary
+                                        };
+                                        let row_tip = if lang == crate::i18n::UiLanguage::En {
+                                            format!(
+                                                "{}\n• Input: {} · Output: {} · Cache: {}{}\n• Turns: {} · Share: {:.1}%\n• Est. API value: ~${:.3}{}",
+                                                row.model_key,
+                                                fmt_tokens(row.input),
+                                                fmt_tokens(row.output),
+                                                fmt_tokens(row.cache),
+                                                if row.thinking > 0 {
+                                                    format!(" · Thinking: {}", fmt_tokens(row.thinking))
+                                                } else {
+                                                    String::new()
+                                                },
+                                                row.turns,
+                                                row.share_pct,
+                                                row.api_usd,
+                                                if row.is_free { " ($0 tier)" } else { "" },
+                                            )
+                                        } else {
+                                            format!(
+                                                "{}\n• Entrada: {} · Salida: {} · Caché: {}{}\n• Turnos: {} · Cuota: {:.1}%\n• Valor API est.: ~${:.3}{}",
+                                                row.model_key,
+                                                fmt_tokens(row.input),
+                                                fmt_tokens(row.output),
+                                                fmt_tokens(row.cache),
+                                                if row.thinking > 0 {
+                                                    format!(" · Razon.: {}", fmt_tokens(row.thinking))
+                                                } else {
+                                                    String::new()
+                                                },
+                                                row.turns,
+                                                row.share_pct,
+                                                row.api_usd,
+                                                if row.is_free { " (nivel $0)" } else { "" },
+                                            )
+                                        };
+                                        let detail_line = format!(
+                                            "{} {} · {} {} · {} {} · {}t",
+                                            fmt_tokens(row.input),
+                                            crate::i18n::tr(lang, "in", "ent"),
+                                            fmt_tokens(row.output),
+                                            crate::i18n::tr(lang, "out", "sal"),
+                                            fmt_tokens(row.cache),
+                                            crate::i18n::tr(lang, "cache", "caché"),
+                                            row.turns,
+                                        );
+                                        v_flex()
+                                            .id(("usage-breakdown-row", ix))
+                                            .w_full()
+                                            .px_2p5()
+                                            .py_2()
+                                            .gap_1p5()
+                                            .rounded(crate::theme::radius::control())
+                                            .bg(tile_bg)
+                                            .border_1()
+                                            .border_color(pal.hairline)
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(row_tip.clone(), w, cx)
+                                            })
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(match row.kind {
+                                                                Some(kind) => {
+                                                                    crate::usage_ring::provider_mark(
+                                                                        kind, bar_col, 13.,
+                                                                    )
+                                                                }
+                                                                None => {
+                                                                    status_dot(theme_pal.primary)
+                                                                        .into_any_element()
+                                                                }
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .truncate()
+                                                                    .text_xs()
+                                                                    .font_weight(
+                                                                        gpui::FontWeight::SEMIBOLD,
+                                                                    )
+                                                                    .text_color(fg)
+                                                                    .child(compact_model_row_name(
+                                                                        &row.model_label,
+                                                                    )),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_shrink_0()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_size(ui_px(11.))
+                                                                    .font_weight(
+                                                                        gpui::FontWeight::SEMIBOLD,
+                                                                    )
+                                                                    .text_color(fg)
+                                                                    .child(fmt_tokens(
+                                                                        row.total_tokens,
+                                                                    )),
+                                                            )
+                                                            .child(if row.is_free {
+                                                                menu_pill_badge(
+                                                                    "$0", true, true, is_dark, fg,
+                                                                    muted,
+                                                                )
+                                                                .into_any_element()
+                                                            } else {
+                                                                menu_pill_badge(
+                                                                    format!("~${:.2}", row.api_usd),
+                                                                    false,
+                                                                    false,
+                                                                    is_dark,
+                                                                    fg,
+                                                                    muted,
+                                                                )
+                                                                .into_any_element()
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(ui_px(4.))
+                                                    .rounded_full()
+                                                    .overflow_hidden()
+                                                    .bg(bar_track)
+                                                    .child(
+                                                        div()
+                                                            .h_full()
+                                                            .w(gpui::relative(
+                                                                (row.share_pct / 100.0)
+                                                                    .clamp(0.0, 1.0),
+                                                            ))
+                                                            .rounded_full()
+                                                            .bg(bar_col),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .text_size(ui_px(10.))
+                                                    .text_color(muted)
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .child(detail_line),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .child(format!(
+                                                                "{:.0}%",
+                                                                row.share_pct
+                                                            )),
+                                                    ),
+                                            )
+                                    },
+                                )),
+                        )
+                    }),
+            )
     }
 
     pub(in crate::app) fn render_benchmarks_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -603,6 +1116,7 @@ impl AgentCockpitApp {
         let card_bg = cx.theme().sidebar;
         let track_bg = cx.theme().background;
         let border = cx.theme().border;
+        let lang = self.ui_language;
 
         v_flex()
             .gap_3p5()
@@ -614,10 +1128,11 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(crate::i18n::t("Value by task, subagent comparisons and measured speed and accuracy.", "Ranking de valor por tarea, matriz de subagentes y pruebas reales de velocidad y precisión.")),
+                        div().text_xs().text_color(muted).child(crate::i18n::tr(
+                            lang,
+                            "Value by task, subagent comparisons and measured speed and accuracy.",
+                            "Ranking de valor por tarea, matriz de subagentes y pruebas reales de velocidad y precisión.",
+                        )),
                     )
                     .child(
                         h_flex()
@@ -627,7 +1142,11 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Zap)
-                                    .label(crate::i18n::t("Usage and limits", "Usos y límites"))
+                                    .label(crate::i18n::tr(
+                                        lang,
+                                        "Usage and limits",
+                                        "Usos y límites",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Usage);
                                         cx.notify();
@@ -638,7 +1157,11 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::Sparkles)
-                                    .label(crate::i18n::t("Blind A/B comparison", "Comparativa A/B ciega"))
+                                    .label(crate::i18n::tr(
+                                        lang,
+                                        "Blind A/B comparison",
+                                        "Comparativa A/B ciega",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::BlindCompare);
                                         cx.notify();
@@ -670,5 +1193,4 @@ impl AgentCockpitApp {
                 )
             })
     }
-
 }

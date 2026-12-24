@@ -388,7 +388,11 @@ jobs:
             test -s "$asset"
           done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
+          # The website's "What's new" card shows these bullets.
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_REF_NAME" \
+            -H 'Accept: application/vnd.github.raw' \
+            | awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Cockpit $GITHUB_REF_NAME" --generate-notes \
+            --title "Cockpit $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
             "${assets[@]}" SHA256SUMS.txt
           echo 'Published release with all six verified assets (including signed Cockpit-android.apk) and SHA256SUMS.txt.' >> "$GITHUB_STEP_SUMMARY"

@@ -76,7 +76,8 @@ pub fn math_music_context_hint(_working_dir: &Path, prompt: &str) -> Option<Stri
         "soundfont", "pedalboard", "matchering", "dawdreamer", "librosa", "basic pitch",
         "espectrograma", "piano roll", "piano-roll", "lilypond", "partitura", "faust", "csound",
         "dsp", "vst3", "reaper", "fl studio", "ableton", "suno", "supercollider", "contrapunto",
-        "microtonal", "lufs", "mastering", "humaniz", "acorde", "melodía", "melodia",
+        "microtonal", "lufs", "mastering", "humaniz", "acorde musical", "progresión de acordes",
+        "progresion de acordes", "melodía", "melodia",
     ]
     .iter()
     .any(|kw| p.contains(kw));
@@ -94,4 +95,35 @@ pub fn math_music_context_hint(_working_dir: &Path, prompt: &str) -> Option<Stri
          1-click MCP bridges: `lean-lsp-mcp`, `reaper-mcp`, `fl-studio-mcp`, `ableton-mcp`, `suno-mcp`, `supercollider-mcp`.]"
             .to_string(),
     )
+}
+
+#[cfg(test)]
+mod playbook_tests {
+    use super::*;
+
+    #[test]
+    fn spanish_acorde_non_musical_does_not_trigger_math_music_lab() {
+        let cwd = Path::new(".");
+        for plain in [
+            "Ajusta el diseño acorde a las reglas del proyecto",
+            "Haz el refactor acorde con el plan acordado",
+            "Revisa los permisos acorde al perfil actual",
+        ] {
+            assert!(
+                math_music_context_hint(cwd, plain).is_none(),
+                "false positive on: {plain}"
+            );
+        }
+        for musical in [
+            "Analiza este acorde musical en C mayor",
+            "Genera una progresión de acordes en Re menor",
+            "Crea una progresion de acordes jazz",
+        ] {
+            assert!(
+                math_music_context_hint(cwd, musical)
+                    .is_some_and(|h| h.contains("[Math-Music-Lab-Ready")),
+                "expected musical trigger on: {musical}"
+            );
+        }
+    }
 }

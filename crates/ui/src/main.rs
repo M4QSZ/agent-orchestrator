@@ -220,6 +220,13 @@ fn main() {
         OrchestratorRuntime::start().expect("Failed to start Tokio orchestrator runtime");
     let handle = runtime.handle();
 
+    // Prefetch persisted workspace state off the main thread while GPUI initializes
+    // the GPU context, fonts, and native menus so startup stays fast and safe.
+    let prefetched_ws = std::thread::Builder::new()
+        .name("cockpit-ws-load".into())
+        .spawn(orchestrator_runtime::workspace_state::load_workspace_state)
+        .ok();
+
     let app = gpui_kit::application()
         .with_assets(CockpitAssets)
         .with_quit_mode(if cfg!(target_os = "macos") {
@@ -251,7 +258,9 @@ fn main() {
                     size(px(w), px(h))
                 })
                 .unwrap_or_else(|| size(px(1280.), px(820.)));
-            let saved_ws = orchestrator_runtime::workspace_state::load_workspace_state();
+            let saved_ws = prefetched_ws
+                .and_then(|jh| jh.join().ok())
+                .unwrap_or_else(orchestrator_runtime::workspace_state::load_workspace_state);
             let bounds = saved_ws
                 .as_ref()
                 .and_then(|ws| ws.window_bounds)
@@ -335,6 +344,7 @@ fn main() {
                             this.workspace_saved_for_exit = true;
                         }
                         this.release_runtime_resources_on_exit();
+                        this.install_staged_update_on_exit();
                     });
                     orchestrator_runtime::system_audio::stop();
                     orchestrator_runtime::resource_guard::reap_all_active_agent_groups();

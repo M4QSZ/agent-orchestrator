@@ -88,7 +88,7 @@ impl ThinkingLoopGuard {
                 return self.last_reason.as_deref();
             }
         }
-        if self.chars_since_tool >= 18_000 {
+        if self.chars_since_tool >= 48_000 {
             self.last_reason = Some(format!(
                 "Thinking Loop-Breaker: {} chars de razonamiento continuo sin llamadas a herramientas.",
                 self.chars_since_tool
@@ -99,7 +99,7 @@ impl ThinkingLoopGuard {
     }
 }
 
-/// Guardia de escalado rápido cuando la misma herramienta falla 2 veces seguidas con igual error.
+/// Guardia de escalado rápido cuando la misma herramienta falla 4 veces seguidas con igual error.
 #[derive(Debug, Default)]
 pub struct ConsecutiveFailGuard {
     last_key: Option<(String, u64)>,
@@ -116,7 +116,7 @@ impl ConsecutiveFailGuard {
         self.streak = 0;
     }
 
-    /// Devuelve `Some(motivo)` al repetir 2 veces consecutivas el mismo fallo normalizado.
+    /// Devuelve `Some(motivo)` al repetir 4 veces consecutivas el mismo fallo normalizado.
     pub fn record_failure(&mut self, tool: &str, message: &str) -> Option<String> {
         let sig = fnv1a64(normalize_error_signature(message).as_bytes());
         let key = (tool.to_string(), sig);
@@ -126,7 +126,7 @@ impl ConsecutiveFailGuard {
             self.last_key = Some(key);
             self.streak = 1;
         }
-        if self.streak >= 2 {
+        if self.streak >= 4 {
             let preview: String = message
                 .split_whitespace()
                 .collect::<Vec<_>>()

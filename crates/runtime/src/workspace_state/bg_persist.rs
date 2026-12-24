@@ -2,31 +2,13 @@
 
 use crate::skills::app_data_dir;
 
-use super::io::{compact_state_for_disk, fnv1a_64, hash_turns, save_composer_draft};
-use super::split_store::save_split_with_edit;
+use super::io::{
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, compact_state_for_disk, fnv1a_64, hash_turns,
+    hash_workspace_state_with_turn_hashes, save_composer_draft,
+};
+use super::split_store::save_split_precompacted;
+use super::sqlite_store::PersistentWorkspaceDb;
 use super::types::SavedWorkspaceState;
-
-struct Fnv1aWriter(u64);
-
-impl std::io::Write for Fnv1aWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        for &b in buf {
-            self.0 ^= b as u64;
-            self.0 = self.0.wrapping_mul(0x100000001b3);
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn hash_workspace_state(state: &SavedWorkspaceState) -> u64 {
-    let mut hasher = Fnv1aWriter(0xcbf29ce484222325);
-    let _ = serde_json::to_writer(&mut hasher, state);
-    hasher.0
-}
 
 enum BgPersistJob {
     Draft(String),
@@ -47,6 +29,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                 let mut last_draft_hash: Option<u64> = None;
                 let mut thread_turn_cache: std::collections::HashMap<String, (usize, u64)> =
                     std::collections::HashMap::new();
+                let mut persistent_db = PersistentWorkspaceDb::new();
                 let mut last_index_hash: Option<u64> = None;
                 let mut last_durable_flush = std::time::Instant::now();
                 let mut last_peer_mirror = std::time::Instant::now()
@@ -148,19 +131,26 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         }
                         let _ = crate::app_settings::save_snapshot(&s);
                     }
-                    if let Some(w) = latest_ws {
-                        let state_hash = hash_workspace_state(&w);
+                    if let Some(mut w) = latest_ws {
+                        // Compactar una sola vez en sitio antes de calcular hashes, SQLite,
+                        // espejo dividido JSONL y replicación a pares (0 clones de estado).
+                        compact_state_for_disk(&mut w);
+                        let turn_hashes: Vec<u64> =
+                            w.threads.iter().map(|t| hash_turns(&t.turns)).collect();
+                        let state_hash = hash_workspace_state_with_turn_hashes(&w, &turn_hashes);
                         if edit.is_none() && !flush_durable && last_index_hash == Some(state_hash) {
                             continue;
                         }
                         let durable = flush_durable
                             || edit.is_some()
                             || last_durable_flush.elapsed() >= std::time::Duration::from_secs(30);
-                        let result = save_split_with_edit(
+                        let result = save_split_precompacted(
                             &app_data_dir(),
                             &w,
+                            &turn_hashes,
                             durable,
                             Some(&mut thread_turn_cache),
+                            Some(&mut persistent_db),
                             edit.as_ref().map(|(id, _)| id.as_str()),
                         );
                         if durable {
@@ -176,13 +166,11 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             let _ = ack.send(());
                         }
 
-                        // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s).
-                        let mirror_hash = w
-                            .threads
-                            .iter()
-                            .fold(0xcbf29ce484222325u64, |acc, t| {
-                                acc.wrapping_mul(0x100000001b3) ^ hash_turns(&t.turns)
-                            });
+                        // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s),
+                        // reutilizando `turn_hashes` y moviendo `w.threads` ya compactados sin clonar.
+                        let mirror_hash = turn_hashes.iter().fold(FNV1A_OFFSET_BASIS, |acc, &th| {
+                            acc.wrapping_mul(FNV1A_PRIME) ^ th
+                        });
                         if last_mirror_hash != Some(mirror_hash)
                             && last_peer_mirror.elapsed() >= std::time::Duration::from_secs(30)
                         {
@@ -190,13 +178,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             if !peers.is_empty() {
                                 last_mirror_hash = Some(mirror_hash);
                                 last_peer_mirror = std::time::Instant::now();
-                                let mut snap_threads = w.threads.clone();
-                                let mut tmp_ws = SavedWorkspaceState {
-                                    threads: std::mem::take(&mut snap_threads),
-                                    ..Default::default()
-                                };
-                                compact_state_for_disk(&mut tmp_ws);
-                                let payload_threads = tmp_ws.threads;
+                                let payload_threads = w.threads;
                                 let _ = std::thread::Builder::new()
                                     .name("cockpit-peer-mirror".into())
                                     .spawn(move || {

@@ -105,23 +105,43 @@ impl TaskPlan {
 
     /// Parsea entradas de herramientas de tareas de Claude (`TodoWrite`, `TaskCreate`, `TaskUpdate`),
     /// Codex (`update_plan`), OpenCode (`todowrite`), Antigravity (`update_steps`, `task_boundary`)
-    /// y Cockpit MCP (`cockpit_tasks`, `call_mcp_tool`). Devuelve `(plan, replace)`.
+    /// y Cockpit MCP (`cockpit_tasks`, `call_mcp_tool`, `cockpit_execute`, `cockpit_batch`).
+    /// Devuelve `(plan, replace)`.
     pub fn from_tool_input(tool_name: &str, input: &serde_json::Value) -> Option<(Self, bool)> {
         let lower = tool_name.trim().to_ascii_lowercase();
         let after_colon = lower.rsplit(':').next().unwrap_or(&lower);
-        let short = after_colon.rsplit("__").next().unwrap_or(after_colon);
-        if short == "call_mcp_tool" {
-            let inner_name = input
-                .get("ToolName")
-                .or_else(|| input.get("tool_name"))
-                .or_else(|| input.get("name"))
-                .and_then(|v| v.as_str())?;
-            let inner_args = input
-                .get("Arguments")
-                .or_else(|| input.get("arguments"))
-                .or_else(|| input.get("input"))?;
-            return Self::from_tool_input(inner_name, inner_args);
+        let after_dunder = after_colon.rsplit("__").next().unwrap_or(after_colon);
+        let short = after_dunder.rsplit('/').next().unwrap_or(after_dunder);
+        if matches!(short, "call_mcp_tool" | "cockpit_execute" | "cockpit_batch") {
+            let mut acc: Option<(Self, bool)> = None;
+            for (inner_name, inner_args) in
+                super::stream_helpers::unwrap_mcp_tool_invocations(tool_name, input)
+            {
+                if let Some((plan, replace)) = Self::from_tool_input_direct(&inner_name, &inner_args)
+                {
+                    match &mut acc {
+                        None => acc = Some((plan, replace)),
+                        Some((existing, existing_replace)) => {
+                            if replace {
+                                *existing = plan;
+                                *existing_replace = true;
+                            } else {
+                                existing.merge_update(plan, false);
+                            }
+                        }
+                    }
+                }
+            }
+            return acc;
         }
+        Self::from_tool_input_direct(tool_name, input)
+    }
+
+    fn from_tool_input_direct(tool_name: &str, input: &serde_json::Value) -> Option<(Self, bool)> {
+        let lower = tool_name.trim().to_ascii_lowercase();
+        let after_colon = lower.rsplit(':').next().unwrap_or(&lower);
+        let after_dunder = after_colon.rsplit("__").next().unwrap_or(after_colon);
+        let short = after_dunder.rsplit('/').next().unwrap_or(after_dunder);
         let normalized = if short.ends_with("cockpit_tasks") {
             "cockpit_tasks"
         } else if short.ends_with("update_steps") {

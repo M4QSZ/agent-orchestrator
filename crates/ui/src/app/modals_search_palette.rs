@@ -282,6 +282,7 @@ impl AgentCockpitApp {
             ForkLatest,
             OpenUsage,
             OpenBenchmarks,
+            OpenBlindCompare,
             OpenModels,
             OpenBridges,
             OpenBugs,
@@ -341,8 +342,13 @@ impl AgentCockpitApp {
                 PaletteCmd::OpenBenchmarks,
             ),
             (
-                crate::i18n::t("Models & Real Comparison", "Modelos y Comparativa Real"),
-                crate::i18n::t("Manage models, presets, and benchmarks", "Gestionar modelos, presets y benchmarks"),
+                crate::i18n::t("Blind A/B comparison", "Comparativa A/B ciega"),
+                crate::i18n::t("Compare 2 connected models side-by-side without revealing identities", "Compara 2 modelos conectados en paralelo sin revelar identidades"),
+                PaletteCmd::OpenBlindCompare,
+            ),
+            (
+                crate::i18n::t("Custom Models & Sync", "Modelos personalizados y sincronización"),
+                crate::i18n::t("Add custom models, configure routes, and sync discovered catalogs", "Añadir modelos personalizados, configurar rutas y sincronizar catálogos"),
                 PaletteCmd::OpenModels,
             ),
             (
@@ -434,6 +440,7 @@ impl AgentCockpitApp {
                             }
                             PaletteCmd::OpenUsage => this.active_modal = Some(ActiveModal::Usage),
                             PaletteCmd::OpenBenchmarks => this.active_modal = Some(ActiveModal::Benchmarks),
+                            PaletteCmd::OpenBlindCompare => this.open_blind_compare_modal("", window, cx),
                             PaletteCmd::OpenModels => this.active_modal = Some(ActiveModal::Models),
                             PaletteCmd::OpenBridges => this.active_modal = Some(ActiveModal::Bridges),
                             PaletteCmd::OpenBugs => this.open_bug_detector(cx),

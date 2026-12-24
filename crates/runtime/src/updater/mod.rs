@@ -22,7 +22,7 @@ pub use ota::{
     ExecutableStamp, StagedRelease, auto_update_enabled, capture_running_exe_stamp,
     download_and_stage_release, is_packaged_install, probe_running_exe_change,
     run_apply_release_update_cli, set_auto_update_enabled, spawn_relaunch_current_app,
-    spawn_release_update_installer,
+    spawn_release_update_installer, spawn_release_update_installer_on_exit,
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
 pub use self_update::{

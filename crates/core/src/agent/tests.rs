@@ -458,3 +458,134 @@ fn agy_preserves_inline_backtick_system_message_and_normal_text() {
         "Antes\nDespues"
     );
 }
+
+#[test]
+fn unwraps_call_mcp_tool_cockpit_execute_and_batch_for_tasks_files_and_subagents() {
+    let id = AgentId::new();
+    let now = Utc::now();
+
+    // 1. AGY call_mcp_tool -> cockpit_execute (flat {tool, args}) -> cockpit_tasks & fs_patch
+    let flat_tasks = serde_json::json!({
+        "ServerName": "cockpit",
+        "ToolName": "cockpit_execute",
+        "Arguments": {
+            "tool": "cockpit_tasks",
+            "args": {
+                "action": "set",
+                "title": "Wave 1",
+                "tasks": [
+                    {"id": "1", "title": "Parse Code Mode", "status": "in_progress"},
+                    {"id": "2", "title": "Verify", "status": "pending"}
+                ]
+            }
+        }
+    });
+    let (plan, replace) = TaskPlan::from_tool_input("call_mcp_tool", &flat_tasks).unwrap();
+    assert!(replace);
+    assert_eq!(plan.leaf_counts(), (0, 2));
+    assert_eq!(plan.active_task_label().as_deref(), Some("Parse Code Mode"));
+
+    // 2. AGY call_mcp_tool -> cockpit_execute (ops:[...]) -> fs_read_range + fs_patch + cockpit_tasks
+    let ops_step = serde_json::json!({
+        "event": "step_update",
+        "step_update": {
+            "step_index": 12,
+            "state": "ACTIVE",
+            "step_type": "tool",
+            "tool_name": "call_mcp_tool",
+            "tool_info": {
+                "name": "call_mcp_tool",
+                "parameters": {
+                    "ServerName": "cockpit",
+                    "ToolName": "cockpit_execute",
+                    "Arguments": {
+                        "ops": [
+                            {"tool": "fs_read_range", "args": {"path": "crates/core/src/lib.rs"}},
+                            {"tool": "fs_patch", "args": {"path": "crates/core/src/agent/stream_helpers.rs", "target": "old", "replacement": "new"}},
+                            {"tool": "cockpit_tasks", "args": {"action": "complete", "id": "1", "title": "Parse Code Mode"}}
+                        ]
+                    }
+                }
+            }
+        }
+    })
+    .to_string();
+    let mut st = StreamParseState::default();
+    let agy_evs = parse_stream_json_line_with_state(id, AgentKind::Antigravity, &ops_step, now, &mut st)
+        .unwrap();
+    assert!(agy_evs.iter().any(|e| matches!(
+        e,
+        AgentEvent::FileTouched { path, modified: true, snippet: Some(sn), .. }
+            if path == "crates/core/src/agent/stream_helpers.rs" && sn.contains("- old") && sn.contains("+ new")
+    )));
+    assert!(agy_evs.iter().any(|e| matches!(
+        e,
+        AgentEvent::TaskPlanUpdated { plan, replace: false, .. }
+            if plan.leaf_counts() == (1, 1)
+    )));
+
+    // 3. Codex mcp_tool_call -> cockpit_execute -> cockpit_delegate_agent (subagent summary) & cockpit_batch
+    let codex_sub = serde_json::json!({
+        "type": "item.completed",
+        "item": {
+            "type": "mcp_tool_call",
+            "server": "cockpit",
+            "tool": "cockpit_execute",
+            "arguments": {
+                "tool": "cockpit_delegate_agent",
+                "args": {"role": "Verifier", "model": "gpt-6.2-sol", "task": "Run tests"}
+            },
+            "status": "completed"
+        }
+    })
+    .to_string();
+    let codex_evs = parse_stream_json_line(id, AgentKind::CodexCli, &codex_sub, now).unwrap();
+    assert!(codex_evs.iter().any(|e| matches!(
+        e,
+        AgentEvent::ToolActivity { tool_name, summary, .. }
+            if tool_name == "Subagente" && summary.contains("Verifier (gpt-6.2-sol)")
+    )));
+
+    let batch_patch = serde_json::json!({
+        "steps": [
+            {"tool": "fs_patch", "args": {"path": "crates/runtime/src/lib.rs", "target": "a", "replacement": "b"}},
+            {"tool": "cockpit_tasks", "args": {"action": "set", "tasks": [{"id": "1", "title": "Batch task", "status": "completed"}]}}
+        ]
+    });
+    let (bp, brep) = TaskPlan::from_tool_input("mcp__cockpit__cockpit_batch", &batch_patch).unwrap();
+    assert!(brep);
+    assert_eq!(bp.leaf_counts(), (1, 1));
+    let codex_batch = serde_json::json!({
+        "type": "item.completed",
+        "item": {
+            "type": "mcp_tool_call",
+            "server": "cockpit",
+            "tool": "cockpit_batch",
+            "arguments": batch_patch,
+            "status": "completed"
+        }
+    })
+    .to_string();
+    let batch_evs = parse_stream_json_line(id, AgentKind::CodexCli, &codex_batch, now).unwrap();
+    assert!(batch_evs.iter().any(|e| matches!(
+        e,
+        AgentEvent::FileTouched { path, modified: true, .. } if path == "crates/runtime/src/lib.rs"
+    )));
+}
+
+#[test]
+fn codex_recoverable_warnings_stay_active_without_emitting_terminal_error() {
+    let id = AgentId::new();
+    for line in [
+        r#"{"type":"error","message":"Retrying request in 2s","will_retry":true}"#,
+        r#"{"type":"error","error":{"message":"Transient upstream glitch","recoverable":true}}"#,
+        r#"{"type":"error","message":"Warning: MCP server slack unavailable; continuing"}"#,
+        r#"{"type":"error","message":"Rate limit hit, waiting 3s before retry"}"#,
+    ] {
+        let evs = parse_stream_json_line(id, AgentKind::CodexCli, line, Utc::now()).unwrap();
+        assert!(
+            matches!(evs.as_slice(), [AgentEvent::StatusChanged { status, .. }] if status.is_active()),
+            "expected recoverable StatusChanged for {line}, got {evs:?}"
+        );
+    }
+}

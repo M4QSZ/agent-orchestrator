@@ -13,13 +13,13 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::ptr::{null, null_mut};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use super::cursor_render::{
     CURSOR_CANVAS_LOGICAL, CURSOR_HOTSPOT_LOGICAL, CursorFlight, CursorRenderParams, PixelFormat,
     render_cursor_bitmap, render_target_highlight_bitmap,
 };
-use super::state::{IDLE_TIMEOUT_MS, abort_pc_control, load_state, now_ms};
+use super::state::{PcControlState, abort_pc_control, load_state_cached, now_ms};
 
 const RTLD_LAZY: c_int = 1;
 const TRUE_COLOR: c_int = 4;
@@ -365,6 +365,9 @@ impl X11Context {
     }
 
     fn hide_all(&mut self) {
+        if !self.cursor_mapped && !self.target_mapped {
+            return;
+        }
         unsafe {
             if self.cursor_mapped && self.cursor_win != 0 {
                 (self.api.x_unmap_window)(self.display, self.cursor_win);
@@ -414,6 +417,7 @@ struct LinuxOverlayState {
     cursor_buf: Vec<u8>,
     target_buf: Vec<u8>,
     esc_was_down: bool,
+    cached_state: Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
 }
 
 impl Default for LinuxOverlayState {
@@ -428,6 +432,7 @@ impl Default for LinuxOverlayState {
             cursor_buf: Vec::new(),
             target_buf: Vec::new(),
             esc_was_down: false,
+            cached_state: None,
         }
     }
 }
@@ -446,14 +451,15 @@ thread_local! {
 }
 
 /// Synchronizes Cockpit's native Linux click-through Dive In Mode overlay on the UI thread.
-/// Returns `true` while active (~30fps) and `false` when idle (~180ms, ~0% CPU).
+/// Returns `true` while visibly active (~30fps) and `false` once idle so the background poller
+/// stays off the main thread.
 pub fn sync_linux_overlay_on_main_thread() -> bool {
-    let st = load_state();
     let now = now_ms();
-    let is_live = st.active && !st.aborted && (now.saturating_sub(st.updated_at_ms) <= IDLE_TIMEOUT_MS);
 
     LINUX_OVERLAY.with(|cell| {
         let mut ov = cell.borrow_mut();
+        let st = load_state_cached(&mut ov.cached_state);
+        let is_live = st.is_live_at(now);
 
         if !is_live {
             ov.esc_was_down = false;

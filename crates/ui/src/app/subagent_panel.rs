@@ -319,7 +319,8 @@ impl AgentCockpitApp {
                 .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.set_active_subagent_view(None);
-                    this.right_panel_menu_open = true;
+                    this.set_right_panel_mode(state::RightPanelMode::Menu);
+                    this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
                     cx.notify();
                 }))
         };

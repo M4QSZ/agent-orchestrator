@@ -1,6 +1,9 @@
 //! Ciclo de vida de sesiones activas (`active_sessions/*.json`), heartbeats y detección de conflictos.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Condvar, LazyLock, Mutex, Once};
+use std::time::{Duration, Instant};
 
 use orchestrator_core::{AgentEvent, AgentLaunchSpec};
 
@@ -8,6 +11,110 @@ use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
 use super::ActiveSession;
 use super::leases::release_all_locks_for_thread;
+
+const SESSION_FLUSH_DEBOUNCE: Duration = Duration::from_millis(2_500);
+
+struct LiveSessionEntry {
+    session: ActiveSession,
+    dirty: bool,
+    last_flushed: Instant,
+}
+
+static LIVE_SESSIONS: LazyLock<Mutex<HashMap<String, LiveSessionEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static FLUSHER_SIGNAL: LazyLock<(Mutex<bool>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(false), Condvar::new()));
+static FLUSHER_STARTED: Once = Once::new();
+
+fn ensure_flusher_started() {
+    FLUSHER_STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("cockpit-session-flusher".into())
+            .spawn(session_flusher_loop);
+    });
+}
+
+fn notify_flusher() {
+    ensure_flusher_started();
+    let (lock, cvar) = &*FLUSHER_SIGNAL;
+    if let Ok(mut pending) = lock.lock() {
+        *pending = true;
+        cvar.notify_one();
+    }
+}
+
+fn session_flusher_loop() {
+    let (lock, cvar) = &*FLUSHER_SIGNAL;
+    loop {
+        let wait_for = next_dirty_flush_delay(SESSION_FLUSH_DEBOUNCE);
+        match wait_for {
+            None => {
+                // Zero idle CPU when no live session has dirty state.
+                let Ok(mut pending) = lock.lock() else {
+                    return;
+                };
+                while !*pending {
+                    pending = match cvar.wait(pending) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+                *pending = false;
+            }
+            Some(delay) if !delay.is_zero() => {
+                let Ok(mut pending) = lock.lock() else {
+                    return;
+                };
+                *pending = false;
+                let _ = cvar.wait_timeout(pending, delay);
+            }
+            Some(_) => {
+                flush_dirty_sessions_with_min_age(SESSION_FLUSH_DEBOUNCE);
+            }
+        }
+    }
+}
+
+fn next_dirty_flush_delay(debounce: Duration) -> Option<Duration> {
+    let map = LIVE_SESSIONS.lock().ok()?;
+    let mut min_wait: Option<Duration> = None;
+    for entry in map.values() {
+        if !entry.dirty {
+            continue;
+        }
+        let rem = debounce.saturating_sub(entry.last_flushed.elapsed());
+        min_wait = Some(match min_wait {
+            Some(cur) => cur.min(rem),
+            None => rem,
+        });
+    }
+    min_wait
+}
+
+/// Flushes all in-memory dirty sessions whose last flush was at least `min_age` ago.
+/// Returns the number of session files written to disk.
+fn flush_dirty_sessions_with_min_age(min_age: Duration) -> usize {
+    let to_write: Vec<ActiveSession> = {
+        let Ok(mut map) = LIVE_SESSIONS.lock() else {
+            return 0;
+        };
+        let now = Instant::now();
+        let mut batch = Vec::new();
+        for entry in map.values_mut() {
+            if entry.dirty && now.saturating_duration_since(entry.last_flushed) >= min_age {
+                entry.dirty = false;
+                entry.last_flushed = now;
+                batch.push(entry.session.clone());
+            }
+        }
+        batch
+    };
+    let count = to_write.len();
+    for sess in to_write {
+        save(&sess);
+    }
+    count
+}
 
 /// Limpia prefijos internos de delegación (`[Solo lectura · ...]`, `TAREA:`, etc.)
 /// para mostrar el objetivo real del subagente en la interfaz.
@@ -82,7 +189,7 @@ pub fn begin_with_pid(spec: &AgentLaunchSpec, pid: u32) {
             .or_else(|| std::env::var(key).ok())
     };
     let now = chrono::Utc::now().timestamp();
-    save(&ActiveSession {
+    let session = ActiveSession {
         run_id: spec.id.to_string(),
         thread_id: env("COCKPIT_THREAD_ID").unwrap_or_default(),
         parent_run: env("COCKPIT_PARENT_RUN"),
@@ -100,32 +207,83 @@ pub fn begin_with_pid(spec: &AgentLaunchSpec, pid: u32) {
         input_tokens: 0,
         output_tokens: 0,
         result_preview: None,
-    });
+    };
+    if let Ok(mut map) = LIVE_SESSIONS.lock() {
+        map.insert(
+            session.run_id.clone(),
+            LiveSessionEntry {
+                session: session.clone(),
+                dirty: false,
+                last_flushed: Instant::now(),
+            },
+        );
+    }
+    save(&session);
 }
 
-/// Actualiza el timestamp de actividad (`heartbeat_at`) de una sesión en curso.
+/// Actualiza el timestamp de actividad (`heartbeat_at`) de una sesión en curso sin I/O en disco.
 pub fn heartbeat(id: &str) {
-    if let Some(mut session) = read(id) {
-        session.heartbeat_at = chrono::Utc::now().timestamp();
-        save(&session);
+    let now = chrono::Utc::now().timestamp();
+    let updated = if let Ok(mut map) = LIVE_SESSIONS.lock() {
+        if let Some(entry) = map.get_mut(id) {
+            entry.session.heartbeat_at = now;
+            entry.dirty = true;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if updated {
+        notify_flusher();
     }
 }
 
 fn read(id: &str) -> Option<ActiveSession> {
+    if let Ok(map) = LIVE_SESSIONS.lock()
+        && let Some(entry) = map.get(id)
+    {
+        return Some(entry.session.clone());
+    }
     read_file(&session_path(id))
 }
 
-/// Obtiene el registro persistido de una sesión por `id`.
+/// Obtiene el registro persistido (o vivo en memoria) de una sesión por `id`.
 pub fn session(id: &str) -> Option<ActiveSession> {
     read(id)
 }
 
 /// Registra que la sesión `run_id` leyó o modificó `file`.
 pub fn record_file_touch(run_id: &str, file: &Path, modified: bool) {
-    let Some(mut session) = read(run_id) else {
+    let now = chrono::Utc::now().timestamp();
+    let updated_in_mem = if let Ok(mut map) = LIVE_SESSIONS.lock() {
+        if let Some(entry) = map.get_mut(run_id) {
+            entry.session.heartbeat_at = now;
+            let target = normalize_lexical(&entry.session.working_dir.join(file));
+            if !entry.session.active_files.contains(&target) {
+                entry.session.active_files.push(target.clone());
+            }
+            if modified && !entry.session.modified_files.contains(&target) {
+                entry.session.modified_files.push(target);
+            }
+            entry.dirty = true;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if updated_in_mem {
+        notify_flusher();
+        return;
+    }
+    // Cross-process fallback (e.g. MCP child recording file touch for parent's run_id).
+    let Some(mut session) = read_file(&session_path(run_id)) else {
         return;
     };
-    session.heartbeat_at = chrono::Utc::now().timestamp();
+    session.heartbeat_at = now;
     let target = normalized(&session.working_dir.join(file));
     if !session.active_files.contains(&target) {
         session.active_files.push(target.clone());
@@ -149,22 +307,39 @@ fn read_file(file: &Path) -> Option<ActiveSession> {
     None
 }
 
-/// Lista todas las sesiones almacenadas en `active_sessions/`.
+fn overlay_live_sessions(disk: Vec<ActiveSession>) -> Vec<ActiveSession> {
+    let live_snapshot: Vec<ActiveSession> = LIVE_SESSIONS
+        .lock()
+        .map(|map| map.values().map(|e| e.session.clone()).collect())
+        .unwrap_or_default();
+    if live_snapshot.is_empty() {
+        return disk;
+    }
+    let mut by_id: HashMap<String, ActiveSession> =
+        disk.into_iter().map(|s| (s.run_id.clone(), s)).collect();
+    for s in live_snapshot {
+        by_id.insert(s.run_id.clone(), s);
+    }
+    by_id.into_values().collect()
+}
+
+/// Lista todas las sesiones almacenadas en `active_sessions/` y en memoria.
 pub fn sessions() -> Vec<ActiveSession> {
-    std::fs::read_dir(app_data_dir().join("active_sessions"))
+    let disk: Vec<ActiveSession> = std::fs::read_dir(app_data_dir().join("active_sessions"))
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| read_file(&e.path()))
-        .collect()
+        .collect();
+    overlay_live_sessions(disk)
 }
 
 /// Ruta rápida para polling de UI: omite archivos antiguos por `mtime` antes de leer JSON.
 pub fn recent_delegated_sessions(max_age_secs: u64) -> Vec<ActiveSession> {
     let cutoff = std::time::SystemTime::now()
         .checked_sub(std::time::Duration::from_secs(max_age_secs));
-    std::fs::read_dir(app_data_dir().join("active_sessions"))
+    let disk: Vec<ActiveSession> = std::fs::read_dir(app_data_dir().join("active_sessions"))
         .into_iter()
         .flatten()
         .flatten()
@@ -177,6 +352,9 @@ pub fn recent_delegated_sessions(max_age_secs: u64) -> Vec<ActiveSession> {
                 .unwrap_or(true)
         })
         .filter_map(|e| read_file(&e.path()))
+        .collect();
+    overlay_live_sessions(disk)
+        .into_iter()
         .filter(|s| s.parent_run.is_some())
         .collect()
 }
@@ -209,7 +387,7 @@ pub fn prune_stale_sessions(max_age_secs: u64) {
 pub fn active_sessions() -> Vec<ActiveSession> {
     let now = chrono::Utc::now().timestamp();
     let cutoff = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(120));
-    std::fs::read_dir(app_data_dir().join("active_sessions"))
+    let disk: Vec<ActiveSession> = std::fs::read_dir(app_data_dir().join("active_sessions"))
         .into_iter()
         .flatten()
         .flatten()
@@ -222,6 +400,9 @@ pub fn active_sessions() -> Vec<ActiveSession> {
                 .unwrap_or(true)
         })
         .filter_map(|e| read_file(&e.path()))
+        .collect();
+    overlay_live_sessions(disk)
+        .into_iter()
         .filter(|s| s.status == "Trabajando" && now - s.heartbeat_at < 15)
         .collect()
 }
@@ -233,8 +414,14 @@ pub fn finish(id: &str, success: bool) {
 
 /// Marca una sesión como finalizada guardando un resumen opcional del resultado (máx. 600 chars).
 pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
-    if let Some(mut session) = read(id) {
+    let removed = LIVE_SESSIONS
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(id))
+        .map(|entry| entry.session);
+    if let Some(mut session) = removed.or_else(|| read_file(&session_path(id))) {
         let tid = session.thread_id.clone();
+        session.heartbeat_at = chrono::Utc::now().timestamp();
         session.status = if success { "Listo" } else { "Interrumpido" }.into();
         if let Some(p) = preview
             .map(|s| s.trim().to_string())
@@ -250,7 +437,8 @@ pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
     }
 }
 
-/// Actualiza archivos tocados, tokens y actividad reciente a partir de un [`AgentEvent`].
+/// Actualiza archivos tocados, tokens y actividad reciente en memoria (cero I/O en disco y
+/// cero `canonicalize()` en hilos Tokio); un flusher en segundo plano persiste cambios cada ~2.5s.
 pub fn observe(event: &AgentEvent) {
     let (id, change) = match event {
         AgentEvent::FileTouched {
@@ -258,48 +446,116 @@ pub fn observe(event: &AgentEvent) {
             path,
             modified,
             ..
-        } => (agent_id, Some((path, modified))),
+        } => (agent_id, Some((path, *modified))),
         AgentEvent::Usage { agent_id, .. } | AgentEvent::ToolActivity { agent_id, .. } => {
             (agent_id, None)
         }
         _ => return,
     };
-    let Some(mut session) = read(&id.to_string()) else {
-        return;
+    let id_str = id.to_string();
+    let now = chrono::Utc::now().timestamp();
+    let updated = if let Ok(mut map) = LIVE_SESSIONS.lock() {
+        if let Some(entry) = map.get_mut(&id_str) {
+            let session = &mut entry.session;
+            session.heartbeat_at = now;
+            if let Some((file, modified)) = change {
+                let target = normalize_lexical(&session.working_dir.join(file));
+                if !session.active_files.contains(&target) {
+                    session.active_files.push(target.clone());
+                }
+                if modified && !session.modified_files.contains(&target) {
+                    session.modified_files.push(target);
+                }
+            }
+            if let AgentEvent::Usage {
+                input_tokens,
+                output_tokens,
+                ..
+            } = event
+            {
+                session.input_tokens += input_tokens;
+                session.output_tokens += output_tokens;
+            }
+            if let AgentEvent::ToolActivity {
+                tool_name, summary, ..
+            } = event
+            {
+                session
+                    .activity
+                    .push(orchestrator_core::agent::friendly_activity(
+                        tool_name, summary,
+                    ));
+                if session.activity.len() > 10 {
+                    session.activity.remove(0);
+                }
+            }
+            entry.dirty = true;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
     };
-    session.heartbeat_at = chrono::Utc::now().timestamp();
-    if let Some((file, modified)) = change {
-        let file = normalized(&session.working_dir.join(file));
-        if !session.active_files.contains(&file) {
-            session.active_files.push(file.clone());
-        }
-        if *modified && !session.modified_files.contains(&file) {
-            session.modified_files.push(file);
+    if updated {
+        notify_flusher();
+    }
+}
+
+/// Pure lexical path normalization (zero filesystem syscalls / zero `canonicalize()`).
+pub(super) fn normalize_lexical(path: &Path) -> String {
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    let mut has_root = false;
+    let mut prefix_str: Option<String> = None;
+
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => {
+                let raw = p.as_os_str().to_string_lossy().replace('\\', "/");
+                let cleaned = raw
+                    .strip_prefix("//?/")
+                    .or_else(|| raw.strip_prefix("//./"))
+                    .unwrap_or(&raw);
+                prefix_str = Some(cleaned.to_string());
+            }
+            Component::RootDir => {
+                has_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if let Some(last) = stack.last()
+                    && last.to_str() != Some("..")
+                {
+                    stack.pop();
+                } else if !has_root {
+                    stack.push(std::ffi::OsString::from(".."));
+                }
+            }
+            Component::Normal(seg) => {
+                stack.push(seg.to_os_string());
+            }
         }
     }
-    if let AgentEvent::Usage {
-        input_tokens,
-        output_tokens,
-        ..
-    } = event
-    {
-        session.input_tokens += input_tokens;
-        session.output_tokens += output_tokens;
+
+    let mut out = String::new();
+    if let Some(p) = prefix_str {
+        out.push_str(&p);
     }
-    if let AgentEvent::ToolActivity {
-        tool_name, summary, ..
-    } = event
-    {
-        session
-            .activity
-            .push(orchestrator_core::agent::friendly_activity(
-                tool_name, summary,
-            ));
-        if session.activity.len() > 10 {
-            session.activity.remove(0);
+    if has_root {
+        out.push('/');
+    }
+    for (idx, seg) in stack.iter().enumerate() {
+        if idx > 0 {
+            out.push('/');
         }
+        out.push_str(&seg.to_string_lossy());
     }
-    save(&session);
+    let trimmed = out.strip_prefix("//?/").unwrap_or(&out);
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Normaliza rutas para comparación consistente entre Windows, macOS y Linux.
@@ -319,10 +575,14 @@ pub(super) fn normalized(path: &Path) -> String {
 
 /// Comprueba si otro hilo activo ha modificado `file`.
 pub fn conflict(file: &Path, own_thread: &str) -> Option<ActiveSession> {
-    let file = normalized(file);
-    active_sessions()
-        .into_iter()
-        .find(|s| s.thread_id != own_thread && s.modified_files.contains(&file))
+    let file_canon = normalized(file);
+    let file_lex = normalize_lexical(file);
+    active_sessions().into_iter().find(|s| {
+        s.thread_id != own_thread
+            && s.modified_files
+                .iter()
+                .any(|m| m == &file_canon || m == &file_lex)
+    })
 }
 
 /// Formatea un bloque compacto de contexto con otras sesiones paralelas activas.
@@ -368,5 +628,85 @@ pub fn context(own_thread: &str) -> String {
             "[Parallel sessions]\n{}\nAvoid editing locked files. Use fs_patch (enforces TTL locks) and pc_run_command_queued for heavy builds.",
             others.join("\n")
         )
+    }
+}
+
+#[cfg(test)]
+mod in_memory_flush_tests {
+    use super::*;
+
+    #[test]
+    fn active_session_observes_in_memory_debounces_disk_and_flushes_on_finish() {
+        let mut spec = AgentLaunchSpec::new(
+            orchestrator_core::AgentKind::ClaudeCode,
+            "debounce test",
+            std::env::temp_dir(),
+        );
+        let id = spec.id.to_string();
+        spec.env.push(("COCKPIT_THREAD_ID".into(), id.clone()));
+        begin(&spec);
+
+        let disk_path = session_path(&id);
+        let initial_disk = read_file(&disk_path).expect("begin writes initial session");
+        assert_eq!(initial_disk.input_tokens, 0);
+
+        // Observe updates RAM immediately without synchronously rewriting disk.
+        let touched = std::env::temp_dir().join(format!("debounce-file-{id}.rs"));
+        observe(&AgentEvent::Usage {
+            agent_id: spec.id,
+            input_tokens: 1200,
+            output_tokens: 300,
+            cache_tokens: 0,
+            thinking_tokens: 0,
+            cost_usd: None,
+            timestamp: chrono::Utc::now(),
+        });
+        observe(&AgentEvent::FileTouched {
+            agent_id: spec.id,
+            path: touched.to_string_lossy().into(),
+            modified: true,
+            snippet: None,
+            timestamp: chrono::Utc::now(),
+        });
+
+        let in_mem = session(&id).expect("in-memory session must reflect observe immediately");
+        assert_eq!(in_mem.input_tokens, 1200);
+        assert_eq!(in_mem.output_tokens, 300);
+        assert_eq!(in_mem.modified_files.len(), 1);
+        assert!(conflict(&touched, "other-thread").is_some());
+
+        // With a large debounce threshold, our dirty entry must stay in RAM and NOT rewrite disk.
+        let _ = flush_dirty_sessions_with_min_age(Duration::from_secs(60));
+        assert!(
+            LIVE_SESSIONS.lock().unwrap().get(&id).is_some_and(|e| e.dirty),
+            "entry must remain dirty during debounce window"
+        );
+        let still_old = read_file(&disk_path).expect("disk file exists");
+        assert_eq!(still_old.input_tokens, 0, "disk must remain untouched during debounce window");
+
+        // Once debounce elapses (min_age = 0), dirty session flushes to disk and becomes clean.
+        assert!(flush_dirty_sessions_with_min_age(Duration::ZERO) >= 1);
+        assert!(
+            LIVE_SESSIONS.lock().unwrap().get(&id).is_some_and(|e| !e.dirty),
+            "entry must be marked clean after flush"
+        );
+        let after_flush = read_file(&disk_path).expect("flushed disk file");
+        assert_eq!(after_flush.input_tokens, 1200);
+        assert_eq!(after_flush.output_tokens, 300);
+        assert_eq!(after_flush.modified_files.len(), 1);
+
+        // Clean entry must not be rewritten again.
+        let mtime_before = std::fs::metadata(&disk_path).unwrap().modified().unwrap();
+        let _ = flush_dirty_sessions_with_min_age(Duration::ZERO);
+        let mtime_after = std::fs::metadata(&disk_path).unwrap().modified().unwrap();
+        assert_eq!(mtime_before, mtime_after, "clean session must not be rewritten");
+
+        // Finishing flushes final status immediately and unregisters from LIVE_SESSIONS.
+        finish_with_preview(&id, true, Some("all green".into()));
+        assert!(!LIVE_SESSIONS.lock().unwrap().contains_key(&id));
+        let finished = read_file(&disk_path).expect("finished disk file");
+        assert_eq!(finished.status, "Listo");
+        assert_eq!(finished.result_preview.as_deref(), Some("all green"));
+        let _ = std::fs::remove_file(disk_path);
     }
 }

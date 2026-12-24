@@ -36,6 +36,84 @@ impl AgentCockpitApp {
         let seg_active_bg = pal.pill_active_bg;
         let seg_hover_bg = pal.row_hover;
 
+        let (status_pill_text, status_pill_active, status_pill_green, status_dot_col) =
+            match telemetry.auth_state.as_ref() {
+                Some(accounts::AuthState::TokenNeedsRefresh { .. }) => (
+                    crate::i18n::t("Auto-refresh on next turn", "Token se renovará al usar"),
+                    true,
+                    true,
+                    theme_pal.warn,
+                ),
+                Some(accounts::AuthState::ProbeError {
+                    transient: true,
+                    proxy_error,
+                }) => (
+                    if *proxy_error {
+                        crate::i18n::t("Waiting for VPN…", "Esperando VPN…")
+                    } else {
+                        crate::i18n::t("Verifying…", "Comprobando…")
+                    },
+                    true,
+                    false,
+                    theme_pal.warn,
+                ),
+                Some(accounts::AuthState::SessionExpired) => (
+                    crate::i18n::t("Session expired", "Sesión expirada"),
+                    false,
+                    false,
+                    theme_pal.warn,
+                ),
+                Some(accounts::AuthState::CliUnavailable) => (
+                    crate::i18n::t("CLI not installed", "CLI no instalado"),
+                    false,
+                    false,
+                    theme_pal.warn,
+                ),
+                Some(accounts::AuthState::Connected) => (
+                    crate::i18n::t("Connected", "Conectado"),
+                    true,
+                    true,
+                    theme_pal.ok,
+                ),
+                _ if telemetry.logged_in => (
+                    crate::i18n::t("Connected", "Conectado"),
+                    true,
+                    true,
+                    theme_pal.ok,
+                ),
+                _ => (
+                    crate::i18n::t("Signed out", "Sin sesión"),
+                    false,
+                    true,
+                    theme_pal.warn,
+                ),
+            };
+        let subtitle_text = {
+            let base = telemetry
+                .plan_label
+                .clone()
+                .unwrap_or_else(|| telemetry.account_label.clone());
+            if compact
+                && telemetry
+                    .auth_state
+                    .as_ref()
+                    .is_some_and(accounts::AuthState::is_transient)
+            {
+                if base.is_empty() {
+                    status_pill_text.to_string()
+                } else {
+                    format!("{base} · {status_pill_text}")
+                }
+            } else {
+                base
+            }
+        };
+        let engine_login_status = (kind != AgentKind::Antigravity)
+            .then(|| accounts::engine_login_status(kind));
+        let engine_login_active = engine_login_status
+            .as_ref()
+            .is_some_and(|s| s.phase.is_active());
+
         v_flex()
             .gap(if compact { ui_px(8.) } else { ui_px(12.) })
             .child(
@@ -164,11 +242,7 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(status_dot(if telemetry.logged_in {
-                                        theme_pal.ok
-                                    } else {
-                                        theme_pal.warn
-                                    }))
+                                    .child(status_dot(status_dot_col))
                                     .child(
                                         div()
                                             .flex_1()
@@ -176,24 +250,15 @@ impl AgentCockpitApp {
                                             .text_size(ui_px(10.5))
                                             .text_color(muted)
                                             .truncate()
-                                            .child(
-                                                telemetry
-                                                    .plan_label
-                                                    .clone()
-                                                    .unwrap_or_else(|| telemetry.account_label.clone()),
-                                            ),
+                                            .child(subtitle_text),
                                     ),
                             ),
                     )
                     .when(!compact, |row| {
                         row.child(menu_pill_badge(
-                            if telemetry.logged_in {
-                                crate::i18n::t("Connected", "Conectado")
-                            } else {
-                                crate::i18n::t("Signed out", "Sin sesión")
-                            },
-                            telemetry.logged_in,
-                            true,
+                            status_pill_text,
+                            status_pill_active,
+                            status_pill_green,
                             is_dark,
                             fg,
                             muted,
@@ -335,6 +400,29 @@ impl AgentCockpitApp {
                                         this.login_current_account(cx);
                                     })),
                             )
+                            .when(
+                                kind == AgentKind::CodexCli && !engine_login_active && !compact,
+                                |r| {
+                                    r.child(
+                                        Button::new((prefix, 4005usize))
+                                            .xsmall()
+                                            .disabled(disable_actions)
+                                            .ghost()
+                                            .icon(LucideIconName::QrCode)
+                                            .label(crate::i18n::t("Device code", "Código dispositivo"))
+                                            .tooltip(crate::i18n::t(
+                                                "Sign in via device code (codex login --device-auth)",
+                                                "Iniciar sesión por código de dispositivo (codex login --device-auth)",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.login_current_account_device_auth(
+                                                    AgentKind::CodexCli,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                },
+                            )
                             .child(
                                 Button::new((prefix, 4002usize))
                                     .xsmall()
@@ -406,9 +494,252 @@ impl AgentCockpitApp {
                     c.child(el)
                 })
             })
+            .when_some(engine_login_status, |card, status| {
+                card.when_some(
+                    self.render_engine_login_assistant(prefix, kind, status, cx),
+                    |c, el| c.child(el),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(pal.hairline)
+                    .when(!compact, |row| {
+                        row.child(
+                            div()
+                                .text_size(ui_px(10.5))
+                                .text_color(muted)
+                                .truncate()
+                                .child(crate::i18n::t(
+                                    "Own API keys, OpenRouter, or local models",
+                                    "Claves API propias, OpenRouter o modelos locales",
+                                )),
+                        )
+                    })
+                    .child(
+                        Button::new((prefix, 4980usize))
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::Plug)
+                            .label(if self.custom_models.is_empty() {
+                                crate::i18n::t("BYOK / Custom API", "BYOK / API propia").to_string()
+                            } else {
+                                let count = self.custom_models.len();
+                                crate::i18n::format_text!(
+                                    "BYOK / Custom API ({count})",
+                                    "BYOK / API propia ({count})"
+                                )
+                            })
+                            .tooltip(crate::i18n::t(
+                                "Configure BYOK API keys and custom providers in Models",
+                                "Configurar claves API propias y proveedores externos en Modelos",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_modal = Some(ActiveModal::Models);
+                                cx.notify();
+                            })),
+                    ),
+            )
             .when_some(self.account_notice.clone(), |card, msg| {
                 card.child(div().text_size(ui_px(10.)).text_color(muted).child(msg))
             })
+    }
+
+    pub(in crate::app) fn render_engine_login_assistant(
+        &self,
+        prefix: &'static str,
+        kind: AgentKind,
+        status: accounts::EngineLoginStatus,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !status.phase.is_active() {
+            return None;
+        }
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let surface = modal_surface_bg(is_dark);
+        let is_exchanging = status.phase == accounts::EngineLoginPhase::ExchangingCode;
+
+        let title = match status.phase {
+            accounts::EngineLoginPhase::Starting => crate::i18n::t(
+                "Starting sign-in…",
+                "Iniciando sesión…",
+            ),
+            accounts::EngineLoginPhase::WaitingForBrowser => crate::i18n::t(
+                "Waiting for browser sign-in…",
+                "Esperando inicio de sesión en el navegador…",
+            ),
+            accounts::EngineLoginPhase::WaitingForCode => crate::i18n::t(
+                "Enter device code in your browser",
+                "Introduce el código de dispositivo en tu navegador",
+            ),
+            accounts::EngineLoginPhase::ExchangingCode => crate::i18n::t(
+                "Completing sign-in…",
+                "Completando inicio de sesión…",
+            ),
+            _ => "",
+        };
+        let show_codex_device_fallback =
+            kind == AgentKind::CodexCli && status.device_code.is_none();
+
+        Some(
+            v_flex()
+                .w_full()
+                .p_2p5()
+                .gap_2()
+                .rounded(crate::theme::radius::surface())
+                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                .bg(pal.pill_bg)
+                .border_1()
+                .border_color(pal.hairline)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(status_dot(if is_exchanging {
+                                    theme_pal.ok
+                                } else {
+                                    theme_pal.warn
+                                }))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .truncate()
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .flex_wrap()
+                                .when(show_codex_device_fallback, |row| {
+                                    row.child(
+                                        Button::new((prefix, 4950usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::QrCode)
+                                            .label(crate::i18n::t(
+                                                "Device code",
+                                                "Código dispositivo",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.login_current_account_device_auth(
+                                                    AgentKind::CodexCli,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                })
+                                .when_some(status.auth_url.clone(), |row, url| {
+                                    row.child(
+                                        Button::new((prefix, 4951usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::ExternalLink)
+                                            .label(crate::i18n::t(
+                                                "Open browser",
+                                                "Abrir navegador",
+                                            ))
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.open_url(&url);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new((prefix, 4952usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Close)
+                                        .label(crate::i18n::t("Cancel", "Cancelar"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cancel_current_account_login(kind, cx);
+                                        })),
+                                ),
+                        ),
+                )
+                .when_some(status.message.clone(), |col, msg| {
+                    col.child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(msg),
+                    )
+                })
+                .when_some(status.device_code.clone(), |col, code| {
+                    col.child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.5))
+                                    .text_color(muted)
+                                    .child(crate::i18n::t("Device code:", "Código:")),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_2p5()
+                                    .py(ui_px(2.))
+                                    .rounded(crate::theme::radius::control())
+                                    .bg(surface)
+                                    .border_1()
+                                    .border_color(pal.hairline)
+                                    .child(
+                                        div()
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(fg)
+                                            .child(code.clone()),
+                                    )
+                                    .child(
+                                        Clipboard::new((prefix, 4960usize))
+                                            .value(code)
+                                            .tooltip(crate::i18n::t(
+                                                "Copy device code",
+                                                "Copiar código de dispositivo",
+                                            )),
+                                    ),
+                            ),
+                    )
+                })
+                .when_some(status.error.clone(), |col, err| {
+                    col.child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(gpui::rgb_to_hsla(theme_pal.err))
+                            .whitespace_normal()
+                            .child(err),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     pub(in crate::app) fn render_agy_login_assistant(
@@ -592,10 +923,8 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
-        let showing_browser = !self.right_panel_menu_open
-            && self.right_panel_preview_open
-            && !self.right_panel_terminal_open
-            && self.active_subagent_session().is_none();
+        let mode = self.right_panel_mode();
+        let showing_browser = mode == state::RightPanelMode::Preview;
         // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
         let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
@@ -610,22 +939,23 @@ impl AgentCockpitApp {
         } else {
             theme_pal.glass_panel_border()
         };
-        let inner = if self.right_panel_menu_open {
-            self.render_right_panel_menu(cx).into_any_element()
-        } else if let Some(session) = self.active_subagent_session() {
-            self.render_subagent_panel(session, cx).into_any_element()
-        } else if self.right_panel_terminal_open {
-            self.render_terminal_panel(cx).into_any_element()
-        } else if self.right_panel_preview_open {
-            self.render_preview_panel(cx).into_any_element()
-        } else if self.right_panel_roblox_open {
-            self.render_roblox_explorer_panel(cx).into_any_element()
-        } else if self.right_panel_changes_open {
-            self.render_changes_panel(cx).into_any_element()
-        } else if self.right_panel_media_open {
-            self.render_media_panel(cx).into_any_element()
-        } else {
-            self.render_account_panel(cx).into_any_element()
+        let inner = match mode {
+            state::RightPanelMode::Menu => self.render_right_panel_menu(cx).into_any_element(),
+            state::RightPanelMode::Subagent => {
+                if let Some(session) = self.active_subagent_session() {
+                    self.render_subagent_panel(session, cx).into_any_element()
+                } else {
+                    self.render_account_panel(cx).into_any_element()
+                }
+            }
+            state::RightPanelMode::Terminal => self.render_terminal_panel(cx).into_any_element(),
+            state::RightPanelMode::Preview => self.render_preview_panel(cx).into_any_element(),
+            state::RightPanelMode::Explorer => {
+                self.render_roblox_explorer_panel(cx).into_any_element()
+            }
+            state::RightPanelMode::Diff => self.render_changes_panel(cx).into_any_element(),
+            state::RightPanelMode::Media => self.render_media_panel(cx).into_any_element(),
+            state::RightPanelMode::Usage => self.render_account_panel(cx).into_any_element(),
         };
 
         let inner_el = if self.right_panel_tab_seq > 0 && !showing_browser {
@@ -719,16 +1049,11 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn open_image_in_right_panel(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.subagent_view = None;
-        self.right_panel_menu_open = false;
-        self.right_panel_changes_open = false;
-        self.right_panel_roblox_open = false;
-        self.right_panel_terminal_open = false;
-        self.right_panel_preview_open = false;
+        self.set_right_panel_mode(state::RightPanelMode::Media);
         self.media_view = Some(path);
-        self.right_panel_media_open = true;
         self.right_panel_open = true;
         self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
+        self.native_browser.hide_all();
         if let Some(tid) = self.active_thread {
             self.ensure_thread_images_indexed_async(tid, cx);
         }

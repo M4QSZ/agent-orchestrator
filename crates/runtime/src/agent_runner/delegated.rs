@@ -23,6 +23,27 @@ pub(super) const RESULT_ERR: u8 = 2;
 const POST_RESULT_GRACE: std::time::Duration = std::time::Duration::from_millis(2500);
 
 const ACTIVITY_IDLE_CUTOFF_MS: u64 = 30_000;
+const SYNC_DELEGATE_MAX_SECS: u64 = 160;
+const MIN_DELEGATE_EXEC_SECS: u64 = 15;
+
+/// Computes `(clamped_timeout_secs, activity_grace_secs)` after deducting permit wait time
+/// on synchronous delegates (`timeout_secs <= 160`) so total RPC wall time stays <= 160s.
+pub(super) fn effective_delegate_timeout_secs(timeout_secs: u64, waited_ms: u64) -> (u64, u64) {
+    let base = timeout_secs.clamp(MIN_DELEGATE_EXEC_SECS, 1200);
+    if base <= SYNC_DELEGATE_MAX_SECS {
+        let waited_secs = waited_ms.div_ceil(1000);
+        let remaining = base.saturating_sub(waited_secs).max(MIN_DELEGATE_EXEC_SECS);
+        let capped = remaining.min(
+            SYNC_DELEGATE_MAX_SECS
+                .saturating_sub(waited_secs)
+                .max(MIN_DELEGATE_EXEC_SECS),
+        );
+        (capped, 0)
+    } else {
+        let grace = 180u64.min(1200u64.saturating_sub(base));
+        (base, grace)
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn wait_delegated_child(
@@ -163,7 +184,11 @@ pub fn run_delegated_subagent(
         &spec.prompt,
     );
     let wait_started = std::time::Instant::now();
-    let wait_budget_secs = if heavy_local {
+    let wait_budget_secs = if timeout_secs <= SYNC_DELEGATE_MAX_SECS {
+        timeout_secs
+            .saturating_sub(MIN_DELEGATE_EXEC_SECS)
+            .clamp(15, 120)
+    } else if heavy_local {
         timeout_secs.saturating_sub(30).clamp(25, 300)
     } else {
         timeout_secs.clamp(15, 120)
@@ -212,12 +237,8 @@ pub fn run_delegated_subagent(
     }
     let _permit = permit;
     let (program, mut args, display_cmd) = build_headless_invocation(&spec)?;
-    let clamped_timeout = timeout_secs.clamp(15, 1200);
-    let activity_grace_secs = if clamped_timeout > 160 {
-        180u64.min(1200u64.saturating_sub(clamped_timeout))
-    } else {
-        0
-    };
+    let (clamped_timeout, activity_grace_secs) =
+        effective_delegate_timeout_secs(timeout_secs, waited_ms);
     if spec.kind == AgentKind::Antigravity {
         crate::bridges::sanitize_antigravity_mcp_config();
         args.push("--print-timeout".into());
@@ -435,4 +456,27 @@ pub fn run_delegated_subagent(
         &before_snap,
         runtime_warnings,
     ))
+}
+
+#[cfg(test)]
+mod timeout_budget_tests {
+    use super::*;
+
+    #[test]
+    fn sync_delegate_deducts_permit_wait_to_stay_within_160s_rpc_budget() {
+        assert_eq!(effective_delegate_timeout_secs(160, 0), (160, 0));
+        // 45.2s wait -> rounds up to 46s -> 114s left (46 + 114 = 160s <= 160s)
+        let (rem, grace) = effective_delegate_timeout_secs(160, 45_200);
+        assert_eq!((rem, grace), (114, 0));
+        assert!(46 + rem <= 160);
+
+        // 30s wait on 120s sync call -> 90s left
+        assert_eq!(effective_delegate_timeout_secs(120, 30_000), (90, 0));
+
+        // Extreme wait still preserves minimum 15s floor
+        assert_eq!(effective_delegate_timeout_secs(160, 155_000), (15, 0));
+
+        // Background delegate (>160s) preserves full timeout + activity grace
+        assert_eq!(effective_delegate_timeout_secs(300, 50_000), (300, 180));
+    }
 }

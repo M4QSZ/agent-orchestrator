@@ -7,17 +7,19 @@ use super::{EquiposTab, HELLO_EVERY};
 
 impl AgentCockpitApp {
     /// Ejecuta trabajo de red bloqueante en el ejecutor de fondo y aplica el resultado en UI.
+    /// Solo llama `cx.notify()` cuando `done` devuelve `true` (cambio real visible).
     fn peer_job<T: Send + 'static>(
         &mut self,
         job: impl FnOnce() -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> bool + 'static,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |weak, cx| {
             let result = cx.background_executor().spawn(async move { job() }).await;
             let _ = weak.update(cx, |this, cx| {
-                done(this, result, cx);
-                cx.notify();
+                if done(this, result, cx) {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -62,6 +64,7 @@ impl AgentCockpitApp {
             |this, found, _cx| {
                 this.peers.lan_scanning = false;
                 this.peers.lan_found = found;
+                this.active_modal == Some(ActiveModal::RemotePairing)
             },
             cx,
         );
@@ -106,7 +109,12 @@ impl AgentCockpitApp {
             move || remote_client::hello_tracked(&peer),
             move |this, result, _cx| {
                 this.peers.inflight.remove(&format!("hello:{id}"));
+                let modal_open = this.active_modal == Some(ActiveModal::RemotePairing);
                 let live = this.peers.live.entry(id.clone()).or_default();
+                let prev_online = live.online;
+                let prev_transport = live.active_transport;
+                let prev_error = live.error.clone();
+                let mut peer_meta_changed = false;
                 match result {
                     Ok((hello, via)) => {
                         live.online = Some(true);
@@ -117,6 +125,7 @@ impl AgentCockpitApp {
                         {
                             peer.trusted = hello.trusted;
                             peer.expires_at = hello.expires_at;
+                            peer_meta_changed = true;
                             let _ = remote_client::save_peers(&this.peers.peers);
                         }
                     }
@@ -125,6 +134,12 @@ impl AgentCockpitApp {
                         live.error = Some(error);
                     }
                 }
+                let live = this.peers.live.get(&id);
+                let status_changed = live.is_some_and(|l| {
+                    l.online != prev_online || l.active_transport != prev_transport
+                });
+                let error_changed = live.is_some_and(|l| l.error != prev_error);
+                status_changed || (modal_open && (error_changed || peer_meta_changed))
             },
             cx,
         );
@@ -175,7 +190,12 @@ impl AgentCockpitApp {
             move || remote_client::state_if_changed_tracked(&peer, last_rev),
             move |this, result, _cx| {
                 this.peers.inflight.remove(&format!("state:{id}"));
+                let modal_open = this.active_modal == Some(ActiveModal::RemotePairing);
                 let live = this.peers.live.entry(id.clone()).or_default();
+                let prev_online = live.online;
+                let prev_transport = live.active_transport;
+                let prev_error = live.error.clone();
+                let mut state_updated = false;
                 match result {
                     Ok((None, via)) => {
                         live.online = Some(true);
@@ -205,12 +225,19 @@ impl AgentCockpitApp {
                             });
                         }
                         live.state = Some(state);
+                        state_updated = true;
                     }
                     Err(error) => {
                         live.online = Some(false);
                         live.error = Some(error);
                     }
                 }
+                let live = this.peers.live.get(&id);
+                let status_changed = live.is_some_and(|l| {
+                    l.online != prev_online || l.active_transport != prev_transport
+                });
+                let error_changed = live.is_some_and(|l| l.error != prev_error);
+                status_changed || (modal_open && (state_updated || error_changed))
             },
             cx,
         );
@@ -256,6 +283,7 @@ impl AgentCockpitApp {
                     }
                     Err(error) => this.peers.notice = Some(error),
                 }
+                true
             },
             cx,
         );
@@ -323,6 +351,7 @@ impl AgentCockpitApp {
                         this.peers.notice = Some(crate::i18n::format_text!("{error} (your text was copied to the clipboard)", "{error} (tu texto quedó copiado en el portapapeles)"));
                     }
                 }
+                true
             },
             cx,
         );
@@ -341,22 +370,25 @@ impl AgentCockpitApp {
                 let pulled = remote_client::pull_sync(&peer);
                 (peer.label, pushed, pulled)
             },
-            |this, (label, pushed, pulled), cx| match pulled {
-                Ok(incoming) => {
-                    let report = this.merge_saved_threads_into_ui(incoming, cx);
-                    let push_note = match pushed {
-                        Ok(n) => crate::i18n::format_text!("copied {n} chats to {label}", "espejados {n} chats hacia {label}"),
-                        Err(_) => crate::i18n::format_text!("received chats from {label}", "pull OK desde {label}"),
-                    };
-                    this.peers.notice = Some(crate::i18n::format_text!(
-                        "Sync complete ({push_note}) · {} new chats, {} updated (+{} turns).",
-                        "Sync listo ({push_note}): +{} chat(s) nuevos, {} actualizados (+{} turnos).",
-                        report.added_threads, report.updated_threads, report.added_turns
-                    ));
+            |this, (label, pushed, pulled), cx| {
+                match pulled {
+                    Ok(incoming) => {
+                        let report = this.merge_saved_threads_into_ui(incoming, cx);
+                        let push_note = match pushed {
+                            Ok(n) => crate::i18n::format_text!("copied {n} chats to {label}", "espejados {n} chats hacia {label}"),
+                            Err(_) => crate::i18n::format_text!("received chats from {label}", "pull OK desde {label}"),
+                        };
+                        this.peers.notice = Some(crate::i18n::format_text!(
+                            "Sync complete ({push_note}) · {} new chats, {} updated (+{} turns).",
+                            "Sync listo ({push_note}): +{} chat(s) nuevos, {} actualizados (+{} turnos).",
+                            report.added_threads, report.updated_threads, report.added_turns
+                        ));
+                    }
+                    Err(err) => {
+                        this.peers.notice = Some(crate::i18n::format_text!("Could not sync with {label}. {err}", "Error sincronizando con {label}: {err}"));
+                    }
                 }
-                Err(err) => {
-                    this.peers.notice = Some(crate::i18n::format_text!("Could not sync with {label}. {err}", "Error sincronizando con {label}: {err}"));
-                }
+                true
             },
             cx,
         );
@@ -379,6 +411,7 @@ impl AgentCockpitApp {
                     Err(error) => error,
                 });
                 this.refresh_peer_state(&id, cx);
+                true
             },
             cx,
         );

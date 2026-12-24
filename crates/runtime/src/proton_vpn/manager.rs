@@ -9,9 +9,68 @@ use flume::Sender;
 use orchestrator_core::{
     RuntimeEvent, VpnConnectionState, VpnEvent, VpnIsolationMode, VpnTunnelInfo,
 };
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, Notify, RwLock};
 use tracing::{debug, info, warn};
 use wgproxyrs::config::Config as WgConfig;
+
+/// Adaptive VPN polling interval when disconnected, unconfigured, or idle.
+pub const VPN_POLL_IDLE_INTERVAL: Duration = Duration::from_secs(45);
+/// Adaptive VPN polling interval when connected or transitioning state.
+pub const VPN_POLL_ACTIVE_INTERVAL: Duration = Duration::from_secs(12);
+/// Minimum interval between background TCP latency probes while connected.
+pub const VPN_LATENCY_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+/// Bucket size (and hysteresis delta) for suppressing minor `latency_ms` UI jitter.
+pub const VPN_LATENCY_BUCKET_MS: u32 = 25;
+
+pub(crate) fn adaptive_poll_interval(info: &VpnTunnelInfo) -> Duration {
+    match info.state {
+        VpnConnectionState::Connected
+        | VpnConnectionState::Connecting
+        | VpnConnectionState::Disconnecting => VPN_POLL_ACTIVE_INTERVAL,
+        VpnConnectionState::Unknown
+        | VpnConnectionState::NotInstalled
+        | VpnConnectionState::Disconnected
+        | VpnConnectionState::Error => VPN_POLL_IDLE_INTERVAL,
+    }
+}
+
+pub(crate) fn should_probe_latency(
+    last_probe_at: Option<Instant>,
+    now: Instant,
+    force: bool,
+) -> bool {
+    if force {
+        return true;
+    }
+    match last_probe_at {
+        None => true,
+        Some(prev) => now.saturating_duration_since(prev) >= VPN_LATENCY_PROBE_INTERVAL,
+    }
+}
+
+pub(crate) fn latency_changed_significantly(prev: Option<u32>, curr: Option<u32>) -> bool {
+    match (prev, curr) {
+        (None, None) => false,
+        (Some(_), None) | (None, Some(_)) => true,
+        (Some(a), Some(b)) => {
+            let bucket_a = a / VPN_LATENCY_BUCKET_MS;
+            let bucket_b = b / VPN_LATENCY_BUCKET_MS;
+            bucket_a != bucket_b && a.abs_diff(b) >= VPN_LATENCY_BUCKET_MS
+        }
+    }
+}
+
+pub(crate) fn vpn_status_changed(prev: &VpnTunnelInfo, current: &VpnTunnelInfo) -> bool {
+    prev.state != current.state
+        || prev.isolation_mode != current.isolation_mode
+        || prev.proxy_url != current.proxy_url
+        || prev.active_profile != current.active_profile
+        || prev.adapter_name != current.adapter_name
+        || prev.tunnel_ip != current.tunnel_ip
+        || prev.service_status.available_profiles != current.service_status.available_profiles
+        || prev.service_status.proton_app_installed != current.service_status.proton_app_installed
+        || latency_changed_significantly(prev.latency_ms, current.latency_ms)
+}
 
 use super::embedded::{
     EmbeddedWgTunnel, ISOLATED_HTTP_BIND, extract_interface_address, sanitize_wg_conf_for_embedded,
@@ -29,6 +88,9 @@ pub struct ProtonVpnManager {
     profiles_dir: PathBuf,
     cached_state: Arc<RwLock<VpnTunnelInfo>>,
     active_tunnel: Arc<Mutex<Option<EmbeddedWgTunnel>>>,
+    monitor_wakeup: Arc<Notify>,
+    last_latency_probe: Arc<Mutex<Option<(Instant, Option<u32>)>>>,
+    last_refresh_at: Arc<Mutex<Option<Instant>>>,
 }
 
 impl ProtonVpnManager {
@@ -42,7 +104,15 @@ impl ProtonVpnManager {
             profiles_dir,
             cached_state: Arc::new(RwLock::new(VpnTunnelInfo::default())),
             active_tunnel: Arc::new(Mutex::new(None)),
+            monitor_wakeup: Arc::new(Notify::new()),
+            last_latency_probe: Arc::new(Mutex::new(None)),
+            last_refresh_at: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Wakes the adaptive VPN monitor immediately (e.g. after connect, disconnect, or manual refresh).
+    pub fn notify_monitor(&self) {
+        self.monitor_wakeup.notify_one();
     }
 
     pub fn profiles_dir(&self) -> &Path {
@@ -103,7 +173,16 @@ impl ProtonVpnManager {
     }
 
     /// Refresca el estado del túnel embebido, cliente instalado, adaptadores del SO y latencia.
+    /// Una llamada explícita siempre actualiza la sonda de latencia si la VPN está conectada.
     pub async fn refresh_status(&self) -> VpnTunnelInfo {
+        self.refresh_status_inner(true).await
+    }
+
+    async fn refresh_status_background(&self) -> VpnTunnelInfo {
+        self.refresh_status_inner(false).await
+    }
+
+    async fn refresh_status_inner(&self, force_latency_probe: bool) -> VpnTunnelInfo {
         let mut service_status = detect_installation(&self.profiles_dir).await;
         let (proton_svc, wg_svc) = query_system_services().await;
         service_status.proton_service_running = proton_svc;
@@ -121,8 +200,17 @@ impl ProtonVpnManager {
             let latency_ms = if state == VpnConnectionState::Connected
                 && isolation_mode == VpnIsolationMode::AppScopedProxy
             {
-                probe_http_proxy_latency_ms(ISOLATED_HTTP_BIND).await
+                let cached = *self.last_latency_probe.lock().await;
+                let now = Instant::now();
+                if should_probe_latency(cached.map(|(t, _)| t), now, force_latency_probe) {
+                    let measured = probe_http_proxy_latency_ms(ISOLATED_HTTP_BIND).await;
+                    *self.last_latency_probe.lock().await = Some((Instant::now(), measured));
+                    measured
+                } else {
+                    cached.and_then(|(_, ms)| ms)
+                }
             } else {
+                *self.last_latency_probe.lock().await = None;
                 None
             };
 
@@ -144,6 +232,7 @@ impl ProtonVpnManager {
                 }),
             };
             *self.cached_state.write().await = info.clone();
+            *self.last_refresh_at.lock().await = Some(Instant::now());
             return info;
         }
 
@@ -161,8 +250,17 @@ impl ProtonVpnManager {
         };
 
         let latency_ms = if state == VpnConnectionState::Connected {
-            probe_direct_tcp_latency_ms().await
+            let cached = *self.last_latency_probe.lock().await;
+            let now = Instant::now();
+            if should_probe_latency(cached.map(|(t, _)| t), now, force_latency_probe) {
+                let measured = probe_direct_tcp_latency_ms().await;
+                *self.last_latency_probe.lock().await = Some((Instant::now(), measured));
+                measured
+            } else {
+                cached.and_then(|(_, ms)| ms)
+            }
         } else {
+            *self.last_latency_probe.lock().await = None;
             None
         };
 
@@ -197,6 +295,7 @@ impl ProtonVpnManager {
         };
 
         *self.cached_state.write().await = info.clone();
+        *self.last_refresh_at.lock().await = Some(Instant::now());
         info
     }
 
@@ -216,36 +315,41 @@ impl ProtonVpnManager {
 
     /// Escanea Descargas, Escritorio y Documentos (Windows/Linux/macOS) buscando un `.conf` válido.
     pub async fn scan_and_import_downloads(&self) -> Result<String, String> {
-        let mut search_dirs = Vec::new();
-        if let Some(home) = std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(PathBuf::from)
-        {
-            search_dirs.push(home.join("Downloads"));
-            search_dirs.push(home.join("Desktop"));
-            search_dirs.push(home.join("Documents"));
-        }
-        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-        for dir in search_dirs {
-            let Ok(rd) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.is_file()
-                    && p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("conf"))
-                {
-                    let mtime = p
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::UNIX_EPOCH);
-                    candidates.push((mtime, p));
+        let candidates = tokio::task::spawn_blocking(|| {
+            let mut search_dirs = Vec::new();
+            if let Some(home) = std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(PathBuf::from)
+            {
+                search_dirs.push(home.join("Downloads"));
+                search_dirs.push(home.join("Desktop"));
+                search_dirs.push(home.join("Documents"));
+            }
+            let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+            for dir in search_dirs {
+                let Ok(rd) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("conf"))
+                    {
+                        let mtime = p
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::UNIX_EPOCH);
+                        candidates.push((mtime, p));
+                    }
                 }
             }
-        }
-        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+            candidates.sort_by(|a, b| b.0.cmp(&a.0));
+            candidates
+        })
+        .await
+        .unwrap_or_default();
         for (_, path) in candidates {
             if let Ok(name) = self.import_profile(&path).await {
                 return Ok(name);
@@ -279,7 +383,14 @@ impl ProtonVpnManager {
 
     /// Conecta el túnel WireGuard aislado únicamente para Cockpit y sus agentes.
     pub async fn connect(&self, server_or_country: Option<String>) -> (bool, String) {
-        let picked = pick_profile_path(&self.profiles_dir, server_or_country.as_deref());
+        let profiles_dir = self.profiles_dir.clone();
+        let filter = server_or_country.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            pick_profile_path(&profiles_dir, filter.as_deref())
+        })
+        .await
+        .ok()
+        .flatten();
         let Some(conf_path) = picked else {
             return (
                 false,
@@ -301,12 +412,14 @@ impl ProtonVpnManager {
         let cleaned_conf = sanitize_wg_conf_for_embedded(&raw_conf);
 
         self.stop_active_tunnel().await;
+        *self.last_latency_probe.lock().await = None;
 
         match start_embedded_wg_tunnel(&profile_name, tunnel_ip, &cleaned_conf).await {
             Ok(embedded) => {
                 let engine = embedded.engine.clone();
                 let proxy_url = embedded.proxy_url.clone();
                 *self.active_tunnel.lock().await = Some(embedded);
+                self.notify_monitor();
 
                 let deadline = Instant::now() + Duration::from_secs(4);
                 while Instant::now() < deadline {
@@ -341,7 +454,9 @@ impl ProtonVpnManager {
 
     /// Desconecta el túnel WireGuard embebido sin tocar la configuración de red del sistema.
     pub async fn disconnect(&self) -> (bool, String) {
+        *self.last_latency_probe.lock().await = None;
         if self.stop_active_tunnel().await {
+            self.notify_monitor();
             return (true, "Disconnected App-Only WireGuard tunnel.".into());
         }
         (false, "No app-managed VPN tunnel is currently running.".into())
@@ -360,28 +475,51 @@ impl ProtonVpnManager {
         }
     }
 
-    /// Lanza un monitor periódico que emite `RuntimeEvent::Vpn` solo cuando cambia el estado.
-    pub fn spawn_monitor(&self, poll_interval: Duration, event_tx: Sender<RuntimeEvent>) {
+    /// Lanza un monitor adaptativo (45s en reposo/desconectado, 12s conectado, despertar
+    /// inmediato ante comandos VPN) que emite `RuntimeEvent::Vpn` solo ante cambios reales.
+    pub fn spawn_monitor(&self, event_tx: Sender<RuntimeEvent>) {
         let manager = self.clone();
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(poll_interval);
-            let mut last_snapshot: Option<VpnTunnelInfo> = None;
+            let mut last_snapshot: Option<VpnTunnelInfo> =
+                if manager.last_refresh_at.lock().await.is_some() {
+                    Some(manager.cached_snapshot().await)
+                } else {
+                    let initial = manager.refresh_status_background().await;
+                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(
+                        initial.clone(),
+                    )));
+                    Some(initial)
+                };
 
             loop {
-                ticker.tick().await;
-                let current = manager.refresh_status().await;
+                let next_interval = last_snapshot
+                    .as_ref()
+                    .map(adaptive_poll_interval)
+                    .unwrap_or(VPN_POLL_IDLE_INTERVAL);
 
+                let woken = tokio::select! {
+                    _ = tokio::time::sleep(next_interval) => false,
+                    _ = manager.monitor_wakeup.notified() => true,
+                };
+
+                if woken {
+                    // Explicit VpnConnect/VpnDisconnect/VpnRefresh commands refresh status first;
+                    // resync our baseline and adaptive cadence without double-probing the OS.
+                    let recently_refreshed = manager
+                        .last_refresh_at
+                        .lock()
+                        .await
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+                    if recently_refreshed {
+                        last_snapshot = Some(manager.cached_snapshot().await);
+                        continue;
+                    }
+                }
+
+                let current = manager.refresh_status_inner(woken).await;
                 let changed = match &last_snapshot {
                     None => true,
-                    Some(prev) => {
-                        prev.state != current.state
-                            || prev.isolation_mode != current.isolation_mode
-                            || prev.active_profile != current.active_profile
-                            || prev.tunnel_ip != current.tunnel_ip
-                            || prev.latency_ms != current.latency_ms
-                            || prev.service_status.available_profiles
-                                != current.service_status.available_profiles
-                    }
+                    Some(prev) => vpn_status_changed(prev, &current),
                 };
 
                 if changed {
@@ -390,7 +528,9 @@ impl ProtonVpnManager {
                         isolation = ?current.isolation_mode,
                         "Emitting VPN status update"
                     );
-                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(current.clone())));
+                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(
+                        current.clone(),
+                    )));
                     last_snapshot = Some(current);
                 }
             }
@@ -417,6 +557,9 @@ mod unit_tests {
             profiles_dir: profiles_dir.clone(),
             cached_state: Arc::new(RwLock::new(VpnTunnelInfo::default())),
             active_tunnel: Arc::new(Mutex::new(None)),
+            monitor_wakeup: Arc::new(Notify::new()),
+            last_latency_probe: Arc::new(Mutex::new(None)),
+            last_refresh_at: Arc::new(Mutex::new(None)),
         };
 
         // Empty profiles dir must NOT silently auto-import from Downloads on connect().
@@ -444,5 +587,87 @@ mod unit_tests {
                 & 0o777;
             assert_eq!(file_mode, 0o600);
         }
+    }
+
+    #[test]
+    fn adaptive_poll_interval_scales_by_connection_state() {
+        let mut info = VpnTunnelInfo::default();
+        info.state = VpnConnectionState::Disconnected;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_IDLE_INTERVAL);
+        info.state = VpnConnectionState::Unknown;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_IDLE_INTERVAL);
+        info.state = VpnConnectionState::NotInstalled;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_IDLE_INTERVAL);
+        info.state = VpnConnectionState::Error;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_IDLE_INTERVAL);
+
+        info.state = VpnConnectionState::Connected;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_ACTIVE_INTERVAL);
+        info.state = VpnConnectionState::Connecting;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_ACTIVE_INTERVAL);
+        info.state = VpnConnectionState::Disconnecting;
+        assert_eq!(adaptive_poll_interval(&info), VPN_POLL_ACTIVE_INTERVAL);
+    }
+
+    #[test]
+    fn vpn_status_change_detection_suppresses_latency_jitter() {
+        let base = VpnTunnelInfo {
+            state: VpnConnectionState::Connected,
+            isolation_mode: VpnIsolationMode::AppScopedProxy,
+            proxy_url: Some("http://127.0.0.1:18080".into()),
+            active_profile: Some("nl-free".into()),
+            adapter_name: Some("App-Only".into()),
+            tunnel_ip: Some("10.2.0.2".into()),
+            latency_ms: Some(40),
+            ..Default::default()
+        };
+
+        // Identical snapshot -> no emit.
+        assert!(!vpn_status_changed(&base, &base));
+
+        // Minor latency jitter within bucket -> suppressed.
+        let mut jitter = base.clone();
+        jitter.latency_ms = Some(48);
+        assert!(!vpn_status_changed(&base, &jitter));
+
+        // Boundary jitter around a 25ms multiple (49 <-> 51) -> still suppressed because delta < 25ms.
+        let mut b49 = base.clone();
+        b49.latency_ms = Some(49);
+        let mut b51 = base.clone();
+        b51.latency_ms = Some(51);
+        assert!(!vpn_status_changed(&b49, &b51));
+
+        // Significant latency jump across buckets (>= 25ms) -> emitted.
+        let mut degraded = base.clone();
+        degraded.latency_ms = Some(85);
+        assert!(vpn_status_changed(&base, &degraded));
+
+        // Latency appearing/disappearing -> emitted.
+        let mut no_lat = base.clone();
+        no_lat.latency_ms = None;
+        assert!(vpn_status_changed(&base, &no_lat));
+        assert!(vpn_status_changed(&no_lat, &base));
+
+        // Connection state or profile change -> always emitted.
+        let mut disconnected = base.clone();
+        disconnected.state = VpnConnectionState::Disconnected;
+        assert!(vpn_status_changed(&base, &disconnected));
+
+        let mut profile_added = base.clone();
+        profile_added.service_status.available_profiles.push("us-free".into());
+        assert!(vpn_status_changed(&base, &profile_added));
+    }
+
+    #[test]
+    fn latency_probe_respects_60s_cooldown_and_force_refresh() {
+        let now = Instant::now();
+        assert!(should_probe_latency(None, now, false));
+        assert!(!should_probe_latency(Some(now), now + Duration::from_secs(12), false));
+        assert!(should_probe_latency(Some(now), now + Duration::from_secs(12), true));
+        assert!(should_probe_latency(
+            Some(now),
+            now + VPN_LATENCY_PROBE_INTERVAL,
+            false
+        ));
     }
 }

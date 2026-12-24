@@ -187,16 +187,24 @@ fn update_codex_toml(raw: &str, servers: &[ServerSpec], previous: &[ServerSpec])
 }
 
 pub(super) fn sync_codex_config_mcp(servers: &[ServerSpec], previous: &[ServerSpec]) {
-    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+    let codex_dir = std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join(".codex"))
+        });
+    let Some(codex_dir) = codex_dir else {
         return;
     };
-    let cfg_path = PathBuf::from(home).join(".codex").join("config.toml");
+    let cfg_path = codex_dir.join("config.toml");
     let Ok(existing) = std::fs::read_to_string(&cfg_path) else {
         return;
     };
     let updated = update_codex_toml(&existing, servers, previous);
     if updated != existing {
-        let _ = std::fs::write(&cfg_path, updated);
+        let _ = crate::workspace_state::atomic_write_bytes(&cfg_path, updated.as_bytes());
     }
 }
 
@@ -299,31 +307,42 @@ mod codex_tests {
     }
 }
 
-/// Keeps `~/.claude.json` (`mcpServers.cockpit`) synchronized so Claude Code / voice clients
-/// can invoke Cockpit MCP tools natively.
-pub(super) fn sync_claude_config_mcp(servers: &[ServerSpec]) {
-    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
-        return;
-    };
-    let cfg_path = PathBuf::from(home).join(".claude.json");
+/// Updates `mcpServers.cockpit` inside `cfg_path` atomically ONLY when that entry differs.
+/// Returns `true` if the file was rewritten, or `false` on a no-op / skip.
+pub(super) fn sync_claude_config_mcp_at(cfg_path: &std::path::Path, servers: &[ServerSpec]) -> bool {
     if !cfg_path.is_file() {
-        return;
+        return false;
     }
     let Some(cockpit) = servers.iter().find(|s| s.id.eq_ignore_ascii_case("cockpit")) else {
-        return;
+        return false;
     };
     let ServerTransport::Stdio { command, args, .. } = &cockpit.transport else {
-        return;
+        return false;
     };
-    let Ok(existing) = std::fs::read_to_string(&cfg_path) else {
-        return;
+    let Ok(existing) = std::fs::read_to_string(cfg_path) else {
+        return false;
     };
-    let Ok(mut root) = serde_json::from_str::<serde_json::Value>(existing.trim_start_matches('\u{feff}')) else {
-        return;
+    let Ok(mut root) =
+        serde_json::from_str::<serde_json::Value>(existing.trim_start_matches('\u{feff}'))
+    else {
+        return false;
     };
     let Some(root_obj) = root.as_object_mut() else {
-        return;
+        return false;
     };
+    let desired = serde_json::json!({
+        "type": "stdio",
+        "command": command,
+        "args": args,
+    });
+    if root_obj
+        .get("mcpServers")
+        .and_then(|v| v.as_object())
+        .and_then(|m| m.get("cockpit"))
+        == Some(&desired)
+    {
+        return false;
+    }
     let entry = root_obj
         .entry("mcpServers")
         .or_insert_with(|| serde_json::json!({}));
@@ -331,18 +350,90 @@ pub(super) fn sync_claude_config_mcp(servers: &[ServerSpec]) {
         *entry = serde_json::json!({});
     }
     if let Some(map) = entry.as_object_mut() {
-        map.insert(
-            "cockpit".into(),
-            serde_json::json!({
-                "type": "stdio",
-                "command": command,
-                "args": args,
-            }),
-        );
+        map.insert("cockpit".into(), desired);
     }
-    if let Ok(pretty) = serde_json::to_string_pretty(&root)
-        && pretty != existing
-    {
-        let _ = std::fs::write(&cfg_path, pretty);
+    if let Ok(pretty) = serde_json::to_string_pretty(&root) {
+        return crate::workspace_state::atomic_write_bytes(cfg_path, pretty.as_bytes()).is_ok();
+    }
+    false
+}
+
+/// Keeps `~/.claude.json` (`mcpServers.cockpit`) synchronized so Claude Code / voice clients
+/// can invoke Cockpit MCP tools natively without truncating or rewriting when unchanged.
+pub(super) fn sync_claude_config_mcp(servers: &[ServerSpec]) {
+    let cfg_path = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|dir| PathBuf::from(dir).join(".claude.json"))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join(".claude.json"))
+        });
+    let Some(cfg_path) = cfg_path else {
+        return;
+    };
+    let _ = sync_claude_config_mcp_at(&cfg_path, servers);
+}
+
+#[cfg(test)]
+mod claude_tests {
+    use super::*;
+
+    fn cockpit_spec(cmd: &str, args: &[&str]) -> ServerSpec {
+        ServerSpec {
+            id: "cockpit".into(),
+            transport: ServerTransport::Stdio {
+                command: cmd.into(),
+                args: args.iter().map(|s| (*s).to_string()).collect(),
+                env: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn sync_claude_config_is_noop_when_cockpit_entry_matches_regardless_of_key_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join(".claude.json");
+        // Deliberately non-alphabetical key order and compact formatting to verify no rewrite occurs.
+        let original = r#"{"zKeepOrder":true,"oauthAccount":{"emailAddress":"dev@example.com"},"mcpServers":{"other":{"command":"x"},"cockpit":{"args":["--mcp-bridge"],"command":"cockpit-mcp","type":"stdio"}}}"#;
+        std::fs::write(&cfg_path, original).unwrap();
+
+        let servers = [cockpit_spec("cockpit-mcp", &["--mcp-bridge"])];
+        let rewritten = sync_claude_config_mcp_at(&cfg_path, &servers);
+        assert!(!rewritten, "must NOT rewrite ~/.claude.json when mcpServers.cockpit matches");
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), original);
+    }
+
+    #[test]
+    fn sync_claude_config_updates_atomically_and_preserves_oauth_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join(".claude.json");
+        let original = r#"{"oauthAccount":{"emailAddress":"dev@example.com","organizationType":"claude_pro"},"mcpServers":{"other":{"command":"keep"},"cockpit":{"type":"stdio","command":"old-bin","args":["--mcp-bridge"]}}}"#;
+        std::fs::write(&cfg_path, original).unwrap();
+
+        let servers = [cockpit_spec("new-bin", &["--mcp-bridge", "--pc-control"])];
+        let rewritten = sync_claude_config_mcp_at(&cfg_path, &servers);
+        assert!(rewritten);
+
+        let updated: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(
+            updated["oauthAccount"]["emailAddress"].as_str(),
+            Some("dev@example.com")
+        );
+        assert_eq!(
+            updated["mcpServers"]["other"]["command"].as_str(),
+            Some("keep")
+        );
+        assert_eq!(
+            updated["mcpServers"]["cockpit"]["command"].as_str(),
+            Some("new-bin")
+        );
+        assert_eq!(
+            updated["mcpServers"]["cockpit"]["args"],
+            serde_json::json!(["--mcp-bridge", "--pc-control"])
+        );
+        // Second call with identical servers is a strict no-op.
+        assert!(!sync_claude_config_mcp_at(&cfg_path, &servers));
     }
 }

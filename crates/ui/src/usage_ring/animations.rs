@@ -9,23 +9,53 @@
 //! - El arco usa SVG y la onda usa círculos GPUI con un núcleo visible al reducir movimiento.
 
 use crate::readability::ui_px;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, RenderImage, Styled, Task, Transformation, Window, div, percentage, rgba, svg,
+    Render, RenderImage, Styled, Transformation, WeakEntity, Window, div, percentage, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
 
+const SHARED_TICK_INTERVAL_MS: u64 = 33;
+
+static NEXT_ANIM_VIEW_ID: AtomicU64 = AtomicU64::new(1);
+
 fn anim_epoch() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     *EPOCH.get_or_init(Instant::now)
+}
+
+/// Computes milliseconds remaining until the next aligned 30 FPS phase boundary relative to
+/// `anim_epoch()`, always returning a value in `1..=interval_ms`.
+fn next_aligned_tick_delay_ms(elapsed_ms: u64, interval_ms: u64) -> u64 {
+    if interval_ms == 0 {
+        return 1;
+    }
+    let rem = elapsed_ms % interval_ms;
+    if rem == 0 {
+        interval_ms
+    } else {
+        interval_ms - rem
+    }
+}
+
+#[derive(Default)]
+struct SharedAnimTicker {
+    subscribers: HashMap<u64, WeakEntity<IsolatedAnimView>>,
+    running: bool,
+}
+
+thread_local! {
+    static SHARED_ANIM_TICKER: RefCell<SharedAnimTicker> =
+        RefCell::new(SharedAnimTicker::default());
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,8 +66,19 @@ enum AnimKind {
 }
 
 struct IsolatedAnimView {
+    id: u64,
     spec: Rc<Cell<AnimKind>>,
-    tick_task: Option<Task<()>>,
+}
+
+impl Drop for IsolatedAnimView {
+    fn drop(&mut self) {
+        let id = self.id;
+        let _ = SHARED_ANIM_TICKER.try_with(|cell| {
+            if let Ok(mut ticker) = cell.try_borrow_mut() {
+                ticker.subscribers.remove(&id);
+            }
+        });
+    }
 }
 
 impl Render for IsolatedAnimView {
@@ -46,26 +87,78 @@ impl Render for IsolatedAnimView {
             || cx.reduce_motion()
             || crate::tray::is_hidden_in_tray();
         let elapsed_secs = if paused {
-            self.tick_task = None;
+            SHARED_ANIM_TICKER.with(|cell| {
+                cell.borrow_mut().subscribers.remove(&self.id);
+            });
             0.0
         } else {
-            // Self-throttled spinner cadence (30 FPS across orbital/ripple/EQ) so high-refresh
-            // 180/240Hz monitors stay native for interactive UI without full-window repaint storms.
-            let interval_ms = match self.spec.get() {
-                AnimKind::OrbitalArc { .. }
-                | AnimKind::ThinkingRipple { .. }
-                | AnimKind::SidebarEqBars { .. } => 33,
-            };
-            if self.tick_task.is_none() {
-                self.tick_task = Some(cx.spawn(async move |weak, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(interval_ms))
-                        .await;
-                    let _ = weak.update(cx, |this, cx| {
-                        this.tick_task = None;
-                        cx.notify();
-                    });
-                }));
+            // Single shared phase-aligned 30 FPS ticker across all active spinners so N
+            // concurrent running threads coalesce into 1 wakeup/frame instead of N unaligned timers.
+            let should_spawn = SHARED_ANIM_TICKER.with(|cell| {
+                let mut ticker = cell.borrow_mut();
+                ticker.subscribers.insert(self.id, cx.weak_entity());
+                if ticker.running {
+                    false
+                } else {
+                    ticker.running = true;
+                    true
+                }
+            });
+            if should_spawn {
+                cx.spawn(async move |_weak, cx| {
+                    loop {
+                        let delay_ms = next_aligned_tick_delay_ms(
+                            anim_epoch().elapsed().as_millis() as u64,
+                            SHARED_TICK_INTERVAL_MS,
+                        );
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        let keep_running = cx.update(|app| {
+                            let batch: Vec<(u64, WeakEntity<IsolatedAnimView>)> =
+                                SHARED_ANIM_TICKER.with(|cell| {
+                                    let mut ticker = cell.borrow_mut();
+                                    ticker.subscribers.retain(|_, w| w.upgrade().is_some());
+                                    if ticker.subscribers.is_empty() {
+                                        ticker.running = false;
+                                        return Vec::new();
+                                    }
+                                    ticker
+                                        .subscribers
+                                        .iter()
+                                        .map(|(&id, w)| (id, w.clone()))
+                                        .collect()
+                                });
+                            if batch.is_empty() {
+                                return false;
+                            }
+                            let mut dead = Vec::new();
+                            for (id, weak) in batch {
+                                if let Some(entity) = weak.upgrade() {
+                                    entity.update(app, |_, cx| cx.notify());
+                                } else {
+                                    dead.push(id);
+                                }
+                            }
+                            SHARED_ANIM_TICKER.with(|cell| {
+                                let mut ticker = cell.borrow_mut();
+                                for id in dead {
+                                    ticker.subscribers.remove(&id);
+                                }
+                                if ticker.subscribers.is_empty() {
+                                    ticker.running = false;
+                                    false
+                                } else {
+                                    true
+                                }
+                            })
+                        });
+                        if !keep_running {
+                            break;
+                        }
+                    }
+                })
+                .detach();
             }
             anim_epoch().elapsed().as_secs_f64()
         };
@@ -211,8 +304,8 @@ impl Element for IsolatedAnimElement {
                     let entity = cx.new(|cx| {
                         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
                         IsolatedAnimView {
+                            id: NEXT_ANIM_VIEW_ID.fetch_add(1, Ordering::Relaxed),
                             spec: shared_for_view,
-                            tick_task: None,
                         }
                     });
                     IsolatedAnimSlot {

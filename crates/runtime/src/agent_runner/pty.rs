@@ -352,6 +352,35 @@ pub(super) fn emit_normalized_line_with_cleaned(
     tx: &Sender<RuntimeEvent>,
 ) {
     let now = Utc::now();
+
+    if let Some(parsed_events) =
+        parse_stream_json_line_with_state(agent_id, kind, cleaned, now, parse_state)
+    {
+        if channel == StreamChannel::Stderr {
+            let _ = tx.send(RuntimeEvent::Agent(AgentEvent::AnsiOutput {
+                agent_id,
+                channel,
+                raw_ansi: raw_line.to_string(),
+                timestamp: now,
+            }));
+        }
+        for ev in parsed_events {
+            crate::coordination::observe(&ev);
+            let _ = tx.send(RuntimeEvent::Agent(ev));
+        }
+        return;
+    }
+
+    let trimmed = cleaned.trim();
+    if channel == StreamChannel::Stdout
+        && trimmed.starts_with('{')
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    {
+        // Valid stdout NDJSON frame that produced no UI events (metadata/keepalive):
+        // omit AnsiOutput so GPUI never parses 50KB NDJSON blobs via AnsiParser.
+        return;
+    }
+
     let _ = tx.send(RuntimeEvent::Agent(AgentEvent::AnsiOutput {
         agent_id,
         channel,
@@ -359,15 +388,7 @@ pub(super) fn emit_normalized_line_with_cleaned(
         timestamp: now,
     }));
 
-    if let Some(parsed_events) =
-        parse_stream_json_line_with_state(agent_id, kind, cleaned, now, parse_state)
-    {
-        for ev in parsed_events {
-            crate::coordination::observe(&ev);
-            let _ = tx.send(RuntimeEvent::Agent(ev));
-        }
-    } else if !cleaned.trim().is_empty() {
-        let trimmed = cleaned.trim();
+    if !trimmed.is_empty() {
         if trimmed.starts_with('{') {
             if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
                 return;
@@ -485,5 +506,78 @@ mod pty_utf8_tests {
         assert_eq!(lines.len(), 2, "lines={lines:?}");
         assert!(lines[0].contains("ok \u{FFFD}\u{FFFD} after"), "line0={}", lines[0]);
         assert!(lines[1].contains("café"), "line1={}", lines[1]);
+    }
+
+    #[test]
+    fn parsed_stdout_ndjson_skips_ansi_output_while_stderr_and_plain_stdout_keep_it() {
+        let (tx, rx) = flume::unbounded();
+        let mut parse_state = StreamParseState::default();
+        let agent_id = AgentId::new();
+
+        for i in 0..2_000 {
+            let line = format!(
+                r#"{{"type":"stream_event","event":{{"delta":{{"text":"chunk-{i} "}}}}}}"#
+            );
+            emit_normalized_line_with_cleaned(
+                agent_id,
+                AgentKind::ClaudeCode,
+                StreamChannel::Stdout,
+                &line,
+                &line,
+                &mut parse_state,
+                &tx,
+            );
+        }
+        // Valid ignored stdout JSON frame must also skip AnsiOutput.
+        let ignored = r#"{"type":"ping","payload":"ok"}"#;
+        emit_normalized_line_with_cleaned(
+            agent_id,
+            AgentKind::ClaudeCode,
+            StreamChannel::Stdout,
+            ignored,
+            ignored,
+            &mut parse_state,
+            &tx,
+        );
+        // Plain stderr and plain stdout lines must still emit AnsiOutput.
+        emit_normalized_line_with_cleaned(
+            agent_id,
+            AgentKind::ClaudeCode,
+            StreamChannel::Stderr,
+            "stderr warning line",
+            "stderr warning line",
+            &mut parse_state,
+            &tx,
+        );
+        emit_normalized_line_with_cleaned(
+            agent_id,
+            AgentKind::ClaudeCode,
+            StreamChannel::Stdout,
+            "plain non-json stdout",
+            "plain non-json stdout",
+            &mut parse_state,
+            &tx,
+        );
+
+        let mut ansi_stdout = 0usize;
+        let mut ansi_stderr = 0usize;
+        let mut md_deltas = 0usize;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                RuntimeEvent::Agent(AgentEvent::AnsiOutput {
+                    channel: StreamChannel::Stdout,
+                    ..
+                }) => ansi_stdout += 1,
+                RuntimeEvent::Agent(AgentEvent::AnsiOutput {
+                    channel: StreamChannel::Stderr,
+                    ..
+                }) => ansi_stderr += 1,
+                RuntimeEvent::Agent(AgentEvent::MarkdownDelta { .. }) => md_deltas += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(ansi_stdout, 1, "only plain non-JSON stdout should emit AnsiOutput");
+        assert_eq!(ansi_stderr, 1, "stderr lines must still emit AnsiOutput");
+        assert_eq!(md_deltas, 2_001, "2000 NDJSON deltas + 1 plain stdout delta");
     }
 }

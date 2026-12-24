@@ -797,6 +797,21 @@ impl AgentCockpitApp {
                                                 cx.notify();
                                             })),
                                     )
+                                    .child(
+                                        Button::new(("device-remove", ix))
+                                            .xsmall()
+                                            .ghost()
+                                            .label(crate::i18n::t("Remove", "Eliminar"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(remote) = this.remote.as_ref() {
+                                                    this.remote_notice = Some(match remote.remove_device(dev_id) {
+                                                        Ok(()) => crate::i18n::t("Device removed.", "Equipo eliminado.").into(),
+                                                        Err(e) => e,
+                                                    });
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
                             })),
                     )
                 },

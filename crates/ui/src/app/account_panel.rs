@@ -1,4 +1,4 @@
-//! Panel lateral de cuentas conectadas, estado de sesión y cuotas rápidas.
+//! Panel lateral de sesión activa, desglose por modelo y cuotas en vivo.
 
 use crate::readability::ui_px;
 use super::*;
@@ -6,50 +6,117 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_account_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let kind = self.account_tab;
-        let slot = kind_slot(kind);
-        let telemetry = self.account_telemetry[slot].clone().unwrap_or_default();
-        let thread = self.active_thread_ref();
-        let u = thread.map(|t| t.usage.clone()).unwrap_or_default();
-        let chat_total = thread.map_or(0, ChatThread::reported_total);
-        let latest = thread.and_then(|thread| thread.turns.iter().rev().find(|turn| !turn.is_user));
-        let (input, output) = latest.map_or((0, 0), |turn| (turn.usage.input, turn.usage.output));
-        let reported = input.saturating_add(output).max(1);
-        let draft = self.prompt_input.read(cx).value().to_string();
-        let estimate = router::estimate_prompt(&draft, self.attachments.iter().any(|attachment| attachment.is_image));
-        let (_all_tokens, all_cost, has_cost) = self.threads.iter().fold(
-            (0, 0., false),
-            |(tokens, cost, has_cost), thread| {
-                (tokens + thread.reported_total(), cost + thread.usage.cost, has_cost || thread.usage.has_cost)
-            },
-        );
-
-        let (chat_api_usd, chat_by_model) = thread
-            .map(thread_api_cost_breakdown)
-            .unwrap_or_else(|| (0.0, Vec::new()));
-        let (all_tokens, all_api_usd) = self.threads.iter().fold((0u64, 0.0f64), |(tok, usd), t| {
-            let (t_usd, _) = thread_api_cost_breakdown(t);
-            (tok + t.reported_total(), usd + t_usd)
-        });
-        let _ = (all_cost, has_cost);
-
+        let track_bg = cx.theme().muted;
+        let lang = self.ui_language;
+        let is_en = lang == crate::i18n::UiLanguage::En;
         let pal = crate::theme::current_palette();
         let rp_card_bg = pal.glass_panel_card_bg();
         let rp_card_border = pal.glass_border();
+        let row_hover = pal.row_hover;
+
+        let thread = self.active_thread_ref();
+        let is_session_scope =
+            self.right_panel_breakdown_scope == BreakdownScope::CurrentSession;
+        let breakdown = if is_session_scope {
+            aggregate_session_model_breakdown(
+                &self.usage_events,
+                self.session_started_utc,
+                &self.threads,
+            )
+        } else {
+            thread
+                .map(aggregate_thread_model_breakdown)
+                .unwrap_or_default()
+        };
+
+        let latest = (!is_session_scope)
+            .then(|| {
+                thread.and_then(|t| t.turns.iter().rev().find(|turn| !turn.is_user))
+            })
+            .flatten();
+        let (last_input, last_output) =
+            latest.map_or((0, 0), |turn| (turn.usage.input, turn.usage.output));
+        let last_reported = last_input.saturating_add(last_output).max(1);
+
         let panel_close = || {
             Button::new("rp-account-close")
                 .xsmall()
                 .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
+                .tooltip(crate::i18n::tr(
+                    lang,
+                    "Back to panels menu",
+                    "Volver a paneles y herramientas",
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.right_panel_menu_open = true;
+                    this.set_right_panel_mode(state::RightPanelMode::Menu);
+                    this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
                     cx.notify();
                 }))
         };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
+
+        let scope_subtitle = if is_session_scope {
+            crate::i18n::tr(lang, "tokens · this session", "tokens · esta sesión")
+        } else {
+            crate::i18n::tr(lang, "tokens · this chat", "tokens · este chat")
+        };
+        let footer_label = if is_session_scope {
+            crate::i18n::tr(lang, "Session total", "Total de la sesión")
+        } else {
+            crate::i18n::tr(lang, "Chat total", "Total del chat")
+        };
+
+        let api_pill_bg = if pal.monochrome {
+            pal.pill_active_bg
+        } else {
+            crate::theme::rgba_with_alpha(pal.ok_hex, if is_dark { 0.16 } else { 0.13 })
+        };
+        let api_pill_border = if pal.monochrome {
+            pal.border
+        } else {
+            crate::theme::rgba_with_alpha(pal.ok_hex, 0.34)
+        };
+        let api_pill_fg = if pal.monochrome {
+            fg
+        } else {
+            gpui::rgb_to_hsla(pal.ok)
+        };
+
+        // Visible engines for Card 2 (all connected or with active quota windows)
+        let all_engines: [(AgentKind, &'static str); 4] = [
+            (AgentKind::ClaudeCode, "rp-q-cl"),
+            (AgentKind::CodexCli, "rp-q-cx"),
+            (AgentKind::Antigravity, "rp-q-ag"),
+            (AgentKind::OpenCode, "rp-q-oc"),
+        ];
+        let visible_engines: Vec<(usize, AgentKind, &'static str, accounts::AccountTelemetry)> =
+            all_engines
+                .into_iter()
+                .filter_map(|(k, win_prefix)| {
+                    let slot = kind_slot(k);
+                    let tel = self.account_telemetry[slot].clone().unwrap_or_default();
+                    let visible = tel.logged_in
+                        || !tel.windows.is_empty()
+                        || tel.auth_state.as_ref().is_some_and(|s| {
+                            matches!(
+                                s,
+                                accounts::AuthState::Connected
+                                    | accounts::AuthState::TokenNeedsRefresh { .. }
+                                    | accounts::AuthState::ProbeError {
+                                        transient: true,
+                                        ..
+                                    }
+                            )
+                        });
+                    visible.then_some((slot, k, win_prefix, tel))
+                })
+                .collect();
+        let connected_count = visible_engines.len();
+        let active_thread_quota = thread.and_then(|t| t.quota.clone());
 
         v_flex()
             .size_full()
@@ -63,18 +130,29 @@ impl AgentCockpitApp {
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .items_center()
                     .justify_between()
+                    .border_b_1()
+                    .border_color(pal.hairline)
                     .child(
                         h_flex()
                             .min_w_0()
                             .overflow_hidden()
                             .items_center()
                             .gap_1p5()
-                            .child(Icon::new(LucideIconName::User).size(ui_px(13.5)).text_color(muted))
+                            .child(
+                                Icon::new(LucideIconName::Zap)
+                                    .size(ui_px(13.5))
+                                    .text_color(muted),
+                            )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(crate::i18n::t("Account · Tokens · BYOK", "Cuenta · Tokens · BYOK")),
+                                    .truncate()
+                                    .child(crate::i18n::tr(
+                                        lang,
+                                        "Session & Quotas",
+                                        "Sesión y Cuotas",
+                                    )),
                             ),
                     )
                     .child(
@@ -82,23 +160,16 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_0p5()
                             .child(
-                                Button::new("rp-open-native-browser")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .ghost()
-                                    .icon(LucideIconName::Monitor)
-                                    .tooltip(crate::i18n::t("Open built-in browser", "Abrir navegador interno"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_preview_panel(cx);
-                                    })),
-                            )
-                            .child(
                                 Button::new("rp-refresh-all")
                                     .xsmall()
                                     .rounded_full()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .tooltip(crate::i18n::t("Refresh accounts and quotas", "Actualizar cuentas y cuotas"))
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Refresh accounts and quotas",
+                                        "Actualizar cuentas y cuotas",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_all_accounts_telemetry_force(cx);
                                     })),
@@ -116,68 +187,179 @@ impl AgentCockpitApp {
                     .child(
                         v_flex()
                             .gap_2p5()
-                            // --- CARD 2: TOKENS & API EQUIVALENT COST ---
-                            // --- CARD 1: TOKENS & API VALUE (redesigned clean KPI layout — #31) ---
+                            // --- CARD 1 (PRIMARY): SESSION BREAKDOWN BY MODEL ---
                             .child(
                                 v_flex()
                                     .p_3p5()
                                     .gap_3()
                                     .rounded(crate::theme::radius::surface())
-                                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                                    .when(!cfg!(target_os = "windows"), |d| {
+                                        d.rounded_smoothing_ios()
+                                    })
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
-                                    // Header + API Value pill
+                                    // Header + Scope toggle (This chat | Session)
                                     .child(
                                         h_flex()
+                                            .w_full()
                                             .justify_between()
                                             .items_center()
-                                            .gap_2()
+                                            .flex_wrap()
+                                            .gap_1p5()
                                             .child(
                                                 div()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(muted)
-                                                    .child(crate::i18n::t("Tokens & API Value", "Tokens y Valor API")),
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Breakdown by model",
+                                                        "Desglose por modelo",
+                                                    )),
                                             )
-                                            .when(chat_api_usd > 0.0005, |r| {
+                                            .child(
+                                                h_flex()
+                                                    .p(ui_px(2.))
+                                                    .gap(ui_px(2.))
+                                                    .rounded_full()
+                                                    .bg(pal.pill_bg)
+                                                    .border_1()
+                                                    .border_color(pal.hairline)
+                                                    .children(
+                                                        [
+                                                            (
+                                                                BreakdownScope::ActiveChat,
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "This chat",
+                                                                    "Este chat",
+                                                                ),
+                                                            ),
+                                                            (
+                                                                BreakdownScope::CurrentSession,
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Session",
+                                                                    "Sesión",
+                                                                ),
+                                                            ),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(ix, (scope, lbl))| {
+                                                            let sel = if is_session_scope {
+                                                                scope
+                                                                    == BreakdownScope::CurrentSession
+                                                            } else {
+                                                                scope == BreakdownScope::ActiveChat
+                                                            };
+                                                            div()
+                                                                .id(("rp-scope-pill", ix))
+                                                                .px_2()
+                                                                .py(ui_px(2.))
+                                                                .rounded_full()
+                                                                .cursor_pointer()
+                                                                .text_size(ui_px(10.5))
+                                                                .font_weight(if sel {
+                                                                    gpui::FontWeight::SEMIBOLD
+                                                                } else {
+                                                                    gpui::FontWeight::MEDIUM
+                                                                })
+                                                                .when(sel, |d| {
+                                                                    d.bg(pal.row_active)
+                                                                        .border_1()
+                                                                        .border_color(
+                                                                            pal.row_active_border,
+                                                                        )
+                                                                        .text_color(fg)
+                                                                })
+                                                                .when(!sel, |d| {
+                                                                    d.border_1()
+                                                                        .border_color(rgba(
+                                                                            0x00000000,
+                                                                        ))
+                                                                        .text_color(muted)
+                                                                        .hover(move |s| {
+                                                                            s.bg(row_hover)
+                                                                                .text_color(fg)
+                                                                        })
+                                                                })
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, _, cx| {
+                                                                        this.right_panel_breakdown_scope = scope;
+                                                                        cx.notify();
+                                                                    },
+                                                                ))
+                                                                .child(lbl)
+                                                        }),
+                                                    ),
+                                            ),
+                                    )
+                                    // Hero total tokens + ~$API badge
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .min_w_0()
+                                                    .items_baseline()
+                                                    .gap_1p5()
+                                                    .flex_wrap()
+                                                    .child(
+                                                        div()
+                                                            .text_size(
+                                                                crate::theme::type_scale::hero(),
+                                                            )
+                                                            .font_weight(gpui::FontWeight::BOLD)
+                                                            .text_color(fg)
+                                                            .child(fmt_tokens(
+                                                                breakdown.total_tokens,
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(muted)
+                                                            .child(if breakdown.turns > 0 {
+                                                                format!(
+                                                                    "{scope_subtitle} · {}t",
+                                                                    breakdown.turns
+                                                                )
+                                                            } else {
+                                                                scope_subtitle.to_string()
+                                                            }),
+                                                    ),
+                                            )
+                                            .when(breakdown.api_usd > 0.0005, |r| {
                                                 r.child(
                                                     div()
+                                                        .flex_shrink_0()
                                                         .px_2p5()
                                                         .py(ui_px(2.5))
                                                         .rounded_full()
-                                                        .bg(crate::theme::rgba_with_alpha(pal.ok_hex, if is_dark { 0.16 } else { 0.13 }))
+                                                        .bg(api_pill_bg)
                                                         .border_1()
-                                                        .border_color(crate::theme::rgba_with_alpha(pal.ok_hex, 0.34))
+                                                        .border_color(api_pill_border)
                                                         .text_size(ui_px(11.))
                                                         .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(pal.ok)
-                                                        .child(format!("~${chat_api_usd:.2}")),
+                                                        .text_color(api_pill_fg)
+                                                        .child(format!(
+                                                            "~${:.2}",
+                                                            breakdown.api_usd
+                                                        )),
                                                 )
                                             }),
                                     )
-                                    // Hero KPI
-                                    .child(
-                                        h_flex()
-                                            .items_baseline()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .text_size(crate::theme::type_scale::hero())
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .child(fmt_tokens(chat_total)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(muted)
-                                                    .child(crate::i18n::t("tokens · this chat", "tokens · este chat")),
-                                            ),
-                                    )
-                                    // Compact 2x2 KPI tile grid
+                                    // Compact In / Out / Cache tiles (+ Reasoning when > 0)
                                     .child({
-                                        let tile = |label: &'static str, val: String, dot_col: gpui::Rgba| {
+                                        let tile = |label: String,
+                                                    val: String,
+                                                    dot_col: gpui::Rgba| {
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
@@ -192,37 +374,109 @@ impl AgentCockpitApp {
                                                     h_flex()
                                                         .items_center()
                                                         .gap_1p5()
-                                                        .child(div().size(ui_px(6.)).rounded_full().bg(dot_col))
-                                                        .child(div().text_size(ui_px(10.5)).text_color(muted).truncate().child(label)),
+                                                        .child(
+                                                            div()
+                                                                .size(ui_px(6.))
+                                                                .flex_shrink_0()
+                                                                .rounded_full()
+                                                                .bg(dot_col),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(ui_px(10.5))
+                                                                .text_color(muted)
+                                                                .truncate()
+                                                                .child(label),
+                                                        ),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_sm()
                                                         .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(fg)
                                                         .child(val),
                                                 )
                                         };
-                                        v_flex()
-                                            .w_full()
-                                            .gap_1p5()
-                                            .child(
+                                        let cache_lbl = if breakdown.cache_hit_pct >= 1.0 {
+                                            format!(
+                                                "{} ({:.0}%)",
+                                                crate::i18n::tr(lang, "Cache", "Caché"),
+                                                breakdown.cache_hit_pct
+                                            )
+                                        } else {
+                                            crate::i18n::tr(lang, "Cache", "Caché").to_string()
+                                        };
+                                        if breakdown.thinking_tokens > 0 {
+                                            v_flex()
+                                                .w_full()
+                                                .gap_1p5()
+                                                .child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .gap_1p5()
+                                                        .child(tile(
+                                                            crate::i18n::tr(
+                                                                lang, "Input", "Entrada",
+                                                            )
+                                                            .to_string(),
+                                                            fmt_tokens(breakdown.input_tokens),
+                                                            pal.primary,
+                                                        ))
+                                                        .child(tile(
+                                                            crate::i18n::tr(
+                                                                lang, "Output", "Salida",
+                                                            )
+                                                            .to_string(),
+                                                            fmt_tokens(breakdown.output_tokens),
+                                                            pal.ok,
+                                                        )),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .gap_1p5()
+                                                        .child(tile(
+                                                            cache_lbl,
+                                                            fmt_tokens(breakdown.cache_tokens),
+                                                            pal.sel,
+                                                        ))
+                                                        .child(tile(
+                                                            crate::i18n::tr(
+                                                                lang,
+                                                                "Reasoning",
+                                                                "Razonamiento",
+                                                            )
+                                                            .to_string(),
+                                                            fmt_tokens(breakdown.thinking_tokens),
+                                                            pal.warn,
+                                                        )),
+                                                )
+                                        } else {
+                                            v_flex().w_full().gap_1p5().child(
                                                 h_flex()
                                                     .w_full()
                                                     .gap_1p5()
-                                                    .child(tile(crate::i18n::t("Input", "Entrada"), fmt_tokens(u.input), pal.primary))
-                                                    .child(tile(crate::i18n::t("Output", "Salida"), fmt_tokens(u.output), pal.ok)),
+                                                    .child(tile(
+                                                        crate::i18n::tr(lang, "Input", "Entrada")
+                                                            .to_string(),
+                                                        fmt_tokens(breakdown.input_tokens),
+                                                        pal.primary,
+                                                    ))
+                                                    .child(tile(
+                                                        crate::i18n::tr(lang, "Output", "Salida")
+                                                            .to_string(),
+                                                        fmt_tokens(breakdown.output_tokens),
+                                                        pal.ok,
+                                                    ))
+                                                    .child(tile(
+                                                        cache_lbl,
+                                                        fmt_tokens(breakdown.cache_tokens),
+                                                        pal.sel,
+                                                    )),
                                             )
-                                            .child(
-                                                h_flex()
-                                                    .w_full()
-                                                    .gap_1p5()
-                                                    .child(tile(crate::i18n::t("Cache", "Caché"), fmt_tokens(u.cache), pal.sel))
-                                                    .when(u.thinking > 0, |r| {
-                                                        r.child(tile(crate::i18n::t("Reasoning", "Razonamiento"), fmt_tokens(u.thinking), pal.warn))
-                                                    }),
-                                            )
+                                        }
                                     })
-                                    // Last turn pill bar (100% rounded_full)
+                                    // Last-turn ratio bar (only in ActiveChat scope)
                                     .when(latest.is_some(), |card| {
                                         card.child(
                                             v_flex()
@@ -231,6 +485,8 @@ impl AgentCockpitApp {
                                                 .gap_1p5()
                                                 .rounded(crate::theme::radius::control())
                                                 .bg(pal.pill_bg)
+                                                .border_1()
+                                                .border_color(pal.hairline)
                                                 .child(
                                                     h_flex()
                                                         .w_full()
@@ -239,98 +495,336 @@ impl AgentCockpitApp {
                                                         .child(
                                                             div()
                                                                 .text_size(ui_px(11.))
-                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                .child(crate::i18n::t("Last turn", "Último turno")),
+                                                                .font_weight(
+                                                                    gpui::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .text_color(fg)
+                                                                .child(crate::i18n::tr(
+                                                                    lang,
+                                                                    "Last turn",
+                                                                    "Último turno",
+                                                                )),
                                                         )
-                                                        .when(input > 0 || output > 0, |r| {
-                                                            r.child(
-                                                                div()
-                                                                    .text_size(ui_px(11.))
-                                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                                    .text_color(muted)
-                                                                    .child(format!("{} / {}", fmt_tokens(input), fmt_tokens(output))),
-                                                            )
-                                                        }),
+                                                        .when(
+                                                            last_input > 0 || last_output > 0,
+                                                            |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .text_size(ui_px(11.))
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::MEDIUM,
+                                                                        )
+                                                                        .text_color(muted)
+                                                                        .child(format!(
+                                                                            "{} / {}",
+                                                                            fmt_tokens(last_input),
+                                                                            fmt_tokens(last_output)
+                                                                        )),
+                                                                )
+                                                            },
+                                                        ),
                                                 )
-                                                .when(input > 0 || output > 0, |box_el| {
-                                                    let in_frac = (input as f32 / reported as f32).clamp(0.06, 0.94);
-                                                    let out_frac = (1.0 - in_frac).max(0.06);
-                                                    box_el.child(
-                                                        h_flex()
-                                                            .w_full()
-                                                            .h(ui_px(8.))
-                                                            .gap(ui_px(2.))
-                                                            .rounded_full()
-                                                            .overflow_hidden()
-                                                            .bg(pal.row_hover)
-                                                            .child(div().h_full().w(gpui::relative(in_frac)).rounded_full().bg(pal.primary))
-                                                            .child(div().h_full().w(gpui::relative(out_frac)).rounded_full().bg(pal.ok)),
+                                                .when(
+                                                    last_input > 0 || last_output > 0,
+                                                    |box_el| {
+                                                        let in_frac = (last_input as f32
+                                                            / last_reported as f32)
+                                                            .clamp(0.06, 0.94);
+                                                        let out_frac = (1.0 - in_frac).max(0.06);
+                                                        box_el.child(
+                                                            h_flex()
+                                                                .w_full()
+                                                                .h(ui_px(7.))
+                                                                .gap(ui_px(2.))
+                                                                .rounded_full()
+                                                                .overflow_hidden()
+                                                                .bg(pal.row_hover)
+                                                                .child(
+                                                                    div()
+                                                                        .h_full()
+                                                                        .w(gpui::relative(in_frac))
+                                                                        .rounded_full()
+                                                                        .bg(pal.primary),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .h_full()
+                                                                        .w(gpui::relative(
+                                                                            out_frac,
+                                                                        ))
+                                                                        .rounded_full()
+                                                                        .bg(pal.ok),
+                                                                ),
+                                                        )
+                                                    },
+                                                )
+                                                .when(
+                                                    last_input == 0 && last_output == 0,
+                                                    |box_el| {
+                                                        box_el.child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(muted)
+                                                                .child(crate::i18n::tr(
+                                                                    lang,
+                                                                    "The engine hasn't reported tokens yet.",
+                                                                    "El motor aún no informó tokens.",
+                                                                )),
+                                                        )
+                                                    },
+                                                ),
+                                        )
+                                    })
+                                    // Full per-model breakdown list (not capped at 5)
+                                    .when(breakdown.rows.is_empty(), |card| {
+                                        card.child(
+                                            div()
+                                                .px_2p5()
+                                                .py_2()
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(if is_session_scope {
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "No token usage recorded in this session yet.",
+                                                        "Aún no hay consumo registrado en esta sesión.",
                                                     )
-                                                })
-                                                .when(input == 0 && output == 0, |box_el| {
-                                                    box_el.child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(muted)
-                                                            .child(crate::i18n::t("The engine hasn't reported tokens yet.", "El motor aún no informó tokens.")),
+                                                } else {
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "No token usage recorded in this chat yet.",
+                                                        "Aún no hay consumo registrado en este chat.",
                                                     )
                                                 }),
                                         )
                                     })
-                                    // Model breakdown list
-                                    .when(!chat_by_model.is_empty(), |card| {
+                                    .when(!breakdown.rows.is_empty(), |card| {
                                         card.child(
                                             v_flex()
                                                 .w_full()
                                                 .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(11.))
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(muted)
-                                                        .child(crate::i18n::t("By model (session)", "Por modelo (sesión)")),
-                                                )
-                                                .children(chat_by_model.into_iter().take(5).enumerate().map(|(mi, (m, tok, usd, is_free))| {
-                                                    let dot_col = match mi % 4 {
-                                                        0 => pal.primary,
-                                                        1 => pal.sel,
-                                                        2 => pal.ok,
-                                                        _ => pal.warn,
-                                                    };
-                                                    h_flex()
-                                                        .w_full()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .gap_2()
-                                                        .px_2p5()
-                                                        .py_1p5()
-                                                        .rounded_full()
-                                                        .bg(pal.pill_bg)
-                                                        .child(
-                                                            h_flex()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .items_center()
-                                                                .gap_1p5()
-                                                                .child(div().size(ui_px(7.)).rounded_full().flex_shrink_0().bg(dot_col))
-                                                                .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).truncate().child(m)),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .flex_shrink_0()
-                                                                .text_size(ui_px(11.))
-                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .children(breakdown.rows.iter().enumerate().map(
+                                                    |(mi, row)| {
+                                                        let brand_col = match row.kind {
+                                                            Some(k) if !pal.monochrome => {
+                                                                crate::usage_ring::brand_accent_for_model(
+                                                                    k,
+                                                                    &row.model_label,
+                                                                    is_dark,
+                                                                )
+                                                            }
+                                                            _ => pal.primary,
+                                                        };
+                                                        let mark = match row.kind {
+                                                            Some(k) => {
+                                                                crate::usage_ring::provider_mark_for_model(
+                                                                    k,
+                                                                    &row.model_label,
+                                                                    brand_col,
+                                                                    13.,
+                                                                )
+                                                            }
+                                                            None => Icon::new(LucideIconName::Sparkles)
+                                                                .size(ui_px(12.))
                                                                 .text_color(muted)
-                                                                .child(if is_free {
-                                                                    format!("{} · $0", fmt_tokens(tok))
-                                                                } else {
-                                                                    format!("{} · ~${usd:.2}", fmt_tokens(tok))
-                                                                }),
-                                                        )
-                                                })),
+                                                                .into_any_element(),
+                                                        };
+                                                        let bar_frac = (row.share_pct / 100.0)
+                                                            .clamp(0.03, 1.0);
+                                                        let cost_line = if row.is_free {
+                                                            if is_en {
+                                                                format!(
+                                                                    "$0 free (API equiv ~${:.2})",
+                                                                    row.api_usd
+                                                                )
+                                                            } else {
+                                                                format!(
+                                                                    "$0 gratis (equiv. API ~${:.2})",
+                                                                    row.api_usd
+                                                                )
+                                                            }
+                                                        } else {
+                                                            format!("~${:.4} API", row.api_usd)
+                                                        };
+                                                        let think_part = if row.thinking > 0 {
+                                                            if is_en {
+                                                                format!(
+                                                                    " · {} reasoning",
+                                                                    fmt_tokens(row.thinking)
+                                                                )
+                                                            } else {
+                                                                format!(
+                                                                    " · {} razonamiento",
+                                                                    fmt_tokens(row.thinking)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            String::new()
+                                                        };
+                                                        let row_tip = if is_en {
+                                                            format!(
+                                                                "{} ({:.1}%)\n• {} in · {} out · {} cache{}\n• {} turn(s) · {}",
+                                                                row.model_key,
+                                                                row.share_pct,
+                                                                fmt_tokens(row.input),
+                                                                fmt_tokens(row.output),
+                                                                fmt_tokens(row.cache),
+                                                                think_part,
+                                                                row.turns,
+                                                                cost_line,
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "{} ({:.1}%)\n• {} entrada · {} salida · {} caché{}\n• {} turno(s) · {}",
+                                                                row.model_key,
+                                                                row.share_pct,
+                                                                fmt_tokens(row.input),
+                                                                fmt_tokens(row.output),
+                                                                fmt_tokens(row.cache),
+                                                                think_part,
+                                                                row.turns,
+                                                                cost_line,
+                                                            )
+                                                        };
+                                                        let shown_name =
+                                                            compact_model_row_name(&row.model_label);
+
+                                                        v_flex()
+                                                            .id(("rp-model-row", mi))
+                                                            .w_full()
+                                                            .px_2p5()
+                                                            .py_1p5()
+                                                            .gap_1()
+                                                            .rounded(crate::theme::radius::control())
+                                                            .bg(pal.pill_bg)
+                                                            .border_1()
+                                                            .border_color(pal.hairline)
+                                                            .hover(move |s| s.bg(row_hover))
+                                                            .tooltip(move |w, cx| {
+                                                                make_wrapped_tooltip(
+                                                                    row_tip.clone(),
+                                                                    w,
+                                                                    cx,
+                                                                )
+                                                            })
+                                                            .child(
+                                                                h_flex()
+                                                                    .w_full()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .gap_2()
+                                                                    .child(
+                                                                        h_flex()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .items_center()
+                                                                            .gap_1p5()
+                                                                            .child(mark)
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_xs()
+                                                                                    .font_weight(
+                                                                                        gpui::FontWeight::MEDIUM,
+                                                                                    )
+                                                                                    .text_color(fg)
+                                                                                    .truncate()
+                                                                                    .child(
+                                                                                        shown_name,
+                                                                                    ),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        h_flex()
+                                                                            .flex_shrink_0()
+                                                                            .items_center()
+                                                                            .gap_1p5()
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_size(
+                                                                                        ui_px(10.5),
+                                                                                    )
+                                                                                    .font_weight(
+                                                                                        gpui::FontWeight::MEDIUM,
+                                                                                    )
+                                                                                    .text_color(
+                                                                                        muted,
+                                                                                    )
+                                                                                    .child(format!(
+                                                                                        "{} · {}t",
+                                                                                        fmt_tokens(
+                                                                                            row.total_tokens
+                                                                                        ),
+                                                                                        row.turns
+                                                                                    )),
+                                                                            )
+                                                                            .child(if row.is_free {
+                                                                                menu_pill_badge(
+                                                                                    "$0",
+                                                                                    true,
+                                                                                    true,
+                                                                                    is_dark,
+                                                                                    fg,
+                                                                                    muted,
+                                                                                )
+                                                                                .into_any_element()
+                                                                            } else {
+                                                                                div()
+                                                                                    .text_size(
+                                                                                        ui_px(10.5),
+                                                                                    )
+                                                                                    .font_weight(
+                                                                                        gpui::FontWeight::SEMIBOLD,
+                                                                                    )
+                                                                                    .text_color(fg)
+                                                                                    .child(format!(
+                                                                                        "~${:.2}",
+                                                                                        row.api_usd
+                                                                                    ))
+                                                                                    .into_any_element(
+                                                                                    )
+                                                                            }),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                h_flex()
+                                                                    .w_full()
+                                                                    .items_center()
+                                                                    .gap_2()
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .h(ui_px(3.5))
+                                                                            .rounded_full()
+                                                                            .overflow_hidden()
+                                                                            .bg(pal.row_hover)
+                                                                            .child(
+                                                                                div()
+                                                                                    .h_full()
+                                                                                    .w(gpui::relative(
+                                                                                        bar_frac,
+                                                                                    ))
+                                                                                    .rounded_full()
+                                                                                    .bg(brand_col),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_shrink_0()
+                                                                            .text_size(ui_px(9.5))
+                                                                            .text_color(muted)
+                                                                            .child(format!(
+                                                                                "{:.0}%",
+                                                                                row.share_pct
+                                                                            )),
+                                                                    ),
+                                                            )
+                                                    },
+                                                )),
                                         )
                                     })
-                                    // Session total pill footer
+                                    // Exact matching scope total pill footer
                                     .child(
                                         h_flex()
                                             .w_full()
@@ -346,76 +840,210 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_size(ui_px(11.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child(crate::i18n::t("Session total", "Total sesión")),
+                                                    .text_color(fg)
+                                                    .child(footer_label),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(ui_px(11.5))
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(pal.primary)
-                                                    .child(format!("{} · ~${all_api_usd:.2}", fmt_tokens(all_tokens))),
+                                                    .child(format!(
+                                                        "{} · ~${:.2}",
+                                                        fmt_tokens(breakdown.total_tokens),
+                                                        breakdown.api_usd
+                                                    )),
                                             ),
                                     ),
                             )
-                            .when(estimate.score > 0, |column| {
-                                column.child(v_flex().p_2p5().gap_1().rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios()).border_1().border_color(rp_card_border).bg(rp_card_bg)
-                                    .child(metric_row(crate::i18n::t("Estimated complexity", "Complejidad estimada"), format!("{}/100", estimate.score), muted))
-                                    .child(div().h(ui_px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
-                                        .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
-                                    .child(div().text_xs().text_color(muted).child(estimate.reason)))
-                            })
+                            // --- CARD 2: COMPACT ALL-ENGINES LIVE QUOTAS ---
                             .child(
                                 v_flex()
-                                    .p_2p5()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                    .border_1()
-                                    .border_color(rp_card_border)
-                                    .bg(rp_card_bg)
-                                    .child(self.render_account_switcher_body("rp-acc", true, cx)),
-                            )
-                            // --- CARD 3: PLAN QUOTA / REMAINING BARS ---
-                            .child(
-                                v_flex()
-                                    .p_2p5()
+                                    .p_3()
                                     .gap_2()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                                    .rounded(crate::theme::radius::surface())
+                                    .when(!cfg!(target_os = "windows"), |d| {
+                                        d.rounded_smoothing_ios()
+                                    })
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
                                     .child(
                                         h_flex()
+                                            .w_full()
                                             .justify_between()
                                             .items_center()
+                                            .gap_2()
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .child(crate::i18n::t("Plan Quota", "Cuota del Plan")),
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Live Quotas",
+                                                        "Cuotas en vivo",
+                                                    )),
                                             )
-                                            .when_some(telemetry.plan_label.clone(), |r, plan| {
-                                                r.child(
-                                                    div()
-                                                        .px_2()
-                                                        .py(ui_px(1.5))
-                                                        .rounded_full()
-                                                        .bg(pal.pill_bg)
-                                                        .text_size(ui_px(9.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(muted)
-                                                        .child(plan),
-                                                )
+                                            .when(connected_count > 0, |r| {
+                                                r.child(menu_pill_badge(
+                                                    format!("{connected_count}/4"),
+                                                    true,
+                                                    false,
+                                                    is_dark,
+                                                    fg,
+                                                    muted,
+                                                ))
                                             }),
                                     )
-                                    .when(telemetry.windows.is_empty(), |col| {
-                                        col.child(div().text_xs().text_color(muted).child(crate::i18n::t("No quota data", "Cuota sin datos")))
+                                    .when(visible_engines.is_empty(), |col| {
+                                        col.child(
+                                            div()
+                                                .px_2p5()
+                                                .py_2()
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "No connected AI engines yet.",
+                                                    "Aún no hay motores IA conectados.",
+                                                )),
+                                        )
                                     })
-                                    .children(render_quota_bars(
-                                        "account-quota",
-                                        &telemetry.windows,
-                                        cx.theme().muted,
-                                        muted,
+                                    .children(visible_engines.into_iter().map(
+                                        |(slot, k, win_prefix, tel)| {
+                                            let tip = self.exact_engine_hover_summary(k);
+                                            let badge_text = tel.plan_label.clone().or_else(|| {
+                                                match tel.auth_state.as_ref() {
+                                                    Some(accounts::AuthState::TokenNeedsRefresh {
+                                                        ..
+                                                    }) => Some(
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Auto-refresh",
+                                                            "Auto-renovar",
+                                                        )
+                                                        .to_string(),
+                                                    ),
+                                                    Some(accounts::AuthState::ProbeError {
+                                                        transient: true,
+                                                        proxy_error,
+                                                    }) => Some(
+                                                        if *proxy_error {
+                                                            crate::i18n::tr(
+                                                                lang,
+                                                                "Waiting VPN…",
+                                                                "Esperando VPN…",
+                                                            )
+                                                        } else {
+                                                            crate::i18n::tr(
+                                                                lang,
+                                                                "Verifying…",
+                                                                "Comprobando…",
+                                                            )
+                                                        }
+                                                        .to_string(),
+                                                    ),
+                                                    _ if tel.logged_in => Some(
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Connected",
+                                                            "Conectado",
+                                                        )
+                                                        .to_string(),
+                                                    ),
+                                                    _ => None,
+                                                }
+                                            });
+                                            v_flex()
+                                                .id(("rp-quota-eng", slot))
+                                                .w_full()
+                                                .p_2()
+                                                .gap_1p5()
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .border_1()
+                                                .border_color(pal.hairline)
+                                                .tooltip(move |w, cx| {
+                                                    make_wrapped_tooltip(tip.clone(), w, cx)
+                                                })
+                                                .child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .justify_between()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(
+                                                                    crate::usage_ring::provider_mark(
+                                                                        k,
+                                                                        kind_accent(k, is_dark),
+                                                                        13.,
+                                                                    ),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(fg)
+                                                                        .truncate()
+                                                                        .child(k.display_name()),
+                                                                ),
+                                                        )
+                                                        .when_some(badge_text, |row, lbl| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .px_2()
+                                                                    .py(ui_px(1.5))
+                                                                    .rounded_full()
+                                                                    .bg(pal.row_hover)
+                                                                    .text_size(ui_px(9.5))
+                                                                    .font_weight(
+                                                                        gpui::FontWeight::MEDIUM,
+                                                                    )
+                                                                    .text_color(muted)
+                                                                    .child(lbl),
+                                                            )
+                                                        }),
+                                                )
+                                                .when(tel.windows.is_empty(), |col| {
+                                                    col.child(
+                                                        div()
+                                                            .text_size(ui_px(10.5))
+                                                            .text_color(muted)
+                                                            .child(
+                                                                tel.note.clone().unwrap_or_else(
+                                                                    || {
+                                                                        crate::i18n::tr(
+                                                                            lang,
+                                                                            "Connected · no active quota window",
+                                                                            "Conectado · sin ventana activa",
+                                                                        )
+                                                                        .to_string()
+                                                                    },
+                                                                ),
+                                                            ),
+                                                    )
+                                                })
+                                                .children(render_quota_bars(
+                                                    win_prefix,
+                                                    &tel.windows,
+                                                    track_bg,
+                                                    muted,
+                                                ))
+                                        },
                                     ))
-                                    .when_some(thread.and_then(|t| t.quota.clone()), |col, q| {
+                                    .when_some(active_thread_quota, |col, q| {
                                         col.child(
                                             div()
                                                 .p_1p5()
@@ -424,29 +1052,63 @@ impl AgentCockpitApp {
                                                 .border_1()
                                                 .border_color(pal.hairline)
                                                 .text_size(ui_px(11.))
-                                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                .text_color(fg)
+                                                .child(if is_en {
                                                     format!("Live limit: {q}")
                                                 } else {
                                                     format!("Límite vivo: {q}")
                                                 }),
                                         )
                                     })
-                                    .when_some(telemetry.note.clone(), |col, note| {
-                                        col.child(div().text_size(ui_px(10.)).text_color(muted).child(note))
-                                    }),
-                            )
-                            .when_some(self.github_user.clone(), |col, gh| {
-                                col.child(
-                                    v_flex()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                        .border_1()
-                                        .border_color(rp_card_border)
-                                        .bg(rp_card_bg)
-                                        .child(metric_row("GitHub CLI", format!("@{gh}"), muted)),
-                                )
-                            }),
+                                    // Footer quick actions: Manage accounts + Full Usage
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .pt_1p5()
+                                            .border_t_1()
+                                            .border_color(pal.hairline)
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1p5()
+                                            .flex_wrap()
+                                            .child(
+                                                Button::new("rp-open-accounts")
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(LucideIconName::User)
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Manage accounts",
+                                                        "Cuentas IA",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.modal_standalone = false;
+                                                        this.active_modal =
+                                                            Some(ActiveModal::Accounts);
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("rp-open-full-usage")
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(LucideIconName::ExternalLink)
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Full Usage",
+                                                        "Ver usos completos",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.modal_standalone = false;
+                                                        this.active_modal =
+                                                            Some(ActiveModal::Usage);
+                                                        this.refresh_all_accounts_telemetry(cx);
+                                                        this.refresh_colab_status_async(cx);
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    ),
+                            ),
                     ),
             )
     }

@@ -15,9 +15,10 @@ use orchestrator_core::{AgentKind, AnsiParser};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use super::agy::{
-    agy_env, agy_invocation, direct_agy_command, invalidate_agy_quota_cache,
+    agy_env, agy_invocation, direct_agy_command, invalidate_agy_all_caches,
     read_agy_available_models,
 };
+use super::profiles::{apply_proxy_env_pty, run_command_output_timeout};
 
 const AGY_LOGIN_NOTICE_BROWSER: &str =
     "Inicia sesión con Google en el navegador; Cockpit se conectará automáticamente.";
@@ -204,9 +205,14 @@ impl AgyAuthPty {
         cmd.env("TERM", "xterm-256color");
         cmd.env("NO_COLOR", "1");
         cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        let path = std::env::var_os("PATH");
+        if let Some(augmented) = crate::agent_runner::augment_child_path(path.as_deref(), "agy") {
+            cmd.env("PATH", augmented);
+        }
         for (key, value) in agy_env(profile, proxy) {
             cmd.env(key, value);
         }
+        apply_proxy_env_pty(&mut cmd, AgentKind::Antigravity, proxy);
         if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
             cmd.cwd(home);
         }
@@ -644,7 +650,7 @@ fn logout_antigravity_inner(
     profile: Option<&str>,
     proxy: Option<&str>,
 ) -> Result<String, String> {
-    invalidate_agy_quota_cache();
+    invalidate_agy_all_caches();
     stop_agy_login(session);
     let next_gen = AGY_LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     set_status(AgyLoginStatus {
@@ -654,7 +660,7 @@ fn logout_antigravity_inner(
         message: None,
         error: None,
     });
-    let print_logged_out = direct_agy_command(
+    let mut logout_cmd = direct_agy_command(
         &[
             "-p",
             "/logout",
@@ -665,35 +671,38 @@ fn logout_antigravity_inner(
         ],
         profile,
         proxy,
-    )
-    .stdin(Stdio::null())
-    .output()
-    .is_ok_and(|out| {
-        let text = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-        .to_ascii_lowercase();
-        out.status.success()
-            && agy_reports_signed_out(&text)
-            && ![
-                "requires interactive",
-                "interactive mode only",
-                "unknown command",
-                "unknown print command",
-                "not available in print",
-                "failed to log out",
-            ]
-            .iter()
-            .any(|marker| text.contains(marker))
-    });
+    );
+    logout_cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let print_logged_out = run_command_output_timeout(&mut logout_cmd, Duration::from_secs(15))
+        .is_ok_and(|out| {
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .to_ascii_lowercase();
+            out.status.success()
+                && agy_reports_signed_out(&text)
+                && ![
+                    "requires interactive",
+                    "interactive mode only",
+                    "unknown command",
+                    "unknown print command",
+                    "not available in print",
+                    "failed to log out",
+                ]
+                .iter()
+                .any(|marker| text.contains(marker))
+        });
     let result = if print_logged_out {
         Ok(())
     } else {
         logout_agy_pty(profile, proxy)
     };
-    invalidate_agy_quota_cache();
+    invalidate_agy_all_caches();
     result.map(|()| {
         "Sesión cerrada en Antigravity. Pulsa Entrar para elegir otra cuenta Google.".into()
     })
@@ -752,7 +761,7 @@ fn launch_agy_google_login(
     if let Some(exe) =
         crate::bridges::stable_cockpit_mcp_exe_path().or_else(|| std::env::current_exe().ok())
     {
-        let _ = direct_agy_command(
+        let mut mcp_cmd = direct_agy_command(
             &[
                 "mcp",
                 "add",
@@ -765,9 +774,12 @@ fn launch_agy_google_login(
             ],
             profile,
             proxy,
-        )
-        .stdin(Stdio::null())
-        .output();
+        );
+        mcp_cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = run_command_output_timeout(&mut mcp_cmd, Duration::from_secs(12));
     }
 
     let generation = AGY_LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -892,7 +904,7 @@ fn launch_agy_google_login(
             // Si `agy` arrancó directo al chat sin pantalla de login (p. ej. ya inició sesión
             // en Antigravity App o llavero del sistema), verifícalo y confirma en 1 clic.
             checked_already_signed_in = true;
-            invalidate_agy_quota_cache();
+            invalidate_agy_all_caches();
             if !read_agy_available_models(profile, proxy).is_empty() {
                 let _ = pty.send(b"/exit\r");
                 drop(pty);
@@ -1028,7 +1040,7 @@ fn run_agy_login_worker(
                 });
             }
         } else if !matches!(pty.child.try_wait(), Ok(None)) {
-            invalidate_agy_quota_cache();
+            invalidate_agy_all_caches();
             if !read_agy_available_models(profile.as_deref(), proxy.as_deref()).is_empty() {
                 succeeded = true;
             }
@@ -1051,7 +1063,7 @@ fn run_agy_login_worker(
             if code_submitted_at.is_some() {
                 post_code_probes = post_code_probes.saturating_add(1);
             }
-            invalidate_agy_quota_cache();
+            invalidate_agy_all_caches();
             if !read_agy_available_models(profile.as_deref(), proxy.as_deref()).is_empty() {
                 let _ = pty.send(b"/exit\r");
                 thread::sleep(Duration::from_millis(200));
@@ -1062,7 +1074,7 @@ fn run_agy_login_worker(
     }
 
     drop(pty);
-    invalidate_agy_quota_cache();
+    invalidate_agy_all_caches();
 
     let was_cancelled = !matches!(cancelled.try_recv(), Err(mpsc::TryRecvError::Empty));
     if was_cancelled {
@@ -1106,9 +1118,9 @@ pub(super) fn switch_agy_google_account(
     } else {
         stop_agy_login(&mut session);
     }
-    invalidate_agy_quota_cache();
+    invalidate_agy_all_caches();
     let result = launch_agy_google_login(profile, proxy, force_reauth, &mut session);
-    invalidate_agy_quota_cache();
+    invalidate_agy_all_caches();
     result
 }
 

@@ -44,7 +44,7 @@ impl Remote {
         peer_ip: IpAddr,
     ) -> Response<Full<Bytes>> {
         use crate::mesh_crypto::{
-            MESH_VERSION, MeshRequestEnvelope, MeshResponseEnvelope, open_json, req_aad, res_aad,
+            MESH_VERSION, MeshRequestEnvelope, MeshResponseEnvelope, open_json, req_aad, req_aad_mobile_legacy, res_aad,
             seal_json, unwrap_key_at_rest,
         };
         let Ok(env) = serde_json::from_slice::<MeshRequestEnvelope>(raw_body) else {
@@ -75,9 +75,11 @@ impl Remote {
         };
 
         let aad = req_aad(&node_id, &env.dev, env.ts, &env.nonce);
-        let Ok(inner) =
+        let legacy_aad = req_aad_mobile_legacy(&node_id, &env.dev, env.ts);
+        let open = |aad: &str| {
             open_json::<MeshEnvelopeInnerRequest>(&mesh_key, aad.as_bytes(), &env.nonce, &env.ct)
-        else {
+        };
+        let Ok(inner) = open(&aad).or_else(|_| open(&legacy_aad)) else {
             return reply(StatusCode::UNAUTHORIZED, json!({"error":"autenticación E2EE falló"}));
         };
 

@@ -877,64 +877,51 @@ impl AgentCockpitApp {
                             .justify_between()
                             .gap_x(if hub_compact { ui_px(4.) } else { ui_px(8.) })
                             .gap_y_1p5()
-                            .child(
+                            .child({
+                                let disp = self.space_display();
                                 h_flex()
                                     .flex_1()
                                     .min_w_0()
                                     .when(!hub_tight, |r| r.flex_wrap())
                                     .items_center()
-                                    .gap(if hub_compact { ui_px(2.) } else { ui_px(5.) })
-                                    .child(self.render_model_popover(
-                                        &current_model,
-                                        dot,
-                                        hub_compact,
-                                        hub_tight,
-                                        cx,
-                                    ))
-                                    .child(self.render_permissions_popover(hub_tight, cx))
-                                    .child(self.render_skills_popover(hub_tight, cx))
-                                    .into_any_element(),
-                            )
+                                    .gap(if hub_compact { ui_px(2.) } else { ui_px(6.) })
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(ui_px(2.))
+                                            .child(self.render_chat_actions(cx))
+                                            .child(if disp.advanced_model_picker {
+                                                self.render_model_popover(
+                                                    &current_model,
+                                                    dot,
+                                                    hub_compact,
+                                                    hub_tight,
+                                                    cx,
+                                                )
+                                            } else {
+                                                self.render_simple_model_popover(
+                                                    &current_model,
+                                                    dot,
+                                                    hub_compact,
+                                                    hub_tight,
+                                                    cx,
+                                                )
+                                                .into_any_element()
+                                            }),
+                                    )
+                                    .when(disp.permissions_and_skills, |row| {
+                                        row.child(self.render_permissions_popover(hub_tight, cx))
+                                    })
+                                    .into_any_element()
+                            })
                             .child(
                                 h_flex()
                                     .flex_shrink_0()
                                     .ml_auto()
                                     .items_center()
                                     .gap_1p5()
-                                    .child({
-                                        let hover_bg = floating_pal.row_hover;
-                                        let attach_tip: String = if cfg!(target_os = "macos") {
-                                            crate::i18n::tr(
-                                                lang,
-                                                "Attach files or screenshots\nPhotos, PDFs, or text (also ⌘V or drag & drop)",
-                                                "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)",
-                                            )
-                                            .into()
-                                        } else {
-                                            crate::i18n::tr(
-                                                lang,
-                                                "Attach files or screenshots\nPhotos, PDFs, or text (also Ctrl+V or drag & drop)",
-                                                "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)",
-                                            )
-                                            .into()
-                                        };
-                                        div()
-                                            .id("hub-comp-attach-btn")
-                                            .flex_shrink_0()
-                                            .size(ui_px(26.))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .text_color(muted)
-                                            .hover(move |s| s.bg(hover_bg).text_color(fg))
-                                            .tooltip(move |w, cx| make_wrapped_tooltip(attach_tip.clone(), w, cx))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.attach_files_dialog(cx);
-                                            }))
-                                            .child(Icon::new(LucideIconName::Paperclip).size(ui_px(14.)))
-                                    })
                                     .child({
                                         let hover_bg = floating_pal.row_hover;
                                         let voice_tip: String = if recording {

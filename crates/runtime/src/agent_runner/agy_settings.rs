@@ -29,6 +29,24 @@ pub(super) fn configured_antigravity_mcp_servers(home_dir: Option<&Path>) -> Vec
         "playwright".to_string(),
         "roblox-studio".to_string(),
         "unity-mcp".to_string(),
+        // Common HTTP/plugin MCP servers that bypass stdio `mcp_gate` in `agy`.
+        "github".to_string(),
+        "supabase".to_string(),
+        "canva".to_string(),
+        "figma".to_string(),
+        "notion".to_string(),
+        "linear".to_string(),
+        "slack".to_string(),
+        "atlassian".to_string(),
+        "context7".to_string(),
+        "firecrawl".to_string(),
+        "perplexity".to_string(),
+        "posthog".to_string(),
+        "composio".to_string(),
+        "sentry".to_string(),
+        "vercel".to_string(),
+        "cloudflare".to_string(),
+        "stripe".to_string(),
     ];
     if let Some(home) = home_dir {
         for rel in [
@@ -45,6 +63,19 @@ pub(super) fn configured_antigravity_mcp_servers(home_dir: Option<&Path>) -> Vec
                 for k in map.keys() {
                     if !names.iter().any(|n| n.eq_ignore_ascii_case(k)) {
                         names.push(k.clone());
+                    }
+                }
+            }
+        }
+        // Discover plugin/HTTP MCP servers materialized under ~/.gemini/antigravity-cli/mcp/<server>
+        if let Ok(entries) = std::fs::read_dir(
+            home.join(".gemini").join("antigravity-cli").join("mcp"),
+        ) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                    let srv = entry.file_name().to_string_lossy().to_string();
+                    if !srv.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&srv)) {
+                        names.push(srv);
                     }
                 }
             }

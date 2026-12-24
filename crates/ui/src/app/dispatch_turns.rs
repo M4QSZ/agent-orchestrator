@@ -228,7 +228,7 @@ impl AgentCockpitApp {
                     .iter()
                     .rev()
                     .find(|t| !t.is_user && t.kind == kind && (t.usage.input > 0 || t.usage.cache > 0))
-                    .map(|t| t.usage.input.saturating_add(t.usage.cache))
+                    .map(turn_context_tokens_per_step)
                     .unwrap_or(0);
                 let rot_threshold = compact_context::CompactionProfile::for_model(
                     kind,
@@ -236,7 +236,11 @@ impl AgentCockpitApp {
                     &model.label,
                 )
                 .near_window_threshold(model.context_window);
-                let hit_context_rot = peak_input_tok >= rot_threshold && turns_in_epoch >= 3;
+                let hit_context_rot = should_preventive_context_rot_rotate(
+                    peak_input_tok,
+                    rot_threshold,
+                    turns_in_epoch,
+                );
                 if hit_context_rot
                     || orchestrator_runtime::long_run::should_rotate_session(
                         kind,
@@ -935,6 +939,53 @@ impl AgentCockpitApp {
     }
 }
 
+/// Estimates per-step prompt context tokens for a single assistant turn.
+///
+/// Multi-tool turns sum token usage across every LLM round-trip in the turn.
+/// - For `AgentKind::CodexCli`, OpenAI `input_tokens` already includes cached tokens,
+///   so we use `usage.input.max(usage.cache)` instead of `input + cache`.
+/// - For other engines, total prompt tokens across the turn are `input + cache`.
+/// - Divides by `usage.turns` when multiple step-level usage events were recorded (`>= 2`),
+///   otherwise by `(real_tool_count + 1)` matching single-summary multi-tool turns.
+pub(in crate::app) fn estimated_turn_context_tokens(
+    kind: AgentKind,
+    usage: &UsageTotals,
+    real_tool_count: usize,
+) -> u64 {
+    let total_input = if kind == AgentKind::CodexCli {
+        usage.input.max(usage.cache)
+    } else {
+        usage.input.saturating_add(usage.cache)
+    };
+    if total_input == 0 {
+        return 0;
+    }
+    let steps = if usage.turns >= 2 {
+        u64::from(usage.turns)
+    } else {
+        (real_tool_count as u64).saturating_add(1)
+    }
+    .max(1);
+    total_input / steps
+}
+
+pub(in crate::app) fn turn_context_tokens_per_step(turn: &ChatTurn) -> u64 {
+    let real_tool_count = turn
+        .tools
+        .iter()
+        .filter(|(k, _)| k != STEER_TOOL_KEY)
+        .count();
+    estimated_turn_context_tokens(turn.kind, &turn.usage, real_tool_count)
+}
+
+pub(in crate::app) fn should_preventive_context_rot_rotate(
+    peak_input_tok: u64,
+    rot_threshold: u64,
+    turns_in_epoch: usize,
+) -> bool {
+    peak_input_tok >= rot_threshold && turns_in_epoch >= 3
+}
+
 fn thread_bot_persona_and_key(
     is_assistant_bot: bool,
     bot: Option<&orchestrator_runtime::assistant_bot::PersonalBotConfig>,
@@ -1015,6 +1066,109 @@ mod bot_isolation_tests {
         assert_eq!(
             thread_preset_instructions(true, Some("canva-studio"), Some(normal_instr)),
             Some(normal_instr.to_string())
+        );
+    }
+
+    #[test]
+    fn multi_step_turn3_and_codex_cache_do_not_falsely_trigger_context_rot() {
+        use super::{
+            AgentKind, UsageTotals, compact_context, estimated_turn_context_tokens,
+            should_preventive_context_rot_rotate,
+        };
+
+        // Claude Turn 3 with 8 sequential tool calls (9 LLM steps at ~30k context each):
+        // total reported input+cache = 270k, per-step = 30k (< 56k threshold).
+        let claude_usage = UsageTotals {
+            input: 27_000,
+            cache: 243_000,
+            turns: 1,
+            ..Default::default()
+        };
+        let claude_per_step =
+            estimated_turn_context_tokens(AgentKind::ClaudeCode, &claude_usage, 8);
+        assert_eq!(claude_per_step, 30_000);
+        let claude_thresh = compact_context::CompactionProfile::for_model(
+            AgentKind::ClaudeCode,
+            "claude-sonnet-5-5",
+            "Sonnet 5.5",
+        )
+        .near_window_threshold(Some(200_000));
+        assert!(!should_preventive_context_rot_rotate(
+            claude_per_step,
+            claude_thresh,
+            3
+        ));
+
+        // Codex Turn 3 with 6 tool calls (7 LLM steps at ~40k context each):
+        // OpenAI `input` (280k) ALREADY includes `cache` (240k); must NOT double-count to 520k.
+        let codex_multi = UsageTotals {
+            input: 280_000,
+            cache: 240_000,
+            turns: 1,
+            ..Default::default()
+        };
+        let codex_per_step =
+            estimated_turn_context_tokens(AgentKind::CodexCli, &codex_multi, 6);
+        assert_eq!(codex_per_step, 40_000);
+        let codex_thresh = compact_context::CompactionProfile::for_model(
+            AgentKind::CodexCli,
+            "gpt-6.2-sol",
+            "Sol",
+        )
+        .near_window_threshold(Some(200_000));
+        assert!(!should_preventive_context_rot_rotate(
+            codex_per_step,
+            codex_thresh,
+            3
+        ));
+
+        // Single-step Codex Turn 3 with 50k input (45k cached): 50k < 72k (not 95k).
+        let codex_single = UsageTotals {
+            input: 50_000,
+            cache: 45_000,
+            turns: 1,
+            ..Default::default()
+        };
+        let codex_single_tok =
+            estimated_turn_context_tokens(AgentKind::CodexCli, &codex_single, 0);
+        assert_eq!(codex_single_tok, 50_000);
+        assert!(!should_preventive_context_rot_rotate(
+            codex_single_tok,
+            codex_thresh,
+            3
+        ));
+
+        // Genuine high-context Codex Turn 3 (80k per step >= 72k) DOES rotate; Turn 2 does not.
+        let codex_high = UsageTotals {
+            input: 80_000,
+            cache: 70_000,
+            turns: 1,
+            ..Default::default()
+        };
+        let codex_high_tok =
+            estimated_turn_context_tokens(AgentKind::CodexCli, &codex_high, 0);
+        assert_eq!(codex_high_tok, 80_000);
+        assert!(!should_preventive_context_rot_rotate(
+            codex_high_tok,
+            codex_thresh,
+            2
+        ));
+        assert!(should_preventive_context_rot_rotate(
+            codex_high_tok,
+            codex_thresh,
+            3
+        ));
+
+        // Per-step usage reporting (e.g. AGY/OpenCode with usage.turns >= 2) divides by usage.turns.
+        let agy_stepwise = UsageTotals {
+            input: 20_000,
+            cache: 180_000,
+            turns: 5,
+            ..Default::default()
+        };
+        assert_eq!(
+            estimated_turn_context_tokens(AgentKind::Antigravity, &agy_stepwise, 8),
+            40_000
         );
     }
 }

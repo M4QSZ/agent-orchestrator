@@ -309,6 +309,22 @@ async fn mesh_e2ee_round_trip_blocks_replay_and_revocation() {
     let padded_resp = remote.handle_mesh_envelope(&padded_env, lan_ip).await;
     assert_eq!(padded_resp.status(), StatusCode::UNAUTHORIZED);
 
+    // Las apps móviles publicadas firman sin el nonce en el AAD: deben seguir conectando.
+    let (old_raw, _) = generate_nonce();
+    let old_aad = crate::mesh_crypto::req_aad_mobile_legacy(&node_id, &dev_id.to_string(), now);
+    let (old_nonce, old_ct) =
+        seal_json_with_nonce(&mesh_key, old_aad.as_bytes(), &old_raw, &inner).unwrap();
+    let old_env = serde_json::to_vec(&MeshRequestEnvelope {
+        v: MESH_VERSION,
+        dev: dev_id.to_string(),
+        ts: now,
+        nonce: old_nonce,
+        ct: old_ct,
+    })
+    .unwrap();
+    let old_resp = remote.handle_mesh_envelope(&old_env, lan_ip).await;
+    assert_eq!(old_resp.status(), StatusCode::OK);
+
     remote.0.lock().unwrap().devices.clear();
     let (nonce2_raw, nonce2_b64) = generate_nonce();
     let aad2 = req_aad(&node_id, &dev_id.to_string(), now, &nonce2_b64);
@@ -945,4 +961,111 @@ async fn remote_events_since_seq_and_thread_turns_pagination() {
     assert_eq!(page_json["turns"].as_array().unwrap().len(), 2);
     assert_eq!(page_json["turns"][0]["id"], 2);
     assert_eq!(page_json["turns"][1]["id"], 3);
+}
+
+#[tokio::test]
+async fn attachment_uses_cached_roots_from_publish_and_allows_project_images() {
+    let secret = vec![6u8; 32];
+    let tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let sig = URL_SAFE_NO_PAD.encode(mac(&secret, &tok).finalize().into_bytes());
+    let mut st = empty_state(secret);
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+
+    let allowed_dir = tempfile::tempdir().unwrap();
+    let denied_dir = tempfile::tempdir().unwrap();
+    let ok_png = allowed_dir.path().join("shot.png");
+    let bad_png = denied_dir.path().join("other.png");
+    std::fs::write(&ok_png, b"\x89PNG\r\n\x1a\nok").unwrap();
+    std::fs::write(&bad_png, b"\x89PNG\r\n\x1a\nno").unwrap();
+
+    remote.publish(json!({
+        "projects": [{"path": allowed_dir.path().to_string_lossy()}],
+        "threads": []
+    }));
+
+    // Verify publish() pre-populated the cached attachment roots.
+    {
+        let guard = remote.lock_state();
+        let cached = super::lifecycle::lookup_cached_attachment_roots(
+            &guard.snapshot,
+            guard.rev,
+            guard.snapshot_hash,
+        )
+        .expect("publish() must populate cached attachment roots");
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0], allowed_dir.path());
+    }
+
+    let ok_query = format!("path={}", ok_png.to_string_lossy());
+    let ok_resp = remote
+        .dispatch_get("/v1/attachment", &ok_query, Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    let ok_body = ok_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(ok_body.as_ref(), b"\x89PNG\r\n\x1a\nok");
+
+    let bad_query = format!("path={}", bad_png.to_string_lossy());
+    let bad_resp = remote
+        .dispatch_get("/v1/attachment", &bad_query, Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn loopback_server_supports_http1_keep_alive_while_lan_disables_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let remote = Remote(Arc::new(Mutex::new(empty_state(vec![9u8; 32]))));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = remote.clone();
+    let srv_task = tokio::spawn(async move {
+        let Ok((stream, peer_addr)) = listener.accept().await else {
+            return;
+        };
+        let svc = hyper::service::service_fn(move |req| {
+            let r = srv.clone();
+            async move { Ok::<_, std::convert::Infallible>(r.route(req, peer_addr.ip()).await) }
+        });
+        let (builder, _) = super::lifecycle::http1_builder_for_peer(peer_addr.ip());
+        let _ = builder
+            .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
+            .await;
+    });
+
+    // Two sequential HTTP/1.1 requests over ONE TCP connection to loopback must both succeed.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let port = addr.port();
+    let req1 = format!(
+        "GET /v1/hello HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: keep-alive\r\n\r\n"
+    );
+    let req2 = format!(
+        "GET /v1/hello HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req1.as_bytes()).await.unwrap();
+    stream.write_all(req2.as_bytes()).await.unwrap();
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).await.unwrap();
+    let text = String::from_utf8_lossy(&resp);
+    assert_eq!(text.matches("HTTP/1.1 401").count(), 2, "got: {text}");
+    let _ = srv_task.await;
+
+    // Non-loopback LAN peer policy uses shorter timeout and closes after 1 request.
+    let (_, lan_timeout) =
+        super::lifecycle::http1_builder_for_peer("192.168.1.42".parse().unwrap());
+    let (_, lo_timeout) =
+        super::lifecycle::http1_builder_for_peer("127.0.0.1".parse().unwrap());
+    assert!(lo_timeout > lan_timeout);
 }

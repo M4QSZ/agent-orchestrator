@@ -383,8 +383,8 @@ impl AgentCockpitApp {
                                     crate::i18n::t("Hide right panel", "Ocultar panel derecho")
                                 } else {
                                     crate::i18n::t(
-                                        "Show right panel (Browser, Diff, Terminal, Explorer, Tools)",
-                                        "Mostrar panel derecho (Navegador, Diff, Terminal, Explorador, Herramientas)",
+                                        "Show right panel (Session & Quotas, Browser, Diff, Terminal, Explorer, Tools)",
+                                        "Mostrar panel derecho (Sesión y cuotas, Navegador, Diff, Terminal, Explorador, Herramientas)",
                                     )
                                 })
                                 .child(
@@ -422,16 +422,21 @@ impl AgentCockpitApp {
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if this.right_panel_open {
-                                        if !this.has_other_right_panel_open() && this.subagent_view.is_some() {
+                                        if this.right_panel_mode()
+                                            == state::RightPanelMode::Subagent
+                                            || (!this.has_other_right_panel_open()
+                                                && this.subagent_view.is_some())
+                                        {
                                             this.set_active_subagent_view(None);
                                         }
                                         this.right_panel_open = false;
                                         this.right_panel_menu_open = false;
                                         this.native_browser.hide_all();
                                     } else {
+                                        this.set_right_panel_mode(state::RightPanelMode::Menu);
                                         this.right_panel_open = true;
-                                        this.right_panel_menu_open = true;
-                                        this.right_panel_tab_seq = this.right_panel_tab_seq.wrapping_add(1);
+                                        this.right_panel_tab_seq =
+                                            this.right_panel_tab_seq.wrapping_add(1);
                                         this.native_browser.hide_all();
                                     }
                                     cx.notify();

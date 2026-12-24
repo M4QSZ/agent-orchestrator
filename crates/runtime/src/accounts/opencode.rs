@@ -174,15 +174,7 @@ pub(super) fn read_opencode_stats_7d(
     let (oc_prog, oc_args) =
         crate::agent_runner::resolve_executable_for_pty("opencode", &raw_args);
     let mut cmd = crate::bridges::hidden_console_command(&oc_prog, &oc_args);
-    for (k, v) in super::profiles::env_for(AgentKind::OpenCode, profile) {
-        cmd.env(k, v);
-    }
-    if let Some(p) = proxy {
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            cmd.env(k, p);
-        }
-        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
-    }
+    super::profiles::configure_account_command(&mut cmd, AgentKind::OpenCode, profile, proxy);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

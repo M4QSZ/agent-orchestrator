@@ -2,6 +2,57 @@
 
 use super::*;
 
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle_lower.len())
+        .any(|w| w.eq_ignore_ascii_case(needle_lower))
+}
+
+/// Appends `to_push` to `markdown_text` and runs full `[CONTINUE_WORK]` / `blank`
+/// placeholder stripping ONLY when the newly appended chunk (plus a 32-byte UTF-8-safe
+/// tail overlap) can possibly introduce a marker or newly terminated placeholder line.
+/// Keeps streaming sanitization O(N) instead of O(N²) across long responses.
+/// Returns `(rewrote, stripped_continue_ended_with_marker)`.
+pub(in crate::app) fn append_and_sanitize_stream_delta(
+    markdown_text: &mut String,
+    to_push: &str,
+) -> (bool, Option<bool>) {
+    const TAIL_OVERLAP_BYTES: usize = 32;
+    let prev_len = markdown_text.len();
+    markdown_text.push_str(to_push);
+    let scan_start = floor_char_boundary(markdown_text, prev_len.saturating_sub(TAIL_OVERLAP_BYTES));
+    let window = &markdown_text[scan_start..];
+    let check_continue = window.contains("[CONTINUE_WORK]");
+    let check_blank = to_push.contains('\n') && contains_ascii_ci(window, b"blank");
+    let mut stripped_marker = None;
+    let mut rewrote = false;
+    if check_continue
+        && let Some((clean_full, ended_with_marker)) =
+            persistence_mode::strip_all_continue_markers(markdown_text)
+    {
+        *markdown_text = clean_full;
+        rewrote = true;
+        stripped_marker = Some(ended_with_marker);
+    }
+    if check_blank
+        && let Some(clean_full) =
+            persistence_mode::strip_completed_silent_placeholder_lines(markdown_text)
+    {
+        *markdown_text = clean_full;
+        rewrote = true;
+    }
+    (rewrote, stripped_marker)
+}
+
 impl AgentCockpitApp {
     fn expire_vpn_notice(&mut self, cx: &mut Context<Self>) {
         self.vpn_banner_task = Some(cx.spawn(async move |weak, cx| {
@@ -69,12 +120,35 @@ impl AgentCockpitApp {
                     should_notify = true;
                     match vpn_ev {
                     VpnEvent::StatusUpdated(info) => {
+                        let was_connected = self.vpn_info.state
+                            == orchestrator_core::VpnConnectionState::Connected;
+                        let now_connected =
+                            info.state == orchestrator_core::VpnConnectionState::Connected;
                         if info.state.is_protected()
                             && matches!(&self.vpn_banner, Some(b) if b.blocked)
                         {
                             self.vpn_banner = None;
                         }
                         self.vpn_info = info;
+                        if !was_connected && now_connected {
+                            for slot in 0..4 {
+                                let stale_or_failed = match self.account_telemetry[slot].as_ref() {
+                                    None => true,
+                                    Some(t) => {
+                                        !t.logged_in
+                                            || t.windows.is_empty()
+                                            || t.auth_state.as_ref().is_some_and(|s| {
+                                                !matches!(s, accounts::AuthState::Connected)
+                                            })
+                                    }
+                                };
+                                if stale_or_failed {
+                                    self.last_accounts_refresh_at[slot] = None;
+                                }
+                            }
+                            self.quota_dirty = true;
+                            self.refresh_all_accounts_telemetry_force(cx);
+                        }
                     }
                     VpnEvent::ControlFeedback {
                         success, message, ..
@@ -209,22 +283,8 @@ impl AgentCockpitApp {
                     }
                 }
                 to_push.push_str(&cleaned);
-                turn.markdown_text.push_str(&to_push);
-                let mut stripped_marker = false;
-                let mut rewrote = false;
-                if let Some((clean_full, ended_with_marker)) =
-                    persistence_mode::strip_all_continue_markers(&turn.markdown_text)
-                {
-                    turn.markdown_text = clean_full;
-                    rewrote = true;
-                    stripped_marker = ended_with_marker;
-                }
-                if let Some(clean_full) =
-                    persistence_mode::strip_completed_silent_placeholder_lines(&turn.markdown_text)
-                {
-                    turn.markdown_text = clean_full;
-                    rewrote = true;
-                }
+                let (rewrote, stripped_marker) =
+                    append_and_sanitize_stream_delta(&mut turn.markdown_text, &to_push);
                 if rewrote {
                     turn.markdown_state = None;
                     turn.frozen_markdown = None;
@@ -233,7 +293,7 @@ impl AgentCockpitApp {
                         state.push_str(&to_push, cx);
                     });
                 }
-                if stripped_marker
+                if stripped_marker == Some(true)
                     && let Some(progress) = self.persistent_runs.get_mut(&t_id)
                 {
                     progress.saw_continue_marker = true;
@@ -347,22 +407,8 @@ impl AgentCockpitApp {
                         }
                     }
                     to_push.push_str(&cleaned);
-                    turn.markdown_text.push_str(&to_push);
-                    let mut stripped_marker = None;
-                    let mut rewrote = false;
-                    if let Some((clean_full, ended_with_marker)) =
-                        persistence_mode::strip_all_continue_markers(&turn.markdown_text)
-                    {
-                        turn.markdown_text = clean_full;
-                        rewrote = true;
-                        stripped_marker = Some(ended_with_marker);
-                    }
-                    if let Some(clean_full) =
-                        persistence_mode::strip_completed_silent_placeholder_lines(&turn.markdown_text)
-                    {
-                        turn.markdown_text = clean_full;
-                        rewrote = true;
-                    }
+                    let (rewrote, stripped_marker) =
+                        append_and_sanitize_stream_delta(&mut turn.markdown_text, &to_push);
                     if rewrote {
                         turn.markdown_state = None;
                         turn.frozen_markdown = None;
@@ -534,22 +580,33 @@ impl AgentCockpitApp {
                 }
                 if turn_kind == Some(AgentKind::ClaudeCode) {
                     let slot = kind_slot(AgentKind::ClaudeCode);
-                    let profile = self.account_choice[slot].as_deref();
-                    if let Some(win) = accounts::record_claude_quota_summary(profile, &summary) {
-                        let tel = self.account_telemetry[slot].get_or_insert_with(|| {
-                            accounts::AccountTelemetry {
-                                logged_in: true,
-                                account_label: "Claude".into(),
-                                ..Default::default()
-                            }
-                        });
-                        accounts::upsert_claude_quota_window(&mut tel.windows, win);
-                        accounts::normalize_expired_quota_windows(
-                            &mut tel.windows,
-                            chrono::Utc::now().timestamp(),
-                        );
-                        return true;
-                    }
+                    let profile = self.account_choice[slot].clone();
+                    cx.spawn(async move |weak, cx| {
+                        let win = cx
+                            .background_executor()
+                            .spawn(async move {
+                                accounts::record_claude_quota_summary(profile.as_deref(), &summary)
+                            })
+                            .await;
+                        if let Some(win) = win {
+                            let _ = weak.update(cx, |this, cx| {
+                                let tel = this.account_telemetry[slot].get_or_insert_with(|| {
+                                    accounts::AccountTelemetry {
+                                        logged_in: true,
+                                        account_label: "Claude".into(),
+                                        ..Default::default()
+                                    }
+                                });
+                                accounts::upsert_claude_quota_window(&mut tel.windows, win);
+                                accounts::normalize_expired_quota_windows(
+                                    &mut tel.windows,
+                                    chrono::Utc::now().timestamp(),
+                                );
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
                 }
                 false
             }
@@ -637,5 +694,49 @@ impl AgentCockpitApp {
                 self.handle_error_event(agent_id, message, cx)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod streaming_sanitize_tests {
+    use super::*;
+
+    #[test]
+    fn split_continue_marker_and_blank_placeholders_are_stripped_linearly() {
+        let mut buf = String::new();
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "Hola mundo\n[CONT"), (false, None));
+        assert_eq!(
+            append_and_sanitize_stream_delta(&mut buf, "INUE_WORK]"),
+            (true, Some(true))
+        );
+        assert_eq!(buf, "Hola mundo");
+
+        // Split placeholder terminated by newline must strip once newline arrives.
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "\n(bla"), (false, None));
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "nk)"), (false, None));
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "\nSiguiente"), (true, None));
+        assert_eq!(buf, "Hola mundo\nSiguiente");
+
+        // Partial word "blank" + "et\n" must NOT be stripped.
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "\nblank"), (false, None));
+        assert_eq!(append_and_sanitize_stream_delta(&mut buf, "et\n"), (false, None));
+        assert_eq!(buf, "Hola mundo\nSiguiente\nblanket\n");
+    }
+
+    #[test]
+    fn utf8_multibyte_overlap_and_long_stream_never_panic_or_stall() {
+        let mut buf = String::from("Intro con blanket y emojis 🚀🔥✨ — texto largo inicial.\n");
+        let chunk = "Áéíóú ñandú 🚀 línea de respuesta normal sin marcadores.\n";
+        for _ in 0..2_000 {
+            let (rewrote, marker) = append_and_sanitize_stream_delta(&mut buf, chunk);
+            assert!(!rewrote);
+            assert_eq!(marker, None);
+        }
+        assert!(buf.len() > 100_000);
+        // Marker appended after 100KB still strips cleanly.
+        let (rewrote, marker) = append_and_sanitize_stream_delta(&mut buf, "[CONTINUE_WORK]\n");
+        assert!(rewrote);
+        assert_eq!(marker, Some(true));
+        assert!(!buf.contains("[CONTINUE_WORK]"));
     }
 }
