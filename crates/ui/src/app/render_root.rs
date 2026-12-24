@@ -87,8 +87,9 @@ fn cycle_modal_focus(
 pub(in crate::app) const SIDEBAR_MIN_W: f32 = 270.0;
 pub(in crate::app) const RIGHT_PANEL_MIN_W: f32 = 260.0;
 pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
-pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 860.0;
-pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 920.0;
+pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 960.0;
+pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 1040.0;
+const RIGHT_PANEL_AUTO_CLOSE_BREAKPOINT: f32 = 780.0;
 const MIN_CHAT_W_DOCKED: f32 = 440.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -269,6 +270,11 @@ impl Render for AgentCockpitApp {
                 self.sidebar_open = false;
                 self.sidebar_auto_collapsed = true;
             }
+            if vp_w < RIGHT_PANEL_AUTO_CLOSE_BREAKPOINT {
+                self.right_panel_open = false;
+                self.worktree_diff_open = false;
+                self.chat_timeline_open = false;
+            }
         } else if needs_compact_sidebar
             && self.sidebar_open
             && !self.sidebar_auto_collapsed
@@ -283,6 +289,23 @@ impl Render for AgentCockpitApp {
         {
             self.sidebar_open = true;
             self.sidebar_auto_collapsed = false;
+        }
+        // On very narrow windows, also auto-collapse right-side panels while shrinking so
+        // side menus never crush the chat area (explicit user clicks still reopen them).
+        if self.last_viewport_w > 0.0
+            && vp_w < RIGHT_PANEL_AUTO_CLOSE_BREAKPOINT
+            && vp_w < self.last_viewport_w
+            && !right_panel_just_opened
+        {
+            if self.right_panel_open {
+                self.right_panel_open = false;
+            }
+            if self.worktree_diff_open {
+                self.worktree_diff_open = false;
+            }
+            if self.chat_timeline_open {
+                self.chat_timeline_open = false;
+            }
         }
         self.last_viewport_w = vp_w;
         if self.active_modal.is_none() && self.prev_active_modal.is_none() {

@@ -625,18 +625,29 @@ impl AgentCockpitApp {
                     );
                     // Guaranteed Guiar fallback: if the user steered mid-turn but the engine only
                     // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
-                    // note at the front so the correction is NEVER silently dropped.
-                    if !manually_stopped && !scheduled_resume && !failed_over && !retried_oc {
+                    // note at the front so the correction is NEVER silently dropped or stranded.
+                    if !manually_stopped && !scheduled_resume {
                         let might_have_steer = self.remote.is_some()
                             || self.pending_steer_attachments.contains_key(&t_id)
                             || self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
                                 .is_some_and(|t| t.turns.iter().any(turn_steer_fork::pending_steer));
-                        let steers = if might_have_steer {
+                        let mut steers = if might_have_steer {
                             self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
                                 .map(turn_steer_fork::take_steers).unwrap_or_default()
                         } else {
                             Vec::new()
                         };
+                        // If the async peer_inbox write hadn't flushed yet when the turn ended,
+                        // fall back to the pending Guiar bubble text so nothing is lost.
+                        if steers.is_empty()
+                            && let Some(th) = self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                        {
+                            for turn in th.turns.iter().filter(|tu| turn_steer_fork::pending_steer(tu)) {
+                                if !turn.user_text.trim().is_empty() {
+                                    steers.push(turn.user_text.clone());
+                                }
+                            }
+                        }
                         if !steers.is_empty() {
                             let combined = steers.join("\n");
                             let steer_model = self.thread_model(t_id);

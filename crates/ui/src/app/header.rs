@@ -89,6 +89,18 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let is_compact = chat_area_w < 540.0;
         let is_tight = chat_area_w < 420.0;
+        // When the left sidebar is docked open, it already displays the project and active chat
+        // title. Hide the redundant top breadcrumb unless there is generous horizontal space.
+        let show_top_breadcrumb = if docked_sidebar_open {
+            !any_right_active && chat_area_w >= 840.0
+        } else {
+            !is_tight
+        };
+        let show_top_chat_title = if docked_sidebar_open {
+            !any_right_active && chat_area_w >= 1060.0
+        } else {
+            !is_compact
+        };
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
             let base = 88.;
             px(base).max(ui_px(base))
@@ -195,7 +207,7 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    .when(!is_tight && !personal && (disp.timeline_and_projects || is_real_proj), |row| {
+                    .when(show_top_breadcrumb && !personal && (disp.timeline_and_projects || is_real_proj), |row| {
                         let breadcrumb_cap = if is_compact {
                             (chat_area_w * 0.44).clamp(110.0, 200.0)
                         } else {
@@ -252,7 +264,7 @@ impl AgentCockpitApp {
                                         .child(project_name)
                                 })
                                 .when_some(
-                                    if personal || hub_active || is_compact { None } else { active_chat_title },
+                                    if personal || hub_active || !show_top_chat_title { None } else { active_chat_title },
                                     |row, title| {
                                         row.child(
                                             div()

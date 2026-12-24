@@ -8,11 +8,56 @@ fn reported_blocker(output: &str) -> bool {
     output.trim_start().starts_with("[COCKPIT_BLOCKED]")
 }
 
+/// Detects non-retryable account/subscription/billing/auth failures on a delegated subagent
+/// engine so Cockpit can automatically fail over to another healthy engine instead of failing.
+fn is_fatal_account_or_billing_error(output: &str) -> bool {
+    let low = output.to_ascii_lowercase();
+    [
+        "can't use your claude subscription",
+        "plan has ended",
+        "payment is past due",
+        "account can't receive replies",
+        "oauth session expired",
+        "credit balance is too low",
+        "insufficient_quota",
+        "billing hard limit",
+        "not logged in",
+        "please run `claude login`",
+        "authentication failed",
+    ]
+    .iter()
+    .any(|needle| low.contains(needle))
+}
+
+fn pick_fallback_delegate_target(
+    failed_kind: orchestrator_core::AgentKind,
+    task: &str,
+    read_only: bool,
+    proxy: Option<&str>,
+) -> Option<(orchestrator_core::AgentKind, String, String)> {
+    let mut tel = collect_live_telemetry_array_cached(proxy);
+    let failed_slot = match failed_kind {
+        orchestrator_core::AgentKind::ClaudeCode => 0,
+        orchestrator_core::AgentKind::CodexCli => 1,
+        orchestrator_core::AgentKind::Antigravity => 2,
+        orchestrator_core::AgentKind::OpenCode => 3,
+    };
+    tel[failed_slot] = None;
+    let bench = router::load_benchmarks();
+    let disc = models::load_discovered_models();
+    router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc)
+        .filter(|(k, _, _)| *k != failed_kind)
+}
+
 #[test]
 fn delegate_blocker_is_an_explicit_status_not_a_keyword_search() {
     assert!(reported_blocker("  [COCKPIT_BLOCKED] Missing file access."));
     assert!(!reported_blocker("Verified handling of [COCKPIT_BLOCKED]"));
     assert!(!reported_blocker("No blockers."));
+    assert!(is_fatal_account_or_billing_error(
+        "Error: Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due"
+    ));
+    assert!(!is_fatal_account_or_billing_error("error[E0308]: mismatched types"));
 }
 
 pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutcome {
@@ -150,6 +195,7 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
     let _ = &cascade_note;
 
     let started = Instant::now();
+    let spec_backup_for_failover = p.spec.clone();
     match agent_runner::run_delegated_subagent(p.spec, p.timeout_secs) {
         Ok(res) => {
             let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -167,6 +213,57 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                         && !res.output.starts_with("Error:")
                         && !res.output.contains("[Error:"))))
                 || (has_clean_output && !res.modified_files.is_empty()));
+            // Automatic 1-shot failover if the selected subagent engine failed immediately due to
+            // a suspended subscription, billing/past-due, or expired OAuth error (with 0 edits).
+            if !ok
+                && res.modified_files.is_empty()
+                && is_fatal_account_or_billing_error(&res.output)
+                && let Some((fb_kind, fb_model, fb_why)) = pick_fallback_delegate_target(
+                    p.kind,
+                    &p.task_text,
+                    p.read_only,
+                    spec_backup_for_failover.proxy_url.as_deref(),
+                )
+            {
+                let mut fb_spec = spec_backup_for_failover;
+                fb_spec.kind = fb_kind;
+                fb_spec.model = Some(fb_model.clone());
+                let fb_started = Instant::now();
+                if let Ok(fb_res) = agent_runner::run_delegated_subagent(fb_spec, p.timeout_secs) {
+                    let fb_elapsed = fb_started.elapsed().as_millis() as u64;
+                    let fb_clean = !fb_res.output.trim().is_empty()
+                        && !fb_res.output.starts_with("Error:")
+                        && !fb_res.output.contains("[Error:")
+                        && !fb_res.output.contains("[Subagente detenido");
+                    let fb_ok = !fb_res.timed_out
+                        && !reported_blocker(&fb_res.output)
+                        && ((fb_res.exit_code == Some(0)
+                            && (fb_clean || !fb_res.modified_files.is_empty()))
+                            || (fb_clean && !fb_res.modified_files.is_empty()));
+                    if fb_ok {
+                        let header = format!(
+                            "[Subagente: {} ({}) · Failover automático desde {} ({fb_why}) · {}ms · tok: {} in / {} out]",
+                            fb_kind.display_name(),
+                            fb_model,
+                            p.kind.display_name(),
+                            fb_elapsed,
+                            fb_res.input_tokens,
+                            fb_res.output_tokens,
+                        );
+                        return DelegateRunOutcome {
+                            ok: true,
+                            timed_out: false,
+                            report: format_delegated_report(&header, p.read_only, &fb_res),
+                            modified_files: fb_res.modified_files,
+                            analyzed_files: fb_res.analyzed_files,
+                            tool_steps: fb_res.tool_steps,
+                            input_tokens: fb_res.input_tokens,
+                            output_tokens: fb_res.output_tokens,
+                            elapsed_ms: elapsed_ms + fb_elapsed,
+                        };
+                    }
+                }
+            }
             router::record_turn_observation_for_task(
                 &mut store,
                 p.kind,
