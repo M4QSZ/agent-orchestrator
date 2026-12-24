@@ -49,10 +49,10 @@ pub(super) fn split_curl_status(stdout: &[u8]) -> Result<(u16, &[u8]), String> {
     Ok((status, body))
 }
 
-/// Ejecuta una petición HTTPS devolviendo `(status_code, body_bytes)`.
-pub(super) fn https_with_status(
+/// Ejecuta una petición HTTPS con cabeceras múltiples devolviendo `(status_code, body_bytes)`.
+pub(super) fn https_with_headers_status(
     url: &str,
-    header: &str,
+    headers: &[(&str, &str)],
     body: Option<Value>,
     timeout: u32,
 ) -> Result<(u16, Vec<u8>), String> {
@@ -64,15 +64,11 @@ pub(super) fn https_with_status(
     } else {
         crate::router::detect_live_proxy_url()
     };
-    let mut headers: Vec<(&str, &str)> = Vec::new();
-    if let Some((k, v)) = header.split_once(':') {
-        headers.push((k.trim(), v.trim()));
-    }
     let body_str = body.map(|b| b.to_string());
     let req = crate::http_client::HttpRequest {
         method: if body_str.is_some() { "POST" } else { "GET" },
         url,
-        headers: &headers,
+        headers,
         body: body_str.as_deref().map(str::as_bytes),
         content_type: body_str.as_ref().map(|_| "application/json"),
         timeout_secs: u64::from(timeout.max(1)),
@@ -83,6 +79,20 @@ pub(super) fn https_with_status(
     };
     let resp = crate::http_client::send(&req)?;
     Ok((resp.status, resp.body))
+}
+
+/// Ejecuta una petición HTTPS devolviendo `(status_code, body_bytes)`.
+pub(super) fn https_with_status(
+    url: &str,
+    header: &str,
+    body: Option<Value>,
+    timeout: u32,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut headers: Vec<(&str, &str)> = Vec::new();
+    if let Some((k, v)) = header.split_once(':') {
+        headers.push((k.trim(), v.trim()));
+    }
+    https_with_headers_status(url, &headers, body, timeout)
 }
 
 /// Ejecuta una petición HTTPS esperando JSON y error en códigos HTTP >= 400.

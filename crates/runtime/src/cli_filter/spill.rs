@@ -39,9 +39,10 @@ pub fn save_spill_ticket(raw: &str) -> Option<String> {
     let hash = fnv1a64(raw.as_bytes());
     let id = format!("s{:08x}", (hash & 0xFFFF_FFFF) as u32);
     let path = dir.join(format!("{id}.log"));
-    if !path.is_file() {
-        std::fs::write(&path, raw.as_bytes()).ok()?;
+    if path.is_file() {
+        return Some(id);
     }
+    std::fs::write(&path, raw.as_bytes()).ok()?;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
             .flatten()

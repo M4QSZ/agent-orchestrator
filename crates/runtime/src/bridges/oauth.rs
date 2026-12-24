@@ -188,12 +188,8 @@ fn split_origin_and_path(url: &str) -> Result<(String, String), String> {
     Ok((format!("{scheme}://{authority}"), clean_path.to_string()))
 }
 
-fn http_agent(timeout_secs: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(timeout_secs))
-        .timeout_read(Duration::from_secs(timeout_secs))
-        .timeout_write(Duration::from_secs(timeout_secs))
-        .build()
+fn http_agent(_timeout_secs: u64) -> &'static ureq::Agent {
+    crate::http_client::shared_default_agent()
 }
 
 fn fetch_json_opt(agent: &ureq::Agent, url: &str) -> Option<serde_json::Value> {

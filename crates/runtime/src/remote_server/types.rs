@@ -157,6 +157,7 @@ pub(super) struct State {
     pub(super) rev: u64,
     pub(super) event_seq: u64,
     pub(super) event_log: VecDeque<RemoteEventEnvelope>,
+    pub(super) event_notify: Arc<tokio::sync::Notify>,
     pub(super) recent: VecDeque<AgentId>,
     pub(super) mesh_replay: crate::mesh_crypto::ReplayCache,
 }

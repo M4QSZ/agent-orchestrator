@@ -161,6 +161,7 @@ impl Remote {
             rev: 0,
             event_seq: 0,
             event_log: VecDeque::new(),
+            event_notify: Arc::new(tokio::sync::Notify::new()),
             recent: load("remote_receipts.json").unwrap_or_default(),
             mesh_replay: crate::mesh_crypto::ReplayCache::default(),
         })));
@@ -480,7 +481,9 @@ impl Remote {
         while state.event_log.len() > MAX_EVENTS {
             state.event_log.pop_front();
         }
+        let notify = Arc::clone(&state.event_notify);
         drop(state);
+        notify.notify_waiters();
         // Pre-index allowed attachment roots from the already-parsed JSON Value
         // so `/v1/attachment` never re-parses the full snapshot on every request.
         let roots = extract_attachment_roots_from_value(&data);
@@ -503,6 +506,9 @@ impl Remote {
         while state.event_log.len() > MAX_EVENTS {
             state.event_log.pop_front();
         }
+        let notify = Arc::clone(&state.event_notify);
+        drop(state);
+        notify.notify_waiters();
         seq
     }
 

@@ -74,7 +74,7 @@ impl<'a> HttpRequest<'a> {
     }
 }
 
-fn shared_default_agent() -> &'static ureq::Agent {
+pub(crate) fn shared_default_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
@@ -82,6 +82,18 @@ fn shared_default_agent() -> &'static ureq::Agent {
             .timeout_read(Duration::from_secs(20))
             .timeout_write(Duration::from_secs(15))
             .user_agent(DEFAULT_USER_AGENT)
+            .build()
+    })
+}
+
+/// Cliente HTTP loopback compartido (sin redirecciones, timeouts sub-segundo) para sondeos CDP locales.
+pub(crate) fn shared_loopback_fast_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout_connect(Duration::from_millis(450))
+            .timeout_read(Duration::from_millis(900))
             .build()
     })
 }

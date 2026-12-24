@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -166,9 +165,7 @@ pub fn stage_ephemeral_url(file_path: &Path, ttl_secs: u64) -> Result<EphemeralS
     let endpoint = format!("{}/ephemeral-put/{}", active.base_url, active.node_id);
     let ttl = ttl_secs.clamp(60, 600);
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(20))
-        .build();
+    let agent = crate::http_client::shared_default_agent();
     let mut req = agent
         .post(&endpoint)
         .set("X-Cockpit-Secret", active.auth_secret.as_str())

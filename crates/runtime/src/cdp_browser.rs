@@ -447,10 +447,7 @@ pub fn parse_cdp_pages_json(raw: &str, port: u16) -> Result<Vec<CdpPageInfo>, St
 /// Lista las pestañas disponibles en Chrome Trabajo (`:9223`) o Chrome remoto (`:9222`).
 pub fn list_cdp_pages() -> Result<Vec<CdpPageInfo>, String> {
     let ports = [CHROME_WORK_CDP_PORT, 9222];
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_millis(450))
-        .timeout_read(Duration::from_millis(900))
-        .build();
+    let agent = crate::http_client::shared_loopback_fast_agent();
     let mut last_err = String::new();
     for port in ports {
         let endpoint = format!("{}/json/list", crate::http_client::loopback_origin(port));
