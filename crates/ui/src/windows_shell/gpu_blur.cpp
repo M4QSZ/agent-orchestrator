@@ -32,6 +32,7 @@ namespace
     } while (0)
 // Normalized client coordinates keep the two panel clips aligned across DPI changes.
 thread_local D2D1_RECT_F panels[2]{};
+thread_local bool panelsDirty = false;
 struct Backdrop
 {
     RECT bounds{}, desktop{}, clip{};
@@ -77,8 +78,9 @@ struct Backdrop
                 }
             }
         }
-        CHECK(D3D11CreateDevice(gpu.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr,
-                                0, D3D11_SDK_VERSION, &dev, nullptr, &ctx));
+        CHECK(D3D11CreateDevice(gpu.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, nullptr, 0,
+                                D3D11_SDK_VERSION, &dev, nullptr, &ctx));
         CHECK(output->DuplicateOutput(dev.Get(), &dup));
         DXGI_SWAP_CHAIN_DESC1 sd{};
         sd.Width = w;
@@ -135,22 +137,8 @@ struct Backdrop
 
         return true;
     }
-    bool draw()
+    bool renderBlur()
     {
-        DXGI_OUTDUPL_FRAME_INFO info{};
-        ComPtr<IDXGIResource> resource;
-        HRESULT hr = dup->AcquireNextFrame(0, &info, &resource);
-        if (hr == DXGI_ERROR_WAIT_TIMEOUT)
-            return visible || ++misses < 30;
-        CHECK(hr);
-        ComPtr<ID3D11Texture2D> frame;
-        CHECK(resource.As(&frame));
-        D3D11_BOX region{UINT(clip.left - desktop.left),  UINT(clip.top - desktop.top),    0,
-                         UINT(clip.right - desktop.left), UINT(clip.bottom - desktop.top), 1};
-        UINT dstX = UINT(clip.left - bounds.left);
-        UINT dstY = UINT(clip.top - bounds.top);
-        ctx->CopySubresourceRegion(crop.Get(), 0, dstX, dstY, 0, frame.Get(), 0, &region);
-        CHECK(dup->ReleaseFrame());
         dc->BeginDraw();
         blur->SetInput(0, source.Get(), TRUE);
         dc->DrawImage(blur.Get());
@@ -173,7 +161,37 @@ struct Backdrop
             CHECK(composition->Commit());
             visible = true;
         }
+        panelsDirty = false;
         return true;
+    }
+    bool draw()
+    {
+        DXGI_OUTDUPL_FRAME_INFO info{};
+        ComPtr<IDXGIResource> resource;
+        HRESULT hr = dup->AcquireNextFrame(0, &info, &resource);
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT)
+        {
+            if (visible && panelsDirty)
+                return renderBlur();
+            return visible || ++misses < 30;
+        }
+        CHECK(hr);
+        // Skip full-screen capture copy on cursor-only desktop updates; still re-render
+        // blur from cached `source` if panel clip bounds changed (e.g. sidebar toggle).
+        if (visible && info.LastPresentTime.QuadPart == 0 && info.TotalMetadataBufferSize == 0)
+        {
+            CHECK(dup->ReleaseFrame());
+            return panelsDirty ? renderBlur() : true;
+        }
+        ComPtr<ID3D11Texture2D> frame;
+        CHECK(resource.As(&frame));
+        D3D11_BOX region{UINT(clip.left - desktop.left),  UINT(clip.top - desktop.top),    0,
+                         UINT(clip.right - desktop.left), UINT(clip.bottom - desktop.top), 1};
+        UINT dstX = UINT(clip.left - bounds.left);
+        UINT dstY = UINT(clip.top - bounds.top);
+        ctx->CopySubresourceRegion(crop.Get(), 0, dstX, dstY, 0, frame.Get(), 0, &region);
+        CHECK(dup->ReleaseFrame());
+        return renderBlur();
     }
 };
 
@@ -242,7 +260,12 @@ extern "C" void cockpit_blur_panels(const float *rects)
 {
     for (auto &p : panels)
     {
-        p = {rects[0], rects[1], rects[2], rects[3]};
+        D2D1_RECT_F next{rects[0], rects[1], rects[2], rects[3]};
+        if (next.left != p.left || next.top != p.top || next.right != p.right || next.bottom != p.bottom)
+        {
+            p = next;
+            panelsDirty = true;
+        }
         rects += 4;
     }
 }

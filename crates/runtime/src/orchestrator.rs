@@ -136,7 +136,7 @@ impl OrchestratorRuntime {
     pub fn start() -> Result<Self> {
         crate::resource_guard::start();
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
+            .worker_threads(2)
             .thread_name("orchestrator-tokio")
             .enable_all()
             .build()?;

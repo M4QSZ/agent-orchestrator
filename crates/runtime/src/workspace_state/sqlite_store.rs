@@ -352,6 +352,98 @@ pub fn save_workspace_sqlite_in(
     save_workspace_sqlite_with_conn(&mut conn, &compacted, None, edited)
 }
 
+/// Lightweight reference snapshot used by background cleanup (T+15s) to avoid
+/// deserializing all full turn markdown/thinking/tool payloads into RAM.
+#[derive(Debug, Default)]
+pub(super) struct CleanupRefs {
+    pub thread_ids: HashSet<String>,
+    pub queued_attachment_names: HashSet<String>,
+    pub turn_attachment_names: HashSet<String>,
+}
+
+fn collect_attachment_basenames(items: &[AttachPathOnly], out: &mut HashSet<String>) {
+    for a in items {
+        if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
+            out.insert(name.to_ascii_lowercase());
+        }
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct AttachPathOnly {
+    #[serde(default)]
+    path: String,
+}
+
+/// Reads only thread IDs and attachment basenames from `workspace.db` (SQLite WAL).
+/// Avoids deserializing 4,950+ full turns just to run orphan/expiry cleanup.
+/// Returns `None` if SQLite is not authoritative or on ANY read error (never returns partial refs).
+pub(super) fn load_cleanup_refs_sqlite_in(base_dir: &Path) -> Option<CleanupRefs> {
+    if !super::split_store::sqlite_is_authoritative(base_dir) {
+        return None;
+    }
+    let db_path = workspace_db_path_in(base_dir);
+    let conn = Connection::open(&db_path).ok()?;
+    let _ = conn.execute_batch("PRAGMA busy_timeout = 3000; PRAGMA temp_store = MEMORY;");
+    let mut refs = CleanupRefs::default();
+
+    #[derive(serde::Deserialize, Default)]
+    struct ThreadQueuedOnly {
+        #[serde(default)]
+        queued_prompts: Vec<QueuedAttachOnly>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct QueuedAttachOnly {
+        #[serde(default)]
+        attachments: Vec<AttachPathOnly>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct TurnAttachOnly {
+        #[serde(default)]
+        attachments: Vec<AttachPathOnly>,
+    }
+
+    {
+        let mut stmt = conn.prepare("SELECT id, meta_json FROM threads").ok()?;
+        let mut rows = stmt.query([]).ok()?;
+        while let Some(row) = rows.next().ok()? {
+            let Some(tid) = row_str(row, 0) else {
+                continue;
+            };
+            refs.thread_ids.insert(tid.to_owned());
+            if let Some(meta) = row_str(row, 1)
+                && let Ok(parsed) = serde_json::from_str::<ThreadQueuedOnly>(meta)
+            {
+                for q in parsed.queued_prompts {
+                    collect_attachment_basenames(&q.attachments, &mut refs.queued_attachment_names);
+                }
+            }
+        }
+    }
+
+    if refs.thread_ids.is_empty() {
+        return None;
+    }
+
+    // Fast path: SQLite skips rows that don't even contain `"attachments"`.
+    // Propagate any SQLite error so we fall back instead of returning partial refs.
+    {
+        let mut stmt = conn
+            .prepare("SELECT turn_json FROM turns WHERE instr(turn_json, '\"attachments\"') > 0")
+            .ok()?;
+        let mut rows = stmt.query([]).ok()?;
+        while let Some(row) = rows.next().ok()? {
+            if let Some(raw) = row_str(row, 0)
+                && let Ok(parsed) = serde_json::from_str::<TurnAttachOnly>(raw)
+            {
+                collect_attachment_basenames(&parsed.attachments, &mut refs.turn_attachment_names);
+            }
+        }
+    }
+
+    Some(refs)
+}
+
 /// Carga el estado completo del espacio de trabajo desde `workspace.db` (SQLite WAL).
 /// Usa 1 consulta para `threads` y 1 barrido secuencial único sobre `turns` (sin consultas N+1).
 pub fn load_workspace_sqlite_in(base_dir: &Path) -> Option<SavedWorkspaceState> {

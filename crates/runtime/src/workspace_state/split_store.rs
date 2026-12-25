@@ -232,72 +232,78 @@ pub(super) fn save_split_precompacted(
 /// 3. Última instantánea válida en `backups/workspace_index-*.json`
 /// 4. Archivo monolítico heredado `workspace_state.json`
 /// 5. Reconstrucción automática de sesiones huérfanas en `sessions/*.jsonl`.
-pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
+/// Returns true when `workspace.db` (or its WAL) exists, is at least as new as
+/// `workspace_index.json` and every `sessions/*.jsonl`, has no pending `.jsonl.restore`
+/// staging file, and `workspace_index.json` (if present) starts with `{`.
+pub(super) fn sqlite_is_authoritative(base_dir: &Path) -> bool {
     let index_path = base_dir.join("workspace_index.json");
     let db_path = super::sqlite_store::workspace_db_path_in(base_dir);
-    // Nivel 0 (SQLite WAL): si `workspace.db` (o su `-wal`) existe y es al menos tan reciente
-    // como `workspace_index.json` (y no hay corrupción NTFS ni staging `.jsonl.restore`),
-    // cargar directamente desde SQLite WAL.
-    if db_path.is_file() {
-        let db_newer_or_sole = if index_path.is_file() {
-            let index_looks_valid = std::fs::File::open(&index_path)
-                .ok()
-                .and_then(|mut f| {
-                    use std::io::Read as _;
-                    let mut b = [0u8; 1];
-                    f.read_exact(&mut b).ok().map(|_| b[0] == b'{')
-                })
-                .unwrap_or(false);
-            let db_mtime = std::fs::metadata(&db_path).and_then(|m| m.modified()).ok();
-            let wal_path = base_dir.join(format!("{}-wal", super::sqlite_store::WORKSPACE_DB_FILE));
-            let wal_mtime = std::fs::metadata(&wal_path).and_then(|m| m.modified()).ok();
-            let effective_db_mtime = match (db_mtime, wal_mtime) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            let idx_mtime = std::fs::metadata(&index_path).and_then(|m| m.modified()).ok();
-            let sessions_ok = effective_db_mtime.is_some_and(|db_t| {
-                let sdir = sessions_dir_in(base_dir);
-                let Ok(rd) = std::fs::read_dir(&sdir) else {
-                    return true;
-                };
-                for entry in rd.flatten() {
-                    let p = entry.path();
-                    if !p.is_file() {
-                        continue;
-                    }
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.ends_with(".jsonl.restore") {
-                        return false;
-                    }
-                    if name.ends_with(".jsonl")
-                        && entry
-                            .metadata()
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .is_some_and(|st| st > db_t)
-                    {
-                        return false;
-                    }
-                }
-                true
-            });
-            index_looks_valid
-                && sessions_ok
-                && match (effective_db_mtime, idx_mtime) {
-                    (Some(d), Some(i)) => d >= i,
-                    _ => false,
-                }
-        } else {
-            true
+    if !db_path.is_file() {
+        return false;
+    }
+    if !index_path.is_file() {
+        return true;
+    }
+    let index_looks_valid = std::fs::File::open(&index_path)
+        .ok()
+        .and_then(|mut f| {
+            use std::io::Read as _;
+            let mut b = [0u8; 1];
+            f.read_exact(&mut b).ok().map(|_| b[0] == b'{')
+        })
+        .unwrap_or(false);
+    let db_mtime = std::fs::metadata(&db_path).and_then(|m| m.modified()).ok();
+    let wal_path = base_dir.join(format!("{}-wal", super::sqlite_store::WORKSPACE_DB_FILE));
+    let wal_mtime = std::fs::metadata(&wal_path).and_then(|m| m.modified()).ok();
+    let effective_db_mtime = match (db_mtime, wal_mtime) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    let idx_mtime = std::fs::metadata(&index_path).and_then(|m| m.modified()).ok();
+    let sessions_ok = effective_db_mtime.is_some_and(|db_t| {
+        let sdir = sessions_dir_in(base_dir);
+        let Ok(rd) = std::fs::read_dir(&sdir) else {
+            return true;
         };
-        if db_newer_or_sole {
-            if let Some(st) = super::sqlite_store::load_workspace_sqlite_in(base_dir) {
-                if !st.threads.is_empty() || !index_path.is_file() {
-                    return Some(st);
-                }
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".jsonl.restore") {
+                return false;
+            }
+            if name.ends_with(".jsonl")
+                && entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .is_some_and(|st| st > db_t)
+            {
+                return false;
+            }
+        }
+        true
+    });
+    index_looks_valid
+        && sessions_ok
+        && match (effective_db_mtime, idx_mtime) {
+            (Some(d), Some(i)) => d >= i,
+            _ => false,
+        }
+}
+
+pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
+    let index_path = base_dir.join("workspace_index.json");
+    // Nivel 0 (SQLite WAL): si `workspace.db` (o su `-wal`) existe y es autoritativo,
+    // cargar directamente desde SQLite WAL.
+    if sqlite_is_authoritative(base_dir) {
+        if let Some(st) = super::sqlite_store::load_workspace_sqlite_in(base_dir) {
+            if !st.threads.is_empty() || !index_path.is_file() {
+                return Some(st);
             }
         }
     }
@@ -343,7 +349,9 @@ pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
                 .flatten()
                 .filter_map(|e| {
                     let name = e.file_name().to_string_lossy().into_owned();
-                    if !name.starts_with("workspace_index-") || !name.ends_with(".json") {
+                    if !name.starts_with("workspace_index-")
+                        || (!name.ends_with(".json") && !name.ends_with(".json.gz"))
+                    {
                         return None;
                     }
                     let mtime = e.metadata().ok()?.modified().ok()?;
@@ -352,7 +360,22 @@ pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
                 .collect();
             snaps.sort_by(|a, b| b.0.cmp(&a.0));
             for (_, snap_path) in snaps {
-                if let Some(st) = load_workspace_state_from(&snap_path) {
+                let loaded = if snap_path
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
+                {
+                    std::fs::read(&snap_path).ok().and_then(|bytes| {
+                        use std::io::Read as _;
+                        let mut dec = flate2::read::GzDecoder::new(bytes.as_slice());
+                        let mut out = String::new();
+                        dec.read_to_string(&mut out).ok()?;
+                        serde_json::from_str::<super::types::SavedWorkspaceState>(&out).ok()
+                    })
+                } else {
+                    load_workspace_state_from(&snap_path)
+                };
+                if let Some(st) = loaded {
                     state_opt = Some(st);
                     loaded_from_fallback = true;
                     break;

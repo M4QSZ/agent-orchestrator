@@ -9,7 +9,6 @@ use sysinfo::{Disks, System};
 
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
-use super::queue::run_next;
 
 /// In-memory file cache keyed by `(path, mtime, byte_len)` to avoid repeated disk reads.
 #[derive(Debug)]
@@ -363,55 +362,77 @@ pub fn start() {
                 std::thread::sleep(Duration::from_secs(sleep_secs));
             }
         });
-        // The second desktop worker sleeps unless cross-chat processing is enabled.
-        // Each stdio bridge already has its own worker and may exit with its client.
-        if !std::env::args_os().any(|arg| arg == "--mcp-bridge") {
-            std::thread::spawn(|| {
-                let mut wakeup_seq = super::queue::queue_wakeup_seq();
-                loop {
-                    let parallel_on = super::queue::parallel_chats();
-                    let busy = if parallel_on {
-                        run_next().unwrap_or(false)
-                    } else {
-                        false
-                    };
-                    let wait_dur = if !parallel_on {
-                        Duration::from_secs(30)
-                    } else if busy {
-                        Duration::from_millis(500)
-                    } else {
-                        Duration::from_secs(5)
-                    };
-                    let (next_seq, _) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
-                    wakeup_seq = next_seq;
-                }
-            });
-        }
-        std::thread::spawn(|| {
+        // Primary queue worker runs on every process. When `parallel_chats` is enabled on
+        // desktop, `ensure_parallel_lane_worker()` lazily spawns Lane 2 (also triggered
+        // immediately from `set_parallel_chats(true)` if Lane 1 is blocked).
+        std::thread::spawn(move || {
             let queue_dir = app_data_dir().join("command_queue");
             let mut last_dir_mtime: Option<SystemTime> = None;
             let mut had_pending = true;
             let mut wakeup_seq = super::queue::queue_wakeup_seq();
             loop {
+                if super::queue::parallel_chats() {
+                    ensure_parallel_lane_worker();
+                }
                 let dir_mtime = std::fs::metadata(&queue_dir)
                     .and_then(|m| m.modified())
                     .ok();
+                let mut wait_dur = Duration::from_secs(8);
                 if had_pending || dir_mtime != last_dir_mtime {
-                    last_dir_mtime = dir_mtime;
-                    had_pending = run_next().unwrap_or(false);
+                    match super::queue::run_next_step() {
+                        Ok(super::queue::QueueStep::Ran) => {
+                            had_pending = true;
+                            wait_dur = Duration::from_millis(500);
+                        }
+                        Ok(super::queue::QueueStep::Blocked) | Err(_) => {
+                            // Keep retrying so crashed external workers (lock release without
+                            // dir mtime change) or transient I/O errors never strand jobs.
+                            had_pending = true;
+                            wait_dur = Duration::from_secs(5);
+                        }
+                        Ok(super::queue::QueueStep::Idle) => {
+                            last_dir_mtime = dir_mtime;
+                            had_pending = false;
+                            wait_dur = Duration::from_secs(8);
+                        }
+                    }
                 }
                 super::queue::set_queue_busy(had_pending);
-                // Idle queue backs off to 8s; local enqueue wakes immediately via Condvar.
-                let wait_dur = if had_pending {
-                    Duration::from_millis(500)
-                } else {
-                    Duration::from_secs(8)
-                };
+                // Local enqueue wakes immediately via Condvar.
                 let (next_seq, woken) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
                 wakeup_seq = next_seq;
                 if woken {
                     had_pending = true;
                 }
+            }
+        });
+    });
+}
+
+/// Spawns the 2nd desktop queue lane worker lazily once `parallel_chats` is enabled.
+/// Calling from both the primary worker loop and `set_parallel_chats(true)` ensures
+/// enabling parallel chats mid-build immediately starts Lane 2 even if Lane 1 is blocked.
+pub(super) fn ensure_parallel_lane_worker() {
+    if std::env::args_os().any(|arg| arg == "--mcp-bridge") {
+        return;
+    }
+    static PARALLEL_LANE_STARTED: Once = Once::new();
+    PARALLEL_LANE_STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            let mut lane_seq = super::queue::queue_wakeup_seq();
+            loop {
+                let parallel_on = super::queue::parallel_chats();
+                let wait_dur = if !parallel_on {
+                    Duration::from_secs(30)
+                } else {
+                    match super::queue::run_next_step() {
+                        Ok(super::queue::QueueStep::Ran) => Duration::from_millis(500),
+                        Ok(super::queue::QueueStep::Blocked) | Err(_) => Duration::from_secs(5),
+                        Ok(super::queue::QueueStep::Idle) => Duration::from_secs(5),
+                    }
+                };
+                let (next_seq, _) = super::queue::wait_queue_wakeup(lane_seq, wait_dur);
+                lane_seq = next_seq;
             }
         });
     });
