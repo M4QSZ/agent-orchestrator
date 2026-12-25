@@ -13,11 +13,24 @@ struct SidebarDrawerView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     let availableWidth: CGFloat
+    @Binding var dragOffsetX: CGFloat
     @State private var pendingChatDeletion: LocalAiChat?
     @State private var draftsOpen = false
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
     @State private var editor: AssistantEditorTarget?
+
+    init(availableWidth: CGFloat, dragOffsetX: Binding<CGFloat> = .constant(0)) {
+        self.availableWidth = availableWidth
+        self._dragOffsetX = dragOffsetX
+    }
+
+    private func closeDrawer() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+            dragOffsetX = 0
+            store.showDrawer = false
+        }
+    }
 
     private var filteredThreads: [ChatThread] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -57,12 +70,12 @@ struct SidebarDrawerView: View {
         let scrollFooter = largeText || verticalSizeClass == .compact
         let width = availableWidth
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 CockpitLogoShape()
                     .fill(CockpitTheme.ink)
                     .frame(width: 20, height: 20)
-                if !textSize.isAccessibilitySize && (width >= 312 || !voiceOver) {
+                if !textSize.isAccessibilitySize && (width >= 260 || !voiceOver) {
                     Text("Cockpit")
                         .font(.body.weight(.bold))
                         .lineLimit(1)
@@ -71,50 +84,33 @@ struct SidebarDrawerView: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    store.showDrawer = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(CockpitTheme.muted)
-                        .frame(width: 34, height: 34)
-                        .background(CockpitTheme.elevated)
-                        .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
-                        .clipShape(Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
-                .accessibilityFocused($drawerFocused)
-                .onAppear { drawerFocused = true }
-                Button {
                     if store.localAiMode {
                         store.startNewLocalChat()
                     } else {
                         store.startNewChat(project: store.selectedProjectFilter)
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                        if !largeText && width >= 265 {
-                            Text(uiText("New", "Nuevo"))
-                                .font(.caption.weight(.bold))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                    .foregroundColor(CockpitTheme.primaryFg)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 34, minHeight: 34)
-                    .background(CockpitTheme.primaryBg)
-                    .clipShape(Capsule())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    CockpitDuotoneIcon(glyph: .plus, size: 19, color: CockpitTheme.ink)
+                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(uiText("New chat", "Nuevo chat"))
+                Button {
+                    closeDrawer()
+                } label: {
+                    CockpitDuotoneIcon(glyph: .panelLeftOpen, size: 18, color: CockpitTheme.muted)
+                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
+                .accessibilityFocused($drawerFocused)
+                .onAppear { drawerFocused = true }
             }
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim).frame(width: 18, height: 18)
+                CockpitDuotoneIcon(glyph: .search, size: 14, color: CockpitTheme.dim)
                 let searchHint = uiText("Search chats…", "Buscar chats…")
                 let prompt = largeText ? uiText("Search", "Buscar") : searchHint
                 TextField(searchHint, text: $query,
@@ -124,11 +120,11 @@ struct SidebarDrawerView: View {
                     .foregroundColor(CockpitTheme.ink)
                     .frame(minHeight: 34)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(CockpitTheme.inputBg)
-            .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
-            .clipShape(Capsule())
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(CockpitTheme.inputBg.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -136,18 +132,20 @@ struct SidebarDrawerView: View {
                         draftsOpen.toggle()
                     } label: {
                         HStack(spacing: 9) {
-                            Image(systemName: "pencil")
+                            CockpitDuotoneIcon(glyph: .pencil, size: 14, color: CockpitTheme.ink)
                             Text(uiText("Drafts", "Borradores"))
                             Spacer()
                             Text("\(store.visibleDrafts.count)").monospacedDigit()
                             Image(systemName: draftsOpen ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
                         }
                         .font(.subheadline.weight(.medium)).foregroundColor(CockpitTheme.ink)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4)
                         .frame(minHeight: 44)
-                        .background(CockpitTheme.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .background(CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.76 : 1.0))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CockpitTheme.border, lineWidth: 0.75))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .accessibilityValue(draftsOpen ? uiText("Expanded", "Expandido") : uiText("Collapsed", "Contraído"))
                     if draftsOpen {
@@ -177,32 +175,33 @@ struct SidebarDrawerView: View {
 
             if !scrollFooter { preferences }
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(width: width)
         .frame(maxHeight: .infinity)
         .background {
             let isDark = CockpitTheme.currentSpec.isDark
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                CockpitTheme.sidebarBg.opacity(isDark ? 0.56 : 0.68)
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(isDark ? 0.14 : 0.48),
-                        Color.white.opacity(isDark ? 0.03 : 0.12),
-                        .clear
-                    ],
-                    startPoint: .top,
-                    endPoint: UnitPoint(x: 0.5, y: 0.34)
-                )
-            }
-            .ignoresSafeArea()
-        }
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Color.white.opacity(CockpitTheme.currentSpec.isDark ? 0.14 : 0.45))
-                .frame(width: 0.75)
+            if CockpitTheme.glassEnabled {
+                let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
+                let tintOpacity = isDark ? (0.30 + norm * 0.30) : (0.42 + norm * 0.28)
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    CockpitTheme.panelTintBase.opacity(min(0.70, tintOpacity))
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.16 : 0.54),
+                            Color.white.opacity(isDark ? 0.04 : 0.14),
+                            .clear,
+                            Color.white.opacity(isDark ? 0.06 : 0.18)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
                 .ignoresSafeArea()
+            } else {
+                CockpitTheme.sidebarBg.ignoresSafeArea()
+            }
         }
         .alert(item: $pendingChatDeletion) { chat in
             let name = chat.title.isEmpty ? uiText("Local chat", "Chat local") : chat.title
@@ -219,11 +218,23 @@ struct SidebarDrawerView: View {
         .sheet(item: $editor) { target in
             MobilePetEditor(target: target).environmentObject(store)
         }
-        .gesture(
-            DragGesture(minimumDistance: 24)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard dx < 0, abs(dx) > abs(dy) * 1.15 else { return }
+                    dragOffsetX = max(-width, min(0, dx))
+                }
                 .onEnded { value in
-                    if value.translation.width < -64 {
-                        store.showDrawer = false
+                    guard dragOffsetX < 0 else { return }
+                    let predicted = value.predictedEndTranslation.width
+                    if dragOffsetX < -width * 0.28 || predicted < -width * 0.45 {
+                        closeDrawer()
+                    } else {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
+                            dragOffsetX = 0
+                        }
                     }
                 }
         )
@@ -478,8 +489,18 @@ struct SidebarDrawerView: View {
             .background(Capsule().fill(CockpitTheme.inputBg))
             .overlay(Capsule().strokeBorder(CockpitTheme.border, lineWidth: 1).allowsHitTesting(false))
         }
+        let inProgress = visible.filter { $0.assistant == nil && ($0.running || $0.queued > 0) }
+        let inProgressIds = Set(inProgress.map(\.id))
+        if !inProgress.isEmpty {
+            sectionHeader(uiText("In progress", "En proceso"), badge: "\(inProgress.count)")
+                .padding(.top, 4)
+            ForEach(inProgress) { t in threadRow(t, showProject: true) }
+        }
+
         let expanded = Set(projectCounts.filter { expandedProjects.contains($0.name) }.map { $0.name.lowercased() })
-        let outsideFolders = visible.filter { $0.assistant == nil && !expanded.contains($0.project.lowercased()) }
+        let outsideFolders = visible.filter {
+            $0.assistant == nil && !inProgressIds.contains($0.id) && !expanded.contains($0.project.lowercased())
+        }
         let pinned = outsideFolders.filter { $0.pinned }
         if !pinned.isEmpty {
             sectionHeader(uiText("Pinned", "Fijados"), badge: "\(pinned.count)")

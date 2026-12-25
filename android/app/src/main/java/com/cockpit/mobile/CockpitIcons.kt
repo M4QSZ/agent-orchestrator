@@ -21,6 +21,7 @@ enum class CockpitIcon {
     ZAP,
     LOCK,
     PENCIL,
+    SQUARE_PEN,
     SHIELD,
     COMPASS,
     MIC,
@@ -44,8 +45,23 @@ enum class CockpitIcon {
     SEARCH,
     ALERT,
     MENU,
+    PANEL_LEFT_CLOSED,
+    PANEL_LEFT_OPEN,
+    PANEL_RIGHT_CLOSED,
+    PANEL_RIGHT_OPEN,
     PLUS,
     FILE_DIFF,
+    FILE_TEXT,
+    DOWNLOAD,
+    SHARE,
+    EXTERNAL_LINK,
+    GLOBE,
+    PAPERCLIP,
+    SHIELD_CHECK,
+    IMAGE,
+    STAR,
+    TODO_CHECK,
+    CLOCK,
     LAYERS,
     PIN,
 }
@@ -242,6 +258,30 @@ object CockpitIcons {
                             close()
                         }
                         drawDuotonePath(canvas, p)
+                    }
+                    CockpitIcon.SQUARE_PEN -> {
+                        val box = RectF(4f, 4.5f, 19.5f, 20f)
+                        canvas.drawRoundRect(box, 3.6f, 3.6f, duotonePaint)
+                        val frame = Path().apply {
+                            moveTo(12f, 4.5f)
+                            lineTo(7.6f, 4.5f)
+                            quadTo(4f, 4.5f, 4f, 8.1f)
+                            lineTo(4f, 16.4f)
+                            quadTo(4f, 20f, 7.6f, 20f)
+                            lineTo(15.9f, 20f)
+                            quadTo(19.5f, 20f, 19.5f, 16.4f)
+                            lineTo(19.5f, 12f)
+                        }
+                        canvas.drawPath(frame, strokePaint)
+                        val pen = Path().apply {
+                            moveTo(18.3f, 3.7f)
+                            lineTo(21.3f, 6.7f)
+                            lineTo(12.5f, 15.5f)
+                            lineTo(8.7f, 16.5f)
+                            lineTo(9.7f, 12.7f)
+                            close()
+                        }
+                        drawDuotonePath(canvas, pen)
                     }
                     CockpitIcon.SHIELD -> {
                         val p = Path().apply {
@@ -478,6 +518,53 @@ object CockpitIcons {
                         canvas.drawLine(4.5f, 12f, 19.5f, 12f, strokePaint)
                         canvas.drawLine(4.5f, 17f, 15f, 17f, strokePaint)
                     }
+                    CockpitIcon.PANEL_LEFT_CLOSED -> {
+                        // Exact Desktop `PANEL_LEFT_CLOSED_DUOTONE_SVG`
+                        val wash = Paint(duotonePaint).apply { alpha = (Color.alpha(color) * 0.13f).toInt().coerceIn(0, 255) }
+                        val rect = RectF(3.5f, 3.5f, 20.5f, 20.5f)
+                        canvas.drawRoundRect(rect, 4.8f, 4.8f, wash)
+                        canvas.drawRoundRect(rect, 4.8f, 4.8f, strokePaint)
+                        canvas.drawLine(9.3f, 3.8f, 9.3f, 20.2f, strokePaint)
+                    }
+                    CockpitIcon.PANEL_LEFT_OPEN -> {
+                        // Exact Desktop `PANEL_LEFT_OPEN_DUOTONE_SVG`
+                        val railFill = Paint(fillPaint).apply { alpha = (Color.alpha(color) * 0.34f).toInt().coerceIn(0, 255) }
+                        val rail = Path().apply {
+                            moveTo(8.1f, 3.5f)
+                            lineTo(9.3f, 3.5f)
+                            lineTo(9.3f, 20.5f)
+                            lineTo(8.1f, 20.5f)
+                            quadTo(3.5f, 20.5f, 3.5f, 15.9f)
+                            lineTo(3.5f, 8.1f)
+                            quadTo(3.5f, 3.5f, 8.1f, 3.5f)
+                            close()
+                        }
+                        canvas.drawPath(rail, railFill)
+                        canvas.drawRoundRect(RectF(3.5f, 3.5f, 20.5f, 20.5f), 4.8f, 4.8f, strokePaint)
+                        canvas.drawLine(9.3f, 3.8f, 9.3f, 20.2f, strokePaint)
+                    }
+                    CockpitIcon.PANEL_RIGHT_CLOSED -> {
+                        val wash = Paint(duotonePaint).apply { alpha = (Color.alpha(color) * 0.13f).toInt().coerceIn(0, 255) }
+                        val rect = RectF(3.5f, 3.5f, 20.5f, 20.5f)
+                        canvas.drawRoundRect(rect, 4.8f, 4.8f, wash)
+                        canvas.drawRoundRect(rect, 4.8f, 4.8f, strokePaint)
+                        canvas.drawLine(14.7f, 3.8f, 14.7f, 20.2f, strokePaint)
+                    }
+                    CockpitIcon.PANEL_RIGHT_OPEN -> {
+                        val railFill = Paint(fillPaint).apply { alpha = (Color.alpha(color) * 0.34f).toInt().coerceIn(0, 255) }
+                        val rail = Path().apply {
+                            moveTo(14.7f, 3.5f)
+                            lineTo(15.9f, 3.5f)
+                            quadTo(20.5f, 3.5f, 20.5f, 8.1f)
+                            lineTo(20.5f, 15.9f)
+                            quadTo(20.5f, 20.5f, 15.9f, 20.5f)
+                            lineTo(14.7f, 20.5f)
+                            close()
+                        }
+                        canvas.drawPath(rail, railFill)
+                        canvas.drawRoundRect(RectF(3.5f, 3.5f, 20.5f, 20.5f), 4.8f, 4.8f, strokePaint)
+                        canvas.drawLine(14.7f, 3.8f, 14.7f, 20.2f, strokePaint)
+                    }
                     CockpitIcon.PLUS -> {
                         strokePaint.strokeWidth = strokeWidthDp * 1.12f
                         canvas.drawLine(12f, 5.5f, 12f, 18.5f, strokePaint)
@@ -488,6 +575,162 @@ object CockpitIcons {
                         canvas.drawLine(9.5f, 11.5f, 14.5f, 11.5f, strokePaint)
                         canvas.drawLine(12f, 9f, 12f, 14f, strokePaint)
                         canvas.drawLine(9.5f, 16.8f, 14.5f, 16.8f, strokePaint)
+                    }
+                    CockpitIcon.FILE_TEXT -> {
+                        // Exact Desktop `ICON_FILE_TEXT`
+                        drawDuotoneRoundRect(canvas, RectF(4.5f, 3f, 19.5f, 21f), 4.4f)
+                        canvas.drawLine(8.5f, 9f, 15.5f, 9f, strokePaint)
+                        canvas.drawLine(8.5f, 13f, 15.5f, 13f, strokePaint)
+                        canvas.drawLine(8.5f, 16.8f, 12.7f, 16.8f, strokePaint)
+                    }
+                    CockpitIcon.DOWNLOAD -> {
+                        // Exact Desktop `ICON_DOWNLOAD`
+                        val tray = Path().apply {
+                            moveTo(4f, 15.2f)
+                            lineTo(4f, 16.8f)
+                            quadTo(4f, 20.5f, 7.7f, 20.5f)
+                            lineTo(16.3f, 20.5f)
+                            quadTo(20f, 20.5f, 20f, 16.8f)
+                            lineTo(20f, 15.2f)
+                        }
+                        canvas.drawPath(tray, duotonePaint)
+                        canvas.drawPath(tray, strokePaint)
+                        canvas.drawLine(12f, 4f, 12f, 15.2f, strokePaint)
+                        val arr = Path().apply {
+                            moveTo(7.8f, 11.4f)
+                            lineTo(12f, 15.6f)
+                            lineTo(16.2f, 11.4f)
+                        }
+                        canvas.drawPath(arr, strokePaint)
+                    }
+                    CockpitIcon.SHARE -> {
+                        val tray = Path().apply {
+                            moveTo(4f, 14.8f)
+                            lineTo(4f, 16.8f)
+                            quadTo(4f, 20.5f, 7.7f, 20.5f)
+                            lineTo(16.3f, 20.5f)
+                            quadTo(20f, 20.5f, 20f, 16.8f)
+                            lineTo(20f, 14.8f)
+                        }
+                        canvas.drawPath(tray, duotonePaint)
+                        canvas.drawPath(tray, strokePaint)
+                        canvas.drawLine(12f, 15f, 12f, 4.2f, strokePaint)
+                        val arr = Path().apply {
+                            moveTo(8f, 8.2f)
+                            lineTo(12f, 4.2f)
+                            lineTo(16f, 8.2f)
+                        }
+                        canvas.drawPath(arr, strokePaint)
+                    }
+                    CockpitIcon.EXTERNAL_LINK -> {
+                        val box = Path().apply {
+                            moveTo(18.5f, 13.5f)
+                            lineTo(18.5f, 16.2f)
+                            quadTo(18.5f, 20.5f, 14.2f, 20.5f)
+                            lineTo(8.3f, 20.5f)
+                            quadTo(4f, 20.5f, 4f, 16.2f)
+                            lineTo(4f, 10.3f)
+                            quadTo(4f, 6f, 8.3f, 6f)
+                            lineTo(11f, 6f)
+                        }
+                        canvas.drawPath(box, duotonePaint)
+                        canvas.drawPath(box, strokePaint)
+                        val arr = Path().apply {
+                            moveTo(14.5f, 4f)
+                            lineTo(19.5f, 4f)
+                            lineTo(19.5f, 9f)
+                        }
+                        canvas.drawPath(arr, strokePaint)
+                        canvas.drawLine(11f, 13f, 19.3f, 4.7f, strokePaint)
+                    }
+                    CockpitIcon.GLOBE -> {
+                        canvas.drawCircle(12f, 12f, 8.75f, duotonePaint)
+                        canvas.drawCircle(12f, 12f, 8.75f, strokePaint)
+                        canvas.drawOval(RectF(8f, 3.25f, 16f, 20.75f), strokePaint)
+                        canvas.drawLine(3.6f, 12f, 20.4f, 12f, strokePaint)
+                    }
+                    CockpitIcon.PAPERCLIP -> {
+                        val p = Path().apply {
+                            moveTo(19.2f, 11.4f)
+                            lineTo(11.6f, 19.0f)
+                            quadTo(8.0f, 22.4f, 4.4f, 18.8f)
+                            quadTo(1.2f, 15.2f, 4.4f, 11.8f)
+                            lineTo(12.6f, 3.6f)
+                            quadTo(15.2f, 1.2f, 17.6f, 3.6f)
+                            quadTo(20.0f, 6.0f, 17.6f, 8.4f)
+                            lineTo(9.7f, 16.3f)
+                            quadTo(8.3f, 17.5f, 7.2f, 16.3f)
+                            quadTo(6.1f, 15.1f, 7.3f, 13.9f)
+                            lineTo(14.3f, 6.9f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    CockpitIcon.SHIELD_CHECK -> {
+                        val p = Path().apply {
+                            moveTo(12f, 3.2f)
+                            lineTo(19.6f, 6.2f)
+                            lineTo(19.6f, 12.2f)
+                            quadTo(19.6f, 17.8f, 12f, 21.4f)
+                            quadTo(4.4f, 17.8f, 4.4f, 12.2f)
+                            lineTo(4.4f, 6.2f)
+                            close()
+                        }
+                        drawDuotonePath(canvas, p)
+                        val chk = Path().apply {
+                            moveTo(8.8f, 12.3f)
+                            lineTo(11f, 14.5f)
+                            lineTo(15.3f, 10.1f)
+                        }
+                        canvas.drawPath(chk, strokePaint)
+                    }
+                    CockpitIcon.IMAGE -> {
+                        drawDuotoneRoundRect(canvas, RectF(3.5f, 3.5f, 20.5f, 20.5f), 4.8f)
+                        canvas.drawCircle(9.2f, 9.2f, 1.6f, fillPaint)
+                        val hills = Path().apply {
+                            moveTo(4.8f, 18.2f)
+                            lineTo(10.8f, 12.2f)
+                            lineTo(14.0f, 15.4f)
+                            lineTo(16.6f, 12.8f)
+                            lineTo(20.2f, 16.4f)
+                        }
+                        canvas.drawPath(hills, strokePaint)
+                    }
+                    CockpitIcon.STAR -> {
+                        val p = Path().apply {
+                            moveTo(12f, 3.2f)
+                            lineTo(14.7f, 8.5f)
+                            lineTo(20.5f, 9.4f)
+                            lineTo(16.3f, 13.5f)
+                            lineTo(17.3f, 19.3f)
+                            lineTo(12f, 16.6f)
+                            lineTo(6.7f, 19.3f)
+                            lineTo(7.7f, 13.5f)
+                            lineTo(3.5f, 9.4f)
+                            lineTo(9.3f, 8.5f)
+                            close()
+                        }
+                        drawDuotonePath(canvas, p)
+                    }
+                    CockpitIcon.TODO_CHECK -> {
+                        drawDuotoneRoundRect(canvas, RectF(3.5f, 4.75f, 20.5f, 20.75f), 4.8f)
+                        canvas.drawLine(8.5f, 2.8f, 8.5f, 5.0f, strokePaint)
+                        canvas.drawLine(15.5f, 2.8f, 15.5f, 5.0f, strokePaint)
+                        val chk = Path().apply {
+                            moveTo(8.6f, 13.1f)
+                            lineTo(10.95f, 15.45f)
+                            lineTo(15.65f, 10.45f)
+                        }
+                        canvas.drawPath(chk, strokePaint)
+                    }
+                    CockpitIcon.CLOCK -> {
+                        canvas.drawCircle(12f, 12f, 8.75f, duotonePaint)
+                        canvas.drawCircle(12f, 12f, 8.75f, strokePaint)
+                        val hands = Path().apply {
+                            moveTo(12f, 7.5f)
+                            lineTo(12f, 12.2f)
+                            lineTo(15.2f, 14.2f)
+                        }
+                        canvas.drawPath(hands, strokePaint)
                     }
                     CockpitIcon.LAYERS -> {
                         val top = Path().apply {

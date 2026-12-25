@@ -37,3 +37,4 @@ targets:
       - sdk: AuthenticationServices.framework
       - sdk: AVFoundation.framework
       - sdk: Speech.framework
+      - sdk: SafariServices.framework

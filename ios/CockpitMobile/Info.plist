@@ -70,6 +70,12 @@
     <string>Cockpit transcribes your voice dictation directly into the chat composer.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Cockpit discovers your desktop machines over local Wi-Fi (UDP 47824 / TCP 47823).</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Cockpit saves chat images to your photo library when you tap Save.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>fetch</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

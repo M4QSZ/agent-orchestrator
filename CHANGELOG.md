@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.178 (2026-12-25)
+
+- Upgrade Android, iOS, and Web PWA visual parity with Cockpit Desktop: sync all 23 Desktop palettes + Liquid Glass blur/tint surfaces, unify soft duotone iconography, add inline online-document cards & image lightbox/share flows, add mascot header/editor parity, and enable background turn completion & attention notifications across Desktop (Windows/macOS/Linux), Android, iOS, and Web PWA.
+- Fix the official 4-color Google Gemini brand mark placement (red top, yellow left, green bottom, blue right) across Web PWA, Android, and iOS so every quadrant matches `gemini-color.svg`.
+- Polish Mobile & Web PWA chat ergonomics: simplify the New Chat action to `+` (matching Desktop), surface active and queued chats in an `En proceso` (`In progress`) section at the top of the drawer plus a compact top strip (always preserved in Desktop `/v1/state` snapshots), keep the bottom composer collapsed to a minimal single-row capsule (`+` on the left) until tapped to write, auto-hide the top and bottom navbars while scrolling with zero layout shift, and add a floating `↑ Inicio` button to jump back to the start of the conversation.
+
 ## 0.2.177 (2026-12-25)
 
 - Add interactive Cockpit Performance & Token Savings web dashboard (`/performance`, `web/performance.html`, `web/performance.css`, `web/performance.js`, `web/performance_logic.mjs`) with bilingual ES/EN support, Nadir/Luna themes, before/after comparison bars, KV-Cache & compression breakdowns, monthly savings calculator, searchable 4-phase timeline, and live local telemetry (`GET /api/local-metrics` in `scripts/dev-preview-server.mjs` plus zero-upload client-side JSONL loader).

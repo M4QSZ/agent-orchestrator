@@ -917,6 +917,21 @@ impl AgentCockpitApp {
                                 cx,
                             );
                         }
+                        if !manually_stopped
+                            && !interrupted
+                            && !retried_oc
+                            && !failed_over
+                            && !scheduled_resume
+                            && !long_run_handled
+                        {
+                            self.notify_desktop_turn_outcome(
+                                t_id,
+                                turn_ix,
+                                is_active,
+                                !turn_ok,
+                                err_hint.as_deref(),
+                            );
+                        }
                         self.save_workspace_snapshot();
                     }
                     return is_active;
@@ -1103,10 +1118,80 @@ impl AgentCockpitApp {
                         retried_oc || failed_over || scheduled_resume,
                         cx,
                     );
+                    if !retried_oc && !failed_over && !scheduled_resume {
+                        self.notify_desktop_turn_outcome(
+                            t_id,
+                            turn_ix,
+                            is_active,
+                            true,
+                            Some(&msg_for_limit),
+                        );
+                    }
                     self.save_workspace_snapshot();
                     return is_active;
                 }
                 false
+    }
+
+    /// Dispara una notificación nativa del sistema operativo (Windows, macOS y Linux)
+    /// cuando un chat termina o requiere atención mientras la ventana está inactiva,
+    /// oculta en la bandeja o el usuario está mirando otro chat.
+    fn notify_desktop_turn_outcome(
+        &self,
+        thread_id: ThreadId,
+        turn_ix: usize,
+        is_active: bool,
+        is_error: bool,
+        error_hint: Option<&str>,
+    ) {
+        let should_notify = !self.window_active || crate::tray::is_hidden_in_tray() || !is_active;
+        if !should_notify {
+            return;
+        }
+        let Some(th) = self.threads.iter().find(|t| t.id == thread_id) else {
+            return;
+        };
+        let english = matches!(self.ui_language, crate::i18n::UiLanguage::En);
+        let raw_title = th.title.trim();
+        let chat_name = if raw_title.is_empty() {
+            if english { "Chat" } else { "Chat" }
+        } else {
+            raw_title
+        };
+        let title = if is_error {
+            if english {
+                format!("Attention · {chat_name}")
+            } else {
+                format!("Atención · {chat_name}")
+            }
+        } else if english {
+            format!("Chat complete · {chat_name}")
+        } else {
+            format!("Chat completado · {chat_name}")
+        };
+        let preview = error_hint
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                th.turns.get(turn_ix).and_then(|tu| {
+                    tu.markdown_text
+                        .lines()
+                        .map(|l| l.trim().trim_start_matches(['#', '-', '*', '>', '`', ' ']))
+                        .find(|l| !l.is_empty())
+                })
+            })
+            .unwrap_or(if is_error {
+                if english {
+                    "The turn ended with an error."
+                } else {
+                    "El turno terminó con un error."
+                }
+            } else if english {
+                "Your agent has finished replying."
+            } else {
+                "Tu agente terminó de responder."
+            });
+        crate::tray::send_desktop_notification(&title, preview, is_error);
     }
 
     /// Al recibir `Failed to drain Session` (OpenCode) o `INVALID_ARGUMENT / code 400 / interrupted` (AGY),

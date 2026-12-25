@@ -64,8 +64,8 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
     return box
 }
 
-private val imgExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE)
-private val imgUrlExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp)(\\?.*)?$", RegexOption.IGNORE_CASE)
+private val imgExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp|avif|heic)$", RegexOption.IGNORE_CASE)
+private val imgUrlExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp|avif|heic)(\\?.*)?$", RegexOption.IGNORE_CASE)
 private val mdImgRegex = Regex("!\\[[^\\]]*\\]\\(([^)]+)\\)")
 
 private val attachmentBitmapCache = object : android.util.LruCache<String, android.graphics.Bitmap>(12 * 1024) {
@@ -73,7 +73,7 @@ private val attachmentBitmapCache = object : android.util.LruCache<String, andro
         (value.allocationByteCount / 1024).coerceAtLeast(1)
 }
 
-private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int = 1600): android.graphics.Bitmap? {
+private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int = 1800): android.graphics.Bitmap? {
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     var sample = 1
@@ -86,6 +86,274 @@ private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int = 1600): androi
     }
     val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
     return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+private fun bitmapToPngBytes(bmp: android.graphics.Bitmap): ByteArray {
+    val bos = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos)
+    return bos.toByteArray()
+}
+
+private fun suggestedImageFilename(rawPath: String): String {
+    val clean = rawPath.substringBefore('?').substringAfterLast('/').substringAfterLast('\\')
+    val base = clean.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_')
+    return if (base.isNotBlank() && base.contains('.')) {
+        val stem = base.substringBeforeLast('.')
+        "${stem.take(56)}.png"
+    } else {
+        "cockpit_image_${System.currentTimeMillis()}.png"
+    }
+}
+
+internal fun CockpitActivity.saveImageToGallery(bmp: android.graphics.Bitmap, rawPath: String) {
+    val fileName = suggestedImageFilename(rawPath)
+    mediaWorker.execute {
+        val ok = runCatching {
+            val bytes = bitmapToPngBytes(bmp)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_PICTURES}/Cockpit")
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching false
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return@runCatching false
+                values.clear()
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                true
+            } else {
+                val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), "Cockpit").apply { mkdirs() }
+                val out = java.io.File(dir, fileName)
+                out.writeBytes(bytes)
+                android.media.MediaScannerConnection.scanFile(this, arrayOf(out.absolutePath), arrayOf("image/png"), null)
+                true
+            }
+        }.getOrDefault(false)
+        ui.post {
+            if (!isDestroyed) {
+                showNotice(
+                    if (ok) uiText("Image saved to Pictures/Cockpit", "Imagen guardada en Fotos/Cockpit")
+                    else uiText("Could not save image", "No se pudo guardar la imagen"),
+                )
+            }
+        }
+    }
+}
+
+internal fun CockpitActivity.shareImageBitmap(bmp: android.graphics.Bitmap, rawPath: String) {
+    val fileName = suggestedImageFilename(rawPath)
+    mediaWorker.execute {
+        val uri = runCatching {
+            val bytes = bitmapToPngBytes(bmp)
+            CockpitShareProvider.stageSharedFile(this, fileName, bytes).second
+        }.getOrNull()
+        ui.post {
+            if (isDestroyed) return@post
+            if (uri == null) {
+                showNotice(uiText("Could not prepare image to share", "No se pudo preparar la imagen"))
+                return@post
+            }
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(fileName, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                startActivity(android.content.Intent.createChooser(send, uiText("Share image", "Compartir imagen")))
+            }.onFailure {
+                showNotice(uiText("No app available to share image", "No hay app disponible para compartir"))
+            }
+        }
+    }
+}
+
+private class ZoomableImageView(ctx: Context) : ImageView(ctx) {
+    private val imgMatrix = android.graphics.Matrix()
+    private val savedMatrix = android.graphics.Matrix()
+    private val vals = FloatArray(9)
+    private var currentScale = 1f
+    private var baseScale = 1f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var dragging = false
+    var onSingleTap: (() -> Unit)? = null
+
+    private val scaleDetector = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+            val factor = detector.scaleFactor
+            val target = (currentScale * factor).coerceIn(1f, 5f)
+            val delta = target / currentScale
+            currentScale = target
+            imgMatrix.postScale(delta, delta, detector.focusX, detector.focusY)
+            clampAndApply()
+            return true
+        }
+    })
+
+    private val gestureDetector = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+            if (currentScale > 1.3f) {
+                fitToView()
+            } else {
+                currentScale = 2.6f
+                imgMatrix.postScale(2.6f, 2.6f, e.x, e.y)
+                clampAndApply()
+            }
+            return true
+        }
+        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+            onSingleTap?.invoke()
+            return true
+        }
+    })
+
+    init {
+        scaleType = ScaleType.MATRIX
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        fitToView()
+    }
+
+    override fun setImageBitmap(bm: android.graphics.Bitmap?) {
+        super.setImageBitmap(bm)
+        post { fitToView() }
+    }
+
+    private fun fitToView() {
+        val d = drawable ?: return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        val dw = d.intrinsicWidth.toFloat()
+        val dh = d.intrinsicHeight.toFloat()
+        if (vw <= 0f || vh <= 0f || dw <= 0f || dh <= 0f) return
+        baseScale = minOf(vw / dw, vh / dh)
+        currentScale = 1f
+        imgMatrix.reset()
+        imgMatrix.postScale(baseScale, baseScale)
+        imgMatrix.postTranslate((vw - dw * baseScale) / 2f, (vh - dh * baseScale) / 2f)
+        imageMatrix = imgMatrix
+    }
+
+    private fun clampAndApply() {
+        val d = drawable ?: return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        val scaledW = d.intrinsicWidth * baseScale * currentScale
+        val scaledH = d.intrinsicHeight * baseScale * currentScale
+        imgMatrix.getValues(vals)
+        var tx = vals[android.graphics.Matrix.MTRANS_X]
+        var ty = vals[android.graphics.Matrix.MTRANS_Y]
+        tx = if (scaledW <= vw) (vw - scaledW) / 2f else tx.coerceIn(vw - scaledW, 0f)
+        ty = if (scaledH <= vh) (vh - scaledH) / 2f else ty.coerceIn(vh - scaledH, 0f)
+        vals[android.graphics.Matrix.MTRANS_X] = tx
+        vals[android.graphics.Matrix.MTRANS_Y] = ty
+        imgMatrix.setValues(vals)
+        imageMatrix = imgMatrix
+    }
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        gestureDetector.onTouchEvent(event)
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                savedMatrix.set(imgMatrix)
+                lastX = event.x
+                lastY = event.y
+                dragging = currentScale > 1.05f
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (dragging && !scaleDetector.isInProgress && event.pointerCount == 1) {
+                    val dx = event.x - lastX
+                    val dy = event.y - lastY
+                    imgMatrix.postTranslate(dx, dy)
+                    clampAndApply()
+                    lastX = event.x
+                    lastY = event.y
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> dragging = false
+        }
+        return true
+    }
+}
+
+internal fun CockpitActivity.openImageLightbox(bmp: android.graphics.Bitmap, rawPath: String) {
+    val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+    val root = android.widget.FrameLayout(this).apply {
+        setBackgroundColor(0xF20A0A0D.toInt())
+    }
+    var chromeVisible = true
+    lateinit var topBar: LinearLayout
+    val zoomView = ZoomableImageView(this).apply {
+        setImageBitmap(bmp)
+        contentDescription = uiText("Attached image, pinch or double tap to zoom", "Imagen adjunta, pellizca o toca dos veces para ampliar")
+        onSingleTap = {
+            chromeVisible = !chromeVisible
+            topBar.animate().alpha(if (chromeVisible) 1f else 0f).setDuration(180L).start()
+        }
+    }
+    root.addView(zoomView, android.widget.FrameLayout.LayoutParams(-1, -1))
+
+    val titleName = rawPath.substringBefore('?').substringAfterLast('/').substringAfterLast('\\').ifBlank { uiText("Image", "Imagen") }
+    topBar = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = liquidGlassSurface(0xCC18181E.toInt(), radiusDp = 18, borderColor = 0x33FFFFFF, isFloatingPanel = true)
+        setPadding(dp(12), dp(8), dp(8), dp(8))
+    }
+    topBar.addView(
+        text(titleName, 13, Color.WHITE, bold = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        },
+        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
+    )
+    val saveBtn = android.widget.ImageButton(this).apply {
+        setImageDrawable(CockpitIcons.drawable(CockpitIcon.DOWNLOAD, dp(18), Color.WHITE))
+        background = null
+        contentDescription = uiText("Save image", "Guardar imagen")
+        setOnClickListener { saveImageToGallery(bmp, rawPath) }
+    }
+    topBar.addView(saveBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+    val shareBtn = android.widget.ImageButton(this).apply {
+        setImageDrawable(CockpitIcons.drawable(CockpitIcon.SHARE, dp(18), Color.WHITE))
+        background = null
+        contentDescription = uiText("Share image", "Compartir imagen")
+        setOnClickListener { shareImageBitmap(bmp, rawPath) }
+    }
+    topBar.addView(shareBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+    val closeBtn = android.widget.ImageButton(this).apply {
+        setImageDrawable(CockpitIcons.drawable(CockpitIcon.CLOSE, dp(18), Color.WHITE))
+        background = null
+        contentDescription = uiText("Close image", "Cerrar imagen")
+        setOnClickListener { dlg.dismiss() }
+    }
+    topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+    val topLp = android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+        leftMargin = dp(12); rightMargin = dp(12); topMargin = dp(16)
+    }
+    root.addView(topBar, topLp)
+    root.setOnApplyWindowInsetsListener { _, insets ->
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            topLp.topMargin = dp(12) + bars.top
+            topBar.layoutParams = topLp
+        }
+        insets
+    }
+    dlg.setContentView(root)
+    dlg.window?.apply {
+        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+    dlg.show()
+    root.requestApplyInsets()
 }
 
 internal fun extractImagePaths(
@@ -121,37 +389,65 @@ internal fun formatFileSizeBytes(bytes: Long): String = when {
 }
 
 internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: List<String>) {
-    val n = node ?: return
+    val n = node
     for (rawPath in paths.take(4)) {
+        val isHttps = rawPath.startsWith("https://", ignoreCase = true)
+        if (!isHttps && n == null) continue
+
+        val card = column().apply {
+            background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 14)
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
         val imgView = ImageView(this).apply {
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 10)
-            setPadding(dp(2), dp(2), dp(2), dp(2))
         }
-        container.addView(imgView, LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(8) })
-        val cacheKey = "${n.url}|$rawPath"
+        val footer = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(CockpitTheme.card)
+            setPadding(dp(10), dp(4), dp(6), dp(4))
+            visibility = View.GONE
+        }
+        val shortName = rawPath.substringBefore('?').substringAfterLast('/').substringAfterLast('\\').ifBlank { uiText("Image", "Imagen") }
+        footer.addView(
+            text(shortName, 11, CockpitTheme.muted).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) },
+        )
+        val saveIconBtn = android.widget.ImageButton(this).apply {
+            setImageDrawable(CockpitIcons.drawable(CockpitIcon.DOWNLOAD, dp(15), CockpitTheme.muted))
+            background = null
+            contentDescription = uiText("Save image", "Guardar imagen")
+        }
+        val shareIconBtn = android.widget.ImageButton(this).apply {
+            setImageDrawable(CockpitIcons.drawable(CockpitIcon.SHARE, dp(15), CockpitTheme.muted))
+            background = null
+            contentDescription = uiText("Share image", "Compartir imagen")
+        }
+        footer.addView(saveIconBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        footer.addView(shareIconBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+
+        card.addView(imgView, LinearLayout.LayoutParams(-1, dp(200)))
+        card.addView(footer, LinearLayout.LayoutParams(-1, -2))
+        container.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val cacheKey = "${if (isHttps) "https" else n?.url.orEmpty()}|$rawPath"
         val bindBitmap: (android.graphics.Bitmap?) -> Unit = { bmp ->
             if (bmp != null && !isDestroyed) {
                 imgView.setImageBitmap(bmp)
-                imgView.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                imgView.layoutParams = LinearLayout.LayoutParams(-1, -2)
+                imgView.maxHeight = dp(320)
                 imgView.contentDescription = uiText("Open attached image", "Abrir imagen adjunta")
                 imgView.isFocusable = true
-                imgView.setOnClickListener {
-                    val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-                    val full = ImageView(this).apply {
-                        setBackgroundColor(Color.BLACK)
-                        setImageBitmap(bmp)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        contentDescription = uiText("Close image", "Cerrar imagen")
-                        isFocusable = true
-                        setOnClickListener { dlg.dismiss() }
-                    }
-                    dlg.setContentView(full)
-                    dlg.show()
-                }
+                imgView.setOnClickListener { openImageLightbox(bmp, rawPath) }
+                saveIconBtn.setOnClickListener { saveImageToGallery(bmp, rawPath) }
+                shareIconBtn.setOnClickListener { shareImageBitmap(bmp, rawPath) }
+                footer.visibility = View.VISIBLE
             } else {
-                imgView.visibility = View.GONE
+                card.visibility = View.GONE
             }
         }
         val cached = attachmentBitmapCache.get(cacheKey)
@@ -161,34 +457,46 @@ internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: 
         }
         mediaWorker.execute {
             val bmp = runCatching {
-                val encoded = java.net.URLEncoder.encode(rawPath, "UTF-8")
-                val attPath = "/v1/attachment?path=$encoded"
-                val candidates = listOf(activeEndpoint, n.url, n.remoteUrl)
-                    .map { it.trim().trimEnd('/') }
-                    .filter { it.isNotBlank() }
-                    .distinct()
                 var bytes: ByteArray? = null
-                for (base in candidates) {
-                    bytes = runCatching {
-                        if (n.hasMeshE2ee) {
-                            val meshRes = callMeshRaw(base, n, "GET", attPath, null, connectMs = 5_000)
-                            if (meshRes.status == 200 && !meshRes.bodyB64.isNullOrBlank()) {
-                                MeshCrypto.decodeB64Url(meshRes.bodyB64)
-                            } else null
-                        } else {
-                            val conn = (java.net.URL("$base$attPath").openConnection() as HttpURLConnection)
-                            try {
-                                conn.connectTimeout = 5_000
-                                conn.readTimeout = 18_000
-                                conn.instanceFollowRedirects = false
-                                conn.setRequestProperty("Authorization", "Bearer ${n.token}")
-                                if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else null
-                            } finally {
-                                conn.disconnect()
+                if (isHttps) {
+                    val conn = (java.net.URL(rawPath).openConnection() as HttpURLConnection)
+                    try {
+                        conn.connectTimeout = 6_000
+                        conn.readTimeout = 18_000
+                        conn.instanceFollowRedirects = true
+                        if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else null
+                    } finally {
+                        conn.disconnect()
+                    }
+                } else if (n != null) {
+                    val encoded = java.net.URLEncoder.encode(rawPath, "UTF-8")
+                    val attPath = "/v1/attachment?path=$encoded"
+                    val candidates = listOf(activeEndpoint, n.url, n.remoteUrl)
+                        .map { it.trim().trimEnd('/') }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                    for (base in candidates) {
+                        bytes = runCatching {
+                            if (n.hasMeshE2ee) {
+                                val meshRes = callMeshRaw(base, n, "GET", attPath, null, connectMs = 5_000)
+                                if (meshRes.status == 200 && !meshRes.bodyB64.isNullOrBlank()) {
+                                    MeshCrypto.decodeB64Url(meshRes.bodyB64)
+                                } else null
+                            } else {
+                                val conn = (java.net.URL("$base$attPath").openConnection() as HttpURLConnection)
+                                try {
+                                    conn.connectTimeout = 5_000
+                                    conn.readTimeout = 18_000
+                                    conn.instanceFollowRedirects = false
+                                    conn.setRequestProperty("Authorization", "Bearer ${n.token}")
+                                    if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else null
+                                } finally {
+                                    conn.disconnect()
+                                }
                             }
-                        }
-                    }.getOrNull()
-                    if (bytes != null) break
+                        }.getOrNull()
+                        if (bytes != null) break
+                    }
                 }
                 if (bytes != null) {
                     decodeSampledBitmap(bytes)?.also { decoded ->

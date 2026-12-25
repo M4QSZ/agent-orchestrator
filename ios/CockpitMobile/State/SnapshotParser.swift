@@ -27,7 +27,9 @@ enum SnapshotParser {
            let tid = (t["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !tid.isEmpty {
             let mono = (t["monochrome_accent"] as? Bool) ?? false
-            snap.theme = RemoteThemeState(id: tid, monochromeAccent: mono)
+            let glass = (t["glass"] as? Bool) ?? true
+            let pct = (t["glass_opacity_pct"] as? NSNumber)?.intValue ?? 55
+            snap.theme = RemoteThemeState(id: tid, monochromeAccent: mono, glass: glass, glassOpacityPct: pct)
         }
 
         if let ca = json["cloud_auth"] as? [String: Any],
@@ -195,7 +197,8 @@ enum SnapshotParser {
                     assistantIcon: nonNullString(t["assistant_icon"]),
                     assistantHead: nonNullString(t["assistant_head"]),
                     assistantGaze: nonNullString(t["assistant_gaze"]),
-                    provider: nonNullString(t["provider"])
+                    provider: nonNullString(t["provider"]),
+                    needsAttention: nonNullString(t["needs_attention"])
                 )
             }
         }

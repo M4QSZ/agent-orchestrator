@@ -23,14 +23,14 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     }
     val topRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
 
-    menuBtnIcon = iconView(CockpitIcon.MENU, 20, CockpitTheme.ink)
+    menuBtnIcon = iconView(CockpitIcon.PANEL_LEFT_CLOSED, 20, CockpitTheme.ink)
     menuBtn = row().apply {
         gravity = Gravity.CENTER
         background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 20)
         addView(menuBtnIcon, LinearLayout.LayoutParams(dp(20), dp(20)))
         setOnClickListener { openChatsDrawer() }
     }
-    topRow.addView(menuBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+    topRow.addView(menuBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
 
     val titleCol = column().apply {
         gravity = Gravity.CENTER_HORIZONTAL
@@ -73,14 +73,24 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     titleCol.addView(titleRow, LinearLayout.LayoutParams(-1, -2))
     topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
 
+    headerNewChatBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
+        addView(iconView(CockpitIcon.PLUS, 19, CockpitTheme.ink), LinearLayout.LayoutParams(dp(19), dp(19)))
+        setOnClickListener {
+            if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+        }
+    }
+    topRow.addView(headerNewChatBtn, LinearLayout.LayoutParams(dp(42), dp(44)).apply { rightMargin = dp(2) })
+
     headerDiffBtn = row().apply {
         gravity = Gravity.CENTER
         background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
         visibility = View.GONE
-        addView(iconView(CockpitIcon.FILE_DIFF, 17, CockpitTheme.muted), LinearLayout.LayoutParams(dp(17), dp(17)))
+        addView(iconView(CockpitIcon.PANEL_RIGHT_CLOSED, 18, CockpitTheme.muted), LinearLayout.LayoutParams(dp(18), dp(18)))
         setOnClickListener { showActiveModifiedFilesSheet() }
     }
-    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
+    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(42), dp(44)).apply { rightMargin = dp(2) })
 
     deviceTransportIcon = iconView(CockpitIcon.WIFI, 18, CockpitTheme.muted)
     devicePillLabel = text("", 12, CockpitTheme.muted).apply {
@@ -97,9 +107,21 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     }
     topRow.addView(devicePill, LinearLayout.LayoutParams(dp(48), dp(48)))
     menuBtn.contentDescription = uiText("Open menu", "Abrir menú")
+    headerNewChatBtn.contentDescription = uiText("New chat", "Nuevo chat")
     headerDiffBtn.contentDescription = uiText("Modified files", "Archivos modificados")
     devicePill.contentDescription = uiText("Connection and devices", "Conexión y equipos")
     topBar.addView(topRow)
+
+    runningStripRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(2), dp(4), dp(2), dp(2))
+    }
+    runningStripScroll = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        visibility = View.GONE
+        addView(runningStripRow, LinearLayout.LayoutParams(-2, -2))
+    }
+    topBar.addView(runningStripScroll, LinearLayout.LayoutParams(-1, -2))
     return topBar
 }
 
@@ -242,10 +264,28 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         suggestionScroll,
         LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) },
     )
-    val composerCard = column().apply {
-        background = liquidGlassSurface(CockpitTheme.card, radiusDp = 22)
-        setPadding(dp(14), dp(8), dp(10), dp(8))
+    composerCardView = column().apply {
+        background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 26,
+            borderColor = CockpitTheme.glassComposerBorder,
+            isFloatingPanel = false,
+        )
+        elevation = dp(8).toFloat()
+        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        clipToOutline = true
+        setPadding(dp(6), dp(4), dp(6), dp(4))
     }
+
+    composerPlusCompact = iconCircleButton(CockpitIcon.PLUS, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) {
+        setComposerExpanded(true, animate = true)
+        input.requestFocus()
+        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+        imm?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    }.apply {
+        contentDescription = uiText("Open chat options", "Abrir opciones del chat")
+    }
+
     input = EditText(this).apply {
         hint = uiText("Type a message…", "Escribe un mensaje…")
         setTextColor(CockpitTheme.ink)
@@ -255,21 +295,52 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         maxLines = 5
         minHeight = dp(38)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setPadding(dp(2), dp(6), dp(4), dp(8))
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+        setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                setComposerExpanded(true, animate = true)
+            } else {
+                ui.postDelayed({
+                    if (!input.hasFocus() && input.text.isNullOrBlank() && !dictationRecording && liveVoiceManager?.snapshot?.isActive != true) {
+                        setComposerExpanded(false, animate = true)
+                    }
+                }, 120L)
+            }
+        }
+        setOnClickListener { setComposerExpanded(true, animate = true) }
         addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 chatDrafts.changed(s?.toString().orEmpty())
+                if (!s.isNullOrBlank() && !composerExpanded) {
+                    setComposerExpanded(true, animate = true)
+                }
                 updateSendStopUi()
                 updateComposerSuggestions()
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
     }
-    composerCard.addView(input, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
-    val actionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    composerTopRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(composerPlusCompact, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(4) })
+        addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    composerCardView.addView(composerTopRow, LinearLayout.LayoutParams(-1, -2))
+
+    composerExtrasRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
     val leftControls = row().apply { gravity = Gravity.CENTER_VERTICAL }
+
+    val expandedPlusBtn = iconCircleButton(CockpitIcon.PLUS, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) {
+        openAiControlSheet()
+    }.apply {
+        contentDescription = uiText("AI and chat options", "Opciones de IA y chat")
+    }
+    leftControls.addView(expandedPlusBtn, LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(2) })
 
     aiPillIcon = iconView(CockpitIcon.SPARKLES, 14, CockpitTheme.ink)
     aiPillLabel = text("Auto", 12, CockpitTheme.ink).apply {
@@ -280,9 +351,9 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     aiPillPace = text("", 11, CockpitTheme.muted).apply { maxLines = 1; visibility = View.GONE }
     aiPill = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
-        setPadding(dp(10), dp(6), dp(9), dp(6))
-        addView(aiPillIcon, LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(6) })
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        addView(aiPillIcon, LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(6) })
         addView(aiPillLabel, LinearLayout.LayoutParams(-2, -2))
         addView(aiPillPace, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
         addView(iconView(CockpitIcon.CHEVRON_DOWN, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { leftMargin = dp(4) })
@@ -294,10 +365,14 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         isHorizontalScrollBarEnabled = false
         addView(leftControls)
     }
-    actionRow.addView(leftScroll, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+    composerExtrasRow.addView(leftScroll, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
 
-    voiceBtn = iconCircleButton(CockpitIcon.MIC, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) { startVoice() }
-    actionRow.addView(voiceBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(4) })
+    composerRightActions = row().apply { gravity = Gravity.CENTER_VERTICAL }
+
+    voiceBtn = iconCircleButton(CockpitIcon.MIC, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) { startVoice() }.apply {
+        visibility = View.GONE
+    }
+    composerRightActions.addView(voiceBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(4) })
 
     steerChipIcon = iconView(CockpitIcon.COMPASS, 16, CockpitTheme.ink)
     steerChipLabel = text(uiText("Guide", "Guiar"), 12, CockpitTheme.ink, bold = true).apply {
@@ -313,7 +388,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         addView(steerChipLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         setOnClickListener { steerNow() }
     }
-    actionRow.addView(steerChip, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) })
+    composerRightActions.addView(steerChip, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) })
 
     sendBtn = iconCircleButton(CockpitIcon.LIVE_VOICE_WAVE, CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg) {
         toggleLiveVoiceFromAdaptiveButton()
@@ -338,9 +413,81 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
             }
         }
     }
-    actionRow.addView(sendBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+    composerRightActions.addView(sendBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
 
-    composerCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2))
-    dockContainer.addView(composerCard, LinearLayout.LayoutParams(-1, -2))
+    // In collapsed default state, primary action sits inline at the right end of the compact capsule.
+    composerTopRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+
+    composerCardView.addView(composerExtrasRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    dockContainer.addView(composerCardView, LinearLayout.LayoutParams(-1, -2))
+    composerExpanded = false
     return dockContainer
+}
+
+internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boolean = true) {
+    if (!::composerCardView.isInitialized) return
+    val hasText = ::input.isInitialized && !input.text.isNullOrBlank()
+    val forceOpen = hasText || dictationRecording || liveVoiceManager?.snapshot?.isActive == true
+    val target = expanded || forceOpen
+    if (composerExpanded == target) return
+    composerExpanded = target
+    if (target) setNavBarsHidden(false)
+    if (animate && started && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        runCatching {
+            val tr = android.transition.AutoTransition().apply { duration = 200L }
+            android.transition.TransitionManager.beginDelayedTransition(dockContainer, tr)
+        }
+    }
+    (composerRightActions.parent as? android.view.ViewGroup)?.removeView(composerRightActions)
+    if (target) {
+        composerCardView.background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 22,
+            borderColor = CockpitTheme.hairlineStrong,
+            isFloatingPanel = false,
+        )
+        composerCardView.setPadding(dp(12), dp(8), dp(10), dp(8))
+        composerPlusCompact.visibility = View.GONE
+        voiceBtn.visibility = View.VISIBLE
+        composerExtrasRow.visibility = View.VISIBLE
+        composerExtrasRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2))
+    } else {
+        composerCardView.background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 26,
+            borderColor = CockpitTheme.glassComposerBorder,
+            isFloatingPanel = false,
+        )
+        composerCardView.setPadding(dp(6), dp(4), dp(6), dp(4))
+        composerPlusCompact.visibility = View.VISIBLE
+        voiceBtn.visibility = View.GONE
+        composerExtrasRow.visibility = View.GONE
+        composerTopRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+    }
+}
+
+internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
+    scrollTopBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 20,
+            borderColor = CockpitTheme.glassComposerBorder,
+            isFloatingPanel = true,
+        )
+        elevation = dp(8).toFloat()
+        setPadding(dp(10), dp(8), dp(12), dp(8))
+        alpha = 0f
+        translationY = dp(14).toFloat()
+        visibility = View.GONE
+        contentDescription = uiText("Back to start of conversation", "Volver al inicio de la conversación")
+        addView(iconView(CockpitIcon.ARROW_UP, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(5) })
+        addView(text(uiText("Start", "Inicio"), 12, CockpitTheme.ink, bold = true))
+        setOnClickListener {
+            ignoreChatScrollUntilMs = android.os.SystemClock.uptimeMillis() + 650L
+            setNavBarsHidden(false)
+            chatScroll.smoothScrollTo(0, 0)
+        }
+    }
+    return scrollTopBtn
 }

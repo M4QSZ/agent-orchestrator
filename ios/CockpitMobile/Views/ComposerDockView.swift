@@ -20,6 +20,25 @@ struct ComposerDockView: View {
     @ObservedObject var liveVoice: LiveVoiceManager
     @State private var predictiveSuggestions: [ComposerSuggestion] = []
     let isLandscape: Bool
+    @Binding var isExpanded: Bool
+
+    init(
+        draft: ComposerDraftState,
+        voice: VoiceDictationManager,
+        liveVoice: LiveVoiceManager,
+        isLandscape: Bool,
+        isExpanded: Binding<Bool> = .constant(false)
+    ) {
+        self._draft = ObservedObject(wrappedValue: draft)
+        self._voice = ObservedObject(wrappedValue: voice)
+        self._liveVoice = ObservedObject(wrappedValue: liveVoice)
+        self.isLandscape = isLandscape
+        self._isExpanded = isExpanded
+    }
+
+    private var effectiveExpanded: Bool {
+        editingMessage || isExpanded || hasText || voice.isRecording || liveVoice.isActive
+    }
 
     private enum AdaptiveMode: Equatable {
         case stop
@@ -89,12 +108,13 @@ struct ComposerDockView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if !predictiveSuggestions.isEmpty {
+            if effectiveExpanded && !predictiveSuggestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(predictiveSuggestions) { item in
                             Button {
                                 draft.text = item.replacement
+                                isExpanded = true
                                 editingMessage = true
                             } label: {
                                 Text(item.label)
@@ -118,164 +138,220 @@ struct ComposerDockView: View {
                     }
                     .padding(.horizontal, 12)
                 }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            VStack(spacing: 4) {
-                TextField(placeholder, text: $draft.text,
-                          prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
-                          axis: .vertical)
-                    .focused($editingMessage)
-                    .accessibilityLabel(uiText("Message", "Mensaje"))
-                    .lineLimit(1...(textSize.isAccessibilitySize || isLandscape ? 2 : 5))
-                    .font(.subheadline)
-                    .foregroundColor(CockpitTheme.ink)
-                    .padding(.horizontal, 4)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .onTapGesture { editingMessage = true }
+            let expandedNow = effectiveExpanded
+            let cornerR: CGFloat = expandedNow ? 22 : 26
+            VStack(spacing: expandedNow ? 4 : 0) {
+                HStack(spacing: 4) {
+                    if !expandedNow {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+                                isExpanded = true
+                                editingMessage = true
+                            }
+                        } label: {
+                            CockpitDuotoneIcon(glyph: .plus, size: 17, color: CockpitTheme.muted)
+                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(uiText("Open chat options", "Abrir opciones del chat"))
+                    }
 
-                HStack(spacing: 2) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            Button {
-                                if store.localAiMode {
-                                    store.showLocalAiControlSheet = true
-                                } else {
-                                    store.showAiControlsSheet = true
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    let pillBrand: CockpitAiBrand = {
-                                        if store.localAiMode {
-                                            return CockpitAiBrand.resolve(provider: store.localAiProviderLabel, model: store.localAiProviderLabel)
-                                        }
-                                        let activeHint = store.activeThread?.model ?? ""
-                                        let activeProv = store.activeThread?.provider
-                                        if isAutoModel && activeHint.isEmpty && (activeProv ?? "").isEmpty {
-                                            return .auto
-                                        }
-                                        return CockpitAiBrand.resolve(provider: activeProv, model: store.selectedModelLabel ?? store.selectedModelId ?? activeHint)
-                                    }()
-                                    CockpitBrandLogo(brand: pillBrand, size: 13)
-                                    Text(pillLabel)
-                                        .font(.caption.weight(.bold))
-                                        .foregroundColor(CockpitTheme.ink)
-                                        .lineLimit(1)
-                                    if !pillMeta.isEmpty {
-                                        Text(pillMeta)
-                                            .font(.caption)
-                                            .foregroundColor(CockpitTheme.muted)
-                                            .lineLimit(1)
+                    TextField(placeholder, text: $draft.text,
+                              prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
+                              axis: .vertical)
+                        .focused($editingMessage)
+                        .accessibilityLabel(uiText("Message", "Mensaje"))
+                        .lineLimit(expandedNow ? 1...(textSize.isAccessibilitySize || isLandscape ? 2 : 5) : 1...1)
+                        .font(.subheadline)
+                        .foregroundColor(CockpitTheme.ink)
+                        .padding(.horizontal, expandedNow ? 4 : 2)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+                                isExpanded = true
+                                editingMessage = true
+                            }
+                        }
+
+                    if !expandedNow {
+                        dictationActionButton
+                        adaptivePrimaryActionButton
+                    }
+                }
+
+                if expandedNow {
+                    HStack(spacing: 2) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                Button {
+                                    if store.localAiMode {
+                                        store.showLocalAiControlSheet = true
+                                    } else {
+                                        store.showAiControlsSheet = true
                                     }
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundColor(CockpitTheme.muted)
+                                } label: {
+                                    CockpitDuotoneIcon(glyph: .plus, size: 15, color: CockpitTheme.muted)
+                                        .frame(width: 32, height: 32)
+                                        .frame(minWidth: 36, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(uiText("AI and chat options", "Opciones de IA y chat"))
+
+                                Button {
+                                    if store.localAiMode {
+                                        store.showLocalAiControlSheet = true
+                                    } else {
+                                        store.showAiControlsSheet = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        let pillBrand: CockpitAiBrand = {
+                                            if store.localAiMode {
+                                                return CockpitAiBrand.resolve(provider: store.localAiProviderLabel, model: store.localAiProviderLabel)
+                                            }
+                                            let activeHint = store.activeThread?.model ?? ""
+                                            let activeProv = store.activeThread?.provider
+                                            if isAutoModel && activeHint.isEmpty && (activeProv ?? "").isEmpty {
+                                                return .auto
+                                            }
+                                            return CockpitAiBrand.resolve(provider: activeProv, model: store.selectedModelLabel ?? store.selectedModelId ?? activeHint)
+                                        }()
+                                        CockpitBrandLogo(brand: pillBrand, size: 13)
+                                        Text(pillLabel)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundColor(CockpitTheme.ink)
+                                            .lineLimit(1)
+                                        if !pillMeta.isEmpty {
+                                            Text(pillMeta)
+                                                .font(.caption)
+                                                .foregroundColor(CockpitTheme.muted)
+                                                .lineLimit(1)
+                                        }
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(CockpitTheme.muted)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 32)
+                                    .background(CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.58 : 0.92))
+                                    .overlay(
+                                        Capsule().stroke(CockpitTheme.border.opacity(0.45), lineWidth: 0.75)
+                                    )
+                                    .clipShape(Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                            }
+                        }
+
+                        dictationActionButton
+
+                        if showSteer {
+                            Button {
+                                if voice.isRecording { voice.stopRecording() }
+                                store.steerNow()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    CockpitDuotoneIcon(glyph: .compass, size: 15, color: CockpitTheme.ink)
+                                    if isLandscape && !textSize.isAccessibilitySize {
+                                        Text(uiText("Guide", "Guiar"))
+                                            .font(.caption.weight(.bold))
+                                            .foregroundColor(CockpitTheme.ink)
+                                    }
+                                }
+                                .padding(.horizontal, isLandscape ? 11 : 0)
+                                .frame(minWidth: 36, minHeight: 36)
                                 .background(CockpitTheme.elevated)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16)
-                                        .stroke(CockpitTheme.border, lineWidth: 1)
-                                )
-                                .cornerRadius(16)
-                                .frame(minHeight: 44)
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
+                                .cornerRadius(18)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                             }
+                            .accessibilityLabel(uiText("Guide the running agent", "Guiar al agente en ejecución"))
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
                         }
-                    }
 
-                    // Botón de dictado inline con feedback reactivo al audio
-                    Button {
-                        if liveVoice.isActive {
-                            liveVoice.stop()
-                        }
-                        let base = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        voice.toggleRecording { spoken in
-                            draft.text = base.isEmpty ? spoken : "\(base) \(spoken)"
-                        }
-                    } label: {
-                        Image(systemName: voice.isRecording ? "mic.fill" : "mic")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(voice.isRecording ? CockpitTheme.dangerRed : CockpitTheme.muted)
-                            .frame(width: 36, height: 36)
-                            .background(voice.isRecording ? CockpitTheme.dangerTint : Color.clear)
-                            .overlay(
-                                Circle().stroke(
-                                    voice.isRecording ? CockpitTheme.dangerRed : Color.clear,
-                                    lineWidth: 1
-                                )
-                            )
-                            .clipShape(Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                            .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
+                        adaptivePrimaryActionButton
                     }
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: voice.audioLevel)
-                    .accessibilityLabel(voice.isRecording ? uiText("Stop dictation", "Detener dictado") : uiText("Dictate", "Dictar por voz"))
-
-                    if showSteer {
-                        Button {
-                            if voice.isRecording { voice.stopRecording() }
-                            store.steerNow()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "safari")
-                                    .font(.system(size: 15))
-                                    .foregroundColor(CockpitTheme.ink)
-                                if isLandscape && !textSize.isAccessibilitySize {
-                                    Text(uiText("Guide", "Guiar"))
-                                        .font(.caption.weight(.bold))
-                                        .foregroundColor(CockpitTheme.ink)
-                                }
-                            }
-                            .padding(.horizontal, isLandscape ? 11 : 0)
-                            .frame(minWidth: 36, minHeight: 36)
-                            .background(CockpitTheme.elevated)
-                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
-                            .cornerRadius(18)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(uiText("Guide the running agent", "Guiar al agente en ejecución"))
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
-                    }
-
-                    adaptivePrimaryActionButton
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, expandedNow ? 14 : 6)
+            .padding(.vertical, expandedNow ? 5 : 2)
             .background {
                 let isDark = CockpitTheme.currentSpec.isDark
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22).fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 22).fill(CockpitTheme.card.opacity(isDark ? 0.64 : 0.74))
-                    RoundedRectangle(cornerRadius: 22).fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(isDark ? 0.14 : 0.45), .clear],
-                            startPoint: .top,
-                            endPoint: UnitPoint(x: 0.5, y: 0.48)
+                let shape = RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                if CockpitTheme.glassEnabled {
+                    let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
+                    let cardAlpha = isDark ? (0.58 + norm * 0.34) : (0.68 + norm * 0.26)
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(CockpitTheme.card.opacity(min(0.94, cardAlpha)))
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isDark ? 0.14 : 0.45),
+                                    Color.white.opacity(isDark ? 0.03 : 0.10),
+                                    .clear
+                                ],
+                                startPoint: .top,
+                                endPoint: UnitPoint(x: 0.5, y: 0.52)
+                            )
                         )
-                    )
+                    }
+                } else {
+                    shape.fill(CockpitTheme.card)
                 }
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 22)
-                    .stroke(Color.white.opacity(CockpitTheme.currentSpec.isDark ? 0.16 : 0.50), lineWidth: 1)
+                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                    .stroke(
+                        CockpitTheme.glassEnabled ? CockpitTheme.glassComposerBorder : CockpitTheme.border,
+                        lineWidth: 1
+                    )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .clipShape(RoundedRectangle(cornerRadius: cornerR, style: .continuous))
+            .shadow(
+                color: Color.black.opacity(CockpitTheme.currentSpec.isDark ? 0.28 : 0.10),
+                radius: 14,
+                x: 0,
+                y: 5
+            )
             .padding(.horizontal, 12)
         }
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .background(CockpitTheme.dockBg)
+        .background(
+            LinearGradient(
+                colors: [CockpitTheme.bg.opacity(0), CockpitTheme.dockBg.opacity(0.92), CockpitTheme.dockBg],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: effectiveExpanded)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80), value: liveVoice.hasHud)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: adaptiveMode)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: showSteer)
+        .onChange(of: editingMessage) { focused in
+            if focused {
+                isExpanded = true
+            } else if !hasText && !voice.isRecording && !liveVoice.isActive {
+                isExpanded = false
+            }
+        }
         .onChange(of: store.showDrawer) { open in
-            if open { editingMessage = false }
+            if open {
+                editingMessage = false
+                if !hasText { isExpanded = false }
+            }
         }
         .onChange(of: voice.errorMessage) { err in
             if let err {
@@ -340,6 +416,39 @@ struct ComposerDockView: View {
             hasReplyChoices: hasReplyChoices,
             uiLanguage: store.uiLanguage
         )
+    }
+
+    private var dictationActionButton: some View {
+        Button {
+            if liveVoice.isActive {
+                liveVoice.stop()
+            }
+            let base = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            voice.toggleRecording { spoken in
+                draft.text = base.isEmpty ? spoken : "\(base) \(spoken)"
+            }
+        } label: {
+            CockpitDuotoneIcon(
+                glyph: .mic,
+                size: 16,
+                color: voice.isRecording ? CockpitTheme.dangerRed : CockpitTheme.muted,
+                filled: voice.isRecording
+            )
+            .frame(width: 36, height: 36)
+            .background(voice.isRecording ? CockpitTheme.dangerTint : Color.clear)
+            .overlay(
+                Circle().stroke(
+                    voice.isRecording ? CockpitTheme.dangerRed : Color.clear,
+                    lineWidth: 1
+                )
+            )
+            .clipShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: voice.audioLevel)
+        .accessibilityLabel(voice.isRecording ? uiText("Stop dictation", "Detener dictado") : uiText("Dictate", "Dictar por voz"))
     }
 
     private func openVoiceSettings() {

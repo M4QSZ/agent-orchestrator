@@ -712,7 +712,14 @@ impl AgentCockpitApp {
                         .iter()
                         .filter(|t| !t.archived && !t.is_trashed())
                         .enumerate()
-                        .filter(|(i, t)| *i < 30 || t.is_assistant_bot || Some(t.id) == active)
+                        .filter(|(i, t)| {
+                            *i < 30
+                                || t.is_assistant_bot
+                                || Some(t.id) == active
+                                || t.is_running()
+                                || pending.get(&t.id).copied().unwrap_or(0) > 0
+                                || t.needs_attention.is_some()
+                        })
                         .map(|(_, thread)| {
                             let is_active_thread = Some(thread.id) == active;
                             let text_limit = if is_active_thread { 8_000 } else { 4_500 };

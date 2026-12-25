@@ -58,3 +58,38 @@ pub fn allow_close_now() -> bool {
 pub fn remove_tray_icon() {}
 pub fn exit_completely() {}
 pub fn set_attention_badge(_count: usize) {}
+
+/// Muestra una notificación nativa del sistema en macOS (`osascript`) y Linux (`notify-send`)
+/// en segundo plano sin bloquear el hilo de UI de GPUI.
+pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
+    let title: String = title.chars().take(80).collect();
+    let body: String = body.chars().take(240).collect();
+    std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let sound = if is_error { "Basso" } else { "Glass" };
+            let _ = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)",
+                    "-e",
+                    "end run",
+                    "--",
+                    &title,
+                    &body,
+                    sound,
+                ])
+                .output();
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let urgency = if is_error { "critical" } else { "normal" };
+            let icon = if is_error { "dialog-error" } else { "dialog-information" };
+            let _ = std::process::Command::new("notify-send")
+                .args(["-a", "Cockpit", "-u", urgency, "-i", icon, "--", &title, &body])
+                .output();
+        }
+    });
+}

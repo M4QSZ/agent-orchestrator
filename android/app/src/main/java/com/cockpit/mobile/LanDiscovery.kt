@@ -4,10 +4,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.view.View
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -102,13 +105,17 @@ object LanDiscovery {
         return blocks
     }
 
-    /** Lightweight native Markdown formatter (bold, inline code, headings, bullets) with zero deps. */
-    fun formatMarkdown(raw: String): CharSequence {
+    /** Lightweight native Markdown formatter (bold, inline code, headings, clickable links, bullets) with zero deps. */
+    fun formatMarkdown(raw: String, onLinkClick: ((String) -> Unit)? = null): CharSequence {
         val out = SpannableStringBuilder()
         val lines = raw.lines()
-        for ((idx, line) in lines.withIndex()) {
-            if (idx > 0) out.append('\n')
+        val hrRegex = Regex("^(?:[-*_]\\s*){3,}$")
+        var wrote = false
+        for (line in lines) {
             val trimmed = line.trimStart()
+            if (hrRegex.matches(trimmed.trimEnd())) continue
+            if (wrote) out.append('\n')
+            wrote = true
             val start = out.length
             if (trimmed.startsWith("### ") || trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
                 val heading = trimmed.trimStart('#').trim()
@@ -121,15 +128,25 @@ object LanDiscovery {
                 val indent = line.length - trimmed.length
                 if (indent > 0) out.append(" ".repeat(minOf(indent, 6)))
                 out.append("• ")
-                appendInline(out, trimmed.substring(2))
+                appendInline(out, trimmed.substring(2), onLinkClick)
                 continue
             }
-            appendInline(out, line)
+            appendInline(out, line, onLinkClick)
         }
         return out
     }
 
-    private fun appendInline(out: SpannableStringBuilder, line: String) {
+    private fun makeLinkSpan(url: String, underline: Boolean, onLinkClick: (String) -> Unit) = object : ClickableSpan() {
+        override fun onClick(widget: View) {
+            onLinkClick(url)
+        }
+        override fun updateDrawState(ds: TextPaint) {
+            ds.color = CockpitTheme.accent
+            ds.isUnderlineText = underline
+        }
+    }
+
+    private fun appendInline(out: SpannableStringBuilder, line: String, onLinkClick: ((String) -> Unit)?) {
         var i = 0
         while (i < line.length) {
             if (line.startsWith("**", i)) {
@@ -156,14 +173,43 @@ object LanDiscovery {
                                 out.setSpan(TypefaceSpan("monospace"), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                 out.setSpan(BackgroundColorSpan(CockpitTheme.inlineCodeBg), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                 out.setSpan(ForegroundColorSpan(CockpitTheme.inlineCodeFg), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                if (onLinkClick != null) {
+                                    out.setSpan(makeLinkSpan(url, underline = false, onLinkClick = onLinkClick), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                }
                             } else {
                                 out.append(label)
                                 out.setSpan(StyleSpan(Typeface.BOLD), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                if (onLinkClick != null) {
+                                    out.setSpan(makeLinkSpan(url, underline = true, onLinkClick = onLinkClick), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                } else {
+                                    out.setSpan(ForegroundColorSpan(CockpitTheme.accent), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                }
                             }
                             i = closeParen + 1
                             continue
                         }
                     }
+                }
+            }
+            if (line.startsWith("https://", i) || line.startsWith("http://", i)) {
+                var end = i
+                while (end < line.length && !line[end].isWhitespace() && line[end] !in charArrayOf('<', '>', '"', '\'', ')', ']')) {
+                    end++
+                }
+                while (end > i && line[end - 1] in charArrayOf('.', ',', ';', ':', '!', '?')) {
+                    end--
+                }
+                if (end > i + 8) {
+                    val url = line.substring(i, end)
+                    val s = out.length
+                    out.append(url)
+                    if (onLinkClick != null) {
+                        out.setSpan(makeLinkSpan(url, underline = true, onLinkClick = onLinkClick), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    } else {
+                        out.setSpan(ForegroundColorSpan(CockpitTheme.accent), s, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    i = end
+                    continue
                 }
             }
             if (line[i] == '`') {

@@ -146,7 +146,12 @@ impl Remote {
             .await
             .map(|c| c.to_bytes())
             .unwrap_or_default();
-        let is_binary = content_type.starts_with("image/") || content_type == "application/octet-stream";
+        let is_binary = content_type.starts_with("image/")
+            || content_type == "application/octet-stream"
+            || content_type == "application/pdf"
+            || content_type.starts_with("application/vnd.")
+            || content_type == "application/rtf"
+            || content_type == "application/zip";
         let inner_resp = if is_binary {
             MeshEnvelopeInnerResponse {
                 status,

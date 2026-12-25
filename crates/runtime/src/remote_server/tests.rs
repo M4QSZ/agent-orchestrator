@@ -1325,3 +1325,91 @@ async fn state_long_poll_wakes_immediately_on_publish() {
         .await;
     assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
 }
+
+#[tokio::test]
+async fn file_endpoint_serves_allowlisted_docs_and_blocks_sensitive_or_outside_files() {
+    let secret = vec![9u8; 32];
+    let tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let sig = URL_SAFE_NO_PAD.encode(mac(&secret, &tok).finalize().into_bytes());
+    let mut st = empty_state(secret);
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: "android".into(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+
+    let proj_dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let notes_md = proj_dir.path().join("notes.md");
+    let env_file = proj_dir.path().join(".env");
+    let attached_pdf = other_dir.path().join("report.pdf");
+    let outside_pdf = other_dir.path().join("secret.pdf");
+    let svg_file = proj_dir.path().join("diagram.svg");
+    std::fs::write(&notes_md, b"# Plan\nHola").unwrap();
+    std::fs::write(&env_file, b"SECRET=123").unwrap();
+    std::fs::write(&attached_pdf, b"%PDF-1.4\nfake").unwrap();
+    std::fs::write(&outside_pdf, b"%PDF-1.4\nno").unwrap();
+    std::fs::write(&svg_file, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+
+    remote.publish(json!({
+        "projects": [{"path": proj_dir.path().to_string_lossy()}],
+        "threads": [{
+            "id": AgentId::new().to_string(),
+            "turns": [{
+                "attachment_files": [
+                    {"name": "report.pdf", "path": attached_pdf.to_string_lossy(), "is_image": false, "size_bytes": 13}
+                ]
+            }]
+        }]
+    }));
+
+    // Markdown in opened project works.
+    let md_resp = remote
+        .dispatch_get("/v1/file", &format!("path={}", notes_md.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(md_resp.status(), StatusCode::OK);
+    assert!(md_resp.headers()["content-type"].to_str().unwrap().starts_with("text/markdown"));
+
+    // Attached PDF via `attachment_files` works on /v1/file, blocked on /v1/attachment.
+    let pdf_resp = remote
+        .dispatch_get("/v1/file", &format!("path={}&download=1", attached_pdf.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(pdf_resp.status(), StatusCode::OK);
+    assert_eq!(pdf_resp.headers()["content-type"], "application/pdf");
+    assert!(pdf_resp.headers()["content-disposition"].to_str().unwrap().contains("report.pdf"));
+
+    let pdf_on_att = remote
+        .dispatch_get("/v1/attachment", &format!("path={}", attached_pdf.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(pdf_on_att.status(), StatusCode::FORBIDDEN);
+
+    // SVG includes sandbox CSP header to prevent script execution.
+    let svg_resp = remote
+        .dispatch_get("/v1/attachment", &format!("path={}", svg_file.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(svg_resp.status(), StatusCode::OK);
+    assert_eq!(svg_resp.headers()["content-security-policy"], "sandbox");
+
+    // Sensitive `.env` and non-allowlisted outside PDF are blocked.
+    let env_resp = remote
+        .dispatch_get("/v1/file", &format!("path={}", env_file.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(env_resp.status(), StatusCode::FORBIDDEN);
+
+    let out_resp = remote
+        .dispatch_get("/v1/file", &format!("path={}", outside_pdf.to_string_lossy()), Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(out_resp.status(), StatusCode::FORBIDDEN);
+}

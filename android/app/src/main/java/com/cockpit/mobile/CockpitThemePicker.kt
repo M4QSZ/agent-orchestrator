@@ -216,8 +216,10 @@ internal fun CockpitActivity.openThemePickerSheet() {
                 if (remoteTheme != null) {
                     val rid = remoteTheme.optString("id").takeIf { it.isNotBlank() }
                     val rmono = remoteTheme.optBoolean("monochrome_accent", false)
+                    val rglass = remoteTheme.optBoolean("glass", true)
+                    val rpct = remoteTheme.optInt("glass_opacity_pct", 55)
                     if (rid != null) {
-                        applyThemeAndRebuild(rid, rmono, persistManual = false)
+                        applyThemeAndRebuild(rid, rmono, persistManual = false, glass = rglass, glassOpacityPct = rpct)
                     }
                 }
             }

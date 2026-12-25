@@ -491,7 +491,30 @@ final class CockpitTransport {
         return cs
     }()
 
+    struct RemoteFileResult {
+        let data: Data
+        let contentType: String
+    }
+
+    func fetchHttpsImage(urlString: String) async -> UIImage? {
+        let cacheKey = "https|\(urlString)" as NSString
+        if let hit = attachmentCache.object(forKey: cacheKey) {
+            return hit
+        }
+        guard urlString.lowercased().hasPrefix("https://"),
+              let url = URL(string: urlString) else { return nil }
+        let req = URLRequest(url: url, timeoutInterval: 10.0)
+        if let (data, resp) = try? await URLSession.shared.data(for: req),
+           (resp as? HTTPURLResponse)?.statusCode == 200 {
+            return decodeAndCacheAttachment(data, cacheKey: cacheKey)
+        }
+        return nil
+    }
+
     func fetchAttachmentImage(target: Node, rawPath: String) async -> UIImage? {
+        if rawPath.lowercased().hasPrefix("https://") {
+            return await fetchHttpsImage(urlString: rawPath)
+        }
         let cacheKey = "\(target.url)|\(rawPath)" as NSString
         if let hit = attachmentCache.object(forKey: cacheKey) {
             return hit
@@ -518,6 +541,39 @@ final class CockpitTransport {
                 if let (data, resp) = try? await URLSession.shared.data(for: req),
                    (resp as? HTTPURLResponse)?.statusCode == 200 {
                     return decodeAndCacheAttachment(data, cacheKey: cacheKey)
+                }
+            }
+        }
+        return nil
+    }
+
+    func fetchRemoteFile(target: Node, rawPath: String) async -> RemoteFileResult? {
+        guard let encoded = rawPath.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
+            return nil
+        }
+        let filePath = "/v1/file?path=\(encoded)"
+        var seen = Set<String>()
+        let bases = [activeEndpoint, target.url, target.remoteUrl]
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " /")) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        for base in bases {
+            if target.hasMeshE2ee {
+                if let res = try? await callMeshRaw(endpoint: base, target: target, method: "GET", path: filePath, timeout: 14.0),
+                   res.status == 200 {
+                    if let b64 = res.bodyB64, let bytes = MeshCrypto.decodeB64Url(b64) {
+                        return RemoteFileResult(data: bytes, contentType: res.contentType)
+                    }
+                    if let text = res.body, let bytes = text.data(using: .utf8) {
+                        return RemoteFileResult(data: bytes, contentType: res.contentType)
+                    }
+                }
+            } else if let url = URL(string: "\(base)\(filePath)") {
+                var req = URLRequest(url: url, timeoutInterval: 15.0)
+                req.setValue("Bearer \(target.token)", forHTTPHeaderField: "Authorization")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                    let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+                    return RemoteFileResult(data: data, contentType: ct)
                 }
             }
         }
