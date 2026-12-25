@@ -119,7 +119,17 @@ enum SnapshotParser {
                         guard !path.isEmpty else { return nil }
                         let name = ((mf["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? path
                         let summary = nonNullString(mf["summary"])
-                        return ModifiedFileInfo(name: name, path: path, summary: summary)
+                        let added = (mf["added"] as? NSNumber)?.intValue ?? 0
+                        let removed = (mf["removed"] as? NSNumber)?.intValue ?? 0
+                        let diffLines = (mf["diff_lines"] as? [Any])?.compactMap { $0 as? String } ?? []
+                        return ModifiedFileInfo(
+                            name: name,
+                            path: path,
+                            summary: summary,
+                            added: added,
+                            removed: removed,
+                            diffLines: diffLines
+                        )
                     }
                     let taskPlan: TaskPlanInfo? = {
                         guard let tp = turn["task_plan"] as? [String: Any] else { return nil }

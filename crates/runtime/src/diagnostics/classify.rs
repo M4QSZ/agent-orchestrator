@@ -339,6 +339,8 @@ fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> b
             "the system cannot find the file specified",
             "the system cannot find the path specified",
             "no such file or directory",
+            "< start_line",
+            "> total lines",
         ]
         .iter()
         .any(|needle| contains(message, needle))

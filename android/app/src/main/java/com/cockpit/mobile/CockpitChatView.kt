@@ -1,5 +1,8 @@
 package com.cockpit.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
@@ -591,6 +594,28 @@ internal fun CockpitActivity.addAssistantCard(
         cardView.addView(livePill, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
     }
 
+    if (!streaming && rawText.isNotBlank()) {
+        val actionsRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val copyTurnBtn = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(32)
+            isFocusable = true
+            contentDescription = uiText("Copy reply", "Copiar respuesta")
+            setPadding(dp(2), dp(4), dp(10), dp(4))
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("reply", rawText))
+                this@addAssistantCard.showNotice(uiText("Copied", "Copiado"))
+            }
+            addView(iconView(CockpitIcon.COPY, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(5) })
+            addView(text(uiText("Copy", "Copiar"), 11, CockpitTheme.muted))
+        }
+        actionsRow.addView(copyTurnBtn, LinearLayout.LayoutParams(-2, -2))
+        cardView.addView(actionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
     if (subagents != null && subagents.length() > 0) {
         appendSubagentsBar(cardView, subagents, turnId)
     }
@@ -725,11 +750,29 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
         background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
         setPadding(dp(12), dp(9), dp(12), dp(9))
     }
+    var totalAdded = 0
+    var totalRemoved = 0
+    for (i in 0 until modifiedFiles.length()) {
+        val mf = modifiedFiles.optJSONObject(i) ?: continue
+        totalAdded += mf.optInt("added", 0)
+        totalRemoved += mf.optInt("removed", 0)
+    }
     val modHdr = row().apply { gravity = Gravity.CENTER_VERTICAL }
     modHdr.addView(iconView(CockpitIcon.FILE_DIFF, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
     modHdr.addView(text((if (MobileLanguage.english) "Files changed · ${modifiedFiles.length()}" else "Archivos modificados · ${modifiedFiles.length()}"), 12, CockpitTheme.ink).apply {
         typeface = Typeface.DEFAULT_BOLD
-    }, LinearLayout.LayoutParams(0, -2, 1f))
+    }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+    if (totalAdded > 0) {
+        modHdr.addView(text("+$totalAdded", 11, CockpitTheme.connectedGreen).apply {
+            typeface = Typeface.MONOSPACE
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
+    }
+    if (totalRemoved > 0) {
+        modHdr.addView(text("-$totalRemoved", 11, CockpitTheme.dangerRed).apply {
+            typeface = Typeface.MONOSPACE
+        }, LinearLayout.LayoutParams(-2, -2))
+    }
+    modHdr.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     if (!localAiMode) {
         val diffLink = text(uiText("View diff ›", "Ver diff ›"), 11, CockpitTheme.accent).apply {
             typeface = Typeface.DEFAULT_BOLD
@@ -743,21 +786,68 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
     for (mIx in 0 until shown) {
         val mf = modifiedFiles.optJSONObject(mIx) ?: continue
         val fName = mf.optString("name").ifBlank { mf.optString("path") }
-        val fPath = mf.optString("path")
+        val fDir = mf.optString("dir").takeIf { it.isNotBlank() && it != "null" } ?: mf.optString("path")
         val fSummary = mf.optString("summary").takeUnless { it.isBlank() || it == "null" }
+        val added = mf.optInt("added", 0)
+        val removed = mf.optInt("removed", 0)
+        val diffLines = mf.optJSONArray("diff_lines")
+        val hasInlineDiff = diffLines != null && diffLines.length() > 0
         val fCol = column().apply { setPadding(0, dp(3), 0, dp(3)) }
         val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
         fRow.addView(text(fName, 12, CockpitTheme.ink).apply {
             typeface = Typeface.MONOSPACE
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
-        fRow.addView(text(fPath, 11, CockpitTheme.dim).apply {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+        fRow.addView(text(fDir, 11, CockpitTheme.dim).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        if (added > 0) {
+            fRow.addView(text("+$added", 11, CockpitTheme.connectedGreen).apply {
+                typeface = Typeface.MONOSPACE
+            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = if (removed > 0) dp(4) else 0 })
+        }
+        if (removed > 0) {
+            fRow.addView(text("-$removed", 11, CockpitTheme.dangerRed).apply {
+                typeface = Typeface.MONOSPACE
+            }, LinearLayout.LayoutParams(-2, -2))
+        }
         fCol.addView(fRow, LinearLayout.LayoutParams(-1, -2))
-        if (fSummary != null) {
+        if (hasInlineDiff) {
+            val previewBox = column().apply {
+                background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 8)
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                visibility = View.GONE
+            }
+            val linesCount = minOf(diffLines!!.length(), 6)
+            for (dIx in 0 until linesCount) {
+                val lineText = diffLines.optString(dIx)
+                if (lineText.isBlank()) continue
+                val isAdd = lineText.startsWith("+")
+                val isDel = lineText.startsWith("-")
+                val lineTv = text(lineText, 11, when {
+                    isAdd -> CockpitTheme.connectedGreen
+                    isDel -> CockpitTheme.dangerRed
+                    else -> CockpitTheme.muted
+                }).apply {
+                    typeface = Typeface.MONOSPACE
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(4), dp(1), dp(4), dp(1))
+                    if (isAdd) setBackgroundColor(CockpitTheme.greenTint)
+                    else if (isDel) setBackgroundColor(CockpitTheme.dangerTint)
+                }
+                previewBox.addView(lineTv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(1) })
+            }
+            var diffOpen = false
+            fRow.isFocusable = true
+            fRow.setOnClickListener {
+                diffOpen = !diffOpen
+                previewBox.visibility = if (diffOpen) View.VISIBLE else View.GONE
+            }
+            fCol.addView(previewBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        } else if (fSummary != null) {
             fCol.addView(text(fSummary, 11, CockpitTheme.muted).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END

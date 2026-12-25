@@ -86,6 +86,9 @@ struct ModifiedFileInfo: Identifiable, Equatable {
     let name: String
     let path: String
     var summary: String? = nil
+    var added: Int = 0
+    var removed: Int = 0
+    var diffLines: [String] = []
 }
 
 struct AttachmentFileInfo: Identifiable, Equatable {

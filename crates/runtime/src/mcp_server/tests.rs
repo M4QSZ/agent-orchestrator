@@ -313,6 +313,9 @@ fn remote_run_blocks_disallowed_tools_and_allows_read_only_tools() {
 
         let allowed = call_tool("cockpit_tool_search", &json!({ "query": "skeleton" }), false);
         assert!(allowed["isError"].is_null());
+
+        let tasks = call_tool("cockpit_tasks", &json!({ "action": "get" }), false);
+        assert!(tasks["isError"].is_null(), "cockpit_tasks must work on remote turns: {tasks}");
     });
 }
 

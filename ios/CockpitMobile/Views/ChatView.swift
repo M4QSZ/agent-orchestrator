@@ -233,6 +233,7 @@ private struct AssistantTurnCard: View {
 
     @State private var showDetails = false
     @State private var showSubagents = false
+    @State private var expandedDiffPaths: Set<String> = []
 
     private var thinkingOrStatus: String? { turn.thinking ?? turn.status }
 
@@ -452,6 +453,28 @@ private struct AssistantTurnCard: View {
                 .cornerRadius(14)
             }
 
+            if !isStreamingTurn && !bodyEmpty {
+                HStack(spacing: 12) {
+                    Button {
+                        UIPasteboard.general.string = turn.text
+                        store.showToast(uiText("Copied", "Copiado"))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 11))
+                            Text(uiText("Copy", "Copiar"))
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundColor(CockpitTheme.muted)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(uiText("Copy reply", "Copiar respuesta"))
+                    Spacer()
+                }
+            }
+
             if !turn.subagents.isEmpty {
                 subagentsSection
             }
@@ -593,12 +616,24 @@ private struct AssistantTurnCard: View {
     }
 
     private var modifiedFilesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let totalAdded = turn.modifiedFiles.reduce(0) { $0 + $1.added }
+        let totalRemoved = turn.modifiedFiles.reduce(0) { $0 + $1.removed }
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
                 Text(uiText("Files changed · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
                     .font(.caption.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
+                if totalAdded > 0 {
+                    Text("+\(totalAdded)")
+                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                        .foregroundColor(CockpitTheme.connectedGreen)
+                }
+                if totalRemoved > 0 {
+                    Text("-\(totalRemoved)")
+                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                        .foregroundColor(CockpitTheme.dangerRed)
+                }
                 Spacer()
                 if !store.localAiMode {
                     Button {
@@ -612,19 +647,66 @@ private struct AssistantTurnCard: View {
                 }
             }
             ForEach(turn.modifiedFiles.prefix(8)) { mf in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(mf.name)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundColor(CockpitTheme.ink)
-                            .lineLimit(1)
-                        Text(mf.path)
-                            .font(.caption2)
-                            .foregroundColor(CockpitTheme.dim)
-                            .lineLimit(1)
-                            .truncationMode(.head)
+                let hasDiff = !mf.diffLines.isEmpty
+                let isExpanded = expandedDiffPaths.contains(mf.path)
+                VStack(alignment: .leading, spacing: 3) {
+                    Button {
+                        if hasDiff {
+                            if isExpanded {
+                                expandedDiffPaths.remove(mf.path)
+                            } else {
+                                expandedDiffPaths.insert(mf.path)
+                            }
+                        } else if !store.localAiMode {
+                            store.showModifiedFilesSheet = true
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(mf.name)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundColor(CockpitTheme.ink)
+                                .lineLimit(1)
+                            Text(mf.path)
+                                .font(.caption2)
+                                .foregroundColor(CockpitTheme.dim)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                            Spacer(minLength: 4)
+                            if mf.added > 0 {
+                                Text("+\(mf.added)")
+                                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                    .foregroundColor(CockpitTheme.connectedGreen)
+                            }
+                            if mf.removed > 0 {
+                                Text("-\(mf.removed)")
+                                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                    .foregroundColor(CockpitTheme.dangerRed)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
-                    if let summary = mf.summary, !summary.isEmpty {
+                    .buttonStyle(.plain)
+
+                    if isExpanded && hasDiff {
+                        VStack(alignment: .leading, spacing: 1) {
+                            ForEach(Array(mf.diffLines.prefix(6).enumerated()), id: \.offset) { _, line in
+                                let isAdd = line.hasPrefix("+")
+                                let isDel = line.hasPrefix("-")
+                                Text(line)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundColor(isAdd ? CockpitTheme.connectedGreen : (isDel ? CockpitTheme.dangerRed : CockpitTheme.muted))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(isAdd ? CockpitTheme.greenTint : (isDel ? CockpitTheme.dangerTint : Color.clear))
+                            }
+                        }
+                        .padding(6)
+                        .background(CockpitTheme.codeBg)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitTheme.border, lineWidth: 1))
+                        .cornerRadius(8)
+                    } else if !hasDiff, let summary = mf.summary, !summary.isEmpty {
                         Text(summary)
                             .font(.caption2)
                             .foregroundColor(CockpitTheme.muted)

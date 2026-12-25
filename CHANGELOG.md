@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.177 (2026-12-25)
+
+- Add interactive Cockpit Performance & Token Savings web dashboard (`/performance`, `web/performance.html`, `web/performance.css`, `web/performance.js`, `web/performance_logic.mjs`) with bilingual ES/EN support, Nadir/Luna themes, before/after comparison bars, KV-Cache & compression breakdowns, monthly savings calculator, searchable 4-phase timeline, and live local telemetry (`GET /api/local-metrics` in `scripts/dev-preview-server.mjs` plus zero-upload client-side JSONL loader).
+- Fix two reported Cockpit tool bugs: allow `cockpit_tasks` inside `remote_tool_allowed` (`crates/runtime/src/mcp_server/dispatch.rs`) so mobile/remote turns can track checklists without permission errors, and classify caller-inverted `fs_read_range` line-bounds errors (`< start_line`, `> total lines`) as ordinary lookup misses in `crates/runtime/src/diagnostics/classify.rs` instead of Cockpit bugs.
+- Raise Mobile & PWA parity with Desktop across Android, iOS, and `web_client.html`: serialize per-file `+N -M` counts, compact dirs, and capped inline `diff_lines` in Desktop remote snapshots (`crates/ui/src/app/remote_tick.rs`), render tap-to-expand red/green inline diffs in `Archivos modificados`, add a one-tap `Copiar` / `Copy` bar below completed replies, tighten the Android & iOS header to a compact single row, and port `v0.2.176` vector AI brand logos, orbital/ripple/EQ animations, and `[Android · <uuid>]` prefix stripping to the embedded web PWA.
+
 ## 0.2.176 (2026-12-25)
 
 - Cut Desktop UI main-thread redraws and CPU under active streaming across Windows, macOS, and Linux: unify `TimelineAudioBarsView` into `SharedAnimTicker` (`125 ms`, removing the duplicate 90 ms timeline timer), coalesce streaming/tool event batches to `66/50 ms`, and refresh `check_workspace_trust_cached` off the UI thread after first evaluation.

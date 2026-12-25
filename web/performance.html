@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,follow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="description" content="Panel visual de rendimiento, uso de memoria, latencia móvil y ahorro de tokens de Cockpit (v0.1.0 a v0.2.176).">
+  <title>Cockpit · Panel de rendimiento y ahorro de tokens</title>
+  <link rel="preload" href="/fonts/jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="/images/LogoCockpit.svg" type="image/svg+xml">
+  <link rel="modulepreload" href="/performance_logic.mjs">
+  <link rel="stylesheet" href="/performance.css">
+  <script type="module" src="/performance.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-t="skip">Saltar al contenido</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">
+        <img src="/images/LogoCockpit.svg" width="30" height="30" alt="">
+        <span>Cockpit</span>
+      </a>
+      <nav class="nav-links" aria-label="Navegación" data-al="nav">
+        <a class="nav-link" href="/" data-t="navHome">Inicio</a>
+        <a class="nav-link" href="/performance" aria-current="page" data-t="navPerf">Rendimiento</a>
+      </nav>
+      <div class="topbar-controls">
+        <div class="segmented" role="group" aria-label="Idioma" data-al="language">
+          <button type="button" data-lang="es" aria-pressed="true">ES</button>
+          <button type="button" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-pressed="false" data-t="themeToggle">Tema claro</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="container dash-main">
+    <header class="dash-head">
+      <div>
+        <h1 data-t="pageTitle">Rendimiento y ahorro de tokens</h1>
+        <p class="dash-sub" data-t="pageSub">Métricas reales de producción medidas en Windows, macOS, Linux, Android e iOS, junto con lectura local en vivo de tu equipo.</p>
+      </div>
+      <div class="dash-meta num" id="header-meta">
+        <span><strong id="meta-version">v0.2.176</strong></span>
+        <span id="meta-commits">428 commits · 174 tags</span>
+        <span id="meta-window">2026-11-28 -> 2026-12-25</span>
+      </div>
+    </header>
+
+    <div class="tabs-bar">
+      <div class="tablist" id="dashboard-tabs" focusgroup="tablist nomemory" role="tablist" aria-label="Secciones de rendimiento" data-al="tabListLabel">
+        <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart data-panel="panel-overview" data-t="tabOverview">Resumen</button>
+        <button type="button" role="tab" id="tab-tokens" aria-selected="false" data-panel="panel-tokens" data-t="tabTokens">Tokens y caché</button>
+        <button type="button" role="tab" id="tab-runtime" aria-selected="false" data-panel="panel-runtime" data-t="tabRuntime">Sistema y UI</button>
+        <button type="button" role="tab" id="tab-timeline" aria-selected="false" data-panel="panel-timeline" data-t="tabTimeline">Evolución</button>
+        <button type="button" role="tab" id="tab-live" aria-selected="false" data-panel="panel-live" data-t="tabLive">Este PC</button>
+      </div>
+    </div>
+
+    <div class="panels-stack">
+      <!-- PANEL 1: OVERVIEW -->
+      <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
+        <div class="panel-inner">
+          <div class="kpi-strip" id="overview-kpis"></div>
+
+          <div class="two-col">
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="beforeAfterTitle">Antes frente a v0.2.176</h2>
+                <p data-t="beforeAfterSub">Comparativa escalada sobre baseline auditado en producción.</p>
+              </div>
+              <div class="compare-list" id="overview-bars"></div>
+            </div>
+
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="tokenImpactTitle">Impacto en tokens y caché</h2>
+                <p data-t="tokenImpactSub">Reutilización de prefijo KV-Cache y compresión determinista en local.</p>
+              </div>
+
+              <div class="ratio-stack">
+                <div class="slider-label-row">
+                  <span data-t="kvGlobalLabel">KV-Cache global (3,028 eventos)</span>
+                  <strong class="num" id="kv-global-pct">92.7%</strong>
+                </div>
+                <div class="ratio-track" role="img" aria-label="92.7% cacheados frente a 7.3% sin caché" id="kv-bar-global">
+                  <div class="ratio-cached" style="width:92.7%"></div>
+                  <div class="ratio-uncached" style="width:7.3%"></div>
+                </div>
+                <div class="ratio-legend num" id="kv-legend"></div>
+              </div>
+
+              <div class="fact-list" id="overview-compression"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 2: TOKENS & CACHE -->
+      <section role="tabpanel" id="panel-tokens" aria-labelledby="tab-tokens" hidden="until-found">
+        <div class="panel-inner">
+          <div class="two-col">
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="compressionTableTitle">Compresión determinista medida</h2>
+                <p data-t="compressionTableSub">25.43 MB de salida cruda filtrados a 206.1 KB antes de entrar al contexto del modelo.</p>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="cap-compression" class="table-wrapper">
+                <table class="data-table" id="table-compression">
+                  <caption id="cap-compression" data-t="capCompression">Ahorro real por fuente (telemetry.jsonl)</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-t="colSource">Fuente</th>
+                      <th scope="col" data-t="colRuns">Ejecuciones</th>
+                      <th scope="col" data-t="colBytes">Bytes crudos -> conservados</th>
+                      <th scope="col" data-t="colSaved">Tokens ahorrados</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-compression"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="hygieneTitle">Higiene de prompts y navegación $0</h2>
+                <p data-t="hygieneSub">Cambios estructurales que mantienen el prefijo estable y reducen el schema tax MCP.</p>
+              </div>
+              <div class="fact-list" id="prompt-fixes-list"></div>
+            </div>
+          </div>
+
+          <div class="surface-panel">
+            <div class="section-head">
+              <h2 data-t="estimatorTitle">Calculadora de ahorro mensual</h2>
+              <p data-t="estimatorSub">Ajusta tu volumen diario para estimar tokens cacheados, compresión CLI y ahorro aproximado frente a entrada sin caché ($3 / 1M tok).</p>
+            </div>
+            <div class="estimator-grid">
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="est-turns" data-t="estTurns">Turnos por día</label>
+                  <output class="num" id="est-turns-out" for="est-turns">60</output>
+                </div>
+                <input id="est-turns" type="range" min="10" max="250" step="5" value="60">
+              </div>
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="est-cli" data-t="estCli">Comandos CLI por día (git, cargo, npm)</label>
+                  <output class="num" id="est-cli-out" for="est-cli">25</output>
+                </div>
+                <input id="est-cli" type="range" min="0" max="150" step="5" value="25">
+              </div>
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="est-prompt" data-t="estPrompt">Contexto medio por turno (tokens)</label>
+                  <output class="num" id="est-prompt-out" for="est-prompt">18k</output>
+                </div>
+                <input id="est-prompt" type="range" min="4000" max="80000" step="2000" value="18000">
+              </div>
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="est-hit" data-t="estHit">Tasa KV-Cache</label>
+                  <output class="num" id="est-hit-out" for="est-hit">92%</output>
+                </div>
+                <input id="est-hit" type="range" min="50" max="97" step="1" value="92">
+              </div>
+            </div>
+            <dl class="estimator-results num" id="estimator-output"></dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 3: RUNTIME & UI -->
+      <section role="tabpanel" id="panel-runtime" aria-labelledby="tab-runtime" hidden="until-found">
+        <div class="panel-inner">
+          <div class="section-block">
+            <div class="section-head">
+              <h2 data-t="runtimeTableTitle">Auditoría completa de CPU, RAM, disco y latencia</h2>
+              <p data-t="runtimeTableSub">Comparación directa entre el baseline auditado y el estado actual en v0.2.175 y v0.2.176.</p>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="cap-runtime" class="table-wrapper">
+              <table class="data-table" id="table-runtime">
+                <caption id="cap-runtime" data-t="capRuntime">Métricas verificadas en producción</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-t="colMetric">Métrica</th>
+                    <th scope="col" data-t="colBefore">Antes (baseline)</th>
+                    <th scope="col" data-t="colAfter">Ahora (v0.2.176)</th>
+                    <th scope="col" data-t="colImprovement">Mejora</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-runtime"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="phase-grid">
+            <div class="phase-item">
+              <h3 data-t="desktopArchTitle">Arquitectura fluida en escritorio</h3>
+              <p data-t="desktopArchBody">Un único SharedAnimTicker a 125 ms gobierna spinners, ondas y barras sin timers duplicados. El coalescing de eventos (66/50 ms) y la comprobación asíncrona de confianza del workspace mantienen el hilo principal libre de bloqueos en Windows, macOS y Linux.</p>
+            </div>
+            <div class="phase-item">
+              <h3 data-t="mobileLatencyTitle">Sincronización móvil sin polling ocioso</h3>
+              <p data-t="mobileLatencyBody">Android e iOS despiertan al instante vía canal flume y long-poll en /v1/state?wait=0..10 y /v1/events?wait=25. El resultado pasa de esperas de hasta 20 s a 5-25 ms en Wi-Fi local y 40-150 ms en 4G.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 4: TIMELINE -->
+      <section role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" hidden="until-found">
+        <div class="panel-inner">
+          <div class="section-block">
+            <div class="section-head">
+              <h2 data-t="phasesTitle">Cuatro fases desde v0.1.0 hasta v0.2.176</h2>
+              <p data-t="phasesSub">428 commits y 174 tags publicados entre el 28 de noviembre y el 25 de diciembre de 2026.</p>
+            </div>
+            <div class="phase-grid" id="phases-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2 data-t="weeklyTitle">Hitos de la última semana (v0.2.126 -> v0.2.176)</h2>
+              <p data-t="weeklySub">Filtra por área o busca por palabra clave, commit o versión.</p>
+            </div>
+
+            <div class="filter-bar">
+              <div class="segmented" role="group" aria-label="Filtrar por área" data-al="filterArea" id="area-filter">
+                <button type="button" data-area="all" aria-pressed="true" data-t="areaAll">Todo</button>
+                <button type="button" data-area="perf" aria-pressed="false" data-t="areaPerf">Rendimiento</button>
+                <button type="button" data-area="tokens" aria-pressed="false" data-t="areaTokens">Tokens</button>
+                <button type="button" data-area="mobile" aria-pressed="false" data-t="areaMobile">Móvil</button>
+              </div>
+              <input type="search" id="commit-search" class="search-input" placeholder="Buscar commit, tag o mejora..." aria-label="Buscar en historial" data-al="searchCommits">
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="cap-weekly" class="table-wrapper">
+              <table class="data-table" id="table-weekly">
+                <caption id="cap-weekly" data-t="capWeekly">Commits verificados de rendimiento, tokens y móvil</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-t="colTag">Versión</th>
+                    <th scope="col" data-t="colDate">Fecha</th>
+                    <th scope="col" data-t="colCommit">Commit</th>
+                    <th scope="col" data-t="colArea">Área</th>
+                    <th scope="col" data-t="colChange">Mejora concreta</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-weekly"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 5: LIVE THIS PC -->
+      <section role="tabpanel" id="panel-live" aria-labelledby="tab-live" hidden="until-found">
+        <div class="panel-inner">
+          <div class="live-toolbar">
+            <div class="live-status-text" id="live-status" role="status">Comprobando telemetría local en este equipo...</div>
+            <div class="live-actions">
+              <label class="check-label">
+                <input type="checkbox" id="live-autorefresh" checked>
+                <span data-t="autoRefresh">Auto-actualizar (10 s)</span>
+              </label>
+              <button type="button" class="action-btn" id="live-refresh-btn" data-t="refreshNow">Actualizar</button>
+              <label class="file-label">
+                <span data-t="loadFilesBtn">Cargar JSONL locales</span>
+                <input type="file" id="live-file-input" multiple accept=".jsonl,.json" class="sr-only">
+              </label>
+            </div>
+          </div>
+
+          <div class="kpi-strip" id="live-kpis"></div>
+
+          <div class="two-col">
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="liveJankTitle">Redraws y tiempo de frame recientes (ui_jank)</h2>
+                <p data-t="liveJankSub">Últimas muestras registradas por Cockpit en telemetry.jsonl.</p>
+              </div>
+              <div id="live-sparkline-box"></div>
+            </div>
+
+            <div class="surface-panel">
+              <div class="section-head">
+                <h2 data-t="liveDiskTitle">Estado de disco y bloqueos</h2>
+                <p data-t="liveDiskSub">Tamaño actual en la carpeta de datos local y stalls registrados.</p>
+              </div>
+              <div class="fact-list" id="live-disk-list"></div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div tabindex="0" role="region" aria-labelledby="cap-live-models" class="table-wrapper">
+              <table class="data-table" id="table-live-models">
+                <caption id="cap-live-models" data-t="capLiveModels">Desglose de KV-Cache por modelo (usage_events.jsonl)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-t="colModel">Modelo</th>
+                    <th scope="col" data-t="colEvents">Eventos</th>
+                    <th scope="col" data-t="colCached">Tokens cacheados</th>
+                    <th scope="col" data-t="colHitRate">KV-Cache hit</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-live-models"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="dash-footer">
+    <div class="container footer-inner">
+      <span data-t="footerSource">Fuente: docs/PERFORMANCE_AND_TOKEN_SAVINGS_REPORT.md y telemetría local de Cockpit.</span>
+      <div class="footer-links">
+        <a href="/" data-t="navHome">Inicio</a>
+        <a href="https://github.com/M4QSZ/agent-orchestrator" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
