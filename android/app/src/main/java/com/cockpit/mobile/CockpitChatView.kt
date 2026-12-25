@@ -124,7 +124,7 @@ internal fun CockpitActivity.renderState() {
                         selectedProjectFilter = null
                         localAiMode = false
                         visibleTranscript = ""
-                        setNavBarsHidden(false)
+                        updateNavBarsHidden(false)
                         renderState()
                     }
                 }
@@ -137,7 +137,7 @@ internal fun CockpitActivity.renderState() {
     }
 
     val switched = visibleThread != selected
-    if (switched) setNavBarsHidden(false)
+    if (switched) updateNavBarsHidden(false)
     syncSelectedConfigFromThread(thread, force = switched)
     updateAiPillUi()
 
