@@ -102,6 +102,6 @@ enum CockpitLocalAi {
             kept.append(LocalAiTurn(id: turn.id, isUser: turn.isUser, text: text))
             totalChars += text.count
         }
-        return kept.reversed()
+        return Array(kept.reversed())
     }
 }

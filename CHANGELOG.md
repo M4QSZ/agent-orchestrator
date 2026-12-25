@@ -2,7 +2,7 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
-## 0.2.170 (2026-12-25)
+## 0.2.171 (2026-12-25)
 
 - Cut desktop CPU, RAM, and disk usage across Windows, macOS, and Linux: SQLite WAL-only autosaves, 15-min dormant VPN monitor, refcounted wake-lock thread, adaptive idle sysinfo/queue polling, 1-per-line `StyledText` diff rendering, zero-clone model lookups, and automatic pruning of stale updates/history/logs.
 - Close token optimizer leaks and restore lossless compression: eliminate turn-1 `[Math-Music-Lab]` false positives, deduplicate `[Parallel sessions]` per workspace, restore `cli_filter` shims + Claude hook via `cockpit-mcp`, replace hard 8 KB Code Mode truncation with `@spill:<id>`, fix `speculative_cache` keys/prefetch, and wire `StreamLoopGuards` into live headless turns.

@@ -91,6 +91,8 @@ class CockpitActivity : Activity() {
     internal lateinit var suggestionScroll: android.widget.HorizontalScrollView
     internal lateinit var suggestionRow: LinearLayout
     internal var lastSuggestionKey: String = ""
+    internal fun isComposerSuggestionsReady(): Boolean =
+        ::suggestionScroll.isInitialized && ::suggestionRow.isInitialized && ::input.isInitialized
     internal lateinit var aiPill: LinearLayout
     internal lateinit var aiPillIcon: ImageView
     internal lateinit var aiPillLabel: TextView
