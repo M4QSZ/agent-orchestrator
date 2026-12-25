@@ -404,12 +404,23 @@ pub fn expand_skills_with_options(
 /// Genera un índice Tier-1 ultracompacto (agrupado por categoría) para Progressive Disclosure:
 /// permite a cualquier modelo descubrir y cargar cualquier skill bajo demanda vía `cockpit_use_skill(name)`.
 pub fn skills_tier1_catalog(working_dir: &Path, muted: &[String]) -> String {
+    skills_tier1_catalog_filtered(working_dir, muted, false)
+}
+
+fn skills_tier1_catalog_filtered(
+    working_dir: &Path,
+    muted: &[String],
+    omit_antigravity_native: bool,
+) -> String {
     let skills = discover_skills(working_dir);
+    let keep = |s: &SkillInfo| {
+        !is_muted(muted, &s.name) && !(omit_antigravity_native && s.source == "Antigravity")
+    };
     let mut lines: Vec<String> = Vec::new();
     for &cat in SKILL_CATEGORIES {
         let names: Vec<&str> = skills
             .iter()
-            .filter(|s| s.category == cat && !is_muted(muted, &s.name))
+            .filter(|s| s.category == cat && keep(s))
             .map(|s| s.name.as_str())
             .collect();
         if !names.is_empty() {
@@ -418,7 +429,7 @@ pub fn skills_tier1_catalog(working_dir: &Path, muted: &[String]) -> String {
     }
     let others: Vec<&str> = skills
         .iter()
-        .filter(|s| !SKILL_CATEGORIES.contains(&s.category) && !is_muted(muted, &s.name))
+        .filter(|s| !SKILL_CATEGORIES.contains(&s.category) && keep(s))
         .map(|s| s.name.as_str())
         .collect();
     if !others.is_empty() {
@@ -429,13 +440,15 @@ pub fn skills_tier1_catalog(working_dir: &Path, muted: &[String]) -> String {
 
 /// Formatea el bloque `[Skills]` adaptado al motor y al modo MCP (`codemode` vs `full`/`lazy`)
 /// para que Claude, Codex, Antigravity y OpenCode sepan exactamente cómo invocar `cockpit_use_skill`.
+/// En Antigravity omite las skills de origen `"Antigravity"` que ya se inyectan nativamente en `<skills>`.
 pub fn skills_tier1_prompt_hint(
     kind: orchestrator_core::AgentKind,
     working_dir: &Path,
     muted: &[String],
     codemode: bool,
 ) -> Option<String> {
-    let tier1 = skills_tier1_catalog(working_dir, muted);
+    let omit_agy_native = kind == orchestrator_core::AgentKind::Antigravity;
+    let tier1 = skills_tier1_catalog_filtered(working_dir, muted, omit_agy_native);
     if tier1.is_empty() {
         return None;
     }

@@ -173,6 +173,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
         | "fs_read_range"
         | "fs_skeleton"
         | "fs_blast_radius"
+        | "fs_graph"
         | "cockpit_security_scan"
         | "cockpit_web_read"
         | "cockpit_docs_lookup"
@@ -431,6 +432,7 @@ pub(super) fn remote_tool_allowed(name: &str) -> bool {
             | "fs_read_range"
             | "fs_skeleton"
             | "fs_blast_radius"
+            | "fs_graph"
             | "cockpit_lsp"
             | "cockpit_cartridge"
             | "cockpit_video_keyframes"
@@ -704,6 +706,32 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
             let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
             let max_refs = args.get("max_refs").and_then(|v| v.as_u64()).unwrap_or(40) as usize;
             ok_text(crate::code_intel::blast_radius(&root, symbol, max_refs))
+        }
+        "fs_graph" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("hubs");
+            let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
+            let file = args.get("file").and_then(|v| v.as_str());
+            let from = args.get("from").and_then(|v| v.as_str());
+            let to = args.get("to").and_then(|v| v.as_str());
+            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(15) as usize;
+            let include_cochange = args
+                .get("include_cochange")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            match crate::code_intel::graph_query(
+                &root,
+                action,
+                file,
+                from,
+                to,
+                depth,
+                limit,
+                include_cochange,
+            ) {
+                Ok(out) => ok_text(out),
+                Err(e) => err_text(e),
+            }
         }
         "fs_patch" => handle_fs_patch(args),
         "cockpit_lsp" => handle_lsp(args),

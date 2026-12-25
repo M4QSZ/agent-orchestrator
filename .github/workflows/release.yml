@@ -42,11 +42,11 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + runtime)
-        run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
+      - name: Run unit tests (core + cli-shims + runtime)
+        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-shim
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec --bin cockpit-shim
 
       - name: Package Cockpit portable zip (Windows)
         shell: pwsh
@@ -55,6 +55,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/orchestrator-ui.exe" "$stage/orchestrator-ui.exe"
           Copy-Item "target/release/cockpit-mcp.exe" "$stage/cockpit-mcp.exe"
+          Copy-Item "target/release/cockpit-exec.exe" "$stage/cockpit-exec.exe"
           Copy-Item "target/release/cockpit-shim.exe" "$stage/cockpit-shim.exe"
           & ./scripts/copy-webview-loader.ps1 -Executable target/release/orchestrator-ui.exe -Destination $stage
           python scripts/release_package.py stage "$stage"
@@ -94,11 +95,11 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + runtime)
-        run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
+      - name: Run unit tests (core + cli-shims + runtime)
+        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
 
       - name: Package Cockpit tarball (Linux)
         run: |
@@ -106,6 +107,7 @@ jobs:
           mkdir -p "$stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
           cp target/release/cockpit-mcp "$stage/cockpit-mcp"
+          cp target/release/cockpit-exec "$stage/cockpit-exec"
           python scripts/release_package.py stage "$stage"
           python scripts/release_package.py pack "$stage" dist/Cockpit-linux-x86_64.tar.gz
 
@@ -134,11 +136,11 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + runtime)
-        run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
+      - name: Run unit tests (core + cli-shims + runtime)
+        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
 
       - name: Package Cockpit app, DMG, and tarball (macOS)
         shell: bash
@@ -157,9 +159,11 @@ jobs:
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$iconset" "$dmg_stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
           cp target/release/cockpit-mcp "$stage/cockpit-mcp"
+          cp target/release/cockpit-exec "$stage/cockpit-exec"
           cp target/release/orchestrator-ui "$app/Contents/MacOS/Cockpit"
           cp target/release/cockpit-mcp "$app/Contents/MacOS/cockpit-mcp"
-          chmod +x "$stage/orchestrator-ui" "$stage/cockpit-mcp" "$app/Contents/MacOS/Cockpit" "$app/Contents/MacOS/cockpit-mcp"
+          cp target/release/cockpit-exec "$app/Contents/MacOS/cockpit-exec"
+          chmod +x "$stage/orchestrator-ui" "$stage/cockpit-mcp" "$stage/cockpit-exec" "$app/Contents/MacOS/Cockpit" "$app/Contents/MacOS/cockpit-mcp" "$app/Contents/MacOS/cockpit-exec"
           python scripts/release_package.py stage "$stage"
           cp -R "$stage/scripts" "$app/Contents/Resources/scripts"
           cat > "$app/Contents/Info.plist" <<'EOF'

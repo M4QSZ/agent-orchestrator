@@ -1,11 +1,23 @@
 //! The navigation glyph is static. Only the full pet in a chat or editor
 //! listens for pointer movement, in window coordinates after layout.
-use super::{clip, simple};
+use super::{Playback, clip, simple};
 use crate::readability::ui_px;
 use gpui::*;
 use gpui_kit::component::ActiveTheme as _;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+struct HeadAnimState {
+    playback: Playback,
+    wake: Option<(Instant, Task<()>)>,
+}
+
+thread_local! {
+    static HEAD_ANIMS: RefCell<HashMap<(EntityId, String), HeadAnimState>> =
+        RefCell::new(HashMap::new());
+}
 
 // Keep the chosen hue on light surfaces, including the nearly white pearl.
 fn icon_color(accent: u32, dark: bool) -> u32 {
@@ -114,24 +126,58 @@ pub(crate) fn tracking_with_pose(
             } else {
                 LOOK[looking]
             };
-            let mut body = clip(&id, pose, mono, true)
-                .map(|pic| {
-                    img(pic)
-                        .id("tracking-pet-image")
-                        .size(ui_px(side))
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| div().into_any_element());
-            body.prepaint_as_root(
-                bounds.origin,
-                bounds.size.map(AvailableSpace::Definite),
-                w,
-                cx,
-            );
-            (body, looking)
+            let paused = reduced || !w.is_window_active() || crate::tray::is_hidden_in_tray();
+            let view = w.current_view();
+            let pic_frame = clip(&id, pose, mono, true).map(|pic| {
+                // Paint the active frame directly and schedule a timer ONLY on actual frame
+                // boundaries instead of using `gpui::img(pic)` (which invokes
+                // `request_animation_frame()` on every VSync 60–144 Hz for multi-frame images).
+                let frame = HEAD_ANIMS.with(|cell| {
+                    let mut map = cell.borrow_mut();
+                    if map.len() > 24 {
+                        map.retain(|(v, _), _| *v == view);
+                    }
+                    let state = map
+                        .entry((view, format!("{id}:{pose}:{mono}")))
+                        .or_insert_with(|| HeadAnimState {
+                            playback: Playback::default(),
+                            wake: None,
+                        });
+                    let frame = state.playback.show(&pic, paused);
+                    if !paused && pic.frame_count() > 1 {
+                        let delay = state
+                            .playback
+                            .frame_delay()
+                            .unwrap_or(Duration::from_millis(120))
+                            .max(Duration::from_millis(32));
+                        let now = Instant::now();
+                        let due = now + delay;
+                        let keep_existing = state
+                            .wake
+                            .as_ref()
+                            .is_some_and(|(at, _)| *at > now && *at <= due + Duration::from_millis(2));
+                        if !keep_existing {
+                            state.wake = Some((
+                                due,
+                                cx.spawn(async move |cx| {
+                                    cx.background_executor().timer(delay).await;
+                                    let _ = cx.update(|cx| cx.notify(view));
+                                }),
+                            ));
+                        }
+                    } else {
+                        state.wake = None;
+                    }
+                    frame
+                });
+                (pic, frame)
+            });
+            (pic_frame, looking)
         },
-        move |bounds, (mut body, looking), w, cx| {
-            body.paint(w, cx);
+        move |bounds, (pic_frame, looking), w, cx| {
+            if let Some((pic, frame)) = pic_frame {
+                let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, frame, false);
+            }
             if cx.reduce_motion() || pose_override.is_some() {
                 return;
             }

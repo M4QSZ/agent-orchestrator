@@ -170,6 +170,9 @@ struct ModifiedFilesSheetView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(mf.name).font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink)
                                         Text(mf.path).font(.system(size: 11, design: .monospaced)).foregroundColor(CockpitTheme.muted).lineLimit(2)
+                                        if let summary = mf.summary, !summary.isEmpty {
+                                            Text(summary).font(.system(size: 11)).foregroundColor(CockpitTheme.dim).lineLimit(2)
+                                        }
                                     }
                                     Spacer()
                                 }

@@ -31,8 +31,8 @@ jobs:
       - name: Cache Cargo registry & build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run core & runtime unit tests
-        run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
+      - name: Run core, cli-shims & runtime unit tests
+        run: cargo test -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
 
       - name: Run desktop UI unit tests (compile check)
         run: cargo test -p orchestrator-ui --bins --no-run && cargo check -p orchestrator-ui

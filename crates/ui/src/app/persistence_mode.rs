@@ -6,7 +6,7 @@ const LIMIT: u8 = 12;
 const HARD_LIMIT: u8 = 24;
 const WAIT_BACKOFF_SECS: u64 = 45;
 const STALL_BACKOFF_SECS: u64 = 30;
-const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter, and never emit placeholder text like 'blank', '(blank)', or '.'); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
+const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete and verify requested work in minimal turns. Pick sensible defaults; stop only on cancellation, required decisions, missing credentials, or real blockers ([WORK_BLOCKED]). Never expand scope/permissions. Wait inside this turn for builds/tests/subagents (delegate_status with wait_secs) instead of ending turns to poll. Emit NO intermediate chat chatter or placeholders; record progress in cockpit_tasks/update_steps and speak ONLY for final verified summary, [WORK_BLOCKED], or direct user redirection. Never emit [CONTINUE_WORK] while waiting.";
 const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Continue silently from the last verified step; wait inside this turn for running builds/tests/subagents; emit chat text ONLY on final verified summary or [WORK_BLOCKED].";
 
 pub(super) struct Progress {
@@ -285,7 +285,7 @@ pub(super) fn format_local_space_context(
     continuing: bool,
 ) -> String {
     let mut context = String::new();
-    if (is_fresh_turn || !continuing) && !space_rules.trim().is_empty() {
+    if is_fresh_turn && !space_rules.trim().is_empty() {
         context.push_str("\n\n[Space instructions]\n");
         context.push_str(space_rules.trim());
     }
@@ -570,10 +570,14 @@ mod tests {
         let resumed_user = format_local_space_context("", true, false, false, false, false);
         assert!(resumed_user.is_empty());
 
-        // Space rules still appear on resumed user turns when configured, without repeating INSTRUCTIONS.
+        // Space rules appear on fresh Turn 1 and are omitted on resumed turns to preserve KV-cache.
+        let fresh_with_rules =
+            format_local_space_context("Keep diffs minimal.", true, false, false, true, false);
+        assert!(fresh_with_rules.contains("Keep diffs minimal."));
+        assert!(fresh_with_rules.contains(INSTRUCTIONS));
         let resumed_with_rules =
             format_local_space_context("Keep diffs minimal.", true, false, false, false, false);
-        assert!(resumed_with_rules.contains("Keep diffs minimal."));
+        assert!(resumed_with_rules.is_empty());
         assert!(!resumed_with_rules.contains("[Persistent mode]"));
     }
 

@@ -304,18 +304,11 @@ pub fn update_compaction_anchor_bg(
             "opencode/big-pickle ($0)".to_string(),
         ));
     }
-    let agy_flash = if disc
-        .iter()
-        .any(|m| m.kind == AgentKind::Antigravity && m.id.contains("3.8-flash"))
-    {
-        disc.iter()
-            .find(|m| m.kind == AgentKind::Antigravity && m.id.contains("3.8-flash"))
-            .map(|m| m.id.clone())
-            .unwrap_or_else(|| "gemini-3.8-flash".to_string())
-    } else {
-        live_or(AgentKind::Antigravity, "gemini-3.8-flash")
-    };
-    candidates.push((AgentKind::Antigravity, agy_flash.clone(), agy_flash));
+    // Strictly $0 background compaction only — never fall back to paid Antigravity quota for
+    // speculative background anchor refreshes.
+    if candidates.is_empty() {
+        return Err("Sin modelo $0 disponible para compaction anchor".into());
+    }
 
     let mut attempts = 0usize;
     let mut last_err = String::from("Sin modelo ligero disponible para compaction anchor");

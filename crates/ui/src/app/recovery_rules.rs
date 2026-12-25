@@ -148,6 +148,7 @@ impl AgentCockpitApp {
                         cli_epoch_start: st.cli_epoch_start,
                         cli_epoch_lean: st.cli_epoch_lean,
                         cli_epoch_bridges: Default::default(),
+                        cli_epoch_effort: [None; 4],
                         compact_pending: false,
                         draft_text: String::new(),
                         draft_attachments: Vec::new(),
@@ -186,7 +187,9 @@ impl AgentCockpitApp {
                         compaction_anchor: st.compaction_anchor,
                         epoch_base_sha: st.epoch_base_sha,
                         anchor_refresh_in_flight: false,
+                        starred_count: 0,
                     };
+                    restored.recompute_starred_count();
                     restored.refresh_cached_images();
                     this.threads.insert(0, restored);
                     imported_lines.push(format!(

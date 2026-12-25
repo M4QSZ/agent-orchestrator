@@ -593,3 +593,14 @@ fn scarlet_bridge_builds_stdio_mcp_and_parses_remote_url_token() {
     assert!(hint.contains("Scarlet["));
     assert!(hint.contains("project_list"));
 }
+
+#[test]
+fn ai_activated_bridges_persist_per_thread_and_clear_on_take() {
+    let tid = format!("thread-ai-mcp-{}", std::process::id());
+    record_ai_activated_bridge(&tid, "blender-mcp");
+    record_ai_activated_bridge(&tid, "roblox");
+    record_ai_activated_bridge(&tid, "cockpit"); // ignored
+    let got = take_ai_activated_bridges(&tid);
+    assert_eq!(got, vec!["blender".to_string(), "roblox-studio".to_string()]);
+    assert!(take_ai_activated_bridges(&tid).is_empty());
+}

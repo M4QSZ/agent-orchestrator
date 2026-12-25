@@ -522,6 +522,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) vpn_banner_task: Option<Task<()>>,
     pub(in crate::app) _event_bridge_task: Task<()>,
     pub(in crate::app) _auto_resume_task: Task<()>,
+    pub(in crate::app) _remote_action_task: Option<Task<()>>,
     pub(in crate::app) draft_save_task: Option<Task<()>>,
     pub(in crate::app) draft_was_empty: bool,
     pub(in crate::app) copy_parts_cache: std::cell::RefCell<HashMap<(usize, usize), std::sync::Arc<Vec<CopyPart>>>>,

@@ -1167,6 +1167,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cockpit-cli-shims"
+version = "0.2.173"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cocoa"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

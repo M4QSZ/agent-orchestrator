@@ -55,6 +55,7 @@ internal class RefreshSession {
 class CockpitActivity : Activity() {
     internal val ui = Handler(Looper.getMainLooper())
     internal val worker = Executors.newSingleThreadExecutor()
+    internal val pollWorker = Executors.newSingleThreadExecutor()
     internal val mediaWorker = Executors.newFixedThreadPool(2)
     internal lateinit var store: PrivateStore
 
@@ -91,6 +92,12 @@ class CockpitActivity : Activity() {
     internal lateinit var suggestionScroll: android.widget.HorizontalScrollView
     internal lateinit var suggestionRow: LinearLayout
     internal var lastSuggestionKey: String = ""
+    internal var cachedSuggestKey: String = ""
+    internal var cachedSuggestLastAi: String? = null
+    internal var cachedSuggestHasErr: Boolean = false
+    internal var cachedSuggestFiles: List<String> = emptyList()
+    internal var cachedSuggestUsers: List<String> = emptyList()
+    internal var cachedSuggestHasChoices: Boolean = false
     internal fun isComposerSuggestionsReady(): Boolean =
         ::suggestionScroll.isInitialized && ::suggestionRow.isInitialized && ::input.isInitialized
     internal lateinit var aiPill: LinearLayout
@@ -145,6 +152,8 @@ class CockpitActivity : Activity() {
     internal var selectedModelLabel: String? = null
     internal var selectedEffort = "auto"
     internal var selectedProfile = "SafeReadOnly"
+    internal var lastSyncedThreadConfigKey: String = ""
+    internal var suppressRemoteConfigUntilMs: Long = 0L
     internal var isTrustedDevice: Boolean? = null
 
     internal var node: Node? = null
@@ -152,9 +161,9 @@ class CockpitActivity : Activity() {
             if (field != value) previousProgress = null
             field = value
         }
-    internal var activeEndpoint: String = ""
-    internal var activeTransportTag: String = ""
-    internal var lastLanProbeMs: Long = 0L
+    @Volatile internal var activeEndpoint: String = ""
+    @Volatile internal var activeTransportTag: String = ""
+    @Volatile internal var lastLanProbeMs: Long = 0L
     internal var shownDeviceReqId: String? = null
     internal var selected: String? = null
     internal val chatDrafts by lazy { ChatDrafts(this) }
@@ -162,14 +171,15 @@ class CockpitActivity : Activity() {
     internal var visibleTranscript = ""
     internal var visibleThread: String? = null
     internal val expandedSubagentTurns = mutableSetOf<String>()
-    internal var isConnected = false
-    internal var isRunning = false
+    @Volatile internal var isConnected = false
+    @Volatile internal var isRunning = false
     private var previousProgress: ChatProgress? = null
     private var pushRegisteredFor: String? = null
     private val refreshSession = RefreshSession()
     private val started get() = refreshSession.current != null
-    private var loading = false
-    private var stateEtag: String? = null
+    @Volatile private var loading = false
+    @Volatile private var lastSentAtMs: Long = 0L
+    @Volatile private var stateEtag: String? = null
     private var helloDoneForNodeUrl: String? = null
     private var lastPendingCheckMs: Long = 0L
     private val refreshTick = Runnable { refresh() }
@@ -377,6 +387,7 @@ class CockpitActivity : Activity() {
         inlineDictation?.stop()
         liveVoiceManager?.stop(clearBanner = true)
         worker.shutdownNow()
+        pollWorker.shutdownNow()
         mediaWorker.shutdownNow()
         super.onDestroy()
     }
@@ -693,10 +704,14 @@ class CockpitActivity : Activity() {
                 else -> if (labelText.equals("Auto", ignoreCase = true) || labelText.startsWith("Auto ·")) "" else "Auto"
             }
         } else {
-            when (simplePaceIndex()) {
-                0 -> uiText("Fast", "Rápido")
-                2 -> uiText("Deep", "Profundo")
-                else -> if (landscape) uiText("Balanced", "Equilibrado") else uiText("Bal.", "Equil.")
+            if (selectedEffort == "xhigh") {
+                "XHigh"
+            } else {
+                when (simplePaceIndex()) {
+                    0 -> uiText("Fast", "Rápido")
+                    2 -> uiText("Deep", "Profundo")
+                    else -> if (landscape) uiText("Balanced", "Equilibrado") else uiText("Bal.", "Equil.")
+                }
             }
         }
         val permTag = if (landscape && !localAiMode) {
@@ -781,10 +796,12 @@ class CockpitActivity : Activity() {
         }
         if (loading || isDestroyed) return
         loading = true
-        worker.execute {
+        pollWorker.execute {
             val result = runCatching {
                 refreshSession.checkActive(ticket)
-                flush(target, ticket)
+                if (hasPendingOutbox(target)) {
+                    flushOutboxAsync(target)
+                }
                 refreshSession.checkActive(ticket)
                 if (helloDoneForNodeUrl != target.url) {
                     stateEtag = null
@@ -801,7 +818,11 @@ class CockpitActivity : Activity() {
                     }
                     refreshSession.checkActive(ticket)
                 }
-                val stateRes = callNodeConditional(target, "/v1/state", stateEtag)
+                val useLongPoll = stateEtag != null && isConnected
+                val statePath = if (useLongPoll) "/v1/state?wait=8" else "/v1/state"
+                val pollStartMs = System.currentTimeMillis()
+                val stateRes = callNodeConditional(target, statePath, stateEtag)
+                val pollElapsedMs = System.currentTimeMillis() - pollStartMs
                 refreshSession.checkActive(ticket)
                 val stateOpt: JSONObject? = if (stateRes.notModified) {
                     consecutiveNotModified = (consecutiveNotModified + 1).coerceAtMost(30)
@@ -838,7 +859,8 @@ class CockpitActivity : Activity() {
                 } else {
                     null
                 }
-                Triple(stateOpt, trusted, pendingReq)
+                val serverLongPolled = useLongPoll && (!stateRes.notModified || pollElapsedMs >= 1_500L)
+                Pair(Triple(stateOpt, trusted, pendingReq), Pair(!stateRes.notModified, serverLongPolled))
             }
             ui.post {
                 loading = false
@@ -846,8 +868,13 @@ class CockpitActivity : Activity() {
                     if (started && !isDestroyed) refresh()
                     return@post
                 }
+                var stateChanged = false
+                var serverLongPolled = false
                 if (!isDestroyed) {
-                    result.onSuccess { (state, trusted, pendingReq) ->
+                    result.onSuccess { (triple, meta) ->
+                        val (state, trusted, pendingReq) = triple
+                        stateChanged = meta.first
+                        serverLongPolled = meta.second
                         consecutivePollFailures = 0
                         isConnected = true
                         if (trusted != null) isTrustedDevice = trusted
@@ -901,15 +928,72 @@ class CockpitActivity : Activity() {
                 }
                 ui.removeCallbacks(refreshTick)
                 if (localAiMode) return@post
+                val recentlySent = (System.currentTimeMillis() - lastSentAtMs) < 15_000L
                 val delayMs = when {
                     consecutivePollFailures > 0 -> (5_000L shl (consecutivePollFailures - 1).coerceAtMost(3)).coerceAtMost(30_000L)
-                    isRunning -> 1_800L
-                    consecutiveNotModified >= 12 -> 12_000L
-                    consecutiveNotModified >= 6 -> 8_000L
-                    else -> 5_000L
+                    !stateChanged && !serverLongPolled -> when {
+                        isRunning || recentlySent -> 1_800L
+                        consecutiveNotModified >= 12 -> 12_000L
+                        consecutiveNotModified >= 6 -> 8_000L
+                        else -> 5_000L
+                    }
+                    stateChanged -> if (isRunning || recentlySent) 120L else 250L
+                    isRunning || recentlySent || consecutiveNotModified < 6 -> 150L
+                    else -> 2_000L
                 }
                 if (started && !isDestroyed) ui.postDelayed(refreshTick, delayMs)
             }
+        }
+    }
+
+    internal fun syncSelectedConfigFromThread(thread: JSONObject?, force: Boolean = false) {
+        if (localAiMode || thread == null) return
+        val hasMeta = thread.has("model_id") || thread.has("model_auto") ||
+            thread.has("effort") || thread.has("profile")
+        if (!hasMeta) return
+        val tid = thread.optString("id")
+        val modelAuto = thread.optBoolean("model_auto", false)
+        val modelId = thread.optString("model_id").takeUnless { it.isBlank() || it == "null" }
+        val modelLabel = thread.optString("model_label").takeUnless { it.isBlank() || it == "null" }
+            ?: thread.optString("model").takeUnless { it.isBlank() || it == "null" }
+        val effort = thread.optString("effort").takeUnless { it.isBlank() || it == "null" }
+        val profile = thread.optString("profile").takeUnless { it.isBlank() || it == "null" }
+        val key = "$tid|$modelAuto|${modelId.orEmpty()}|${modelLabel.orEmpty()}|${effort.orEmpty()}|${profile.orEmpty()}"
+        if (!force) {
+            if (key == lastSyncedThreadConfigKey) return
+            if (System.currentTimeMillis() < suppressRemoteConfigUntilMs) return
+        }
+        lastSyncedThreadConfigKey = key
+        if (modelAuto) {
+            selectedModelId = null
+            selectedModelLabel = null
+        } else if (modelId != null) {
+            selectedModelId = modelId
+            selectedModelLabel = modelLabel
+                ?: connectedModelsFromSnapshot().find { it.id == modelId }?.label
+                ?: modelId
+        }
+        if (effort != null) selectedEffort = effort
+        if (profile != null) selectedProfile = profile
+    }
+
+    internal fun pushThreadConfigToDesktop() {
+        suppressRemoteConfigUntilMs = System.currentTimeMillis() + 2_500L
+        if (localAiMode) return
+        val target = node ?: return
+        val threadId = selected ?: return
+        val effModel = selectedModelId ?: "auto"
+        val effEffort = selectedEffort
+        val effProfile = selectedProfile
+        lastSyncedThreadConfigKey = "$threadId|${selectedModelId == null}|${selectedModelId.orEmpty()}|${selectedModelLabel.orEmpty()}|$effEffort|$effProfile"
+        stateEtag = null
+        val body = JSONObject()
+            .put("thread", threadId)
+            .put("model", effModel)
+            .put("effort", effEffort)
+            .put("profile", effProfile)
+        worker.execute {
+            runCatching { callNode(target, "/v1/thread/config", body) }
         }
     }
 
@@ -940,6 +1024,7 @@ class CockpitActivity : Activity() {
         if (selectedEffort != "auto") prompt.put("effort", selectedEffort)
         if (selectedProfile != "SafeReadOnly") prompt.put("profile", selectedProfile)
         sendBtn.isEnabled = false
+        lastSentAtMs = System.currentTimeMillis()
         worker.execute {
             val stored = runCatching {
                 val name = "outbox:${target.url}"
@@ -951,20 +1036,68 @@ class CockpitActivity : Activity() {
                 statusLine.text = if (stored.isSuccess) uiText("Sending…", "Enviando…") else uiText("Couldn’t save message", "No se pudo guardar el mensaje")
                 statusLine.visibility = View.VISIBLE
                 updateSendStopUi()
-                refresh()
+            }
+            if (stored.isSuccess) {
+                flushOutboxOnWorker(target)
             }
         }
     }
 
-    private fun flush(target: Node, ticket: Any) {
+    private fun hasPendingOutbox(target: Node): Boolean = runCatching {
+        val raw = store.get("outbox:${target.url}") ?: return false
+        raw.length > 2 && JSONArray(raw).length() > 0
+    }.getOrDefault(false)
+
+    private fun flushOutboxAsync(target: Node) {
+        worker.execute { flushOutboxOnWorker(target) }
+    }
+
+    /** Always runs on single-threaded `worker`, decoupled from `pollWorker` long-polls. */
+    private fun flushOutboxOnWorker(target: Node) {
         val name = "outbox:${target.url}"
-        val array = JSONArray(store.get(name) ?: "[]")
-        for (i in 0 until minOf(4, array.length())) {
-            refreshSession.checkActive(ticket)
-            callNode(target, "/v1/prompt", array.getJSONObject(i))
-            val remaining = JSONArray()
-            for (j in i + 1 until array.length()) remaining.put(array.getJSONObject(j))
-            store.put(name, remaining.toString())
+        var sentAny = false
+        val res = runCatching {
+            for (step in 0 until 8) {
+                if (isDestroyed || node != target) break
+                val array = JSONArray(store.get(name) ?: "[]")
+                if (array.length() == 0) break
+                val head = array.getJSONObject(0)
+                callNode(target, "/v1/prompt", head)
+                val latest = JSONArray(store.get(name) ?: "[]")
+                val headId = head.optString("id")
+                val remaining = JSONArray()
+                var dropped = false
+                for (j in 0 until latest.length()) {
+                    val item = latest.getJSONObject(j)
+                    if (!dropped && headId.isNotBlank() && item.optString("id") == headId) {
+                        dropped = true
+                    } else if (!dropped && headId.isBlank() && j == 0) {
+                        dropped = true
+                    } else {
+                        remaining.put(item)
+                    }
+                }
+                store.put(name, remaining.toString())
+                sentAny = true
+            }
+        }
+        ui.post {
+            if (isDestroyed || node != target) return@post
+            res.onSuccess {
+                if (sentAny) {
+                    consecutivePollFailures = 0
+                    statusLine.visibility = View.GONE
+                    // If pollWorker is idle between long-polls, kick it immediately; otherwise the open
+                    // GET /v1/state?wait=8 wakes in <50 ms as soon as PC publishes the dispatched turn.
+                    if (!loading && started) {
+                        ui.removeCallbacks(refreshTick)
+                        refresh()
+                    }
+                }
+            }.onFailure { err ->
+                statusLine.text = shortNetError(err)
+                statusLine.visibility = View.VISIBLE
+            }
         }
     }
 

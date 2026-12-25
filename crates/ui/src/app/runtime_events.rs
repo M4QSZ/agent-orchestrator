@@ -113,6 +113,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn apply_runtime_events(&mut self, events: Vec<RuntimeEvent>, cx: &mut Context<Self>) {
         let mut touched_active = false;
         let mut should_notify = false;
+        let mut has_terminal_event = false;
         let mut pending_md: Vec<(AgentId, String)> = Vec::new();
         for event in events {
             match event {
@@ -199,6 +200,9 @@ impl AgentCockpitApp {
                             | AgentEvent::Error { .. }
                             | AgentEvent::StatusChanged { .. }
                     );
+                    if needs_md_flush {
+                        has_terminal_event = true;
+                    }
                     if needs_md_flush && !pending_md.is_empty() {
                         let (flushed_active, flushed_notify) =
                             self.flush_pending_markdown(&mut pending_md, cx);
@@ -241,6 +245,12 @@ impl AgentCockpitApp {
             self.save_workspace_snapshot();
         }
         if should_notify {
+            if self.remote.as_ref().is_some_and(|r| r.should_publish_snapshot()) {
+                if has_terminal_event {
+                    self.remote_snapshot_fp = None;
+                }
+                self.publish_remote_snapshot_if_due(cx);
+            }
             cx.notify();
         }
     }

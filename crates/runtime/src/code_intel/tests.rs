@@ -228,3 +228,189 @@ end
     assert_eq!(st, HighlightState::Normal);
     assert!(l3.iter().any(|s| s.kind == TokenKind::String && s.text.contains("line2\"#")));
 }
+
+#[test]
+fn code_graph_resolves_real_rust_cross_crate_ts_py_imports_without_false_edges() {
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit_code_graph_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Multi-crate Rust workspace: two unrelated `types.rs` files in separate crates must NOT cross-link.
+    std::fs::create_dir_all(dir.join("crates/core/src")).unwrap();
+    std::fs::create_dir_all(dir.join("crates/app/src/net")).unwrap();
+    std::fs::create_dir_all(dir.join("web/src/components")).unwrap();
+    std::fs::create_dir_all(dir.join("pypkg/sub")).unwrap();
+
+    std::fs::write(
+        dir.join("crates/core/Cargo.toml"),
+        "[package]\nname = \"demo-core\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("crates/core/src/lib.rs"), "pub mod types;\n").unwrap();
+    std::fs::write(dir.join("crates/core/src/types.rs"), "pub struct CoreId;\n").unwrap();
+
+    std::fs::write(
+        dir.join("crates/app/Cargo.toml"),
+        "[package]\nname = \"demo-app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("crates/app/src/main.rs"),
+        "mod types;\nmod net;\nuse demo_core::types::CoreId;\nfn main() {}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("crates/app/src/types.rs"), "pub struct AppState;\n").unwrap();
+    std::fs::write(
+        dir.join("crates/app/src/net/mod.rs"),
+        "use crate::types::AppState;\npub mod client;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("crates/app/src/net/client.rs"),
+        "use super::super::types::AppState;\nuse demo_core::types::CoreId;\n",
+    )
+    .unwrap();
+
+    // TypeScript relative imports.
+    std::fs::write(dir.join("web/src/api.ts"), "export const ping = () => 1;\n").unwrap();
+    std::fs::write(
+        dir.join("web/src/components/Panel.tsx"),
+        "import { ping } from '../api';\nexport const Panel = () => ping();\n",
+    )
+    .unwrap();
+
+    // Python relative + package imports.
+    std::fs::write(dir.join("pypkg/__init__.py"), "").unwrap();
+    std::fs::write(dir.join("pypkg/utils.py"), "def helper(): return 1\n").unwrap();
+    std::fs::write(dir.join("pypkg/sub/__init__.py"), "").unwrap();
+    std::fs::write(
+        dir.join("pypkg/sub/worker.py"),
+        "from ..utils import helper\n",
+    )
+    .unwrap();
+
+    // 1. hubs: core/types.rs and app/types.rs should show real fan-in.
+    let hubs = graph_query(&dir, "hubs", None, None, None, 1, 15, true).unwrap();
+    assert!(hubs.contains("crates/core/src/types.rs"), "hubs={hubs}");
+    assert!(hubs.contains("crates/app/src/types.rs"), "hubs={hubs}");
+
+    // 2. neighbors on app/net/mod.rs: MUST import app/types.rs, NOT core/types.rs!
+    let net_nbrs = graph_query(
+        &dir,
+        "neighbors",
+        Some("crates/app/src/net/mod.rs"),
+        None,
+        None,
+        1,
+        15,
+        true,
+    )
+    .unwrap();
+    assert!(net_nbrs.contains("crates/app/src/types.rs"), "nbrs={net_nbrs}");
+    assert!(net_nbrs.contains("crates/app/src/net/client.rs"), "nbrs={net_nbrs}");
+    assert!(
+        !net_nbrs.contains("crates/core/src/types.rs"),
+        "must not falsely link unrelated crate types.rs: {net_nbrs}"
+    );
+
+    // 3. depth=2 neighbors from main.rs reaches net/client.rs via net/mod.rs.
+    let d2 = graph_query(
+        &dir,
+        "neighbors",
+        Some("crates/app/src/main.rs"),
+        None,
+        None,
+        2,
+        20,
+        true,
+    )
+    .unwrap();
+    assert!(d2.contains("d2 crates/app/src/net/client.rs"), "d2={d2}");
+
+    // 4. shortest path across crates: main.rs -> net/mod.rs -> net/client.rs -> core/types.rs (or direct main -> core/types).
+    let path_rs = graph_query(
+        &dir,
+        "path",
+        None,
+        Some("crates/app/src/net/mod.rs"),
+        Some("crates/core/src/types.rs"),
+        1,
+        15,
+        true,
+    )
+    .unwrap();
+    assert!(path_rs.contains("2 hops, directed imports"), "path={path_rs}");
+    assert!(path_rs.contains("crates/app/src/net/client.rs -> crates/core/src/types.rs"), "path={path_rs}");
+
+    // 5. TS & Python shortest paths.
+    let path_ts = graph_query(&dir, "path", None, Some("Panel.tsx"), Some("api.ts"), 1, 15, true).unwrap();
+    assert!(path_ts.contains("1 hops, directed imports"), "path_ts={path_ts}");
+    let path_py = graph_query(&dir, "path", None, Some("worker.py"), Some("utils.py"), 1, 15, true).unwrap();
+    assert!(path_py.contains("1 hops, directed imports"), "path_py={path_py}");
+
+    // 6. Ambiguous short name returns helpful error listing candidates.
+    let ambig = graph_query(&dir, "neighbors", Some("types.rs"), None, None, 1, 15, true)
+        .expect_err("two types.rs files should be ambiguous");
+    assert!(ambig.contains("Ambiguous node"), "ambig={ambig}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn code_graph_includes_git_cochanges_and_persists_user_cache_outside_repo() {
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit_code_graph_git_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let mut cmd = Command::new("git");
+        cmd.args(args).current_dir(&dir);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output().map(|o| o.status.success()).unwrap_or(false)
+    };
+    if !git(&["init"]) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    git(&["config", "user.email", "test@cockpit.local"]);
+    git(&["config", "user.name", "Cockpit Test"]);
+
+    std::fs::write(dir.join("alpha.py"), "x = 1\n").unwrap();
+    std::fs::write(dir.join("beta.py"), "y = 1\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "c1"]);
+
+    std::fs::write(dir.join("alpha.py"), "x = 2\n").unwrap();
+    std::fs::write(dir.join("beta.py"), "y = 2\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "c2"]);
+
+    let nbrs = graph_query(&dir, "neighbors", Some("alpha.py"), None, None, 1, 10, true).unwrap();
+    assert!(nbrs.contains("[Co-changes ~]"), "nbrs={nbrs}");
+    assert!(nbrs.contains("beta.py (2x)"), "nbrs={nbrs}");
+
+    let co_path = graph_query(&dir, "path", None, Some("alpha.py"), Some("beta.py"), 1, 10, true).unwrap();
+    assert!(co_path.contains("imports+cochange"), "co_path={co_path}");
+    assert!(co_path.contains("alpha.py ~ beta.py [cochange 2x]"), "co_path={co_path}");
+
+    // Repo must NEVER be polluted with `.cockpit/code_graph.json`.
+    assert!(!dir.join(".cockpit").exists(), "graph cache must live in user cache, not repo");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

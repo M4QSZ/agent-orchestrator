@@ -13,10 +13,12 @@ import UIKit
 struct ComposerDockView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
+    @ObservedObject var draft: ComposerDraftState
     @FocusState private var editingMessage: Bool
     @Environment(\.dynamicTypeSize) private var textSize
     @ObservedObject var voice: VoiceDictationManager
     @ObservedObject var liveVoice: LiveVoiceManager
+    @State private var predictiveSuggestions: [ComposerSuggestion] = []
     let isLandscape: Bool
 
     private enum AdaptiveMode: Equatable {
@@ -37,7 +39,17 @@ struct ComposerDockView: View {
     }
 
     private var hasText: Bool {
-        !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var suggestionContextKey: String {
+        if store.localAiMode {
+            let last = store.localTurns.last
+            return "local|\(store.activeLocalChatId ?? "")|\(store.localTurns.count)|\(last?.text.count ?? 0)|\(store.uiLanguage)"
+        }
+        let thread = store.activeThread
+        let last = thread?.turns.last
+        return "remote|\(thread?.id ?? "")|\(thread?.turns.count ?? 0)|\(thread?.running ?? false)|\(last?.id ?? 0)|\(last?.text.count ?? 0)|\(last?.error ?? "")|\(store.uiLanguage)"
     }
 
     private var showStop: Bool {
@@ -77,13 +89,12 @@ struct ComposerDockView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            let predictiveSuggestions = buildComposerSuggestions()
             if !predictiveSuggestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(predictiveSuggestions) { item in
                             Button {
-                                store.composerText = item.replacement
+                                draft.text = item.replacement
                                 editingMessage = true
                             } label: {
                                 Text(item.label)
@@ -109,8 +120,8 @@ struct ComposerDockView: View {
                 }
             }
 
-            VStack(spacing: 3) {
-                TextField(placeholder, text: $store.composerText,
+            VStack(spacing: 4) {
+                TextField(placeholder, text: $draft.text,
                           prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
                           axis: .vertical)
                     .focused($editingMessage)
@@ -122,10 +133,6 @@ struct ComposerDockView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .onTapGesture { editingMessage = true }
-
-                Rectangle()
-                    .fill(CockpitTheme.border)
-                    .frame(height: 1)
 
                 HStack(spacing: 2) {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -174,9 +181,9 @@ struct ComposerDockView: View {
                         if liveVoice.isActive {
                             liveVoice.stop()
                         }
-                        let base = store.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let base = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         voice.toggleRecording { spoken in
-                            store.composerText = base.isEmpty ? spoken : "\(base) \(spoken)"
+                            draft.text = base.isEmpty ? spoken : "\(base) \(spoken)"
                         }
                     } label: {
                         Image(systemName: voice.isRecording ? "mic.fill" : "mic")
@@ -273,6 +280,15 @@ struct ComposerDockView: View {
         .onChange(of: liveVoice.spokenStatus) { status in
             if !store.showDrawer { announceStatus(status) }
         }
+        .onAppear {
+            predictiveSuggestions = buildComposerSuggestions()
+        }
+        .onChange(of: draft.text) { _ in
+            predictiveSuggestions = buildComposerSuggestions()
+        }
+        .onChange(of: suggestionContextKey) { _ in
+            predictiveSuggestions = buildComposerSuggestions()
+        }
     }
 
     private func buildComposerSuggestions() -> [ComposerSuggestion] {
@@ -306,7 +322,7 @@ struct ComposerDockView: View {
             hasReplyChoices = false
         }
         return ComposerPredictor.suggest(
-            draft: store.composerText,
+            draft: draft.text,
             lastAssistantText: lastAiText,
             lastTurnHasError: lastTurnHasError,
             recentFiles: recentFiles,

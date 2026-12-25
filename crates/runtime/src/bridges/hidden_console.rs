@@ -91,23 +91,35 @@ mod win_impl {
         }
     }
 
-    /// Devuelve el ejecutable GUI shim (`cockpit-mcp.exe` o `orchestrator-ui.exe`) para envolver
-    /// CLIs headless/delegados con consola privada oculta en producción (desactivado en `cfg!(test)`).
+    /// Devuelve el ejecutable GUI shim (`cockpit-exec.exe` ligero preferido, o `cockpit-mcp.exe`)
+    /// para envolver CLIs headless/delegados con consola privada oculta en producción.
     pub(crate) fn agent_hidden_exec_shim() -> Option<PathBuf> {
         if cfg!(test) {
             return None;
+        }
+        let exec_target = crate::bridges::tools::stable_cockpit_exec_target();
+        if exec_target.is_file() {
+            return Some(exec_target);
         }
         let stable = crate::bridges::tools::stable_cockpit_mcp_target();
         if stable.is_file() {
             return Some(stable);
         }
         let cur = std::env::current_exe().ok()?;
+        let sibling_exec = cur.with_file_name("cockpit-exec.exe");
+        if sibling_exec.is_file() {
+            return Some(sibling_exec);
+        }
         let stem = cur
             .file_stem()
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
-        if matches!(stem.as_str(), "cockpit-mcp" | "orchestrator-ui" | "cockpit") && cur.is_file() {
+        if matches!(
+            stem.as_str(),
+            "cockpit-exec" | "cockpit-mcp" | "orchestrator-ui" | "cockpit"
+        ) && cur.is_file()
+        {
             Some(cur)
         } else {
             None

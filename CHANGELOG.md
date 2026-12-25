@@ -2,6 +2,14 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.174 (2026-12-25)
+
+- Add zero-cost `fs_graph` code dependency graph (`crates/runtime/src/code_intel/graph.rs`) in Cockpit MCP (Code Mode, read-only & remote allowlists) with real import/module resolution (Rust multi-crate, TS/JS, Python, Go, Kotlin/Java, C/C++, Luau), Git co-change edges, OS user-cache persistence, and `hubs`, `path(from,to)`, and `neighbors(file,depth)` queries.
+- Cut desktop CPU, RAM, and disk overhead across Windows, macOS, and Linux: direct `paint_image` pet rendering + unified 90 ms animation tickers, ultra-lightweight `cockpit-cli-shims` crate (`cockpit-exec` ~340 KB / `cockpit-shim` ~380 KB) with automatic self-heal & OTA sync, incremental SQLite vacuum, and WebView2/session cache hygiene.
+- Upgrade token optimizer & preserve dynamic MCP activation: stop `cli_filter`/JSON collapse corruption in Code Mode, pin `cli_epoch_effort` on resumed turns, order `STATIC -> DYNAMIC -> USER_REQUEST` for KV-cache hits, add `go`/`eslint`/`ruff`/`mypy`/`pyright`/`biome` CLI shims, persist AI-enabled bridges (`ai-activated-bridges.json`), and enable `ENABLE_TOOL_SEARCH=true` for multi-MCP Claude sessions.
+- Upgrade mobile (Android & iOS) parity and sub-50 ms LAN / ~150 ms 4G latency: render attachments, file chips, thinking, modified files, task plans, and usage in turns, remove the chat divider, add 2-way per-chat model/effort (`XHigh`)/profile sync via `POST /v1/thread/config`, wake desktop GPUI via `flume` event channel on remote POSTs, add long-poll `GET /v1/state?wait=0..10`, and decouple mobile outbox sends from polling/LAN probes.
+- Fix Cockpit bugs & cross-platform releases: accept `action:"list"` in `cockpit_tasks`, invalidate AGY model cache and refresh/failover cleanly on `invalid model selection`, suppress false bug entries when stale AGY HTTP 400 / OpenCode sessions auto-heal on retry 1/1, split secret-detector prefixes in `.rodata` to fix macOS release packaging false positives, and include `cockpit-cli-shims` in `auto-version.yml` `Cargo.lock` bumping.
+
 ## 0.2.173 (2026-12-25)
 
 - Upgrade Predictive Text across Desktop (Windows/macOS/Linux), Android, and iOS: add bilingual English + Spanish mid-sentence clause & collocation continuations, trailing-preposition recent-file injection (`"arregla en "` / `"fix in "` -> active file), live conversation word harvesting + curated EN/ES vocabulary completion, stricter project isolation and `count >= 2` gating so one-off typos/rants never hijack suggestions, prioritize contextual AI replies over stale history, and add legible ghost contrast + an inline `Tab` hint badge on Desktop.

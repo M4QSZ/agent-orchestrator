@@ -340,8 +340,12 @@ pub(in crate::app) fn parse_model_key(model_key: &str) -> (Option<AgentKind>, St
     (None, trimmed.to_string())
 }
 
-fn finalize_breakdown_summary(mut rows: Vec<ModelBreakdownRow>) -> ModelBreakdownSummary {
+fn finalize_breakdown_summary(
+    mut rows: Vec<ModelBreakdownRow>,
+    codex_input_includes_cache: bool,
+) -> ModelBreakdownSummary {
     let mut summary = ModelBreakdownSummary::default();
+    let mut denom_in = 0u64;
     for row in &rows {
         summary.total_tokens = summary.total_tokens.saturating_add(row.total_tokens);
         summary.input_tokens = summary.input_tokens.saturating_add(row.input);
@@ -350,6 +354,12 @@ fn finalize_breakdown_summary(mut rows: Vec<ModelBreakdownRow>) -> ModelBreakdow
         summary.thinking_tokens = summary.thinking_tokens.saturating_add(row.thinking);
         summary.turns = summary.turns.saturating_add(row.turns);
         summary.api_usd += row.api_usd;
+        let row_in_denom = if codex_input_includes_cache && row.kind == Some(AgentKind::CodexCli) {
+            row.input.max(row.cache)
+        } else {
+            row.input.saturating_add(row.cache)
+        };
+        denom_in = denom_in.saturating_add(row_in_denom);
     }
     if summary.total_tokens > 0 {
         for row in &mut rows {
@@ -357,7 +367,6 @@ fn finalize_breakdown_summary(mut rows: Vec<ModelBreakdownRow>) -> ModelBreakdow
                 ((row.total_tokens as f32 / summary.total_tokens as f32) * 100.0).clamp(0.0, 100.0);
         }
     }
-    let denom_in = summary.input_tokens.saturating_add(summary.cache_tokens);
     summary.cache_hit_pct = if denom_in == 0 {
         0.0
     } else {
@@ -419,7 +428,7 @@ pub(in crate::app) fn aggregate_thread_model_breakdown(
         entry.turns = entry.turns.saturating_add(turn.usage.turns.max(1));
         entry.api_usd += usd;
     }
-    finalize_breakdown_summary(by_model.into_values().collect())
+    finalize_breakdown_summary(by_model.into_values().collect(), true)
 }
 
 pub(in crate::app) fn aggregate_session_model_breakdown(
@@ -467,7 +476,7 @@ pub(in crate::app) fn aggregate_session_model_breakdown(
         entry.api_usd += ev.api_cost_usd;
     }
     if matched_any {
-        return finalize_breakdown_summary(by_model.into_values().collect());
+        return finalize_breakdown_summary(by_model.into_values().collect(), true);
     }
     // Never mislabel all-time thread history as current-session usage: only use
     // `fallback_threads` if a thread was explicitly updated at/after `session_started_utc`.
@@ -506,7 +515,7 @@ pub(in crate::app) fn aggregate_period_model_breakdown(
             share_pct: 0.0,
         });
     }
-    let mut summary = finalize_breakdown_summary(rows);
+    let mut summary = finalize_breakdown_summary(rows, false);
     if summary.input_tokens == 0 && summary.cache_tokens == 0 && period.cache_hit_pct > 0.0 {
         summary.cache_hit_pct = period.cache_hit_pct;
     }

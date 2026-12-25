@@ -47,6 +47,7 @@ fn mock_prompt(extra: Value) -> Prompt {
 mod web_chat_test;
 
 fn empty_state(secret: Vec<u8>) -> State {
+    let (action_wake_tx, action_wake_rx) = flume::bounded(1);
     State {
         secret,
         pairing: None,
@@ -63,6 +64,8 @@ fn empty_state(secret: Vec<u8>) -> State {
         event_seq: 0,
         event_log: VecDeque::new(),
         event_notify: Arc::new(tokio::sync::Notify::new()),
+        action_wake_tx,
+        action_wake_rx,
         recent: VecDeque::new(),
         mesh_replay: crate::mesh_crypto::ReplayCache::default(),
     }
@@ -985,26 +988,33 @@ async fn attachment_uses_cached_roots_from_publish_and_allows_project_images() {
     let allowed_dir = tempfile::tempdir().unwrap();
     let denied_dir = tempfile::tempdir().unwrap();
     let ok_png = allowed_dir.path().join("shot.png");
+    let attached_png = denied_dir.path().join("generated.png");
     let bad_png = denied_dir.path().join("other.png");
     std::fs::write(&ok_png, b"\x89PNG\r\n\x1a\nok").unwrap();
+    std::fs::write(&attached_png, b"\x89PNG\r\n\x1a\ngen").unwrap();
     std::fs::write(&bad_png, b"\x89PNG\r\n\x1a\nno").unwrap();
 
     remote.publish(json!({
         "projects": [{"path": allowed_dir.path().to_string_lossy()}],
-        "threads": []
+        "threads": [{
+            "id": AgentId::new().to_string(),
+            "turns": [{"attachments": [attached_png.to_string_lossy()]}]
+        }]
     }));
 
-    // Verify publish() pre-populated the cached attachment roots.
+    // Verify publish() pre-populated the cached attachment roots and exact snapshot file allowlist.
     {
         let guard = remote.lock_state();
-        let cached = super::lifecycle::lookup_cached_attachment_roots(
+        let (cached_roots, cached_files) = super::lifecycle::lookup_cached_attachment_allowlist(
             &guard.snapshot,
             guard.rev,
             guard.snapshot_hash,
         )
-        .expect("publish() must populate cached attachment roots");
-        assert_eq!(cached.len(), 1);
-        assert_eq!(cached[0], allowed_dir.path());
+        .expect("publish() must populate cached attachment allowlist");
+        assert_eq!(cached_roots.len(), 1);
+        assert_eq!(cached_roots[0], allowed_dir.path());
+        assert_eq!(cached_files.len(), 1);
+        assert_eq!(cached_files[0], attached_png);
     }
 
     let ok_query = format!("path={}", ok_png.to_string_lossy());
@@ -1016,12 +1026,110 @@ async fn attachment_uses_cached_roots_from_publish_and_allows_project_images() {
     let ok_body = ok_resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(ok_body.as_ref(), b"\x89PNG\r\n\x1a\nok");
 
+    let att_query = format!("path={}", attached_png.to_string_lossy());
+    let att_resp = remote
+        .dispatch_get("/v1/attachment", &att_query, Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(att_resp.status(), StatusCode::OK);
+    let att_body = att_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(att_body.as_ref(), b"\x89PNG\r\n\x1a\ngen");
+
     let bad_query = format!("path={}", bad_png.to_string_lossy());
     let bad_resp = remote
         .dispatch_get("/v1/attachment", &bad_query, Some(&tok), None)
         .await
         .unwrap();
     assert_eq!(bad_resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn thread_config_syncs_model_effort_and_gates_profile_by_trust() {
+    let secret = vec![7u8; 32];
+    let tok_trusted = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let tok_untrusted = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let mut st = empty_state(secret.clone());
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "TrustedPhone".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&secret, &tok_trusted).finalize().into_bytes()),
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "ReadOnlyPhone".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&secret, &tok_untrusted).finalize().into_bytes()),
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: String::new(),
+        trusted: false,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let tid = AgentId::new();
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+
+    // Untrusted phone may sync model + effort, but profile change must be stripped.
+    let resp1 = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/thread/config",
+            "",
+            Some(&tok_untrusted),
+            Some(json!({
+                "thread": tid.to_string(),
+                "model": "gemini-4-neon",
+                "effort": "xhigh",
+                "profile": "FullAutoBypass"
+            })),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let act1 = remote.next(&Default::default()).expect("queued action");
+    match act1 {
+        Action::ThreadConfig { thread, model, effort, profile } => {
+            assert_eq!(thread, tid);
+            assert_eq!(model.as_deref(), Some("gemini-4-neon"));
+            assert_eq!(effort.as_deref(), Some("xhigh"));
+            assert!(profile.is_none(), "untrusted device must not change permission profile");
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
+
+    // Trusted phone may sync model + effort + permission profile.
+    let resp2 = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/thread/config",
+            "",
+            Some(&tok_trusted),
+            Some(json!({
+                "thread": tid.to_string(),
+                "model": "auto",
+                "effort": "high",
+                "profile": "AcceptEdits"
+            })),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let act2 = remote.next(&Default::default()).expect("queued action");
+    match act2 {
+        Action::ThreadConfig { thread, model, effort, profile } => {
+            assert_eq!(thread, tid);
+            assert_eq!(model.as_deref(), Some("auto"));
+            assert_eq!(effort.as_deref(), Some("high"));
+            assert_eq!(profile, Some(orchestrator_core::PermissionProfile::AcceptEdits));
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -1069,4 +1177,151 @@ async fn loopback_server_supports_http1_keep_alive_while_lan_disables_it() {
     let (_, lo_timeout) =
         super::lifecycle::http1_builder_for_peer("127.0.0.1".parse().unwrap());
     assert!(lo_timeout > lan_timeout);
+}
+
+#[tokio::test]
+async fn remote_actions_trigger_instant_wakeup_channel() {
+    let secret = vec![11u8; 32];
+    let tok = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string();
+    let sig = URL_SAFE_NO_PAD.encode(mac(&secret, &tok).finalize().into_bytes());
+    let mut st = empty_state(secret);
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: "android".into(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let rx = remote.action_wakeup_rx();
+    assert!(rx.try_recv().is_err(), "channel starts empty");
+
+    let tid = AgentId::new();
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let resp = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/stop",
+            "",
+            Some(&tok),
+            Some(json!({ "thread": tid.to_string() })),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    tokio::time::timeout(Duration::from_millis(200), rx.recv_async())
+        .await
+        .expect("wakeup arrives immediately")
+        .expect("channel stays open");
+
+    // Burst coalescing: two consecutive actions do not block and leave 1 pending wakeup.
+    let resp2 = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/thread/config",
+            "",
+            Some(&tok),
+            Some(json!({ "thread": tid.to_string(), "effort": "high" })),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let resp3 = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/stop",
+            "",
+            Some(&tok),
+            Some(json!({ "thread": tid.to_string() })),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(resp3.status(), StatusCode::ACCEPTED);
+    assert!(rx.try_recv().is_ok());
+    assert!(rx.try_recv().is_err(), "bounded(1) coalesces bursts");
+}
+
+#[tokio::test]
+async fn state_long_poll_wakes_immediately_on_publish() {
+    let secret = vec![12u8; 32];
+    let tok = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".to_string();
+    let sig = URL_SAFE_NO_PAD.encode(mac(&secret, &tok).finalize().into_bytes());
+    let mut st = empty_state(secret);
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Phone".into(),
+        signature: sig,
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        client: "ios".into(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    remote.publish(json!({ "threads": [{ "id": "t1", "running": false }] }));
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+
+    // First fetch obtains ETag.
+    let first = remote
+        .dispatch_api(Method::GET, "/v1/state", "", Some(&tok), None, None, ip)
+        .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let etag1 = first
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    // Long-poll with matching ETag wakes as soon as a new snapshot is published (~40ms, not 5s).
+    let publisher = remote.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        publisher.publish(json!({ "threads": [{ "id": "t1", "running": true }] }));
+    });
+    let started = Instant::now();
+    let waited = remote
+        .dispatch_api(
+            Method::GET,
+            "/v1/state",
+            "wait=5",
+            Some(&tok),
+            None,
+            Some(&etag1),
+            ip,
+        )
+        .await;
+    let elapsed = started.elapsed();
+    assert_eq!(waited.status(), StatusCode::OK);
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "long-poll should wake immediately on publish, took {elapsed:?}"
+    );
+    let etag2 = waited
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(etag1, etag2);
+
+    // Without changes, wait=1 expires cleanly with 304 Not Modified.
+    let unchanged = remote
+        .dispatch_api(
+            Method::GET,
+            "/v1/state",
+            "wait=1",
+            Some(&tok),
+            None,
+            Some(&etag2),
+            ip,
+        )
+        .await;
+    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
 }

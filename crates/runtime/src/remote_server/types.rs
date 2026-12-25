@@ -60,6 +60,12 @@ pub enum Action {
     Prompt(Prompt),
     Stop(AgentId),
     Steer { thread: AgentId, text: String },
+    ThreadConfig {
+        thread: AgentId,
+        model: Option<String>,
+        effort: Option<String>,
+        profile: Option<PermissionProfile>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,8 +164,17 @@ pub(super) struct State {
     pub(super) event_seq: u64,
     pub(super) event_log: VecDeque<RemoteEventEnvelope>,
     pub(super) event_notify: Arc<tokio::sync::Notify>,
+    pub(super) action_wake_tx: flume::Sender<()>,
+    pub(super) action_wake_rx: flume::Receiver<()>,
     pub(super) recent: VecDeque<AgentId>,
     pub(super) mesh_replay: crate::mesh_crypto::ReplayCache,
+}
+
+impl State {
+    /// Despierta de inmediato al hilo UI (sin bloquear Tokio) cuando entra una acción remota.
+    pub(super) fn notify_action(&self) {
+        let _ = self.action_wake_tx.try_send(());
+    }
 }
 
 /// Manejador clonable del servidor HTTP remoto en segundo plano.

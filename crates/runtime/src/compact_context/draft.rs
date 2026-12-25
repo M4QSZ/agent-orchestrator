@@ -88,23 +88,37 @@ pub fn build_handoff_draft(
     let first = (synced == 0)
         .then(|| pending.iter().position(|t| t.user && !t.text.trim().is_empty()))
         .flatten();
+    let mut seen_recent = std::collections::HashSet::<String>::new();
     if let Some(ix) = first {
+        seen_recent.insert(pending[ix].text.trim().to_ascii_lowercase());
         push_sec("goal", "Objetivo inicial", pending[ix].text, 560);
     }
     let recent: Vec<_> = pending
         .iter()
         .enumerate()
         .rev()
-        .filter(|(ix, t)| Some(*ix) != first && t.user && !t.text.trim().is_empty())
+        .filter(|(ix, t)| {
+            Some(*ix) != first
+                && t.user
+                && !t.text.trim().is_empty()
+                && seen_recent.insert(t.text.trim().to_ascii_lowercase())
+        })
         .take(2)
         .collect();
     for (slot, (_, t)) in recent.iter().rev().enumerate() {
         push_sec(&format!("recent_{slot}"), "Pedido reciente", t.text, 520);
     }
+    let mut seen_errors = std::collections::HashSet::<String>::new();
     for (slot, err) in pending
         .iter()
         .rev()
         .filter_map(|t| t.error)
+        .filter(|err| {
+            let norm = err.trim();
+            !norm.is_empty()
+                && !super::text::is_transient_provider_error(norm)
+                && seen_errors.insert(norm.to_ascii_lowercase())
+        })
         .take(2)
         .enumerate()
     {

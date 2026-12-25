@@ -17,6 +17,7 @@ pub(super) fn discovery_terms(name: &str) -> &'static str {
         "fs_tree" => "listar carpeta directorio carpetas árbol directory",
         "fs_search" => "buscar texto archivos find grep",
         "fs_patch" => "editar modificar guardar archivo crear parche write edit",
+        "fs_graph" => "grafo graph graphify hubs path neighbors imports dependencias arquitectura dependencies",
         "pc_run_command_queued" => "terminal ejecutar comando compilar cola build shell",
         "cockpit_list_connections" => "conexiones puentes integraciones conectores bridges",
         _ => "",
@@ -123,6 +124,7 @@ fn is_parallel_readonly_batch_tool(tool: &str) -> bool {
             | "fs_skeleton"
             | "fs_fast_context"
             | "fs_blast_radius"
+            | "fs_graph"
             | "cockpit_tool_search"
             | "cockpit_docs_lookup"
             | "cockpit_list_peers"

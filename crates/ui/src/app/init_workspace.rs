@@ -609,6 +609,7 @@ fn restore_workspace_in(
                     cli_epoch_start: st.cli_epoch_start,
                     cli_epoch_lean: st.cli_epoch_lean,
                     cli_epoch_bridges: Default::default(),
+                    cli_epoch_effort: [None; 4],
                     compact_pending: st.compact_pending,
                     draft_text: st.draft_text,
                     draft_attachments: Vec::new(),
@@ -647,7 +648,10 @@ fn restore_workspace_in(
                     compaction_anchor: st.compaction_anchor,
                     epoch_base_sha: st.epoch_base_sha,
                     anchor_refresh_in_flight: false,
+                    starred_count: 0,
                 };
+                let mut restored = restored;
+                restored.recompute_starred_count();
                 // Lazy & async image indexing: never run thousands of blocking NTFS stat()
                 // calls on the main UI thread during startup when chats have hundreds/thousands of images.
                 threads.push(restored);

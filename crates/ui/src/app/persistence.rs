@@ -964,19 +964,29 @@ impl AgentCockpitApp {
         // suffix instead of clearing to None before recomputing — EXCEPT when the active ghost came
         // from Stage (f) 2-char curated fallback and the user crossed >=3 chars (unlocking higher tiers).
         let trimmed_draft = text_snap.trim_start();
-        if let Some(dismissed) = self.dismissed_ghost_prefix.as_deref()
-            && !trimmed_draft.starts_with(dismissed)
-        {
-            self.dismissed_ghost_prefix = None;
+        if let Some(dismissed) = self.dismissed_ghost_prefix.as_deref() {
+            let tail_after = trimmed_draft.strip_prefix(dismissed);
+            // Keep suppression active across the current word/clause after `Esc`, clearing only
+            // when the user backspaces past it or advances past a new whitespace word boundary.
+            if tail_after.is_none()
+                || tail_after.is_some_and(|rest| rest.chars().any(char::is_whitespace))
+            {
+                self.dismissed_ghost_prefix = None;
+            }
         }
-        let suppressed_by_esc = self.dismissed_ghost_prefix.as_deref() == Some(trimmed_draft);
+        let suppressed_by_esc = self
+            .dismissed_ghost_prefix
+            .as_deref()
+            .is_some_and(|d| trimmed_draft.starts_with(d));
         let (next_ghost, next_from_curated) = if self.autocomplete.is_none()
             && !is_empty
             && !suppressed_by_esc
             && text_snap.len() <= 2_048
         {
-            let should_recompute_upgrade =
-                self.inline_ghost_from_curated && trimmed_draft.chars().count() >= 3;
+            let prev_trimmed_chars = self.last_ghost_text.trim_start().chars().count();
+            let should_recompute_upgrade = self.inline_ghost_from_curated
+                && prev_trimmed_chars < 3
+                && trimmed_draft.chars().count() >= 3;
             if !should_recompute_upgrade
                 && let Some(current_ghost) = self.inline_ghost_suggestion.as_deref()
                 && let Some(trimmed_rest) = crate::app::thread_manage::advance_inline_ghost_on_typing(
@@ -992,6 +1002,25 @@ impl AgentCockpitApp {
                     (Some(trimmed_rest), self.inline_ghost_from_curated)
                 }
             } else {
+                // Track implicit typed-through rejection when the user diverges >=2 chars past a
+                // previously shown ghost suggestion without accepting it.
+                if let Some(prev_ghost) = self.inline_ghost_suggestion.as_deref()
+                    && !self.last_ghost_text.is_empty()
+                    && text_snap.len() >= self.last_ghost_text.len() + 1
+                    && text_snap.starts_with(&self.last_ghost_text)
+                    && let Some(added) = text_snap.strip_prefix(&self.last_ghost_text)
+                    && !prev_ghost.starts_with(added)
+                    && added.chars().any(|c| !c.is_whitespace())
+                {
+                    let prev_line = self
+                        .last_ghost_text
+                        .rsplit('\n')
+                        .next()
+                        .unwrap_or(&self.last_ghost_text)
+                        .trim_start();
+                    self.autocomplete_usage
+                        .record_implicit_reject(prev_line, prev_ghost);
+                }
                 self.compute_inline_ghost_suggestion_with_tier(&text_snap, cursor_snap)
             }
         } else {

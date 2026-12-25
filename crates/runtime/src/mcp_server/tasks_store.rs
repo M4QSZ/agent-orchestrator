@@ -311,7 +311,8 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
         "delegate_status" | "delegates" | "delegate" | "delegate_list" | "list_delegates"
     )
         || !req_ids.is_empty()
-        || (action == "get" && req_id.is_some_and(|id| id.starts_with("bg-") || load_bg_delegate_job(id).is_some()))
+        || (matches!(action.as_str(), "get" | "list")
+            && req_id.is_some_and(|id| id.starts_with("bg-") || load_bg_delegate_job(id).is_some()))
     {
         if depth > 0 {
             return err_text("Delegated runs only have a private checklist.".into());
@@ -383,7 +384,7 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
     let mut made_progress = false;
 
     match action.as_str() {
-        "get" => {}
+        "get" | "list" => {}
         "complete" => {
             let target_owned = req_id_owned
                 .clone()
@@ -517,12 +518,12 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
     if let Some(cur_id) = next_active_id.as_ref() {
         if made_progress || meta.active_id.as_deref() != Some(cur_id.as_str()) {
             meta.active_id = Some(cur_id.clone());
-            meta.active_touches = if matches!(action.as_str(), "get" | "update") && !made_progress {
+            meta.active_touches = if matches!(action.as_str(), "get" | "list" | "update") && !made_progress {
                 1
             } else {
                 0
             };
-        } else if matches!(action.as_str(), "get" | "update") {
+        } else if matches!(action.as_str(), "get" | "list" | "update") {
             meta.active_touches = meta.active_touches.saturating_add(1);
         }
     } else {
@@ -582,7 +583,7 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
     let active = plan.active_task_label();
     let remaining_pending = plan.remaining_pending_count();
     let unresolved_blockers = plan.unresolved_blockers();
-    let bg_summary: Vec<Value> = if depth == 0 && action == "get" {
+    let bg_summary: Vec<Value> = if depth == 0 && matches!(action.as_str(), "get" | "list") {
         list_recent_bg_delegate_jobs(8)
             .into_iter()
             .map(|j| {
@@ -798,6 +799,10 @@ mod plan_tests {
             assert_eq!(added["total"], 3);
             let done = send(json!({"ops": [{"args": {"action": "complete", "id": "a", "evidence": "ok"}}]}));
             assert_eq!(done["done"], 1);
+            let listed = send(json!({"action": "list"}));
+            assert_eq!(listed["ok"], true);
+            assert_eq!(listed["done"], 1);
+            assert_eq!(listed["total"], 3);
         });
     }
 }

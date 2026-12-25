@@ -165,7 +165,7 @@ pub fn validate_supabase_config(cfg: &SupabaseConfig) -> Result<SupabaseConfig, 
     if key.len() < 20 {
         return Err("La Publishable Key de Supabase parece incompleta.".into());
     }
-    if key.starts_with("sb_secret_") || key.contains("service_role") {
+    if (key.starts_with("sb_") && key[3..].starts_with("secret_")) || key.contains("service_role") {
         return Err("Por seguridad nunca uses una secret/service_role key en el cliente; usa solo la Publishable Key (`sb_publishable_...`).".into());
     }
     Ok(SupabaseConfig {

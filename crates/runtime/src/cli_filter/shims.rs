@@ -7,7 +7,8 @@ use super::core::filter_cli_output;
 
 /// Herramientas CLI envueltas por los shims automáticos de PATH.
 pub const SHIMMED_CLI_TOOLS: &[&str] = &[
-    "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc",
+    "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc", "go", "eslint",
+    "ruff", "mypy", "pyright", "biome",
 ];
 
 /// Devuelve `true` cuando el comando CLI produce salida ruidosa segura de filtrar
@@ -43,7 +44,10 @@ pub fn should_filter_cli_command(program: &str, args: &[String]) -> bool {
                         .get(1)
                         .is_some_and(|s| matches!(s.as_str(), "test" | "build" | "lint" | "check")))
         }
-        "pytest" | "vitest" | "jest" | "tsc" => true,
+        "pytest" | "vitest" | "jest" | "tsc" | "eslint" | "ruff" | "mypy" | "pyright" | "biome" => {
+            true
+        }
+        "go" => matches!(first.as_str(), "test" | "build" | "vet"),
         _ => false,
     }
 }

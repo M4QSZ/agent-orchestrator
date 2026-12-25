@@ -479,6 +479,14 @@ impl AgentCockpitApp {
             t.title.len().hash(&mut h);
             t.pinned.hash(&mut h);
             running.hash(&mut h);
+            t.last_model_label.hash(&mut h);
+            if let Some(sel) = t.model_selection.as_ref() {
+                sel.id.hash(&mut h);
+                sel.automatic.hash(&mut h);
+                sel.coordinator.hash(&mut h);
+                sel.effort.as_deref().hash(&mut h);
+            }
+            (t.permission_profile as u8).hash(&mut h);
             t.needs_attention.as_deref().hash(&mut h);
             t.queued_prompts.len().hash(&mut h);
             t.turns.len().hash(&mut h);
@@ -487,10 +495,17 @@ impl AgentCockpitApp {
                 last.is_user.hash(&mut h);
                 last.user_text.len().hash(&mut h);
                 last.markdown_text.len().hash(&mut h);
+                last.thinking_text.len().hash(&mut h);
                 last.status_reason.as_deref().hash(&mut h);
                 last.error_text.as_deref().hash(&mut h);
                 last.tools.len().hash(&mut h);
+                last.attachments.len().hash(&mut h);
+                last.cached_image_paths.len().hash(&mut h);
+                last.analyzed_files.len().hash(&mut h);
                 last.modified_files.len().hash(&mut h);
+                if let Some(plan) = last.task_plan.as_ref() {
+                    plan.leaf_counts().hash(&mut h);
+                }
                 last.usage.total().hash(&mut h);
             }
         }
@@ -498,27 +513,81 @@ impl AgentCockpitApp {
         h.finish()
     }
 
-    /// Publica el snapshot remoto en hilo de fondo (sin bloquear el hilo UI) y procesa acciones entrantes.
-    pub(in crate::app) fn tick_remote_server(&mut self, cx: &mut Context<Self>) {
-        use orchestrator_runtime::remote_server::Action;
+    /// Arranca una sola tarea event-driven que despierta la UI al instante (<2 ms) cuando llega
+    /// cualquier acción remota (`/v1/prompt`, `/v1/steer`, `/v1/stop`, `/v1/thread/config`, `/v1/assistant`),
+    /// con 0% CPU en reposo (sin timers ni polling).
+    pub(in crate::app) fn ensure_remote_action_wakeup(&mut self, cx: &mut Context<Self>) {
+        if self._remote_action_task.is_some() {
+            return;
+        }
+        let Some(remote) = self.remote.as_ref() else {
+            return;
+        };
+        let rx = remote.action_wakeup_rx();
+        self._remote_action_task = Some(cx.spawn(async move |weak_self, cx| {
+            while rx.recv_async().await.is_ok() {
+                while rx.try_recv().is_ok() {}
+                let ok = weak_self
+                    .update(cx, |this, cx| {
+                        this.tick_remote_server(cx);
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Publica el snapshot remoto en hilo de fondo (sin bloquear el hilo UI) con cadencia adaptativa:
+    /// inmediata cuando se invalida (`remote_snapshot_fp = None`), ~450 ms en streaming y 4 s en reposo.
+    pub(in crate::app) fn publish_remote_snapshot_if_due(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static PUBLISH_INFLIGHT: AtomicBool = AtomicBool::new(false);
         let Some(remote) = self.remote.clone() else { return; };
-        if remote.should_publish_snapshot() {
-            let now = std::time::Instant::now();
-            let recently_published = self.remote_snapshot_fp.is_some_and(|(_, ts)| {
-                now.saturating_duration_since(ts) < std::time::Duration::from_secs(10)
-            });
-            if !recently_published {
-                let pending = remote.pending_counts();
-                let fp = self.remote_snapshot_fingerprint(&pending);
-                let unchanged = self.remote_snapshot_fp.is_some_and(|(prev_fp, ts)| {
-                    prev_fp == fp && now.saturating_duration_since(ts) < std::time::Duration::from_secs(60)
-                });
-                if !unchanged
-                    && PUBLISH_INFLIGHT
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
+        if !remote.should_publish_snapshot() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let has_running = self.threads.iter().any(|t| t.is_running());
+        let min_gap = if has_running {
+            std::time::Duration::from_millis(450)
+        } else {
+            std::time::Duration::from_secs(4)
+        };
+        let recently_published = self.remote_snapshot_fp.is_some_and(|(_, ts)| {
+            now.saturating_duration_since(ts) < min_gap
+        });
+        if recently_published {
+            return;
+        }
+        let pending = remote.pending_counts();
+        let fp = self.remote_snapshot_fingerprint(&pending);
+        let unchanged = self.remote_snapshot_fp.is_some_and(|(prev_fp, ts)| {
+            prev_fp == fp && now.saturating_duration_since(ts) < std::time::Duration::from_secs(60)
+        });
+        if unchanged {
+            return;
+        }
+        if PUBLISH_INFLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            if self.remote_snapshot_fp.is_none() {
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(180))
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.publish_remote_snapshot_if_due(cx);
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        {
+            {
                 {
                     struct PublishGuard;
                     impl Drop for PublishGuard {
@@ -526,17 +595,41 @@ impl AgentCockpitApp {
                             PUBLISH_INFLIGHT.store(false, Ordering::Release);
                         }
                     }
+                    struct AttachmentFileSnap {
+                        name: String,
+                        path: String,
+                        is_image: bool,
+                        size_bytes: u64,
+                    }
+                    struct TaskStepSnap {
+                        title: String,
+                        status: &'static str,
+                    }
+                    struct TaskPlanSnap {
+                        title: Option<String>,
+                        done: usize,
+                        total: usize,
+                        steps: Vec<TaskStepSnap>,
+                    }
                     struct TurnSnap {
                         id: usize,
                         user: bool,
                         text: String,
+                        thinking: Option<String>,
                         model: String,
                         status: Option<String>,
                         error: Option<String>,
                         steps: usize,
                         activity: Vec<String>,
                         tokens: u64,
-                        modified_files: Vec<(String, String)>,
+                        usage_input: u64,
+                        usage_output: u64,
+                        usage_cache: u64,
+                        attachments: Vec<String>,
+                        attachment_files: Vec<AttachmentFileSnap>,
+                        analyzed_files: Vec<(String, String)>,
+                        modified_files: Vec<(String, String, Option<String>)>,
+                        task_plan: Option<TaskPlanSnap>,
                         subagents: Vec<(String, String, String)>,
                     }
                     struct AssistantSnap {
@@ -553,6 +646,11 @@ impl AgentCockpitApp {
                         pinned: bool,
                         working_dir: PathBuf,
                         model: String,
+                        model_id: Option<String>,
+                        model_label: String,
+                        model_auto: bool,
+                        effort: String,
+                        profile: &'static str,
                         running: bool,
                         needs_attention: Option<String>,
                         queued: usize,
@@ -565,6 +663,33 @@ impl AgentCockpitApp {
                         provider: &'static str,
                         is_free: bool,
                         remaining_pct: Option<i32>,
+                        efforts: Vec<String>,
+                    }
+
+                    fn flatten_task_steps(
+                        nodes: &[orchestrator_core::TaskNode],
+                        out: &mut Vec<TaskStepSnap>,
+                    ) {
+                        for n in nodes {
+                            if out.len() >= 12 {
+                                return;
+                            }
+                            if n.children.is_empty() {
+                                let status = match n.status {
+                                    orchestrator_core::TaskStatus::Completed => "completed",
+                                    orchestrator_core::TaskStatus::InProgress => "in_progress",
+                                    orchestrator_core::TaskStatus::Blocked => "blocked",
+                                    orchestrator_core::TaskStatus::Reopened => "reopened",
+                                    orchestrator_core::TaskStatus::Pending => "pending",
+                                };
+                                out.push(TaskStepSnap {
+                                    title: clip_chars(&n.title, 100),
+                                    status,
+                                });
+                            } else {
+                                flatten_task_steps(&n.children, out);
+                            }
+                        }
                     }
 
                     self.remote_snapshot_fp = Some((fp, now));
@@ -578,11 +703,13 @@ impl AgentCockpitApp {
                         .enumerate()
                         .filter(|(i, t)| *i < 30 || t.is_assistant_bot || Some(t.id) == active)
                         .map(|(_, thread)| {
+                            let is_active_thread = Some(thread.id) == active;
+                            let text_limit = if is_active_thread { 8_000 } else { 4_500 };
                             let turns = thread
                                 .turns
                                 .iter()
                                 .rev()
-                                .take(if Some(thread.id) == active { 16 } else { 3 })
+                                .take(if is_active_thread { 16 } else { 3 })
                                 .collect::<Vec<_>>()
                                 .into_iter()
                                 .rev()
@@ -590,9 +717,71 @@ impl AgentCockpitApp {
                                     let modified_files = turn
                                         .modified_files
                                         .iter()
-                                        .take(12)
-                                        .map(|mf| (short_file_label(&mf.path), mf.path.clone()))
+                                        .take(16)
+                                        .map(|mf| {
+                                            let summary = mf
+                                                .snippet
+                                                .as_deref()
+                                                .map(str::trim)
+                                                .filter(|s| !s.is_empty())
+                                                .map(|s| {
+                                                    let first = s
+                                                        .lines()
+                                                        .map(str::trim)
+                                                        .find(|l| !l.is_empty())
+                                                        .unwrap_or(s);
+                                                    clip_chars(first, 150)
+                                                });
+                                            (short_file_label(&mf.path), mf.path.clone(), summary)
+                                        })
                                         .collect();
+                                    let analyzed_files = turn
+                                        .analyzed_files
+                                        .iter()
+                                        .take(16)
+                                        .map(|p| (short_file_label(p), p.clone()))
+                                        .collect();
+                                    let mut att_paths: Vec<String> = Vec::new();
+                                    let mut attachment_files: Vec<AttachmentFileSnap> = Vec::new();
+                                    for att in turn.attachments.iter().take(8) {
+                                        let p = att.path.to_string_lossy().to_string();
+                                        if !p.is_empty() {
+                                            if !att_paths.contains(&p) {
+                                                att_paths.push(p.clone());
+                                            }
+                                            attachment_files.push(AttachmentFileSnap {
+                                                name: if att.name.trim().is_empty() {
+                                                    short_file_label(&p)
+                                                } else {
+                                                    att.name.clone()
+                                                },
+                                                path: p,
+                                                is_image: att.is_image,
+                                                size_bytes: att.size_bytes,
+                                            });
+                                        }
+                                    }
+                                    for img in turn.cached_image_paths.iter().take(6) {
+                                        let p = img.to_string_lossy().to_string();
+                                        if !p.is_empty() && !att_paths.contains(&p) && att_paths.len() < 10 {
+                                            att_paths.push(p);
+                                        }
+                                    }
+                                    let task_plan = turn
+                                        .task_plan
+                                        .as_ref()
+                                        .filter(|p| !p.is_empty())
+                                        .map(|p| {
+                                            let (done, total) = p.leaf_counts();
+                                            let mut steps = Vec::new();
+                                            flatten_task_steps(&p.tasks, &mut steps);
+                                            TaskPlanSnap {
+                                                title: p.title.as_deref().map(|t| clip_chars(t, 90)),
+                                                done,
+                                                total,
+                                                steps,
+                                            }
+                                        });
                                     let subagents = self
                                         .turn_run_ids
                                         .get(&turn.id)
@@ -626,6 +815,9 @@ impl AgentCockpitApp {
                                                 .collect::<Vec<_>>()
                                         })
                                         .unwrap_or_default();
+                                    let thinking_clean = turn.thinking_text.trim();
+                                    let thinking = (!thinking_clean.is_empty())
+                                        .then(|| clip_chars(thinking_clean, 2_400));
                                     TurnSnap {
                                         id: turn.id,
                                         user: turn.is_user,
@@ -635,25 +827,49 @@ impl AgentCockpitApp {
                                             } else {
                                                 &turn.markdown_text
                                             },
-                                            4500,
+                                            text_limit,
                                         ),
+                                        thinking,
                                         model: turn.model_label.clone(),
                                         status: turn.status_reason.clone(),
                                         error: turn.error_text.clone(),
-                                        steps: turn.tools.len(),
+                                        steps: turn
+                                            .tools
+                                            .iter()
+                                            .filter(|(name, _)| name != STEER_TOOL_KEY)
+                                            .count(),
                                         activity: turn
                                             .tools
                                             .iter()
                                             .rev()
                                             .filter(|(name, _)| name != STEER_TOOL_KEY)
                                             .take(12)
-                                            .map(|(name, _)| clip_chars(name, 70))
+                                            .map(|(name, detail)| {
+                                                let d = detail.trim();
+                                                if d.is_empty() {
+                                                    clip_chars(name, 70)
+                                                } else {
+                                                    let first = d.lines().next().unwrap_or(d).trim();
+                                                    format!(
+                                                        "{} · {}",
+                                                        clip_chars(name, 36),
+                                                        clip_chars(first, 64)
+                                                    )
+                                                }
+                                            })
                                             .collect::<Vec<_>>()
                                             .into_iter()
                                             .rev()
                                             .collect(),
                                         tokens: turn.usage.total(),
+                                        usage_input: turn.usage.input,
+                                        usage_output: turn.usage.output,
+                                        usage_cache: turn.usage.cache,
+                                        attachments: att_paths,
+                                        attachment_files,
+                                        analyzed_files,
                                         modified_files,
+                                        task_plan,
                                         subagents,
                                     }
                                 })
@@ -674,13 +890,48 @@ impl AgentCockpitApp {
                                 });
                             let queued = thread.queued_prompts.len()
                                 + pending.get(&thread.id).copied().unwrap_or_default();
+                            let sel = thread.model_selection.as_ref();
+                            let model_auto = sel
+                                .map(routing::auto_enabled)
+                                .unwrap_or_else(|| self.auto_mode && self.coordinator_mode);
+                            let resolved_m = self.thread_model(thread.id);
+                            let model_id = if model_auto || resolved_m.id.trim().is_empty() {
+                                None
+                            } else {
+                                Some(resolved_m.id.clone())
+                            };
+                            let model_label = if model_auto {
+                                thread.last_model_label.clone()
+                            } else if !resolved_m.label.trim().is_empty() {
+                                resolved_m.label.clone()
+                            } else {
+                                thread.last_model_label.clone()
+                            };
+                            let effort = routing::thread_effort(thread)
+                                .or_else(|| is_active_thread.then(|| self.effort_choice).flatten())
+                                .unwrap_or("auto")
+                                .to_string();
+                            let profile = match thread.permission_profile {
+                                PermissionProfile::AcceptEdits => "AcceptEdits",
+                                PermissionProfile::FullAutoBypass => "FullAutoBypass",
+                                PermissionProfile::SafeReadOnly => "SafeReadOnly",
+                            };
                             ThreadSnap {
                                 id: thread.id,
                                 title: thread.title.clone(),
                                 assistant,
                                 pinned: thread.pinned,
                                 working_dir: thread.working_dir.clone(),
-                                model: thread.last_model_label.clone(),
+                                model: if !model_label.is_empty() {
+                                    model_label.clone()
+                                } else {
+                                    thread.last_model_label.clone()
+                                },
+                                model_id,
+                                model_label,
+                                model_auto,
+                                effort,
+                                profile,
                                 running: thread.is_running(),
                                 needs_attention: thread.needs_attention.clone(),
                                 queued,
@@ -733,6 +984,7 @@ impl AgentCockpitApp {
                                 provider,
                                 is_free,
                                 remaining_pct: rem.map(|r| r.round() as i32),
+                                efforts: m.efforts.clone(),
                             }
                         })
                         .collect();
@@ -778,6 +1030,20 @@ impl AgentCockpitApp {
                                             let mods: Vec<_> = turn
                                                 .modified_files
                                                 .into_iter()
+                                                .map(|(name, path, summary)| {
+                                                    let mut obj = serde_json::json!({
+                                                        "name": name,
+                                                        "path": path,
+                                                    });
+                                                    if let Some(s) = summary {
+                                                        obj["summary"] = serde_json::json!(s);
+                                                    }
+                                                    obj
+                                                })
+                                                .collect();
+                                            let analyzed: Vec<_> = turn
+                                                .analyzed_files
+                                                .into_iter()
                                                 .map(|(name, path)| {
                                                     serde_json::json!({
                                                         "name": name,
@@ -785,6 +1051,36 @@ impl AgentCockpitApp {
                                                     })
                                                 })
                                                 .collect();
+                                            let att_files: Vec<_> = turn
+                                                .attachment_files
+                                                .into_iter()
+                                                .map(|af| {
+                                                    serde_json::json!({
+                                                        "name": af.name,
+                                                        "path": af.path,
+                                                        "is_image": af.is_image,
+                                                        "size_bytes": af.size_bytes,
+                                                    })
+                                                })
+                                                .collect();
+                                            let plan_json = turn.task_plan.map(|tp| {
+                                                let steps: Vec<_> = tp
+                                                    .steps
+                                                    .into_iter()
+                                                    .map(|s| {
+                                                        serde_json::json!({
+                                                            "title": s.title,
+                                                            "status": s.status,
+                                                        })
+                                                    })
+                                                    .collect();
+                                                serde_json::json!({
+                                                    "title": tp.title,
+                                                    "done": tp.done,
+                                                    "total": tp.total,
+                                                    "steps": steps,
+                                                })
+                                            });
                                             let turn_subs: Vec<_> = turn
                                                 .subagents
                                                 .into_iter()
@@ -800,20 +1096,31 @@ impl AgentCockpitApp {
                                                 "id": turn.id,
                                                 "user": turn.user,
                                                 "text": turn.text,
+                                                "thinking": turn.thinking,
                                                 "model": turn.model,
                                                 "status": turn.status,
                                                 "error": turn.error,
                                                 "steps": turn.steps,
-                                                // Expose tool identities only. Raw CLI data stays on the host.
+                                                // Expose compact tool summaries only. Raw CLI output stays on host.
                                                 "activity": turn.activity,
                                                 "tokens": turn.tokens,
+                                                "usage": {
+                                                    "input": turn.usage_input,
+                                                    "output": turn.usage_output,
+                                                    "cache": turn.usage_cache,
+                                                    "total": turn.tokens,
+                                                },
+                                                "attachments": turn.attachments,
+                                                "attachment_files": att_files,
+                                                "analyzed_files": analyzed,
                                                 "modified_files": mods,
+                                                "task_plan": plan_json,
                                                 "subagents": turn_subs,
                                             })
                                         })
                                         .collect();
                                     let assistant = thread.assistant;
-                                    // Extra keys are additive so older Android builds keep working seamlessly.
+                                    // Extra keys are additive so older mobile builds keep working seamlessly.
                                     serde_json::json!({
                                         "id": thread.id,
                                         "title": thread.title,
@@ -832,6 +1139,11 @@ impl AgentCockpitApp {
                                         "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
                                         "project_path": thread.working_dir.display().to_string(),
                                         "model": thread.model,
+                                        "model_id": thread.model_id,
+                                        "model_label": thread.model_label,
+                                        "model_auto": thread.model_auto,
+                                        "effort": thread.effort,
+                                        "profile": thread.profile,
                                         "running": thread.running,
                                         "needs_attention": thread.needs_attention,
                                         "queued": thread.queued,
@@ -860,6 +1172,7 @@ impl AgentCockpitApp {
                                         "free": m.is_free,
                                         "connected": true,
                                         "remaining_pct": m.remaining_pct,
+                                        "efforts": m.efforts,
                                     })
                                 })
                                 .collect();
@@ -904,16 +1217,27 @@ impl AgentCockpitApp {
                 }
             }
         }
+    }
+
+    /// Procesa primero las acciones entrantes del teléfono/remoto y luego publica el snapshot actualizado
+    /// para despertar de inmediato a los clientes en long-poll (`GET /v1/state?wait=...`).
+    pub(in crate::app) fn tick_remote_server(&mut self, cx: &mut Context<Self>) {
+        use orchestrator_runtime::remote_server::Action;
+        let Some(remote) = self.remote.clone() else { return; };
+        self.ensure_remote_action_wakeup(cx);
+        let mut handled_any = false;
         let mut deferred: HashSet<_> = self.threads.iter().filter(|thread| thread.should_enqueue_message()).map(|thread| thread.id).collect();
         for _ in 0..8 {
             let Some(action) = remote.next(&deferred) else { break; };
             match action {
                 Action::Assistant { request, respond, .. } => {
+                    handled_any = true;
                     if !respond.is_closed() {
                         let _ = respond.send(self.mobile_assistant(request, cx));
                     }
                 }
                 Action::Steer { thread, text } => {
+                    handled_any = true;
                     self.push_steer_chat_bubble(thread, text.clone(), Vec::new(), true, cx);
                     if self.active_thread == Some(thread) {
                         self.prompt_opt_notice = Some(crate::i18n::format_text!(
@@ -925,10 +1249,69 @@ impl AgentCockpitApp {
                     }
                 }
                 Action::Stop(id) => {
+                    handled_any = true;
                     if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
                         thread.queue_paused = true;
                         if let Some(run) = thread.active_run_id { self.orchestrator.stop_agent(run); }
                         self.save_workspace_snapshot();
+                    }
+                }
+                Action::ThreadConfig { thread: tid, model, effort, profile } => {
+                    handled_any = true;
+                    if let Some(ix) = self.threads.iter().position(|t| t.id == tid && !t.is_trashed()) {
+                        let old = self.threads[ix].model_selection.clone();
+                        let requested = model
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let is_auto_req = requested.is_some_and(|s| s.eq_ignore_ascii_case("auto"));
+                        let matched_model = requested
+                            .filter(|_| !is_auto_req)
+                            .and_then(|wanted| {
+                                self.available_models().into_iter().find(|m| {
+                                    m.id.eq_ignore_ascii_case(wanted)
+                                        || m.label.eq_ignore_ascii_case(wanted)
+                                })
+                            });
+                        let fallback_model = self.thread_model(tid);
+                        let chosen = matched_model.clone().unwrap_or(fallback_model);
+                        let automatic = if is_auto_req {
+                            true
+                        } else if matched_model.is_some() {
+                            false
+                        } else {
+                            old.as_ref().is_some_and(routing::auto_enabled)
+                        };
+                        let coordinator = if automatic {
+                            true
+                        } else {
+                            old.as_ref().map(|p| p.coordinator).unwrap_or(self.coordinator_mode)
+                        };
+                        let next_effort = match effort.as_deref() {
+                            Some(raw) if raw.eq_ignore_ascii_case("auto") => None,
+                            Some(raw) => saved_effort(Some(raw)).map(str::to_owned),
+                            None => old.as_ref().and_then(|p| p.effort.clone()),
+                        };
+                        let pin = SavedModelSelection {
+                            kind: chosen.kind,
+                            id: chosen.id.clone(),
+                            label: chosen.label.clone(),
+                            automatic,
+                            coordinator,
+                            effort: next_effort,
+                            speed_tier: old.as_ref().and_then(|p| p.speed_tier.clone()),
+                        };
+                        routing::apply_thread_selection(&mut self.threads[ix], pin.clone());
+                        if !pin.automatic && !pin.label.is_empty() {
+                            self.threads[ix].last_kind = pin.kind;
+                            self.threads[ix].last_model_label = pin.label.clone();
+                        }
+                        if let Some(prof) = profile {
+                            self.threads[ix].permission_profile = prof;
+                        }
+                        self.save_workspace_snapshot();
+                        self.remote_snapshot_fp = None;
+                        cx.notify();
                     }
                 }
                 Action::Prompt(prompt) => {
@@ -1034,14 +1417,23 @@ impl AgentCockpitApp {
                             effort: if automatic { req_effort } else { effort }.map(str::to_owned),
                             speed_tier: target.model_selection.as_ref().and_then(|m| m.speed_tier.clone()),
                         });
+                        if let Some(prof) = prompt.profile {
+                            target.permission_profile = prof;
+                        }
                     }
                     self.dispatch_turn_in_thread(Some(prompt.thread), format!("{marker}\n{}", prompt.text), model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);
                     deferred.insert(prompt.thread);
                     self.remote_profile = None;
+                    handled_any = true;
                     let _ = remote.acknowledge(prompt.id);
                 }
             }
         }
+        if handled_any {
+            self.remote_snapshot_fp = None;
+            cx.notify();
+        }
+        self.publish_remote_snapshot_if_due(cx);
     }
 
     /// Folders a remote peer may target: open projects plus folders that have chats.

@@ -260,7 +260,7 @@ fn extract_symbol_name_from_line(line: &str) -> Option<String> {
     None
 }
 
-fn dirty_workspace_paths(root: &Path) -> Vec<String> {
+pub(super) fn dirty_workspace_paths(root: &Path) -> Vec<String> {
     let status = git_short_output(root, &["status", "--porcelain"]).unwrap_or_default();
     status
         .lines()
@@ -277,7 +277,7 @@ fn dirty_workspace_paths(root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]) -> String {
+pub(super) fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]) -> String {
     let head = git_short_output(root, &["rev-parse", "HEAD"]).unwrap_or_else(|| "nogit".into());
     let mut fp = String::new();
     for rel in dirty_files {
@@ -316,9 +316,8 @@ pub(super) fn git_short_output(root: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Resuelve la ruta del caché del repomap en Windows, macOS y Linux.
-fn repomap_cache_path(root: &Path) -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
+pub(super) fn user_cache_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| {
             if cfg!(target_os = "macos") {
@@ -328,7 +327,12 @@ fn repomap_cache_path(root: &Path) -> Option<PathBuf> {
                     .map(PathBuf::from)
                     .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
             }
-        })?;
+        })
+        .map(|base| base.join("agent-orchestrator"))
+}
+
+/// Resuelve la ruta del caché del repomap en Windows, macOS y Linux.
+fn repomap_cache_path(root: &Path) -> Option<PathBuf> {
     let hash = fnv1a64(root.to_string_lossy().as_bytes());
-    Some(base.join("agent-orchestrator").join(format!("repomap_{hash:016x}.txt")))
+    Some(user_cache_root()?.join(format!("repomap_{hash:016x}.txt")))
 }

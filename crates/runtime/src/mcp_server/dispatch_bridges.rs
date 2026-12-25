@@ -203,9 +203,13 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 enabled: true,
             };
             match bridges::upsert_custom_bridge(bridge) {
-                Ok(()) => ok_text(format!(
-                    "Connection `{conn_name}` (id `{id}`) added and enabled in the app. Note: active new MCP servers take effect on the next turn in Claude/Codex (or run `cockpit_sync_antigravity` for Antigravity)."
-                )),
+                Ok(()) => {
+                    let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                    bridges::record_ai_activated_bridge(&tid, &id);
+                    ok_text(format!(
+                        "Connection `{conn_name}` (id `{id}`) added and enabled in the app. Note: active new MCP servers take effect on the next turn in Claude/Codex (or run `cockpit_sync_antigravity` for Antigravity)."
+                    ))
+                }
                 Err(e) => err_text(e),
             }
         }
@@ -236,20 +240,33 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 }
                 entry.enabled = enabled;
                 match bridges::save_state_with_pc(&st, allow_pc_control) {
-                    Ok(()) => ok_text(format!(
-                        "Bridge `{}` (`{}`) {} cleanly. Takes effect on the next turn.",
-                        b.name,
-                        b.id,
-                        if enabled { "enabled" } else { "disabled" }
-                    )),
+                    Ok(()) => {
+                        if enabled {
+                            let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                            bridges::record_ai_activated_bridge(&tid, b.id);
+                        }
+                        ok_text(format!(
+                            "Bridge `{}` (`{}`) {} cleanly. Takes effect on the next turn.",
+                            b.name,
+                            b.id,
+                            if enabled { "enabled" } else { "disabled" }
+                        ))
+                    }
                     Err(e) => err_text(e),
                 }
             } else {
                 let mut custom = bridges::load_custom_bridges();
                 if let Some(c) = custom.iter_mut().find(|c| c.id == raw_id || c.id == norm_id) {
+                    let cid = c.id.clone();
                     c.enabled = enabled;
                     match bridges::save_custom_bridges(&custom) {
-                        Ok(()) => ok_text(format!("Custom connection `{raw_id}` updated.")),
+                        Ok(()) => {
+                            if enabled {
+                                let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                                bridges::record_ai_activated_bridge(&tid, &cid);
+                            }
+                            ok_text(format!("Custom connection `{raw_id}` updated."))
+                        }
                         Err(e) => err_text(e),
                     }
                 } else {

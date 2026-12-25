@@ -37,13 +37,9 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
         crate::resource_guard::prune_old_jobs(20, 86_400)
     };
 
-    // 5. Limpieza automática de imágenes de chat > 48h y adjuntos huérfanos reutilizando una sola
-    //    carga del workspace (evita deserializar todos los hilos dos veces a T+15s).
-    let attach_dir = dir.join("attachments");
-    let workspace_once = attach_dir
-        .is_dir()
-        .then(|| load_workspace_state_in(&dir))
-        .flatten();
+    // 5. Limpieza automática de imágenes de chat > 48h, adjuntos huérfanos, sesiones huérfanas y
+    //    `cockpit_brain.db` reutilizando una sola carga del workspace (evita deserializar varias veces).
+    let workspace_once = load_workspace_state_in(&dir);
     report.pruned_expired_images = prune_expired_chat_images_with_state(
         &dir,
         crate::attachments::DEFAULT_IMAGE_RETENTION_SECS,
@@ -54,6 +50,9 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let attach_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     report.pruned_attachments =
         prune_unreferenced_attachments_with_state(&dir, attach_max_age, workspace_once.as_ref());
+
+    // 5c. Purgar solo archivos `sessions/<id>.jsonl(.bak)` huérfanos cuyo hilo ya no existe en el índice.
+    let _ = prune_orphaned_session_files(&dir, workspace_once.as_ref());
 
     // 6. Recortar `self-update.log`, `crash.log`, `console-catcher.log` y `usage_events.jsonl`.
     if cap_log_file(&dir.join("self-update.log"), 256 * 1024, 128 * 1024) {
@@ -70,12 +69,17 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     }
 
     // 7. Purgar papelera de sesiones, snapshots de compactación antiguos, updates viejos,
+    //    settings combinatorios AGY >7d, cachés efímeros de perfiles Chrome >50 MB,
     //    delegados antiguos, historial local sobredimensionado e índices corruptos.
     let trash_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     let compact_max_age = if low_disk { 3 * 86_400 } else { 7 * 86_400 };
     let _ = prune_old_files_by_age(&dir.join("compaction-snapshots"), compact_max_age);
     let _ = prune_old_files_by_age(&sessions_trash_dir_in(&dir), trash_max_age);
-    let _ = prune_stale_updates(&dir.join("updates"), crate::updater::CURRENT_VERSION, 60);
+    // Use 5s min age for already-installed/older updates so the T+15s startup cleanup reclaims
+    // freshly applied OTA staging folders immediately instead of losing a 15s-vs-60s race.
+    let _ = prune_stale_updates(&dir.join("updates"), crate::updater::CURRENT_VERSION, 5);
+    let _ = prune_stale_agy_settings(&dir, 7 * 86_400);
+    let _ = prune_browser_profile_caches(&dir, 50 * 1024 * 1024);
     let _ = prune_old_files_keeping_newest(&dir.join("bg_delegates"), 7 * 86_400, 64);
     let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 128 * 1024 * 1024, 30 * 86_400);
     // Retirar `workspace_state.json` heredado (>7d) si SQLite WAL e índice JSON ya existen.
@@ -98,11 +102,18 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let _ = prune_old_files_by_age(&bdir.join("sessions-corrupt"), trash_max_age);
     let _ = prune_old_files_by_age(&bdir.join("sessions-shrink"), trash_max_age);
 
-    // 8. Limpiar copias antiguas `bin/cockpit-{mcp,shim}.{old,staging}.*` (> 60s) que no estén en uso.
+    // 8. Limpiar copias antiguas `bin/cockpit-{mcp,exec,shim}.{old,staging}.*` (> 60s) que no estén en uso.
     let _ = prune_stale_mcp_backups(&dir.join("bin"), 60);
 
-    // 9. Compactar WAL y páginas libres de `workspace.db` para minimizar disco y RAM.
+    // 9. Compactar WAL y páginas libres de `workspace.db` y `cockpit_brain.db`.
     super::sqlite_store::compact_workspace_db_in(&dir);
+    let active_thread_ids = workspace_once.as_ref().map(|ws| {
+        ws.threads
+            .iter()
+            .map(|t| t.id.clone())
+            .collect::<std::collections::HashSet<String>>()
+    });
+    crate::memory_db::compact_brain_db_in(&dir, active_thread_ids.as_ref());
 
     report
 }
@@ -172,6 +183,8 @@ fn prune_stale_mcp_backups(bin_dir: &Path, max_age_secs: u64) -> usize {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let is_stale_backup = name.starts_with("cockpit-mcp.old.")
             || name.starts_with("cockpit-mcp.staging.")
+            || name.starts_with("cockpit-exec.old.")
+            || name.starts_with("cockpit-exec.staging.")
             || name.starts_with("cockpit-shim.old.")
             || name.starts_with("cockpit-shim.staging.");
         if !is_stale_backup {
@@ -640,4 +653,172 @@ mod tests {
         assert!(!bin.join("cockpit-mcp.old.7860.1798.exe").exists());
         assert!(!bin.join("cockpit-shim.old.42.100.exe").exists());
     }
+
+    #[test]
+    fn prune_stale_agy_settings_and_browser_caches_preserve_cookies_and_active_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale_agy = dir.path().join("agy-bridges-blender_cockpit.json");
+        let keep_json = dir.path().join("workspace_index.json");
+        std::fs::write(&stale_agy, "{}").unwrap();
+        std::fs::write(&keep_json, "{}").unwrap();
+
+        let prof = dir.path().join("browser-profile");
+        let cache = prof.join("Default").join("Cache");
+        let cookies = prof.join("Default").join("Cookies");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("data_0"), vec![0u8; 4096]).unwrap();
+        std::fs::write(&cookies, b"session-cookie").unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert_eq!(prune_stale_agy_settings(dir.path(), 0), 1);
+        assert!(!stale_agy.exists());
+        assert!(keep_json.exists());
+
+        assert!(prune_browser_profile_caches(dir.path(), 1024) >= 1);
+        assert!(!cache.exists(), "ephemeral Cache dir should be pruned above cap");
+        assert!(cookies.exists(), "Cookies must NEVER be deleted");
+    }
+}
+
+/// Prunes combinatorial `agy-bridges-*.json` / `agy-ro-*.json` / `agy-edit-bridges-*.json` /
+/// `lean-agy-*.json` / `coord-agy-*.json` generated in `app_data_dir()` once older than `max_age_secs`.
+fn prune_stale_agy_settings(app_dir: &Path, max_age_secs: u64) -> usize {
+    let Some(cutoff) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(max_age_secs))
+    else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(app_dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let is_agy_cfg = name.ends_with(".json")
+            && (name.starts_with("agy-bridges-")
+                || name.starts_with("agy-ro-")
+                || name.starts_with("agy-edit-bridges-")
+                || name.starts_with("lean-agy-")
+                || name.starts_with("coord-agy-"));
+        if !is_agy_cfg {
+            continue;
+        }
+        if entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < cutoff)
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_dir() {
+                    stack.push(p);
+                } else {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Trims ONLY ephemeral HTTP/GPU/Shader/Code cache subdirs inside Chromium/WebView2 profiles once a
+/// profile exceeds `profile_threshold_bytes`. Never touches Cookies, Login Data, Local Storage, or Preferences.
+fn prune_browser_profile_caches(app_dir: &Path, profile_threshold_bytes: u64) -> usize {
+    const PROFILES: &[&str] = &[
+        "browser-profile",
+        "browser-assistant-profile",
+        "browser-work-profile",
+        "playwright-work-profile",
+    ];
+    const EPHEMERAL_SUBDIRS: &[&str] = &[
+        "Default/Cache",
+        "Default/Code Cache",
+        "Default/GPUCache",
+        "Default/DawnGraphiteCache",
+        "Default/DawnWebGPUCache",
+        "GrShaderCache",
+        "ShaderCache",
+        "GraphiteDawnCache",
+        "EBWebView/Default/Cache",
+        "EBWebView/Default/Code Cache",
+        "EBWebView/Default/GPUCache",
+        "EBWebView/GrShaderCache",
+        "EBWebView/ShaderCache",
+    ];
+    let mut removed = 0usize;
+    for prof in PROFILES {
+        let root = app_dir.join(prof);
+        if !root.is_dir() || dir_size_bytes(&root) <= profile_threshold_bytes {
+            continue;
+        }
+        for rel in EPHEMERAL_SUBDIRS {
+            let target = root.join(rel);
+            if target.is_dir() && std::fs::remove_dir_all(&target).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Removes ONLY orphaned `sessions/<id>.jsonl` / `.jsonl.bak` files whose thread ID is no longer
+/// present in the loaded workspace state (active threads always keep their `.jsonl` + `.jsonl.bak`).
+fn prune_orphaned_session_files(
+    app_dir: &Path,
+    workspace: Option<&super::types::SavedWorkspaceState>,
+) -> usize {
+    let Some(ws) = workspace else {
+        return 0;
+    };
+    if ws.threads.is_empty() {
+        return 0;
+    }
+    let live_ids: std::collections::HashSet<&str> =
+        ws.threads.iter().map(|t| t.id.as_str()).collect();
+    let sdir = sessions_dir_in(app_dir);
+    let Some(cutoff) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(24 * 3600))
+    else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(&sdir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let tid = name
+            .strip_suffix(".jsonl.bak")
+            .or_else(|| name.strip_suffix(".jsonl"));
+        let Some(tid) = tid else {
+            continue;
+        };
+        if live_ids.contains(tid) {
+            continue;
+        }
+        if entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < cutoff)
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }

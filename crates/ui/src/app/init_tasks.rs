@@ -91,7 +91,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 .await;
             let cleanup_rep = cx
                 .background_executor()
-                .spawn(async { orchestrator_runtime::workspace_state::cleanup_app_data() })
+                .spawn(async {
+                    orchestrator_runtime::bridges::self_heal_helper_binaries();
+                    orchestrator_runtime::workspace_state::cleanup_app_data()
+                })
                 .await;
             if cleanup_rep.pruned_expired_images > 0 {
                 let _ = weak_self.update(cx, |this, cx| {

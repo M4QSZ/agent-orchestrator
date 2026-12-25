@@ -61,13 +61,29 @@ fn split_simple_shell_command(cmd: &str) -> Option<Vec<String>> {
     (!tokens.is_empty()).then_some(tokens)
 }
 
-/// Reescribe un comando Bash simple y ruidoso para pasar por `orchestrator-ui --filter-exec`.
+/// Reescribe un comando Bash simple (o `cd <dir> && <cmd>` / `<cmd> 2>&1`) para pasar por `cockpit --filter-exec`.
 pub fn rewrite_bash_command_for_filter(cmd: &str, exe_path: &str) -> Option<String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() || trimmed.contains("--filter-exec") {
         return None;
     }
-    let tokens = split_simple_shell_command(trimmed)?;
+    // Support common safe `cd <dir> && <cmd>` prefix and trailing `2>&1` redirection.
+    let (prefix_cd, core_with_redir) = if let Some((left, right)) = trimmed.split_once("&&") {
+        let left_t = left.trim();
+        let left_toks = split_simple_shell_command(left_t)?;
+        if left_toks.first().map(String::as_str) != Some("cd") || left_toks.len() != 2 {
+            return None;
+        }
+        (Some(left_t), right.trim())
+    } else {
+        (None, trimmed)
+    };
+    let (core_cmd, suffix_redir) = if let Some(stripped) = core_with_redir.strip_suffix("2>&1") {
+        (stripped.trim_end(), " 2>&1")
+    } else {
+        (core_with_redir, "")
+    };
+    let tokens = split_simple_shell_command(core_cmd)?;
     let (prog, rest) = tokens.split_first()?;
     if prog.contains('=')
         || prog.to_ascii_lowercase().contains("orchestrator-ui")
@@ -77,7 +93,11 @@ pub fn rewrite_bash_command_for_filter(cmd: &str, exe_path: &str) -> Option<Stri
         return None;
     }
     let exe_slash = exe_path.replace('\\', "/");
-    Some(format!("\"{exe_slash}\" --filter-exec {trimmed}"))
+    let wrapped = format!("\"{exe_slash}\" --filter-exec {core_cmd}{suffix_redir}");
+    Some(match prefix_cd {
+        Some(cd_part) => format!("{cd_part} && {wrapped}"),
+        None => wrapped,
+    })
 }
 
 /// Procesa el JSON de entrada `PreToolUse` de Claude Code y devuelve `updatedInput` si aplica.

@@ -236,9 +236,12 @@ pub(in crate::app) fn extract_trigger_at_cursor(
         })
         .unwrap_or(0);
     let token = &before[token_start..end];
-    token
-        .strip_prefix(symbol)
-        .map(|query| (token_start, end, query.to_string()))
+    let query = token.strip_prefix(symbol)?;
+    // Ignore filesystem paths like `/usr/bin/python` when looking for `/` slash commands.
+    if symbol == '/' && query.contains('/') {
+        return None;
+    }
+    Some((token_start, end, query.to_string()))
 }
 
 pub(in crate::app) fn is_usage_failure(msg: &str) -> bool {

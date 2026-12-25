@@ -13,6 +13,52 @@ fn user(text: &str) -> HistoryTurn<'_> {
 }
 
 #[test]
+fn capsule_and_draft_deduplicate_repeated_requests_and_transient_errors() {
+    let long_pad = "detalle ".repeat(400);
+    let history = [
+        user("Objetivo inicial del chat"),
+        HistoryTurn {
+            user: false,
+            text: &long_pad,
+            error: Some("Rate limit 429 exceeded"),
+            edited_file: None,
+        },
+        user("Sigue mejorando la escultura"),
+        HistoryTurn {
+            user: false,
+            text: "falló 1",
+            error: Some("invalid model selection"),
+            edited_file: None,
+        },
+        user("Sigue mejorando la escultura"),
+        HistoryTurn {
+            user: false,
+            text: "falló 2",
+            error: Some("invalid model selection"),
+            edited_file: None,
+        },
+    ];
+    let cap = build(&history, 0, "continúa");
+    assert_eq!(
+        cap.text.matches("Sigue mejorando la escultura").count(),
+        1,
+        "duplicate Pedido reciente leaked: {}",
+        cap.text
+    );
+    assert_eq!(
+        cap.text.matches("invalid model selection").count(),
+        1,
+        "duplicate Error reciente leaked: {}",
+        cap.text
+    );
+    assert!(
+        !cap.text.contains("Rate limit 429"),
+        "transient error leaked: {}",
+        cap.text
+    );
+}
+
+#[test]
 fn warm_sessions_send_only_unsynced_turns() {
     let history = [
         user("Objetivo privado anterior"),

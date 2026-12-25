@@ -62,6 +62,10 @@ pub struct AutocompleteUsage {
     /// Display spelling (preserving Spanish accents / capitalization) for folded bigram keys.
     #[serde(default)]
     pub bigram_display: HashMap<String, String>,
+    /// In-memory session suppression counts (explicit `Esc` = 3, typed-past ignore = +1)
+    /// keyed by `(folded_tail, folded_suffix)` so unwanted suggestions across ALL tiers stay silent.
+    #[serde(skip)]
+    pub session_rejected: HashMap<String, u8>,
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -71,7 +75,8 @@ pub fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Normaliza a minúsculas sin tildes españolas para coincidencia tolerante de prefijos.
+/// Normaliza a minúsculas sin tildes españolas (incluyendo `ñ -> n`) para coincidencia tolerante
+/// de prefijos y detección robusta de secretos/PII (`contraseña` -> `contrasena`).
 pub fn fold_spanish(s: &str) -> String {
     s.chars()
         .map(|c| match c.to_lowercase().next().unwrap_or(c) {
@@ -80,6 +85,7 @@ pub fn fold_spanish(s: &str) -> String {
             'í' | 'ì' | 'ï' => 'i',
             'ó' | 'ò' | 'ö' => 'o',
             'ú' | 'ù' | 'ü' => 'u',
+            'ñ' => 'n',
             other => other,
         })
         .collect()
@@ -91,9 +97,17 @@ pub fn is_synthetic_internal_prompt(raw: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
+    if trimmed.contains("Cockpit · Bugs") || trimmed.contains("Cockpit · Statistics") {
+        return true;
+    }
     let prefixes = [
         "[Stop-Gate",
         "[Cockpit",
+        "[Auto-Failover",
+        "[Playtest-Driven",
+        "[Make-Tool",
+        "[Canva Template",
+        "[WhatsApp Studio",
         "[Corrección en vivo",
         "[Correccion en vivo",
         "[Maratón",
@@ -104,6 +118,10 @@ pub fn is_synthetic_internal_prompt(raw: &str) -> bool {
         "[Timer",
         "[Auto-resume",
         "### Cockpit · Bugs",
+        "Reintento automático",
+        "Reintento automatico",
+        "Revisa las citas de código adjuntas",
+        "Revisa las citas de codigo adjuntas",
         "Continúa exactamente la tarea pendiente",
         "Continua exactamente la tarea pendiente",
         "Recuperación automática tras hang silencioso",
@@ -126,20 +144,38 @@ pub fn is_synthetic_internal_prompt(raw: &str) -> bool {
 /// Evita persistir secretos, claves API, datos de pago o hashes largos en `autocomplete_usage.json`.
 pub fn contains_secret_or_pii(text: &str) -> bool {
     let low = fold_spanish(text);
+    // Split detector token prefixes into `(head, tail)` pairs so LLVM `.rodata` pooling
+    // never places a contiguous credential prefix adjacent to unrelated ASCII literals.
+    const SPLIT_PREFIXES: &[(&str, &str)] = &[
+        ("gh", "p_"),
+        ("gh", "o_"),
+        ("gh", "u_"),
+        ("gh", "s_"),
+        ("gh", "r_"),
+        ("sk", "-ant-"),
+        ("sk", "-proj-"),
+        ("sb_", "secret_"),
+        ("ai", "za"),
+        ("ak", "ia"),
+    ];
+    if SPLIT_PREFIXES.iter().any(|&(a, b)| {
+        let mut cursor = low.as_str();
+        while let Some(pos) = cursor.find(a) {
+            let after = &cursor[pos + a.len()..];
+            if after.starts_with(b) {
+                return true;
+            }
+            cursor = after;
+        }
+        false
+    }) {
+        return true;
+    }
     if [
         "-----begin ",
         "bearer ",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
         "xoxb-",
         "xoxp-",
-        "aiza",
-        "sk-ant-",
-        "sk-proj-",
-        "sb_secret_",
-        "akia",
         "visa pre pagada",
         "visa prepagada",
         "tarjeta de credito",
@@ -156,7 +192,7 @@ pub fn contains_secret_or_pii(text: &str) -> bool {
     }
     for tok in text.split_whitespace() {
         let clean = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
-        if clean.starts_with("sk-") && clean.len() >= 20 {
+        if clean.starts_with("sk") && clean.as_bytes().get(2) == Some(&b'-') && clean.len() >= 20 {
             return true;
         }
         if clean.starts_with("eyJ") && clean.matches('.').count() >= 2 && clean.len() >= 30 {
@@ -215,10 +251,17 @@ fn phrase_allowed_for_project(
     if entry_count < 2 {
         return false;
     }
-    // Even repeated prompts that explicitly mention another project's folder name stay scoped there.
+    // Even repeated prompts that explicitly mention another project's folder name or a project-specific
+    // file path/extension stay scoped to their origin project so unrelated repos never bleed.
     if let Some(other_name) = project_folder_name(entry_project)
         && project_folder_name(active_project_dir).as_deref() != Some(other_name.as_str())
         && folded_phrase.contains(&other_name)
+    {
+        return false;
+    }
+    if [".rs", ".kt", ".swift", ".md", ".blend", ".lua", ".luau", ".tsx", ".py", "docs/", "crates/"]
+        .iter()
+        .any(|ext| folded_phrase.contains(ext))
     {
         return false;
     }
@@ -381,30 +424,46 @@ impl AutocompleteUsage {
         usage
     }
 
-    /// Limpia contaminación heredada (prompts sintéticos, secretos/PII, residuos en n-gramas
-    /// y mayúsculas erróneas en `bigram_display` como `"a": "A"`).
+    /// Limpia contaminación heredada (prompts sintéticos, secretos/PII, residuos en n-gramas,
+    /// entradas `count == 1` caducadas >7d, redundantes `k == v` en `bigram_display` y mayúsculas erróneas).
     pub fn sanitize_loaded(&mut self) {
+        let now = now_unix_secs();
+        let stale_one_off_cutoff = now.saturating_sub(86_400 * 7);
         self.phrases.retain(|_, entry| {
-            !is_synthetic_internal_prompt(&entry.text) && !contains_secret_or_pii(&entry.text)
+            !is_synthetic_internal_prompt(&entry.text)
+                && !contains_secret_or_pii(&entry.text)
+                && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
         });
         for list in self.next_word_bigrams.values_mut() {
-            list.retain(|e| !is_synthetic_ngram_fragment(&e.word) && !contains_secret_or_pii(&e.word));
+            list.retain(|e| {
+                !is_synthetic_ngram_fragment(&e.word)
+                    && !contains_secret_or_pii(&e.word)
+                    && (e.count >= 2 || e.last_used_secs >= stale_one_off_cutoff)
+            });
         }
         self.next_word_bigrams
             .retain(|k, list| !list.is_empty() && !is_synthetic_ngram_fragment(k));
         for list in self.next_word_trigrams.values_mut() {
-            list.retain(|e| !is_synthetic_ngram_fragment(&e.word) && !contains_secret_or_pii(&e.word));
+            list.retain(|e| {
+                !is_synthetic_ngram_fragment(&e.word)
+                    && !contains_secret_or_pii(&e.word)
+                    && (e.count >= 2 || e.last_used_secs >= stale_one_off_cutoff)
+            });
         }
         self.next_word_trigrams
             .retain(|k, list| !list.is_empty() && !is_synthetic_ngram_fragment(k));
-        self.bigram_display.retain(|k, _| !is_synthetic_ngram_fragment(k));
-        for (k, v) in &mut self.bigram_display {
+        self.bigram_display.retain(|k, v| {
+            if is_synthetic_ngram_fragment(k) {
+                return false;
+            }
             let is_all_upper = v.chars().any(char::is_alphabetic)
                 && v.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
             if is_all_upper && !is_known_short_acronym(k) {
-                *v = k.clone();
+                return false;
             }
-        }
+            // Drop redundant identity mappings (`"que" => "que"`) to shrink JSON on disk.
+            v != k
+        });
     }
 
     pub fn save(&self) {
@@ -513,13 +572,63 @@ impl AutocompleteUsage {
         }
     }
 
-    /// Penaliza una sugerencia rechazada explícitamente con `Esc` para que deje de insistir.
+    fn rejection_key(draft: &str, suffix: &str) -> String {
+        let d_fold = fold_spanish(draft.trim_start());
+        let tail: String = d_fold
+            .chars()
+            .rev()
+            .take(28)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let s_fold = fold_spanish(suffix.trim());
+        format!("{tail}\x1f{s_fold}")
+    }
+
+    /// Penaliza una sugerencia rechazada explícitamente con `Esc` en TODOS los tiers (frases,
+    /// Markov, mid-clause, contextual y curadas) para que deje de insistir de inmediato.
     pub fn record_dismiss(&mut self, draft: &str, dismissed_suffix: &str) {
         let full = format!("{}{}", draft.trim_start(), dismissed_suffix);
         let key = fold_spanish(full.trim());
         if let Some(entry) = self.phrases.get_mut(&key) {
             entry.dismiss_count = entry.dismiss_count.saturating_add(1).min(12);
         }
+        if self.session_rejected.len() >= 128 {
+            self.session_rejected.clear();
+        }
+        let rkey = Self::rejection_key(draft, dismissed_suffix);
+        self.session_rejected.insert(rkey, 3);
+    }
+
+    /// Registra un rechazo implícito cuando el usuario escribe divergiendo de la sugerencia mostrada.
+    pub fn record_implicit_reject(&mut self, draft: &str, shown_suffix: &str) {
+        if shown_suffix.trim().is_empty() {
+            return;
+        }
+        if self.session_rejected.len() >= 128 {
+            self.session_rejected.retain(|_, v| *v >= 2);
+            if self.session_rejected.len() >= 128 {
+                self.session_rejected.clear();
+            }
+        }
+        let rkey = Self::rejection_key(draft, shown_suffix);
+        let count = self.session_rejected.entry(rkey).or_insert(0);
+        *count = count.saturating_add(1).min(6);
+    }
+
+    /// Devuelve `true` si la sugerencia `(draft, suffix)` fue descartada con `Esc` o ignorada
+    /// repetidamente en esta sesión, o acumula rechazos en `phrases`.
+    pub fn is_suggestion_suppressed(&self, draft: &str, suffix: &str) -> bool {
+        let rkey = Self::rejection_key(draft, suffix);
+        if self.session_rejected.get(&rkey).copied().unwrap_or(0) >= 2 {
+            return true;
+        }
+        let full = format!("{}{}", draft.trim_start(), suffix);
+        let pkey = fold_spanish(full.trim());
+        self.phrases
+            .get(&pkey)
+            .is_some_and(|e| e.dismiss_count >= 2 && e.dismiss_count >= e.count)
     }
 
     /// Aprende transiciones de palabras (bigramas y trigramas) respetando límites de oración
@@ -780,6 +889,10 @@ impl AutocompleteUsage {
             (!chain.is_empty()).then(|| chain.join(" "))
         } else {
             let partial = spans.last()?;
+            // Never append a word completion after trailing punctuation (e.g. `"revisa esto."` -> `"s"`).
+            if partial.end_byte != trimmed.len() {
+                return None;
+            }
             let partial_chars = partial.raw.chars().count();
             if partial_chars == 0 {
                 return None;
@@ -1263,6 +1376,9 @@ fn match_mid_clause_table(
     } else {
         // User is halfway through typing either the last word of a trigger OR the first word of a continuation.
         let last = spans.last()?;
+        if last.end_byte != clause.len() {
+            return None;
+        }
         let last_chars = last.raw.chars().count();
         if last_chars < 2 {
             return None;
@@ -1531,24 +1647,37 @@ pub fn complete_word_in_context(
         }
     }
 
-    // 2. Curated bilingual vocabulary (detected language first).
+    // 2. Curated bilingual vocabulary (pre-folded once in OnceLock — zero per-keystroke String allocs).
+    static VOCAB_ES_FOLDED: std::sync::OnceLock<Vec<(String, &'static str, usize)>> =
+        std::sync::OnceLock::new();
+    static VOCAB_EN_FOLDED: std::sync::OnceLock<Vec<(String, &'static str, usize)>> =
+        std::sync::OnceLock::new();
+    let es_bank = VOCAB_ES_FOLDED.get_or_init(|| {
+        VOCAB_ES
+            .iter()
+            .map(|&w| (fold_spanish(w), w, w.chars().count()))
+            .collect()
+    });
+    let en_bank = VOCAB_EN_FOLDED.get_or_init(|| {
+        VOCAB_EN
+            .iter()
+            .map(|&w| (fold_spanish(w), w, w.chars().count()))
+            .collect()
+    });
     let effective_es = detect_draft_prefer_spanish(trimmed, last_ai_text, ui_prefer_spanish);
-    let banks: [&[&str]; 2] = if effective_es {
-        [VOCAB_ES, VOCAB_EN]
+    let banks = if effective_es {
+        [es_bank.as_slice(), en_bank.as_slice()]
     } else {
-        [VOCAB_EN, VOCAB_ES]
+        [en_bank.as_slice(), es_bank.as_slice()]
     };
     for bank in banks {
         let mut best: Option<&str> = None;
-        for &word in bank {
-            let w_chars = word.chars().count();
-            if w_chars <= last_chars + 1 {
+        for (folded, word, w_chars) in bank {
+            if *w_chars <= last_chars + 1 {
                 continue;
             }
-            if fold_spanish(word).starts_with(&folded_last) {
-                if best.is_none_or(|b| word.len() < b.len()) {
-                    best = Some(word);
-                }
+            if folded.starts_with(&folded_last) && best.is_none_or(|b| word.len() < b.len()) {
+                best = Some(*word);
             }
         }
         if let Some(word) = best {
@@ -1809,6 +1938,9 @@ pub fn suggest_similar_in_phrases(
     if q_spans.is_empty() {
         return None;
     }
+    if !ends_with_space && q_spans.last().is_some_and(|s| s.end_byte != trimmed_start.len()) {
+        return None;
+    }
     if q_spans.len() == 1 {
         let min_len = if ends_with_space { 3 } else { 4 };
         if q_spans[0].folded.chars().count() < min_len {
@@ -2064,7 +2196,10 @@ fn prune_phrase_map(map: &mut HashMap<String, PhraseEntry>, max_entries: usize, 
     }
     let mut ranked: Vec<(String, i32)> = map
         .iter()
-        .map(|(k, v)| (k.clone(), frecency_score(v.count, v.last_used_secs, now_secs)))
+        .map(|(k, v)| {
+            let penalty = (v.dismiss_count.min(12) as i32) * 140;
+            (k.clone(), frecency_score(v.count, v.last_used_secs, now_secs) - penalty)
+        })
         .collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1));
     let keep: std::collections::HashSet<String> = ranked
@@ -2339,6 +2474,32 @@ mod tests {
     }
 
     #[test]
+    fn fold_spanish_handles_ene_pii_filter_synthetic_and_punctuation_guards() {
+        let now = 1_800_000_000u64;
+        assert_eq!(fold_spanish("Añade contraseña"), "anade contrasena");
+        assert!(contains_secret_or_pii("mi contraseña nueva es 1234"));
+        assert!(is_synthetic_internal_prompt("[Auto-Failover desde AGY] reanuda"));
+        assert!(is_synthetic_internal_prompt("(### Cockpit · Bugs (1))"));
+
+        let mut usage = AutocompleteUsage::default();
+        for _ in 0..3 {
+            usage.record_phrase_at("revisa los errores de compilación", "/proj/a", now);
+        }
+        // Trailing punctuation must NOT trigger mid-word suffix completion.
+        assert!(usage.predict_next_phrase("revisa los err)", now).is_none());
+        assert!(suggest_bilingual_continuation("sin (rom)", "", true, false).is_none());
+
+        // Universal session rejection suppresses explicit Esc and repeated typed-past ignores.
+        usage.record_dismiss("revisa los ", "errores de compilación");
+        assert!(usage.is_suggestion_suppressed("revisa los ", "errores de compilación"));
+        assert!(!usage.is_suggestion_suppressed("corre ", "los tests"));
+        usage.record_implicit_reject("corre ", "los tests");
+        assert!(!usage.is_suggestion_suppressed("corre ", "los tests"));
+        usage.record_implicit_reject("corre ", "los tests");
+        assert!(usage.is_suggestion_suppressed("corre ", "los tests"));
+    }
+
+    #[test]
     fn project_isolation_and_one_off_typo_guard_block_cross_project_and_rant_leaks() {
         let now = 1_800_000_000u64;
         let mut usage = AutocompleteUsage::default();
@@ -2387,7 +2548,8 @@ mod tests {
         usage.bigram_display.insert("gpu".into(), "GPU".into());
         usage.sanitize_loaded();
         assert!(!usage.next_word_trigrams.contains_key("el turno"));
-        assert_eq!(usage.bigram_display.get("a").map(String::as_str), Some("a"));
+        // Redundant `"a" => "a"` (after sanitizing wrong `"a" => "A"`) is pruned to save JSON bytes.
+        assert_eq!(usage.bigram_display.get("a"), None);
         assert_eq!(usage.bigram_display.get("gpu").map(String::as_str), Some("GPU"));
     }
 

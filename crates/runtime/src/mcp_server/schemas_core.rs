@@ -166,7 +166,7 @@ pub(crate) fn launch_inventory(pc: bool, read_only: bool, coordinator: bool, fre
     } else {
         "Find operations with cockpit_tool_search(query). If hidden, call cockpit_batch(tool,args | steps:[{tool,args}]).".to_owned()
     };
-    guide.push_str(" Files: fs_tree, fs_search, fs_read_range. Integrations: cockpit_list_connections.");
+    guide.push_str(" Files: fs_tree, fs_search, fs_read_range. Integrations (enable/add any MCP needed): cockpit_list_connections, cockpit_toggle_bridge, cockpit_add_connection.");
     if pc && !read_only {
         guide.push_str(" Desktop: pc_list_windows, pc_launch_app, pc_ui_tree, pc_act. Inspect before acting and verify after.");
         #[cfg(target_os = "macos")]
@@ -245,7 +245,7 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
         let ro = std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
         tools.retain(|tool| match tool["name"].as_str() {
-            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster" | "cockpit_tasks" | "cockpit_use_skill") => true,
+            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "fs_graph" | "cockpit_batch" | "cluster" | "cockpit_tasks" | "cockpit_use_skill") => true,
             Some("fs_patch") => !ro,
             _ => false,
         });
@@ -512,6 +512,25 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                     "max_refs": { "type": "integer", "description": "Default 40, max 120" }
                 },
                 "required": ["symbol"]
+            }
+        }),
+        json!({
+            "name": "fs_graph",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
+            "description": "Zero-cost code dependency graph over real imports + Git co-changes: hubs, shortest path(from,to), or neighbors(file,depth).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["hubs", "path", "neighbors"], "description": "hubs (top central files), path (shortest link from->to), or neighbors (imports/dependents/cochanges)." },
+                    "file": { "type": "string", "description": "Target file/module for action:'neighbors'." },
+                    "from": { "type": "string", "description": "Source file/module for action:'path'." },
+                    "to": { "type": "string", "description": "Destination file/module for action:'path'." },
+                    "path": { "type": "string", "description": "Optional workspace root directory (default current project)." },
+                    "depth": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Hop depth for neighbors (1 or 2, default 1)." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Max rows per section (default 15)." },
+                    "include_cochange": { "type": "boolean", "description": "Include Git co-change peers (default true)." }
+                },
+                "required": ["action"]
             }
         }),
         json!({

@@ -430,7 +430,15 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
     };
 
     let ro_fs_hint = if read_only {
-        " Para archivos usa solo read_file o fs_tree/fs_search/fs_fast_context/fs_read_range de Cockpit. No ejecutes comandos."
+        if crate::mcp_server::is_codemode_active() {
+            if kind == orchestrator_core::AgentKind::Antigravity {
+                " Para archivos usa read_file o call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"fs_fast_context\"|\"fs_read_range\"|\"fs_search\"|\"fs_tree\", args:{...}}). No ejecutes comandos."
+            } else {
+                " Para archivos usa read_file o cockpit_execute(tool:\"fs_fast_context\"|\"fs_read_range\"|\"fs_search\"|\"fs_tree\", args:{...}). No ejecutes comandos."
+            }
+        } else {
+            " Para archivos usa solo read_file o fs_tree/fs_search/fs_fast_context/fs_read_range de Cockpit. No ejecutes comandos."
+        }
     } else {
         ""
     };

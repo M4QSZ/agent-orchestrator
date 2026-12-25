@@ -126,7 +126,11 @@ fn keeps_codex_prompt_separate_from_multiple_images() {
         if let Some(session_id) = resume {
             assert_eq!(args[boundary + 1], session_id);
         }
-        assert!(args.last().unwrap().starts_with("describe las capturas"));
+        assert!(
+            args.last().unwrap().contains("describe las capturas"),
+            "prompt missing user text: {:?}",
+            args.last()
+        );
     }
 }
 
@@ -134,7 +138,10 @@ fn keeps_codex_prompt_separate_from_multiple_images() {
 fn builds_headless_flags_for_claude_codex_and_antigravity() {
     let claude = AgentLaunchSpec::new(AgentKind::ClaudeCode, "fix bug", PathBuf::from("."));
     let (_, _, claude_cmd) = build_headless_invocation(&claude).unwrap();
-    assert!(claude_cmd.starts_with("claude -p fix bug"), "CMD={claude_cmd:?}");
+    assert!(
+        claude_cmd.starts_with("claude -p ") && claude_cmd.contains("fix bug"),
+        "CMD={claude_cmd:?}"
+    );
     assert!(claude_cmd.contains("--output-format stream-json"));
     assert!(claude_cmd.contains("--disable-slash-commands"));
 
@@ -144,7 +151,10 @@ fn builds_headless_flags_for_claude_codex_and_antigravity() {
 
     let mut agy = AgentLaunchSpec::new(AgentKind::Antigravity, "review app", PathBuf::from("."));
     let (_, _, agy_cmd) = build_headless_invocation(&agy).unwrap();
-    assert!(agy_cmd.starts_with("agy -p review app"), "CMD={agy_cmd:?}");
+    assert!(
+        agy_cmd.starts_with("agy -p ") && agy_cmd.contains("review app"),
+        "CMD={agy_cmd:?}"
+    );
     assert!(agy_cmd.contains("--output-format stream-json"));
     assert!(agy_cmd.contains("--disable-slash-commands"));
     assert!(!agy_cmd.contains("--dangerously-skip-permissions"));
@@ -585,10 +595,11 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(scope.iter().any(|arg| arg.contains("cockpit_list_connections.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("cockpit_use_skill.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("fs_search.approval_mode=\"approve\"")));
+    assert!(scope.iter().any(|arg| arg.contains("fs_graph.approval_mode=\"approve\"")));
     assert!(!scope.iter().any(|arg| arg.contains("fs_patch.approval_mode=\"approve\"")));
     assert!(!scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("COCKPIT_COORD_WRITE=\"0\"")));
-    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 38);
+    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 39);
 
     spec.permission_profile = PermissionProfile::AcceptEdits;
     spec.pc_control = true;
@@ -608,9 +619,9 @@ fn approval_only_covers_scoped_coordinator_tools() {
     without_pc.pc_control = false;
     assert!(!codex_bridge_args(&without_pc, &mut servers()).iter()
         .any(|arg| arg.contains("cockpit_suite_releases.approval_mode")));
-    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 69);
+    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 70);
     assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode"))
-        .collect::<std::collections::HashSet<_>>().len(), 69);
+        .collect::<std::collections::HashSet<_>>().len(), 70);
     let mut turbo = spec.clone();
     turbo.permission_profile = PermissionProfile::FullAutoBypass;
     turbo.env.push(("COCKPIT_PIN_MODEL".into(), "gpt-6.3-astra".into()));
@@ -859,7 +870,11 @@ fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
 #[test]
 fn resumed_codex_chats_keep_tool_recovery_guidance() {
     let dir = tempfile::tempdir().unwrap();
-    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "Roblox", dir.path().to_path_buf());
+    let mut spec = AgentLaunchSpec::new(
+        AgentKind::CodexCli,
+        "Roblox desktop window click",
+        dir.path().to_path_buf(),
+    );
     spec.pc_control = true;
     spec.lean_mcp = true;
     spec.permission_profile = PermissionProfile::FullAutoBypass;
@@ -869,6 +884,13 @@ fn resumed_codex_chats_keep_tool_recovery_guidance() {
     {
         assert!(fresh_args.contains(text), "fresh missing {text}");
     }
+    // Non-desktop Codex prompt omits [Computer Use] / [Windows] (~1,007 chars saved).
+    let mut code_only = AgentLaunchSpec::new(AgentKind::CodexCli, "fix typo in main.rs", dir.path().to_path_buf());
+    code_only.pc_control = true;
+    code_only.lean_mcp = true;
+    let code_args = build_headless_invocation(&code_only).unwrap().1.join(" ");
+    assert!(!code_args.contains("[Computer Use]"), "non-desktop Codex prompt should omit [Computer Use]");
+
     spec.resume_id = Some("demo".into());
     let resumed_args = build_headless_invocation(&spec).unwrap().1.join(" ");
     assert!(!resumed_args.contains("[Studio]"));
@@ -908,8 +930,13 @@ fn compact_resumed_prompts_deduplicate_static_blocks_and_emit_parallel_plan() {
     fresh.env.push(("COCKPIT_THREAD_ID".into(), "t-compact".into()));
 
     let fresh_prompt = build_headless_invocation(&fresh).unwrap().1[1].clone();
-    assert!(fresh_prompt.contains("[Suite]"));
+    assert!(!fresh_prompt.contains("[Suite]"), "plain coding task should omit [Suite]: {fresh_prompt}");
     assert!(fresh_prompt.contains("[Progress]") && fresh_prompt.contains("evidence"));
+
+    let mut suite_fresh = fresh.clone();
+    suite_fresh.prompt = "check Cockpit Suite release version".into();
+    let suite_prompt = build_headless_invocation(&suite_fresh).unwrap().1[1].clone();
+    assert!(suite_prompt.contains("[Suite]"));
 
     // Resumed turn for unrelated coding task omits [Suite] and uses compact [Permissions: EDIT].
     let mut resumed = fresh.clone();

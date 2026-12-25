@@ -170,15 +170,15 @@ struct ChatPet: View {
                         pet = PetMotion(x: width * 0.75)
                         var last = ProcessInfo.processInfo.systemUptime
                         while !Task.isCancelled {
-                            do { try await Task.sleep(nanoseconds: 16_666_667) }
+                            let frameNs: UInt64 = ProcessInfo.processInfo.isLowPowerModeEnabled
+                                ? 66_666_667
+                                : 33_333_333
+                            do { try await Task.sleep(nanoseconds: frameNs) }
                             catch { return }
                             let now = ProcessInfo.processInfo.systemUptime
                             step = Int(now * 8) % 4
                             let elapsed = min(now - last, 0.15)
-                            let steps = max(1, Int(ceil(elapsed * 60)))
-                            for _ in 0..<steps {
-                                pet.advance(width, height, CGFloat(elapsed) / CGFloat(steps))
-                            }
+                            pet.advance(width, height, CGFloat(elapsed))
                             last = now
                         }
                     }

@@ -194,6 +194,9 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) cli_epoch_start: [usize; 4],
     pub(in crate::app) cli_epoch_lean: [bool; 4],
     pub(in crate::app) cli_epoch_bridges: [Vec<String>; 4],
+    /// Adaptive effort resolved on Turn 1 of each engine epoch so resumed turns keep identical
+    /// `--model` / `--effort` flags instead of busting provider KV-cache mid-session.
+    pub(in crate::app) cli_epoch_effort: [Option<&'static str>; 4],
     pub(in crate::app) compact_pending: bool,
     pub(in crate::app) draft_text: String,
     pub(in crate::app) draft_attachments: Vec<AttachmentItem>,
@@ -224,6 +227,9 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) compaction_anchor: Option<compact_context::CompactionAnchor>,
     pub(in crate::app) epoch_base_sha: Option<String>,
     pub(in crate::app) anchor_refresh_in_flight: bool,
+    /// Cached count of `!is_user && starred` turns so `sidebar.rs` stays O(Threads) instead of
+    /// scanning every turn of every thread on every frame.
+    pub(in crate::app) starred_count: usize,
 }
 
 impl ChatThread {
@@ -245,6 +251,7 @@ impl ChatThread {
             cli_epoch_start: [0, 0, 0, 0],
             cli_epoch_lean: [false; 4],
             cli_epoch_bridges: Default::default(),
+            cli_epoch_effort: [None; 4],
             compact_pending: false,
             draft_text: String::new(),
             draft_attachments: Vec::new(),
@@ -275,7 +282,16 @@ impl ChatThread {
             compaction_anchor: None,
             epoch_base_sha: None,
             anchor_refresh_in_flight: false,
+            starred_count: 0,
         }
+    }
+
+    pub(in crate::app) fn recompute_starred_count(&mut self) {
+        self.starred_count = self
+            .turns
+            .iter()
+            .filter(|tu| !tu.is_user && tu.starred)
+            .count();
     }
 
     // A fork shares the project and selected history. The original CLI session,
@@ -288,6 +304,7 @@ impl ChatThread {
         fork.model_selection = self.model_selection.clone();
         fork.permission_profile = self.permission_profile;
         fork.turns = turns;
+        fork.recompute_starred_count();
         fork
     }
 
@@ -850,10 +867,15 @@ impl ChatThread {
                 && turn.usage.input.saturating_add(turn.usage.cache) > 0
         }).map(|turn| {
             let usage = &turn.usage;
+            let real_tool_count = turn
+                .tools
+                .iter()
+                .filter(|(k, _)| k != STEER_TOOL_KEY)
+                .count();
             let steps = if usage.turns >= 2 {
                 u64::from(usage.turns)
             } else {
-                (turn.tools.len() as u64).div_ceil(2).saturating_add(1).max(1)
+                (real_tool_count as u64).saturating_add(1).max(1)
             };
             let fresh_total = if model.kind == AgentKind::CodexCli {
                 usage.input.saturating_sub(usage.cache)

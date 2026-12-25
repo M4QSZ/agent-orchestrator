@@ -33,6 +33,9 @@ pub fn is_failover_trigger(err_text: &str) -> bool {
         || low.contains("eligibility check failed")
         || low.contains("econnrefused")
         || low.contains("model unavailable")
+        || low.contains("model not found")
+        || low.contains("invalid model selection")
+        || low.contains("not recognized as a known model")
         || low.contains("usage limit")
         || low.contains("out of extra usage")
 }
