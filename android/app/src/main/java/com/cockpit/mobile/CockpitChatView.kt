@@ -164,7 +164,7 @@ internal fun CockpitActivity.stripRemotePrefix(raw: String): String {
 }
 
 internal fun CockpitActivity.updateComposerSuggestions() {
-    if (!::suggestionScroll.isInitialized || !::input.isInitialized) return
+    if (!isComposerSuggestionsReady()) return
     val draft = input.text?.toString().orEmpty()
     val lastAssistantText: String?
     val lastTurnHasError: Boolean
