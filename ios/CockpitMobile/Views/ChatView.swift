@@ -262,13 +262,19 @@ private struct AssistantTurnCard: View {
     }
 
     var body: some View {
+        let brand = CockpitAiBrand.resolve(provider: turn.provider, model: turn.model)
+        let isStreamingTurn = !store.localAiMode && store.activeThread?.running == true
+            && store.activeThread?.turns.last?.id == turn.id
         VStack(alignment: .leading, spacing: 8) {
             if let model = turn.model, !model.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles").font(.system(size: 11)).foregroundColor(CockpitTheme.muted)
+                    CockpitBrandLogo(brand: brand, size: 15)
                     Text(PairingHelpers.shortModelDisplayName(model))
                         .font(.caption.weight(.bold))
-                        .foregroundColor(CockpitTheme.muted)
+                        .foregroundColor(CockpitTheme.ink)
+                    if isStreamingTurn {
+                        CockpitOrbitalSpinner(size: 13, color: brand.accentColor)
+                    }
                 }
             }
 
@@ -290,16 +296,26 @@ private struct AssistantTurnCard: View {
             }
 
             let bodyEmpty = turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && turn.error == nil
-            if let info = thinkingOrStatus, !info.isEmpty, bodyEmpty {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.7).tint(CockpitTheme.muted)
-                    Text(info).font(.footnote).foregroundColor(CockpitTheme.muted)
+            if bodyEmpty && (isStreamingTurn || (thinkingOrStatus?.isEmpty == false)) {
+                let liveText = (thinkingOrStatus?.isEmpty == false ? thinkingOrStatus! : nil)
+                    ?? (turn.status?.isEmpty == false ? turn.status! : nil)
+                    ?? uiText("Thinking…", "Pensando…")
+                HStack(spacing: 8) {
+                    if isStreamingTurn {
+                        CockpitOrbitalSpinner(size: 15, color: brand.accentColor)
+                    } else {
+                        CockpitThinkingRipple(size: 15, color: brand.accentColor)
+                    }
+                    Text(liveText)
+                        .font(.footnote)
+                        .foregroundColor(CockpitTheme.ink)
+                        .lineLimit(3)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 .background(CockpitTheme.card)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
-                .cornerRadius(12)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
+                .cornerRadius(14)
             } else if hasDetailsDrawer {
                 Button {
                     showDetails.toggle()
@@ -406,8 +422,34 @@ private struct AssistantTurnCard: View {
                     }
                     if !choices.after.isEmpty { MarkdownProseText(raw: choices.after) }
                 }
-            } else if thinkingOrStatus == nil && turn.error == nil {
-                Text(uiText("Thinking…", "Pensando…")).font(.subheadline).foregroundColor(CockpitTheme.muted)
+            } else if thinkingOrStatus == nil && turn.error == nil && !isStreamingTurn {
+                HStack(spacing: 8) {
+                    CockpitThinkingRipple(size: 14, color: brand.accentColor)
+                    Text(uiText("Thinking…", "Pensando…")).font(.footnote).foregroundColor(CockpitTheme.muted)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(CockpitTheme.card)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(CockpitTheme.border, lineWidth: 1))
+                .cornerRadius(14)
+            }
+
+            if isStreamingTurn && !bodyEmpty {
+                let liveStep = (turn.status?.isEmpty == false ? turn.status : nil)
+                    ?? turn.activity.last
+                    ?? uiText("Working…", "Trabajando…")
+                HStack(spacing: 7) {
+                    CockpitThinkingRipple(size: 14, color: brand.accentColor)
+                    Text(liveStep)
+                        .font(.caption)
+                        .foregroundColor(CockpitTheme.muted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(CockpitTheme.card)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
+                .cornerRadius(14)
             }
 
             if !turn.subagents.isEmpty {
@@ -527,10 +569,15 @@ private struct AssistantTurnCard: View {
                         default: return CockpitTheme.dim
                         }
                     }()
-                    Image(systemName: icon)
-                        .font(.system(size: 11))
-                        .foregroundColor(col)
-                        .padding(.top, 2)
+                    if step.status == "in_progress" {
+                        CockpitOrbitalSpinner(size: 12, color: CockpitTheme.accent)
+                            .padding(.top, 2)
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: 11))
+                            .foregroundColor(col)
+                            .padding(.top, 2)
+                    }
                     Text(step.title)
                         .font(.caption)
                         .foregroundColor(step.status == "completed" ? CockpitTheme.muted : CockpitTheme.ink)

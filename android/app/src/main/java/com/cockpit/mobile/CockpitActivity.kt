@@ -66,6 +66,8 @@ class CockpitActivity : Activity() {
     internal lateinit var hostTitle: TextView
     internal lateinit var companion: ChatCompanion
     internal var notice: TextView? = null
+    internal lateinit var headerStatusRow: LinearLayout
+    internal lateinit var headerWorkingEq: CockpitEqBarsView
     internal lateinit var statusLine: TextView
     internal lateinit var devicePill: LinearLayout
     internal lateinit var deviceTransportIcon: ImageView
@@ -497,9 +499,9 @@ class CockpitActivity : Activity() {
         deviceTransportIcon.setImageDrawable(CockpitIcons.drawable(icon, dp(iconSizeDp), iconColor))
         deviceTransportIcon.layoutParams = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
 
-        val hostName = snapshot.optString("host").removePrefix("Cockpit · ").takeIf { it.isNotBlank() }
-            ?: node?.host?.removePrefix("Cockpit · ")?.takeIf { it.isNotBlank() }
-            ?: uiText("My PC", "Mi PC")
+        val hostName = cleanMobileDeviceName(
+            snapshot.optString("host").takeIf { it.isNotBlank() } ?: node?.host,
+        )
         devicePillLabel.text = when {
             localAiMode -> uiText("Exit", "Salir")
             node == null -> uiText("No PC", "Sin PC")
@@ -667,19 +669,29 @@ class CockpitActivity : Activity() {
         val landscape = isLandscape()
         val isAuto = selectedModelId.isNullOrBlank()
         aiPill.background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
-        aiPillIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.SPARKLES, dp(13), if (isAuto) CockpitTheme.ink else CockpitTheme.muted))
         if (localAiMode) {
             val k = store.get("phone_ai_key").orEmpty()
-            aiPillLabel.text = if (k.startsWith("sk-or-")) "OpenRouter" else "Gemini"
+            val localLabel = if (k.startsWith("sk-or-")) "OpenRouter" else "Gemini"
+            val localBrand = CockpitBrandIcons.resolve(localLabel, localLabel)
+            aiPillIcon.setImageDrawable(CockpitBrandIcons.drawable(localBrand, dp(14)))
+            aiPillLabel.text = localLabel
             aiPillPace.text = "· Local"
             aiPillPace.visibility = View.VISIBLE
             input.hint = uiText("Type without a PC…", "Escribe en modo sin PC…")
             updateSendStopUi()
             return
         }
-        val activeModelHint = threads().find { it.optString("id") == selected }?.optString("model").orEmpty()
+        val activeThreadObj = threads().find { it.optString("id") == selected }
+        val activeModelHint = activeThreadObj?.optString("model").orEmpty()
+        val activeProviderHint = activeThreadObj?.optString("provider").orEmpty()
         val shortHint = shortModelDisplayName(activeModelHint)
         val fullModel = (selectedModelLabel ?: selectedModelId.orEmpty()).ifBlank { activeModelHint }
+        val pillBrand = if (isAuto && activeModelHint.isBlank() && activeProviderHint.isBlank()) {
+            CockpitAiBrand.AUTO
+        } else {
+            CockpitBrandIcons.resolve(activeProviderHint, fullModel.ifBlank { activeModelHint })
+        }
+        aiPillIcon.setImageDrawable(CockpitBrandIcons.drawable(pillBrand, dp(14)))
         val labelText = if (landscape) {
             if (isAuto) {
                 if (activeModelHint.isNotBlank()) "Auto · $activeModelHint" else uiText("Automatic", "Automático")
@@ -750,12 +762,16 @@ class CockpitActivity : Activity() {
         updateTransportIndicator()
         if (!hasNode && !inLocalAi) {
             hostTitle.text = "Cockpit"
+            headerStatusRow.visibility = View.GONE
+            headerWorkingEq.visibility = View.GONE
             statusLine.visibility = View.GONE
             headerDiffBtn.visibility = View.GONE
         } else if (inLocalAi) {
             hostTitle.text = currentLocalChatTitle()
+            headerWorkingEq.visibility = View.GONE
             statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
             statusLine.visibility = View.VISIBLE
+            headerStatusRow.visibility = View.VISIBLE
             headerDiffBtn.visibility = View.GONE
         }
     }

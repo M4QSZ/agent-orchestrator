@@ -213,12 +213,18 @@ struct ContentView: View {
                                 .foregroundColor(CockpitTheme.ink)
                                 .lineLimit(1)
                             if let sub = store.headerStatusLine {
-                                Text(sub)
-                                    .font(.caption)
-                                    .foregroundColor(CockpitTheme.muted)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                let brand = CockpitAiBrand.resolve(provider: store.activeThread?.provider, model: store.activeThread?.model)
+                                HStack(spacing: 5) {
+                                    if store.isRunning && !store.localAiMode {
+                                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
+                                    }
+                                    Text(sub)
+                                        .font(.caption)
+                                        .foregroundColor(store.isRunning && !store.localAiMode ? CockpitTheme.ink : CockpitTheme.muted)
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                         .frame(minWidth: 44, minHeight: 44)

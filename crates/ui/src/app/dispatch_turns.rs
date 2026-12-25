@@ -189,7 +189,13 @@ impl AgentCockpitApp {
             orchestrator_runtime::autocomplete_usage::is_synthetic_internal_prompt(&user_prompt)
                 || status_hint
                     .as_deref()
-                    .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto") || h.starts_with("Persistent") || h.starts_with("Maratón"));
+                    .is_some_and(|h| {
+                        h.starts_with("Desde móvil")
+                            || h.starts_with("Desde Android")
+                            || h.starts_with("Desde Cockpit remoto")
+                            || h.starts_with("Persistent")
+                            || h.starts_with("Maratón")
+                    });
         if !is_synthetic_prompt {
             self.turn_verify_auto_retries.remove(&thread_id);
             let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();
@@ -291,7 +297,11 @@ impl AgentCockpitApp {
             || status_hint.as_deref() == Some("Chat local (agente)")
             || status_hint
                 .as_deref()
-                .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto"));
+                .is_some_and(|h| {
+                    h.starts_with("Desde móvil")
+                        || h.starts_with("Desde Android")
+                        || h.starts_with("Desde Cockpit remoto")
+                });
         let mut smart_mention_blocks: Vec<String> = Vec::new();
         {
             let has_tok = |needle: &str| {

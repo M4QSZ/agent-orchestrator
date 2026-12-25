@@ -2,8 +2,53 @@
 
 use super::*;
 
+/// Strips legacy/internal remote source markers such as `[Android · 2aba2b83-...]` or
+/// `[Cockpit remoto · <uuid>]` from a prompt or title so chats always display clean conventional text.
+pub(in crate::app) fn strip_remote_source_prefix(text: &str) -> (Option<&'static str>, &str) {
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed.strip_prefix('[') else {
+        return (None, text);
+    };
+    let Some(close_ix) = rest.find(']') else {
+        return (None, text);
+    };
+    let tag = rest[..close_ix].trim();
+    let lower = tag.to_ascii_lowercase();
+    let source = if lower == "android"
+        || lower.starts_with("android ")
+        || lower.starts_with("android·")
+        || lower == "ios"
+        || lower.starts_with("ios ")
+        || lower == "iphone"
+        || lower.starts_with("iphone ")
+        || lower == "móvil"
+        || lower.starts_with("móvil ")
+        || lower == "movil"
+        || lower.starts_with("movil ")
+        || lower == "mobile"
+        || lower.starts_with("mobile ")
+    {
+        Some("Móvil")
+    } else if lower == "cockpit remoto" || lower.starts_with("cockpit remoto ") || lower.starts_with("cockpit remoto·") {
+        Some("Cockpit remoto")
+    } else {
+        None
+    };
+    let Some(src) = source else {
+        return (None, text);
+    };
+    let after = rest[close_ix + 1..].trim_start_matches(['\r', '\n', ' ', '\t']);
+    (Some(src), after)
+}
+
 pub(in crate::app) fn make_chat_title(prompt: &str) -> String {
-    let first = prompt.lines().next().unwrap_or(prompt).trim();
+    let (_, clean_prompt) = strip_remote_source_prefix(prompt);
+    let first = clean_prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .trim();
     let mut s: String = first.chars().take(48).collect();
     if first.chars().count() > 48 {
         s.push('…');
@@ -12,6 +57,31 @@ pub(in crate::app) fn make_chat_title(prompt: &str) -> String {
         "Nuevo chat".into()
     } else {
         s
+    }
+}
+
+/// Repairs legacy chat titles that were previously saved as `[Android · <uuid>]` by deriving
+/// a clean title from the first clean user message or falling back to a conventional label.
+pub(in crate::app) fn clean_remote_thread_title(raw_title: &str, turns: &[ChatTurn]) -> String {
+    let (src, stripped) = strip_remote_source_prefix(raw_title);
+    if src.is_none() {
+        return raw_title.to_owned();
+    }
+    if !stripped.trim().is_empty() {
+        return make_chat_title(stripped);
+    }
+    for turn in turns {
+        if turn.is_user {
+            let candidate = make_chat_title(&turn.user_text);
+            if candidate != "Nuevo chat" {
+                return candidate;
+            }
+        }
+    }
+    if src == Some("Cockpit remoto") {
+        "Chat remoto".into()
+    } else {
+        "Chat móvil".into()
     }
 }
 
@@ -285,4 +355,29 @@ pub(in crate::app) fn is_stderr_blocked_delegation_line(line: &str) -> bool {
         || lower.contains("rejected by approval policy")
         || lower.contains("blocked by approval policy")
         || (lower.contains("requires approval") && lower.contains("approval policy"))
+}
+
+#[cfg(test)]
+mod remote_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn strip_remote_prefix_removes_android_uuid_and_preserves_body() {
+        let raw = "[Android · 2aba2b83-4bec-4ad0-a9d5-26b02dcd9d00]\nHola, revisa el build";
+        let (src, body) = strip_remote_source_prefix(raw);
+        assert_eq!(src, Some("Móvil"));
+        assert_eq!(body, "Hola, revisa el build");
+        assert_eq!(make_chat_title(raw), "Hola, revisa el build");
+    }
+
+    #[test]
+    fn strip_remote_prefix_handles_cockpit_remoto_and_normal_brackets() {
+        let (src, body) = strip_remote_source_prefix("[Cockpit remoto · 1234]\nRun tests");
+        assert_eq!(src, Some("Cockpit remoto"));
+        assert_eq!(body, "Run tests");
+
+        let (src2, body2) = strip_remote_source_prefix("[FIX] preserve ordinary brackets");
+        assert_eq!(src2, None);
+        assert_eq!(body2, "[FIX] preserve ordinary brackets");
+    }
 }

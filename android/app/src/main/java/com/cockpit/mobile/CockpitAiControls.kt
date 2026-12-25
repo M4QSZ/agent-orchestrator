@@ -249,13 +249,26 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
                 grouped.getOrPut(m.provider) { mutableListOf() }.add(m)
             }
             for ((prov, items) in grouped) {
-                listBox.addView(text(prov.uppercase(), 10, CockpitTheme.dim).apply {
-                    typeface = Typeface.DEFAULT_BOLD
-                    letterSpacing = 0.06f
-                    setPadding(dp(4), dp(6), dp(4), dp(4))
-                })
+                val provBrand = CockpitBrandIcons.resolve(prov, items.firstOrNull()?.label)
+                val provHdr = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(8), dp(4), dp(5))
+                    addView(
+                        android.widget.ImageView(this@openSimpleAiSheet).apply {
+                            setImageDrawable(CockpitBrandIcons.drawable(provBrand, dp(13)))
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        },
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) },
+                    )
+                    addView(text(prov.uppercase(), 10, CockpitTheme.dim).apply {
+                        typeface = Typeface.DEFAULT_BOLD
+                        letterSpacing = 0.06f
+                    })
+                }
+                listBox.addView(provHdr)
                 for (m in items) {
                     val isCur = selectedModelId == m.id
+                    val mBrand = CockpitBrandIcons.resolve(m.provider, m.label)
                     val badge = when {
                         m.free -> uiText("Free", "Gratis")
                         m.remainingPct != null && m.remainingPct < 35 -> "${m.remainingPct}%"
@@ -267,6 +280,7 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
                         badgeText = badge,
                         badgeFg = if (m.free) CockpitTheme.connectedGreen else CockpitTheme.workingAmber,
                         badgeBg = if (m.free) CockpitTheme.greenTint else CockpitTheme.amberTint,
+                        leadingDrawable = CockpitBrandIcons.drawable(mBrand, dp(16)),
                     ) {
                         selectedModelId = m.id
                         selectedModelLabel = m.label
@@ -312,11 +326,16 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
     val initIx = proEffortKeys.indexOf(selectedEffort).coerceAtLeast(0)
 
     showSheet(uiText("Model and pro controls", "Modelo y control Pro")) { dialog, body ->
+        val heroBrand = if (curModel != null) {
+            CockpitBrandIcons.resolve(curModel.provider, curModel.label)
+        } else {
+            CockpitAiBrand.AUTO
+        }
         val heroRow = sheetOptionCard(
             title = heroTitle,
             subtitle = heroSub,
             selectedItem = false,
-            leadingIcon = CockpitIcon.SPARKLES,
+            leadingDrawable = CockpitBrandIcons.drawable(heroBrand, dp(16)),
             badgeText = uiText("Change ›", "Cambiar ›"),
             badgeFg = CockpitTheme.muted,
             badgeBg = CockpitTheme.elevated,
@@ -341,7 +360,7 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
 
-        val curHost = if (localAiMode) uiText("Phone only", "Solo teléfono") else "${if (activeEndpoint.startsWith("https://")) uiText("Cellular", "Datos") else "Wi-Fi"} · ${node?.host?.removePrefix("Cockpit · ").orEmpty().ifBlank { uiText("My PC", "Mi PC") }}"
+        val curHost = if (localAiMode) uiText("Phone only", "Solo teléfono") else "${if (activeEndpoint.startsWith("https://")) uiText("Cellular", "Datos") else "Wi-Fi"} · ${cleanMobileDeviceName(node?.host)}"
         body.addView(sheetOptionCard(title = uiText("Run on", "Ejecutar en"), subtitle = curHost, leadingIcon = CockpitIcon.MONITOR) {
             dialog.dismiss()
             showNodes()
@@ -362,7 +381,15 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
                         background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 11)
                         setPadding(dp(11), dp(8), dp(11), dp(8))
                     }
+                    val qBrand = CockpitBrandIcons.resolve(qName, qName)
                     val h = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                    h.addView(
+                        android.widget.ImageView(this).apply {
+                            setImageDrawable(CockpitBrandIcons.drawable(qBrand, dp(13)))
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        },
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) },
+                    )
                     h.addView(text(qName, 12, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
                     h.addView(text(if (pct >= 0) "$pct%" else "OK", 11, if (pct in 0..20) CockpitTheme.dangerRed else CockpitTheme.muted))
                     box.addView(h, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
@@ -408,6 +435,7 @@ internal fun CockpitActivity.pickModel() {
             for (m in connected) {
                 if (q.isNotEmpty() && !m.label.lowercase().contains(q) && !m.provider.lowercase().contains(q) && !(m.id?.lowercase()?.contains(q) == true)) continue
                 val isCur = selectedModelId == m.id
+                val mBrand = CockpitBrandIcons.resolve(m.provider, m.label)
                 val remStr = m.remainingPct?.let { " · $it%" }.orEmpty()
                 val card = sheetOptionCard(
                     title = m.label,
@@ -416,6 +444,7 @@ internal fun CockpitActivity.pickModel() {
                     badgeText = if (m.free) uiText("Free", "Gratis") else null,
                     badgeFg = CockpitTheme.connectedGreen,
                     badgeBg = CockpitTheme.greenTint,
+                    leadingDrawable = CockpitBrandIcons.drawable(mBrand, dp(16)),
                 ) {
                     selectedModelId = m.id
                     selectedModelLabel = m.label

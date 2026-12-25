@@ -136,15 +136,34 @@ pub fn check_workspace_trust(project_root: &Path) -> TrustStatus {
     check_workspace_trust_in(&default_trust_store_path(), project_root)
 }
 
-/// Versión con caché TTL breve (5 s) segura para rutas calientes de render UI (evita I/O de disco por frame).
+/// Versión con caché TTL (30 s) segura para rutas calientes de render UI (evita I/O de disco por frame).
+/// Tras la primera evaluación, las renovaciones de TTL se ejecutan en segundo plano sin bloquear el hilo UI.
 /// Se invalida de inmediato al aprobar o revocar confianza con `trust_workspace` / `untrust_workspace`.
 pub fn check_workspace_trust_cached(project_root: &Path) -> TrustStatus {
     let now = Instant::now();
-    if let Ok(map) = trust_cache().lock()
-        && let Some((ts, status)) = map.get(project_root)
-        && now.saturating_duration_since(*ts) < TRUST_CACHE_TTL
+    let mut refresh_in_bg = false;
+    if let Ok(mut map) = trust_cache().lock()
+        && let Some((ts, status)) = map.get_mut(project_root)
     {
-        return status.clone();
+        let cached = status.clone();
+        if now.saturating_duration_since(*ts) >= TRUST_CACHE_TTL {
+            // Bump timestamp immediately so concurrent frames do not spawn duplicate refresh threads.
+            *ts = now;
+            refresh_in_bg = true;
+        }
+        drop(map);
+        if refresh_in_bg {
+            let root = project_root.to_path_buf();
+            let _ = std::thread::Builder::new()
+                .name("cockpit-trust-probe".into())
+                .spawn(move || {
+                    let fresh = check_workspace_trust(&root);
+                    if let Ok(mut m) = trust_cache().lock() {
+                        m.insert(root, (Instant::now(), fresh));
+                    }
+                });
+        }
+        return cached;
     }
     let status = check_workspace_trust(project_root);
     if let Ok(mut map) = trust_cache().lock() {

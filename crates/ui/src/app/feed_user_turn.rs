@@ -60,15 +60,15 @@ impl AgentCockpitApp {
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-                            let shown_text = attachments::split_attachment_summary(&turn.user_text)
+                            let raw_user_text = attachments::split_attachment_summary(&turn.user_text)
                                 .filter(|(_, summary)| {
                                     !turn.attachments.is_empty()
                                         && *summary == turn.attachments.iter().map(|att| {
                                             format!("{} ({})", att.name, attachments::fmt_bytes(att.size_bytes))
                                         }).collect::<Vec<_>>().join(", ")
                                 })
-                                .map_or(turn.user_text.as_str(), |(message, _)| message)
-                                .to_owned();
+                                .map_or(turn.user_text.as_str(), |(message, _)| message);
+                            let shown_text = strip_remote_source_prefix(raw_user_text).1.to_owned();
                             let preview = user_message_preview(&shown_text);
                             let expanded = self.expanded_user_turns.contains(&turn.id);
                             let displayed_text = if expanded { shown_text.as_str() } else { preview.unwrap_or(&shown_text) };

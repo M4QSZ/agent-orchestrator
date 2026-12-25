@@ -56,8 +56,9 @@ impl ChatTurn {
             return existing.view.clone();
         }
         let src = if self.is_user {
-            attachments::split_attachment_summary(&self.user_text)
-                .map_or(self.user_text.as_str(), |(msg, _)| msg)
+            let without_att = attachments::split_attachment_summary(&self.user_text)
+                .map_or(self.user_text.as_str(), |(msg, _)| msg);
+            strip_remote_source_prefix(without_att).1
         } else {
             self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text)
         };

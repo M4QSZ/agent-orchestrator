@@ -296,10 +296,11 @@ internal fun CockpitActivity.openChatsDrawer() {
         }
         fun addThreadRow(t: JSONObject, showProject: Boolean, group: List<JSONObject> = emptyList()) {
             val tid = t.optString("id")
-            val title = t.assistantName() ?: t.optString("title").ifBlank { uiText("Untitled chat", "Chat sin título") }
+            val title = t.assistantName() ?: cleanMobileThreadTitle(t.optString("title"), t.optJSONArray("turns"))
             val proj = t.optString("project").orEmpty()
             val running = t.optBoolean("running")
             val queued = t.optInt("queued", 0)
+            val rowBrand = CockpitBrandIcons.resolve(t.optString("provider"), t.optString("model"))
             val isCur = !localAiMode && (tid == selected || group.any { it.optString("id") == selected })
             val r = row().apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -321,15 +322,27 @@ internal fun CockpitActivity.openChatsDrawer() {
             if (glyph != null) {
                 r.addView(ImageView(this).apply { setImageBitmap(glyph) },
                     LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(8) })
-            } else
-            r.addView(View(this).apply {
-                background = circle(CockpitTheme.workingAmber)
-                visibility = if (running) View.VISIBLE else View.INVISIBLE
-            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                // Match the 16 dp assistant icon column plus its 8 dp gap.
-                leftMargin = dp(4)
-                rightMargin = dp(13)
-            })
+            } else if (running) {
+                r.addView(
+                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(rowBrand)),
+                    LinearLayout.LayoutParams(dp(15), dp(12)).apply {
+                        leftMargin = dp(1)
+                        rightMargin = dp(8)
+                    },
+                )
+            } else {
+                r.addView(
+                    ImageView(this).apply {
+                        setImageDrawable(CockpitBrandIcons.drawable(rowBrand, dp(14)))
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        alpha = if (isCur) 1f else 0.78f
+                    },
+                    LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                        leftMargin = dp(1)
+                        rightMargin = dp(8)
+                    },
+                )
+            }
             r.addView(text(title, 14, CockpitTheme.ink).apply {
                 if (isCur) typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
@@ -463,9 +476,10 @@ internal fun CockpitActivity.openChatsDrawer() {
                     } else {
                         for (pt in projThreads) {
                             val ptId = pt.optString("id")
-                            val ptTitle = pt.optString("title").ifBlank { uiText("Untitled chat", "Chat sin título") }
+                            val ptTitle = cleanMobileThreadTitle(pt.optString("title"), pt.optJSONArray("turns"))
                             val ptRun = pt.optBoolean("running")
                             val ptCur = ptId == selected && !localAiMode
+                            val ptBrand = CockpitBrandIcons.resolve(pt.optString("provider"), pt.optString("model"))
                             val ptRow = row().apply {
                                 gravity = Gravity.CENTER_VERTICAL
                                 background = cardDrawable(if (ptCur) CockpitTheme.elevated else Color.TRANSPARENT, if (ptCur) CockpitTheme.border else Color.TRANSPARENT, 10)
@@ -480,10 +494,21 @@ internal fun CockpitActivity.openChatsDrawer() {
                                     renderState()
                                 }
                             }
-                            ptRow.addView(View(this).apply {
-                                background = circle(CockpitTheme.workingAmber)
-                                visibility = if (ptRun) View.VISIBLE else View.INVISIBLE
-                            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
+                            if (ptRun) {
+                                ptRow.addView(
+                                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(ptBrand)),
+                                    LinearLayout.LayoutParams(dp(13), dp(11)).apply { rightMargin = dp(8) },
+                                )
+                            } else {
+                                ptRow.addView(
+                                    ImageView(this).apply {
+                                        setImageDrawable(CockpitBrandIcons.drawable(ptBrand, dp(13)))
+                                        scaleType = ImageView.ScaleType.FIT_CENTER
+                                        alpha = if (ptCur) 1f else 0.72f
+                                    },
+                                    LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) },
+                                )
+                            }
                             ptRow.addView(text(ptTitle, 13, CockpitTheme.ink).apply {
                                 if (ptCur) typeface = Typeface.DEFAULT_BOLD
                                 maxLines = 1
@@ -510,7 +535,7 @@ internal fun CockpitActivity.openChatsDrawer() {
             listContainer.addView(sectionHeader(uiText("Devices", "Equipos")), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10); bottomMargin = dp(2) })
             for (n in savedNodes) {
                 val isCur = n.url == node?.url && !localAiMode
-                val lbl = n.host.removePrefix("Cockpit · ").ifBlank { runCatching { URI(n.url).host }.getOrDefault("PC") }
+                val lbl = cleanMobileDeviceName(n.host.ifBlank { runCatching { URI(n.url).host }.getOrDefault("PC") })
                 val resShort = if (isCur) snapshot.optString("resources").takeIf { it.isNotBlank() } else null
                 val meta = listOfNotNull(
                     if (isCur && activeTransportTag.isNotBlank()) activeTransportTag

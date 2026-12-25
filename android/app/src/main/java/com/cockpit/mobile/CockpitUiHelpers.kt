@@ -316,6 +316,7 @@ internal fun CockpitActivity.sheetOptionCard(
     badgeBg: Int = CockpitTheme.elevated,
     dotColor: Int? = null,
     leadingIcon: CockpitIcon? = null,
+    leadingDrawable: Drawable? = null,
     onClick: () -> Unit,
 ): View {
     val fill = if (selectedItem) CockpitTheme.activeBg else CockpitTheme.card
@@ -327,7 +328,14 @@ internal fun CockpitActivity.sheetOptionCard(
         minimumHeight = dp(48)
         setOnClickListener { onClick() }
     }
-    if (leadingIcon != null) {
+    if (leadingDrawable != null) {
+        val icoBox = ImageView(this).apply {
+            setImageDrawable(leadingDrawable)
+            scaleType = ImageView.ScaleType.CENTER
+            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 9)
+        }
+        item.addView(icoBox, LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(10) })
+    } else if (leadingIcon != null) {
         val icoBox = ImageView(this).apply {
             setImageDrawable(CockpitIcons.drawable(leadingIcon, dp(16), if (selectedItem) CockpitTheme.ink else CockpitTheme.muted))
             scaleType = ImageView.ScaleType.CENTER

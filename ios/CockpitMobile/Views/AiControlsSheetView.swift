@@ -147,7 +147,8 @@ struct AiControlsSheetView: View {
                         let pct = q.remainingPct ?? -1
                         let low = (0...20).contains(pct)
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            HStack(spacing: 6) {
+                                CockpitBrandLogo(brand: CockpitAiBrand.resolve(provider: q.name, model: q.name), size: 13)
                                 Text(q.name).font(.system(size: 12, weight: .bold)).foregroundColor(CockpitTheme.ink).lineLimit(1)
                                 Spacer()
                                 Text(pct >= 0 ? "\(pct)%" : "OK")
@@ -244,18 +245,25 @@ struct AiControlsSheetView: View {
                     .padding(.vertical, 8)
             } else {
                 ForEach(providers, id: \.self) { prov in
-                    Text(prov.uppercased())
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(0.6)
-                        .foregroundColor(CockpitTheme.dim)
-                        .padding(.top, 4)
+                    HStack(spacing: 6) {
+                        CockpitBrandLogo(brand: CockpitAiBrand.resolve(provider: prov, model: filtered.first(where: { $0.provider == prov })?.label), size: 13)
+                        Text(prov.uppercased())
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundColor(CockpitTheme.dim)
+                    }
+                    .padding(.top, 4)
                     ForEach(filtered.filter { $0.provider == prov }) { m in
                         let isCur = store.selectedModelId == m.id
                         Button {
                             store.updateThreadConfig(modelId: .some(m.id), modelLabel: .some(m.label))
                             dismiss()
                         } label: {
-                            HStack {
+                            HStack(spacing: 9) {
+                                CockpitBrandLogo(brand: CockpitAiBrand.resolve(provider: m.provider, model: m.label), size: 15)
+                                    .frame(width: 26, height: 26)
+                                    .background(CockpitTheme.elevated)
+                                    .cornerRadius(7)
                                 Text(m.label)
                                     .font(.system(size: 14, weight: isCur ? .bold : .regular))
                                     .foregroundColor(CockpitTheme.ink)

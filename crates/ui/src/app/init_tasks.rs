@@ -43,13 +43,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     }
                 }
                 // Always preserve GPUI frame budget under high-frequency streaming or multi-agent
-                // tool bursts: coalesce delta-only batches into ~30 FPS (~33ms) and cap non-terminal
-                // bursts to ~60 FPS (>=16ms between UI updates) so clicks/scroll/paint never starve.
+                // tool bursts: coalesce delta-only batches into ~15 FPS (66ms) and non-terminal
+                // tool bursts to ~20 FPS (50ms) so clicks/scroll/paint never starve and CPU stays low.
                 if !has_terminal {
                     let target_gap = if all_deltas {
-                        std::time::Duration::from_millis(50)
+                        std::time::Duration::from_millis(66)
                     } else {
-                        std::time::Duration::from_millis(24)
+                        std::time::Duration::from_millis(50)
                     };
                     if let Some(wait) = target_gap.checked_sub(last_flush.elapsed()) {
                         cx.background_executor().timer(wait).await;

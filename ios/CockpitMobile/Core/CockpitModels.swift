@@ -46,7 +46,7 @@ struct Node: Codable, Equatable, Identifiable {
     }
 
     var displayHost: String {
-        let cleaned = host.replacingOccurrences(of: "Cockpit · ", with: "").trimmingCharacters(in: .whitespaces)
+        let cleaned = PairingHelpers.cleanDeviceName(host)
         if !cleaned.isEmpty { return cleaned }
         return URL(string: url)?.host ?? url
     }
@@ -139,6 +139,7 @@ struct ChatTurn: Identifiable, Equatable {
     var attachmentFiles: [AttachmentFileInfo] = []
     var analyzedFiles: [AnalyzedFileInfo] = []
     var taskPlan: TaskPlanInfo? = nil
+    var provider: String? = nil
 }
 
 struct ChatThread: Identifiable, Equatable {
@@ -162,6 +163,7 @@ struct ChatThread: Identifiable, Equatable {
     var assistantIcon: String? = nil
     var assistantHead: String? = nil
     var assistantGaze: String? = nil
+    var provider: String? = nil
 }
 
 struct DeviceRequest: Identifiable, Equatable {
@@ -246,7 +248,10 @@ enum MessageBlock: Identifiable, Equatable {
 
 enum PairingHelpers {
     private static let remotePrefixRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"^\[(?:Android|iOS|Cockpit remoto) · [^\]]+\]\s*"#
+        pattern: #"(?i)^\[(?:Android|iOS|iPhone|M[óo]vil|Mobile|Cockpit\s+remoto)(?:\s*[·•-]\s*[^\]]+)?\]\s*"#
+    )
+    private static let uuidSuffixRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)\s*[·•(-]?\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)?"#
     )
     private static let imageExtRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i).*\.(png|jpe?g|webp|gif|bmp)(\?.*)?$"#
@@ -314,6 +319,34 @@ enum PairingHelpers {
             }
         }
         return trimmed
+    }
+
+    static func cleanThreadTitle(_ raw: String, turns: [ChatTurn] = []) -> String {
+        let stripped = stripRemotePrefix(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stripped.isEmpty { return stripped }
+        for turn in turns where turn.isUser {
+            let body = stripRemotePrefix(turn.text)
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? ""
+            if !body.isEmpty {
+                return body.count > 48 ? String(body.prefix(48)) + "…" : body
+            }
+        }
+        return uiText("New chat", "Nuevo chat")
+    }
+
+    static func cleanDeviceName(_ raw: String) -> String {
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.hasPrefix("Cockpit · ") { base = String(base.dropFirst("Cockpit · ".count)) }
+        if base.hasPrefix("cockpit · ") { base = String(base.dropFirst("cockpit · ".count)) }
+        if let regex = uuidSuffixRegex {
+            let ns = base as NSString
+            base = regex.stringByReplacingMatches(in: base, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+        }
+        let cleaned = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return "" }
+        return cleaned.count > 22 ? String(cleaned.prefix(21)) + "…" : cleaned
     }
 
     static func formatCompactTokens(_ total: Int64) -> String {

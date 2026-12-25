@@ -1169,6 +1169,7 @@ impl AgentCockpitApp {
             attach_notice: None,
             remote: if skills::app_data_dir().join("remote_enabled").exists() { orchestrator_runtime::remote_server::Remote::start().ok() } else { None },
             remote_snapshot_fp: None,
+            processed_remote_prompt_ids: std::collections::VecDeque::new(),
             remote_address,
             remote_pairing: None,
             remote_notice: None,

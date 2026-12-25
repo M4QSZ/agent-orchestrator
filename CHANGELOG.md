@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.176 (2026-12-25)
+
+- Cut Desktop UI main-thread redraws and CPU under active streaming across Windows, macOS, and Linux: unify `TimelineAudioBarsView` into `SharedAnimTicker` (`125 ms`, removing the duplicate 90 ms timeline timer), coalesce streaming/tool event batches to `66/50 ms`, and refresh `check_workspace_trust_cached` off the UI thread after first evaluation.
+- Remove raw `[Android · <uuid>]` / `[Cockpit remoto · <uuid>]` markers from user prompts, chat titles, and LLM context (`~15 tok/turn` saved) using bounded O(1) prompt-ID deduplication, while cleanly stripping legacy prefixes across Desktop, Android, and iOS and shortening verbose device names.
+- Upgrade Android and iOS chat aesthetics to match Cockpit Desktop: add native vector AI brand logos (Claude, OpenAI/Codex, 4-color Gemini & Antigravity, Copilot, OpenCode, DeepSeek, Qwen, Nvidia, Meta, Mistral, xAI, OpenRouter, Auto) across chat headers, composer pills, model pickers, quotas, and drawers; replace frozen mobile thinking indicators with live monotonic Cockpit Orbital Spinner, Thinking Ripple, and 3-bar Equalizer animations (including an active streaming footer and animated in-progress task steps).
+- Add commit-backed performance and token-savings engineering report (`docs/PERFORMANCE_AND_TOKEN_SAVINGS_REPORT.md`) covering both the last 7 days (`v0.2.126` → `v0.2.176`) and full app history since `v0.1.0` (`2026-11-28`).
+
 ## 0.2.175 (2026-12-25)
 
 - Fix Android (`CockpitChatView.kt`) and iOS (`ComposerDockView.swift`) compilation errors in the mobile suggestion cache so all 5 platforms (Windows, macOS, Linux, Android, iOS) build and publish cleanly with the `0.2.174` updates.

@@ -73,8 +73,14 @@ struct TimelineBarsSpec {
 }
 
 struct TimelineAudioBarsView {
+    anim_id: u64,
     spec: Rc<RefCell<TimelineBarsSpec>>,
-    pulse_task: Option<Task<()>>,
+}
+
+impl Drop for TimelineAudioBarsView {
+    fn drop(&mut self) {
+        crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
+    }
 }
 
 impl TimelineAudioBarsView {
@@ -82,8 +88,8 @@ impl TimelineAudioBarsView {
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
         Self {
+            anim_id: crate::usage_ring::next_shared_anim_id(),
             spec,
-            pulse_task: None,
         }
     }
 }
@@ -97,23 +103,12 @@ impl Render for TimelineAudioBarsView {
             && !crate::tray::is_hidden_in_tray();
         let any_running = window_active && spec.bars.iter().any(|b| b.is_running);
         let pulse_op = if any_running {
-            if self.pulse_task.is_none() {
-                let delay_ms = crate::usage_ring::shared_tick_delay_ms();
-                self.pulse_task = Some(cx.spawn(async move |weak, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(delay_ms))
-                        .await;
-                    let _ = weak.update(cx, |this, cx| {
-                        this.pulse_task = None;
-                        cx.notify();
-                    });
-                }));
-            }
+            crate::usage_ring::subscribe_shared_anim_entity(self.anim_id, cx);
             let phase = ((crate::usage_ring::shared_anim_elapsed_secs() as f32) / 1.6).fract();
             let wave = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
             0.48 + (1.0 - 0.48) * wave
         } else {
-            self.pulse_task = None;
+            crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
             1.0
         };
         let (audio_bands, _audio_energy, audio_active) =

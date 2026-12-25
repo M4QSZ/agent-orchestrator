@@ -38,7 +38,12 @@ internal fun CockpitActivity.renderState() {
         store.put("last_thread:${node!!.url}", selected!!)
     }
 
-    val titleText = if (isPendingNewThread) uiText("New chat", "Nuevo chat") else thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
+    val turns = thread?.optJSONArray("turns") ?: JSONArray()
+    val titleText = if (isPendingNewThread) {
+        uiText("New chat", "Nuevo chat")
+    } else {
+        cleanMobileThreadTitle(thread?.optString("title"), turns).ifBlank { "Cockpit" }
+    }
     val projectTag = thread?.optString("project").orEmpty()
     companion.bind(thread)
     hostTitle.text = thread?.assistantName() ?: titleText
@@ -49,20 +54,26 @@ internal fun CockpitActivity.renderState() {
     updateTransportIndicator()
     updateSendStopUi()
 
+    val activeBrand = CockpitBrandIcons.resolve(thread?.optString("provider"), thread?.optString("model"))
     val subParts = listOfNotNull(
         if (proMode && projectTag.isNotBlank()) projectTag else null,
         if (isRunning) uiText("Working…", "Trabajando…") else null,
         if (queued > 0) (if (MobileLanguage.english) "$queued queued" else "$queued en fila") else null,
         if (proMode) snapshot.optString("resources").takeIf { it.isNotBlank() } else null,
     )
-    if (subParts.isEmpty()) {
+    if (subParts.isEmpty() && !isRunning) {
+        headerWorkingEq.visibility = View.GONE
         statusLine.visibility = View.GONE
+        headerStatusRow.visibility = View.GONE
     } else {
-        statusLine.text = subParts.joinToString(" · ")
+        headerWorkingEq.setAccentColor(CockpitBrandIcons.accentColor(activeBrand))
+        headerWorkingEq.visibility = if (isRunning) View.VISIBLE else View.GONE
+        statusLine.text = subParts.joinToString(" · ").ifBlank { uiText("Working…", "Trabajando…") }
+        statusLine.setTextColor(if (isRunning) CockpitTheme.ink else CockpitTheme.muted)
         statusLine.visibility = View.VISIBLE
+        headerStatusRow.visibility = View.VISIBLE
     }
 
-    val turns = thread?.optJSONArray("turns") ?: JSONArray()
     var hasAnyDiffs = false
     for (i in 0 until turns.length()) {
         val mf = turns.optJSONObject(i)?.optJSONArray("modified_files")
@@ -131,6 +142,7 @@ internal fun CockpitActivity.renderState() {
         val errorText = turn.optString("error").takeUnless { it.isBlank() || it == "null" }
         val thinkingText = turn.optString("thinking").takeUnless { it.isBlank() || it == "null" }
         val modelLabel = turn.optString("model").takeUnless { it.isBlank() || it == "null" }
+        val providerHint = turn.optString("provider").takeUnless { it.isBlank() || it == "null" }
         val stepsCount = turn.optInt("steps", 0)
         val tokensCount = turn.optLong("tokens", 0L)
         val modFiles = turn.optJSONArray("modified_files")
@@ -153,6 +165,8 @@ internal fun CockpitActivity.renderState() {
                 errorText = errorText,
                 attachments = turn.optJSONArray("attachments"),
                 modelLabel = modelLabel,
+                providerHint = providerHint,
+                statusText = statusText,
                 stepsCount = stepsCount,
                 tokensCount = tokensCount,
                 modifiedFiles = modFiles,
@@ -172,7 +186,10 @@ internal fun CockpitActivity.renderState() {
     if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
 
-private val remotePrefixRegex = Regex("^\\[(?:Android|iOS|Cockpit remoto) · [^\\]]+\\]\\s*")
+private val remotePrefixRegex = Regex(
+    """^\[(?:Android|iOS|iPhone|M[óo]vil|Mobile|Cockpit\s+remoto)(?:\s*[·•-]\s*[^\]]+)?\]\s*""",
+    RegexOption.IGNORE_CASE,
+)
 
 internal fun CockpitActivity.stripRemotePrefix(raw: String): String {
     val trimmed = raw.trim()
@@ -344,6 +361,8 @@ internal fun CockpitActivity.addAssistantCard(
     errorText: String?,
     attachments: JSONArray? = null,
     modelLabel: String? = null,
+    providerHint: String? = null,
+    statusText: String? = null,
     stepsCount: Int = 0,
     tokensCount: Long = 0L,
     modifiedFiles: JSONArray? = null,
@@ -356,12 +375,30 @@ internal fun CockpitActivity.addAssistantCard(
     taskPlan: JSONObject? = null,
 ) {
     val cardView = column().apply { setPadding(dp(2), dp(chatReading.answerTop), dp(2), dp(chatReading.answerBottom)) }
+    val brand = CockpitBrandIcons.resolve(providerHint, modelLabel)
+    val brandAccent = CockpitBrandIcons.accentColor(brand)
 
     if (!modelLabel.isNullOrBlank()) {
         val meta = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        meta.addView(iconView(CockpitIcon.SPARKLES, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) })
-        meta.addView(text(shortModelDisplayName(modelLabel), 12, CockpitTheme.muted).apply { typeface = Typeface.DEFAULT_BOLD })
-        cardView.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        meta.addView(
+            android.widget.ImageView(this).apply {
+                setImageDrawable(CockpitBrandIcons.drawable(brand, dp(15)))
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            },
+            LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(7) },
+        )
+        meta.addView(text(shortModelDisplayName(modelLabel), 12, CockpitTheme.ink).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        if (streaming) {
+            meta.addView(
+                CockpitOrbitalSpinnerView(this, brandAccent),
+                LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(7) },
+            )
+        }
+        cardView.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
     }
 
     val imgs = extractImagePaths(rawText, attachments, modifiedFiles)
@@ -375,13 +412,23 @@ internal fun CockpitActivity.addAssistantCard(
     val anaLen = analyzedFiles?.length() ?: 0
     val hasDetails = !thinkingText.isNullOrBlank() || actLen > 0 || anaLen > 0
     val isBodyEmpty = rawText.isBlank() && errorText.isNullOrBlank()
-    if (!thinkingOrStatus.isNullOrBlank() && isBodyEmpty) {
+    if (isBodyEmpty && (streaming || !thinkingOrStatus.isNullOrBlank())) {
+        val liveLabel = thinkingOrStatus?.takeIf { it.isNotBlank() }
+            ?: statusText?.takeIf { it.isNotBlank() }
+            ?: uiText("Thinking…", "Pensando…")
         val pill = row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
-            addView(iconView(CockpitIcon.REFRESH, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
-            addView(text(thinkingOrStatus, 13, CockpitTheme.muted))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.hairlineStrong, 14)
+            addView(
+                if (streaming) CockpitOrbitalSpinnerView(this@addAssistantCard, brandAccent)
+                else CockpitThinkingRippleView(this@addAssistantCard, brandAccent),
+                LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(8) },
+            )
+            addView(text(liveLabel, 13, CockpitTheme.ink).apply {
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+            })
         }
         cardView.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) })
     } else if (hasDetails) {
@@ -515,8 +562,33 @@ internal fun CockpitActivity.addAssistantCard(
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
         }
-    } else if (thinkingOrStatus.isNullOrBlank() && errorText.isNullOrBlank()) {
-        cardView.addView(text(uiText("Thinking…", "Pensando…"), 14, CockpitTheme.muted))
+    } else if (thinkingOrStatus.isNullOrBlank() && errorText.isNullOrBlank() && !streaming) {
+        val pill = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 14)
+            addView(CockpitThinkingRippleView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
+            addView(text(uiText("Thinking…", "Pensando…"), 13, CockpitTheme.muted))
+        }
+        cardView.addView(pill, LinearLayout.LayoutParams(-2, -2))
+    }
+
+    if (streaming && !isBodyEmpty) {
+        val latestStep = activity?.takeIf { it.length() > 0 }?.optString(activity.length() - 1)?.trim()?.takeIf { it.isNotBlank() }
+        val liveFooter = statusText?.takeIf { it.isNotBlank() }
+            ?: latestStep
+            ?: uiText("Working…", "Trabajando…")
+        val livePill = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.hairlineStrong, 14)
+            addView(CockpitThinkingRippleView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(7) })
+            addView(text(liveFooter, 12, CockpitTheme.muted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        cardView.addView(livePill, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
     }
 
     if (subagents != null && subagents.length() > 0) {
@@ -625,14 +697,20 @@ private fun CockpitActivity.appendTaskPlanBox(cardView: LinearLayout, plan: JSON
         val stTitle = s.optString("title").trim()
         if (stTitle.isBlank()) continue
         val stStatus = s.optString("status")
-        val (glyph, glyphColor) = when (stStatus) {
-            "completed" -> "✓" to CockpitTheme.connectedGreen
-            "in_progress" -> "●" to CockpitTheme.accent
-            "blocked" -> "!" to CockpitTheme.dangerRed
-            else -> "○" to CockpitTheme.dim
+        val line = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+        if (stStatus == "in_progress") {
+            line.addView(
+                CockpitOrbitalSpinnerView(this, CockpitTheme.accent),
+                LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) },
+            )
+        } else {
+            val (glyph, glyphColor) = when (stStatus) {
+                "completed" -> "✓" to CockpitTheme.connectedGreen
+                "blocked" -> "!" to CockpitTheme.dangerRed
+                else -> "○" to CockpitTheme.dim
+            }
+            line.addView(text(glyph, 12, glyphColor).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(dp(18), -2))
         }
-        val line = row().apply { gravity = Gravity.TOP; setPadding(0, dp(2), 0, dp(2)) }
-        line.addView(text(glyph, 12, glyphColor).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(dp(16), -2))
         line.addView(text(stTitle, 12, if (stStatus == "completed") CockpitTheme.muted else CockpitTheme.ink).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END

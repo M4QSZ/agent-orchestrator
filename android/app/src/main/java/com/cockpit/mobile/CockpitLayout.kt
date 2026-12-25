@@ -44,16 +44,25 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
+    headerWorkingEq = CockpitEqBarsView(this, CockpitTheme.accent).apply {
+        visibility = View.GONE
+    }
     statusLine = text("", 11, CockpitTheme.muted).apply {
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         visibility = View.GONE
     }
+    headerStatusRow = row().apply {
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        addView(headerWorkingEq, LinearLayout.LayoutParams(dp(13), dp(11)).apply { rightMargin = dp(5) })
+        addView(statusLine, LinearLayout.LayoutParams(-2, -2))
+    }
     companion = ChatCompanion(this)
     titleCol.addView(companion, LinearLayout.LayoutParams(dp(48), dp(48)))
     titleCol.addView(hostTitle, LinearLayout.LayoutParams(-1, -2))
-    titleCol.addView(statusLine, LinearLayout.LayoutParams(-1, -2))
+    titleCol.addView(headerStatusRow, LinearLayout.LayoutParams(-1, -2))
     topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
 
     headerDiffBtn = row().apply {
@@ -254,7 +263,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     val actionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
     val leftControls = row().apply { gravity = Gravity.CENTER_VERTICAL }
 
-    aiPillIcon = iconView(CockpitIcon.SPARKLES, 13, CockpitTheme.ink)
+    aiPillIcon = iconView(CockpitIcon.SPARKLES, 14, CockpitTheme.ink)
     aiPillLabel = text("Auto", 12, CockpitTheme.ink).apply {
         typeface = Typeface.DEFAULT_BOLD
         maxLines = 1
@@ -265,7 +274,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         gravity = Gravity.CENTER_VERTICAL
         background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
         setPadding(dp(10), dp(6), dp(9), dp(6))
-        addView(aiPillIcon, LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(5) })
+        addView(aiPillIcon, LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(6) })
         addView(aiPillLabel, LinearLayout.LayoutParams(-2, -2))
         addView(aiPillPace, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
         addView(iconView(CockpitIcon.CHEVRON_DOWN, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { leftMargin = dp(4) })
