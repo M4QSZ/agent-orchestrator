@@ -198,7 +198,7 @@ internal fun CockpitActivity.updateComposerSuggestions() {
     } else {
         val thread = threads().find { it.optString("id") == selected } ?: threads().firstOrNull()
         val turns = thread?.optJSONArray("turns")
-        val lastTurnObj = turns?.takeIf { it.length() > 0 }?.optJSONObject(it.length() - 1)
+        val lastTurnObj = turns?.takeIf { it.length() > 0 }?.let { it.optJSONObject(it.length() - 1) }
         val snapKey = "${thread?.optString("id")}|${turns?.length() ?: 0}|$isRunning|" +
             "${lastTurnObj?.optString("id")}|${lastTurnObj?.optString("text")?.length ?: 0}|" +
             "${lastTurnObj?.optString("error")}"

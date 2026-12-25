@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.175 (2026-12-25)
+
+- Fix Android (`CockpitChatView.kt`) and iOS (`ComposerDockView.swift`) compilation errors in the mobile suggestion cache so all 5 platforms (Windows, macOS, Linux, Android, iOS) build and publish cleanly with the `0.2.174` updates.
+
 ## 0.2.174 (2026-12-25)
 
 - Add zero-cost `fs_graph` code dependency graph (`crates/runtime/src/code_intel/graph.rs`) in Cockpit MCP (Code Mode, read-only & remote allowlists) with real import/module resolution (Rust multi-crate, TS/JS, Python, Go, Kotlin/Java, C/C++, Luau), Git co-change edges, OS user-cache persistence, and `hubs`, `path(from,to)`, and `neighbors(file,depth)` queries.

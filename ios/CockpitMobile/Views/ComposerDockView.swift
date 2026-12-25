@@ -49,7 +49,7 @@ struct ComposerDockView: View {
         }
         let thread = store.activeThread
         let last = thread?.turns.last
-        return "remote|\(thread?.id ?? "")|\(thread?.turns.count ?? 0)|\(thread?.running ?? false)|\(last?.id ?? 0)|\(last?.text.count ?? 0)|\(last?.error ?? "")|\(store.uiLanguage)"
+        return "remote|\(thread?.id ?? "")|\(thread?.turns.count ?? 0)|\(thread?.running ?? false)|\(last?.id ?? "")|\(last?.text.count ?? 0)|\(last?.error ?? "")|\(store.uiLanguage)"
     }
 
     private var showStop: Bool {
