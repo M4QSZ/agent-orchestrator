@@ -84,7 +84,7 @@ internal fun CockpitActivity.renderState() {
     }
     headerDiffBtn.visibility = if (hasAnyDiffs) View.VISIBLE else View.GONE
 
-    if (::runningStripScroll.isInitialized && ::runningStripRow.isInitialized) {
+    if (isRunningStripReady()) {
         val runningAll = list.filter { it.optBoolean("running") || it.optInt("queued", 0) > 0 }
         val showStrip = runningAll.isNotEmpty() && (isPendingNewThread || runningAll.any { it.optString("id") != selected } || runningAll.size > 1)
         runningStripRow.removeAllViews()

@@ -366,7 +366,7 @@ internal fun CockpitActivity.openOnlineDocWebPreview(doc: OnlineDocLink) {
     dialog.show()
 }
 
-private data class FetchedRemoteFile(val bytes: ByteArray, val contentType: String)
+internal data class FetchedRemoteFile(val bytes: ByteArray, val contentType: String)
 
 internal fun CockpitActivity.fetchRemoteFileBytes(target: Node, rawPath: String): FetchedRemoteFile? {
     val encoded = URLEncoder.encode(rawPath, "UTF-8")

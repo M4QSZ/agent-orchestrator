@@ -294,7 +294,7 @@ class CockpitBgWatcherService : Service() {
         private const val EXTRA_ACTIVE_EP = "active_ep"
         private const val EXTRA_RUNNING_IDS = "running_ids"
 
-        fun start(context: Context, node: Node, activeEndpoint: String, runningThreadIds: List<String>) {
+        internal fun start(context: Context, node: Node, activeEndpoint: String, runningThreadIds: List<String>) {
             if (runningThreadIds.isEmpty()) return
             val intent = Intent(context, CockpitBgWatcherService::class.java).apply {
                 putExtra(EXTRA_URL, node.url)

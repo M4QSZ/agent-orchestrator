@@ -425,14 +425,14 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
 }
 
 internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boolean = true) {
-    if (!::composerCardView.isInitialized) return
-    val hasText = ::input.isInitialized && !input.text.isNullOrBlank()
+    if (!isComposerReady()) return
+    val hasText = !input.text.isNullOrBlank()
     val forceOpen = hasText || dictationRecording || liveVoiceManager?.snapshot?.isActive == true
     val target = expanded || forceOpen
     if (composerExpanded == target) return
     composerExpanded = target
     if (target) setNavBarsHidden(false)
-    if (animate && started && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+    if (animate && isActivityStarted() && android.animation.ValueAnimator.areAnimatorsEnabled()) {
         runCatching {
             val tr = android.transition.AutoTransition().apply { duration = 200L }
             android.transition.TransitionManager.beginDelayedTransition(dockContainer, tr)
