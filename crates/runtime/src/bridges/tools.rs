@@ -1109,6 +1109,13 @@ pub(crate) fn stable_cockpit_mcp_target() -> PathBuf {
         .join(if cfg!(windows) { "cockpit-mcp.exe" } else { "cockpit-mcp" })
 }
 
+#[allow(dead_code)]
+pub(crate) fn stable_cockpit_shim_target() -> PathBuf {
+    crate::skills::app_data_dir()
+        .join("bin")
+        .join(if cfg!(windows) { "cockpit-shim.exe" } else { "cockpit-shim" })
+}
+
 /// A Windows GNU build needs its WebView2 import next to each executable,
 /// including the detached installer and the stable MCP host. MSVC is static.
 #[cfg(any(windows, test))]
@@ -1149,13 +1156,25 @@ fn loader_follows_helpers_and_updates_only_when_shipped() {
 /// Copia atómicamente el binario de Cockpit a una ruta estable fuera de `target/release/`.
 #[allow(dead_code)]
 pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
+    sync_stable_binary(source, target, "cockpit-mcp", true)
+}
+
+#[allow(dead_code)]
+pub(crate) fn sync_stable_binary(
+    source: &Path,
+    target: &Path,
+    prefix: &str,
+    with_webview_loader: bool,
+) -> PathBuf {
     let Ok(src_meta) = std::fs::metadata(source) else {
         return source.to_path_buf();
     };
     #[cfg(windows)]
-    if sync_webview_loader(source, target).is_err() {
+    if with_webview_loader && sync_webview_loader(source, target).is_err() {
         return source.to_path_buf();
     }
+    #[cfg(not(windows))]
+    let _ = with_webview_loader;
     if let Ok(dst_meta) = std::fs::metadata(target) {
         let same_len = dst_meta.len() == src_meta.len();
         let up_to_date = match (dst_meta.modified().ok(), src_meta.modified().ok()) {
@@ -1172,9 +1191,15 @@ pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
     if std::fs::create_dir_all(parent).is_err() {
         return source.to_path_buf();
     }
+    let old_prefix = format!("{prefix}.old.");
     if let Ok(rd) = std::fs::read_dir(parent) {
         for entry in rd.flatten() {
-            if entry.file_name().to_string_lossy().to_ascii_lowercase().starts_with("cockpit-mcp.old.") {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with(&old_prefix)
+            {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -1185,13 +1210,18 @@ pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let ext = if cfg!(windows) { ".exe" } else { "" };
-    let staging = parent.join(format!("cockpit-mcp.staging.{pid}.{stamp}{ext}"));
+    let staging = parent.join(format!("{prefix}.staging.{pid}.{stamp}{ext}"));
     if std::fs::copy(source, &staging).is_err() {
         let _ = std::fs::remove_file(&staging);
         return if target.is_file() { target.to_path_buf() } else { source.to_path_buf() };
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755));
+    }
     let backup = if target.is_file() {
-        let b = parent.join(format!("cockpit-mcp.old.{pid}.{stamp}{ext}"));
+        let b = parent.join(format!("{prefix}.old.{pid}.{stamp}{ext}"));
         std::fs::rename(target, &b).ok().map(|_| b)
     } else {
         None

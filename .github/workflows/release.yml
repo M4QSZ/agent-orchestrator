@@ -46,7 +46,7 @@ jobs:
         run: cargo test --locked -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
-        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-shim
 
       - name: Package Cockpit portable zip (Windows)
         shell: pwsh
@@ -55,6 +55,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/orchestrator-ui.exe" "$stage/orchestrator-ui.exe"
           Copy-Item "target/release/cockpit-mcp.exe" "$stage/cockpit-mcp.exe"
+          Copy-Item "target/release/cockpit-shim.exe" "$stage/cockpit-shim.exe"
           & ./scripts/copy-webview-loader.ps1 -Executable target/release/orchestrator-ui.exe -Destination $stage
           python scripts/release_package.py stage "$stage"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

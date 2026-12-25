@@ -177,32 +177,111 @@ static SHIM_CACHE: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 #[cfg(any(target_os = "windows", test))]
-pub(super) fn locate_cockpit_mcp_exe(current_exe: &Path) -> Option<PathBuf> {
+pub(super) fn locate_windows_cli_shim_exe(current_exe: &Path) -> Option<PathBuf> {
     let stem = current_exe
         .file_stem()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase());
-    if matches!(stem.as_deref(), Some("cockpit-mcp" | "cockpit_mcp")) && current_exe.is_file() {
+    if matches!(stem.as_deref(), Some("cockpit-shim" | "cockpit_shim")) && current_exe.is_file() {
         return Some(current_exe.to_path_buf());
     }
     if let Some(parent) = current_exe.parent() {
-        for name in ["cockpit-mcp.exe", "cockpit_mcp.exe"] {
+        for name in ["cockpit-shim.exe", "cockpit_shim.exe"] {
             let candidate = parent.join(name);
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
-    #[cfg(not(test))]
+    #[cfg(all(target_os = "windows", not(test)))]
     {
-        let stable = crate::skills::app_data_dir()
-            .join("bin")
-            .join("cockpit-mcp.exe");
+        let stable = crate::bridges::stable_cockpit_shim_target();
         if stable.is_file() {
             return Some(stable);
         }
     }
     None
+}
+
+#[cfg(target_os = "windows")]
+static SHIM_CAP_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<
+        std::collections::HashMap<(PathBuf, u64, Option<std::time::SystemTime>), bool>,
+    >,
+> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+pub(super) fn binary_supports_cli_shims(exe: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(exe) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let key = (exe.to_path_buf(), meta.len(), meta.modified().ok());
+    let cache = SHIM_CAP_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(&ok) = guard.get(&key)
+    {
+        return ok;
+    }
+    use std::os::windows::process::CommandExt;
+    let ok = std::process::Command::new(exe)
+        .arg("--supports-cli-shims")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .status()
+        .is_ok_and(|s| s.success());
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 32 {
+            guard.clear();
+        }
+        guard.insert(key, ok);
+    }
+    ok
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn remove_windows_exe_shims(dir: &Path) {
+    for &tool in SHIMMED_CLI_TOOLS {
+        let _ = std::fs::remove_file(dir.join(format!("{tool}.exe")));
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn refresh_windows_cli_shims_in(
+    dir: &Path,
+    shim_exe: Option<&Path>,
+    verify_exec: bool,
+) -> bool {
+    if let Some(cache) = SHIM_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
+    }
+    remove_stale_batch_shims(dir);
+    let valid_source = shim_exe.filter(|p| {
+        if !p.is_file() {
+            return false;
+        }
+        #[cfg(target_os = "windows")]
+        if verify_exec && !binary_supports_cli_shims(p) {
+            return false;
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = verify_exec;
+        true
+    });
+    if let Some(source) = valid_source
+        && let Some(path_var) = std::env::var_os("PATH")
+        && sync_windows_cli_shims(dir, source, Some(path_var.as_os_str()))
+    {
+        return true;
+    }
+    remove_windows_exe_shims(dir);
+    false
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -274,8 +353,8 @@ pub(super) fn sync_windows_cli_shims(
     installed_any
 }
 
-/// Crea o actualiza shims nativos `.exe` en Windows (enlazados a `cockpit-mcp.exe`
-/// sin destellos de consola `.cmd`) y shims POSIX en macOS/Linux.
+/// Crea o actualiza shims nativos `.exe` en Windows (enlazados a `cockpit-shim.exe` CUI
+/// para mantener ejecución síncrona y `$LASTEXITCODE` en PowerShell sin `.cmd`) y shims POSIX en macOS/Linux.
 pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
     let cache = SHIM_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     if !cfg!(test)
@@ -291,15 +370,33 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
         remove_stale_batch_shims(&dir);
         let synced = (|| {
             let current_exe = std::env::current_exe().ok()?;
-            let source_exe = locate_cockpit_mcp_exe(&current_exe)?;
+            let stable_target = crate::bridges::stable_cockpit_shim_target();
+            let mut source_exe: Option<PathBuf> = None;
+            if let Some(cand) = locate_windows_cli_shim_exe(&current_exe)
+                && binary_supports_cli_shims(&cand)
+            {
+                let synced_bin = if cand == stable_target {
+                    cand
+                } else {
+                    crate::bridges::sync_stable_binary(&cand, &stable_target, "cockpit-shim", false)
+                };
+                if binary_supports_cli_shims(&synced_bin) {
+                    source_exe = Some(synced_bin);
+                }
+            }
+            if source_exe.is_none()
+                && stable_target.is_file()
+                && binary_supports_cli_shims(&stable_target)
+            {
+                source_exe = Some(stable_target);
+            }
+            let source_exe = source_exe?;
             let current_path = std::env::var_os("PATH")?;
             sync_windows_cli_shims(&dir, &source_exe, Some(current_path.as_os_str()))
                 .then_some(dir.clone())
         })();
         if synced.is_none() {
-            for &tool in SHIMMED_CLI_TOOLS {
-                let _ = std::fs::remove_file(dir.join(format!("{tool}.exe")));
-            }
+            remove_windows_exe_shims(&dir);
         }
         synced
     };
@@ -372,19 +469,38 @@ pub fn prepend_cli_shims_to_path(
 
 // A redirected build log is an artifact. The chat preview may be shortened,
 // but file output must keep the original streams, ordering and exit status.
+#[cfg(windows)]
+pub(super) fn is_disk_file_handle(stream: impl std::os::windows::io::AsHandle) -> bool {
+    use std::os::windows::io::AsRawHandle as _;
+    const FILE_TYPE_DISK: u32 = 0x0001;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileType(h_file: *mut std::ffi::c_void) -> u32;
+    }
+    let raw = stream.as_handle().as_raw_handle();
+    !raw.is_null() && unsafe { GetFileType(raw) } == FILE_TYPE_DISK
+}
+
 fn writing_log_file() -> bool {
     #[cfg(unix)]
     fn regular(stream: impl std::os::fd::AsFd) -> bool {
-        stream.as_fd().try_clone_to_owned().map(std::fs::File::from)
-            .and_then(|f| f.metadata()).is_ok_and(|m| m.is_file())
+        stream
+            .as_fd()
+            .try_clone_to_owned()
+            .map(std::fs::File::from)
+            .and_then(|f| f.metadata())
+            .is_ok_and(|m| m.is_file())
     }
     #[cfg(windows)]
     fn regular(stream: impl std::os::windows::io::AsHandle) -> bool {
-        stream.as_handle().try_clone_to_owned().map(std::fs::File::from)
-            .and_then(|f| f.metadata()).is_ok_and(|m| m.is_file())
+        // On Windows `File::metadata().is_file()` returns `true` for anonymous pipes
+        // (`FILE_TYPE_PIPE`), which broke CLI filtering for every piped agent shell.
+        is_disk_file_handle(stream)
     }
     #[cfg(not(any(unix, windows)))]
-    fn regular<T>(_: T) -> bool { false }
+    fn regular<T>(_: T) -> bool {
+        false
+    }
     regular(std::io::stdout()) || regular(std::io::stderr())
 }
 

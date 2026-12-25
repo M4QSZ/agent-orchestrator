@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::immunity::ImmunityEntry;
 use super::shims::{
-    SHIMMED_CLI_TOOLS, format_cli_shim_script, locate_cockpit_mcp_exe, sync_windows_cli_shims,
+    SHIMMED_CLI_TOOLS, format_cli_shim_script, locate_windows_cli_shim_exe, sync_windows_cli_shims,
 };
 use super::*;
 
@@ -340,16 +340,22 @@ fn shimmed_cli_tools_lists_all_supported_tools() {
 }
 
 #[test]
-fn locate_cockpit_mcp_exe_resolves_self_or_sibling() {
+fn locate_windows_cli_shim_exe_requires_console_shim_and_never_uses_gui_binaries() {
     let dir = tempfile::tempdir().unwrap();
     let ui_exe = dir.path().join("orchestrator-ui.exe");
-    std::fs::write(&ui_exe, b"ui").unwrap();
-    assert_eq!(locate_cockpit_mcp_exe(&ui_exe), None);
-
     let mcp_exe = dir.path().join("cockpit-mcp.exe");
+    std::fs::write(&ui_exe, b"ui").unwrap();
     std::fs::write(&mcp_exe, b"mcp").unwrap();
-    assert_eq!(locate_cockpit_mcp_exe(&ui_exe), Some(mcp_exe.clone()));
-    assert_eq!(locate_cockpit_mcp_exe(&mcp_exe), Some(mcp_exe));
+    // GUI binaries (`orchestrator-ui.exe`, `cockpit-mcp.exe`) must never be hardlinked
+    // as Windows CLI shims because PowerShell 5.1 launches GUI-subsystem exes asynchronously.
+    assert_eq!(locate_windows_cli_shim_exe(&ui_exe), None);
+    assert_eq!(locate_windows_cli_shim_exe(&mcp_exe), None);
+
+    let shim_exe = dir.path().join("cockpit-shim.exe");
+    std::fs::write(&shim_exe, b"shim").unwrap();
+    assert_eq!(locate_windows_cli_shim_exe(&ui_exe), Some(shim_exe.clone()));
+    assert_eq!(locate_windows_cli_shim_exe(&mcp_exe), Some(shim_exe.clone()));
+    assert_eq!(locate_windows_cli_shim_exe(&shim_exe), Some(shim_exe));
 }
 
 #[test]
@@ -415,4 +421,25 @@ fn windows_cli_shims_clean_batch_files_and_sync_exe_links() {
         b"cockpit-mcp-v2-longer"
     );
     assert!(!shim_dir.join("git.exe").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_disk_file_check_distinguishes_log_files_from_pipes() {
+    use std::os::windows::process::CommandExt;
+    let tmp = tempfile::tempfile().unwrap();
+    assert!(super::shims::is_disk_file_handle(&tmp));
+    let mut child = std::process::Command::new("cmd")
+        .args(["/c", "echo hi"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .unwrap();
+    let pipe_out = child.stdout.take().unwrap();
+    assert!(
+        !super::shims::is_disk_file_handle(&pipe_out),
+        "anonymous pipe must not be misclassified as a redirected disk log file"
+    );
+    let _ = child.wait();
 }

@@ -222,7 +222,13 @@ pub fn run_claude_pre_tool_hook() -> i32 {
         }
     }
 
-    let exe_str = exe.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    let filter_exe = super::shims::locate_windows_cli_shim_exe(&exe)
+        .filter(|p| super::shims::binary_supports_cli_shims(p))
+        .unwrap_or(exe);
+    #[cfg(not(target_os = "windows"))]
+    let filter_exe = exe;
+    let exe_str = filter_exe.to_string_lossy();
     if let Some(out) = build_claude_pre_tool_response(&val, &exe_str) {
         println!("{out}");
     }
