@@ -123,7 +123,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     if !office_active.is_empty() {
         parts.push("Design: cockpit_canva_studio / Canva MCP".into());
     }
-    if !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() {
+    if pc_control && !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() {
         let live = crate::mcp_server::suite_live::discover_live_app_names_fast();
         if !live.is_empty() {
             parts.push(format!(

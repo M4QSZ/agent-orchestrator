@@ -645,9 +645,19 @@ impl AgentCockpitApp {
                         |box_div, ghost| {
                             let input_entity = self.prompt_input.clone();
                             let ghost_color: gpui::Hsla = if is_dark {
-                                gpui::Hsla { alpha: 0.42, ..muted }
+                                gpui::Hsla { alpha: 0.56, ..muted }
                             } else {
-                                gpui::Hsla { alpha: 0.46, ..muted }
+                                gpui::Hsla { alpha: 0.60, ..muted }
+                            };
+                            let tab_bg: gpui::Hsla = if is_dark {
+                                gpui::Hsla { alpha: 0.14, ..muted }
+                            } else {
+                                gpui::Hsla { alpha: 0.12, ..muted }
+                            };
+                            let tab_fg: gpui::Hsla = if is_dark {
+                                gpui::Hsla { alpha: 0.72, ..muted }
+                            } else {
+                                gpui::Hsla { alpha: 0.76, ..muted }
                             };
                             box_div.child(
                                 div()
@@ -836,6 +846,49 @@ impl AgentCockpitApp {
                                                             window,
                                                             cx,
                                                         );
+                                                        // Subtle inline `Tab` badge when horizontal space allows.
+                                                        let badge_x = paint_x + shaped.width + ui_px(7.);
+                                                        let badge_w = ui_px(28.);
+                                                        if display_text.chars().count() >= 2
+                                                            && badge_x + badge_w <= inner_right
+                                                        {
+                                                            let badge_h = (line_height * 0.76).max(ui_px(14.));
+                                                            let badge_y = paint_y + (line_height - badge_h) * 0.5;
+                                                            let badge_rect = gpui::Bounds::new(
+                                                                gpui::point(badge_x, badge_y),
+                                                                gpui::size(badge_w, badge_h),
+                                                            );
+                                                            window.paint_quad(
+                                                                gpui::PaintQuad::new(badge_rect)
+                                                                    .background(tab_bg)
+                                                                    .corner_radii(ui_px(4.)),
+                                                            );
+                                                            let tab_font_size = font_size * 0.76;
+                                                            let tab_run = gpui::TextRun {
+                                                                len: 3,
+                                                                font: font.clone(),
+                                                                color: tab_fg,
+                                                                background_color: None,
+                                                                underline: None,
+                                                                strikethrough: None,
+                                                                letter_spacing: None,
+                                                            };
+                                                            let tab_line = window.text_system().shape_line(
+                                                                gpui::SharedString::from("Tab"),
+                                                                tab_font_size,
+                                                                &[tab_run],
+                                                            );
+                                                            let tab_tx = badge_x
+                                                                + ((badge_w - tab_line.width).max(px(0.)) * 0.5);
+                                                            let _ = tab_line.paint(
+                                                                gpui::point(tab_tx, badge_y),
+                                                                badge_h,
+                                                                gpui::TextAlign::Left,
+                                                                None,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
                                                     },
                                                 );
                                             },

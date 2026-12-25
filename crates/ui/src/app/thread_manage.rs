@@ -1219,6 +1219,7 @@ impl AgentCockpitApp {
 
     /// Calcula una sugerencia inline ultra-rápida (`<0.5ms`, `$0`) para completar con `Tab`
     /// devolviendo `(sufijo, vino_de_curado)` para evitar lock-in de Stage (f) sobre tiers superiores.
+    #[cfg(test)]
     pub(in crate::app) fn compute_inline_ghost_suggestion(&self, text: &str, cursor: usize) -> Option<String> {
         self.compute_inline_ghost_suggestion_with_tier(text, cursor).0
     }
@@ -2130,8 +2131,54 @@ fn is_file_action_cue_word(folded_word: &str) -> bool {
 /// c) Continuación por similitud / ancla de últimas 2–3 palabras (frases recordadas + turnos del hilo)
 /// d) Predictor Markov personal (trigramas -> bigramas `predict_next_phrase`)
 /// e) Siguiente acción contextual derivada de la última respuesta del asistente
+#[cfg(test)]
 fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option<String> {
     predict_ghost_suggestion_with_tier(input, false).0
+}
+
+/// Sugiere el archivo recién modificado/analizado al terminar en una preposición/verbo de archivo
+/// seguido de espacio (ej. `"arregla el bug en "` -> `"ota.rs y corre los tests"`).
+fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<String> {
+    if !input.current_line.ends_with(char::is_whitespace) || input.trimmed.starts_with('/') {
+        return None;
+    }
+    let last_word = input.trimmed.split_whitespace().last()?;
+    let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
+    let is_file_prep = is_file_action_cue_word(&folded_last)
+        || matches!(folded_last.as_str(), "de" | "del" | "of" | "for" | "on" | "into");
+    if !is_file_prep {
+        return None;
+    }
+    let first_file = input
+        .contextual
+        .modified_files
+        .first()
+        .or_else(|| input.contextual.analyzed_files.first())?;
+    let fname = first_file.rsplit('/').next().unwrap_or(first_file);
+    if fname.len() < 3 {
+        return None;
+    }
+    let draft_low = input.trimmed.to_ascii_lowercase();
+    if draft_low.contains(&fname.to_ascii_lowercase()) {
+        return None;
+    }
+    // Only inject after generic prepositions ("de", "of", "for", "on", "into") when the draft
+    // mentions an edit/review/bug/code intent so normal prose isn't hijacked by filenames.
+    let generic_prep = matches!(folded_last.as_str(), "de" | "del" | "of" | "for" | "on" | "into");
+    if generic_prep {
+        let draft_folded = orchestrator_runtime::autocomplete_usage::fold_spanish(input.trimmed);
+        let has_code_intent = [
+            "bug", "error", "fallo", "cambio", "diff", "codigo", "code", "archivo", "file",
+            "revis", "arregl", "corrig", "edit", "fix", "test", "prueba", "mejor", "optimiz",
+            "refactor", "func", "modulo", "module", "problema", "issue",
+        ]
+        .iter()
+        .any(|kw| draft_folded.contains(kw));
+        if !has_code_intent {
+            return None;
+        }
+    }
+    Some(fname.to_string())
 }
 
 fn predict_ghost_suggestion_with_tier(
@@ -2153,14 +2200,15 @@ fn predict_ghost_suggestion_with_tier(
         .unwrap_or("");
     let last_word_chars = last_word.chars().count();
 
-    // (a) Prefijo exacto / sin tildes desde `AutocompleteUsage` + historial del hilo actual.
+    // (1) Prefijo exacto/sin tildes desde hábitos repetidos (`count >= 2`) + historial del hilo actual.
     if !is_slash && trimmed_chars >= 3 {
         let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
-        let mut best_prefix: Option<(i32, String)> = input.usage.best_phrase_match(
+        let mut best_prefix: Option<(i32, String)> = input.usage.best_phrase_match_min_count(
             &folded_query,
             trimmed_chars,
             input.active_project_dir,
             input.now_secs,
+            2,
         );
         for (ix, phrase) in input.thread_user_phrases.iter().enumerate() {
             let p_chars = phrase.chars().count();
@@ -2185,7 +2233,15 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (b) Completado de palabra parcial + archivos contextuales del turno / backticks / workspace.
+    // (2a) Inyección contextual de archivo modificado/analizado tras preposición + espacio (`"en "`, `"in "`, `"revisa "`).
+    if !is_slash
+        && !is_non_dev_chat
+        && let Some(file_sfx) = suggest_trailing_context_file(input)
+    {
+        return (Some(file_sfx), false);
+    }
+
+    // (2b) Completado de palabra parcial + archivos contextuales del turno / backticks / workspace.
     if !last_word.is_empty() && !last_word.starts_with('/') && !last_word.starts_with('@') {
         let has_prev_words = trimmed.len() > last_word.len();
         let prev_word_folded = if has_prev_words {
@@ -2269,7 +2325,15 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (c) Continuación por similitud / ancla (últimas 2–3 palabras o coincidencia difusa).
+    // (3) Respuesta contextual directa al turno vivo del asistente (preguntas, errores, archivos tocados, plan)
+    //     — priorizada por encima de frases antiguas difusas o n-gramas débiles cuando hay un turno IA activo.
+    if input.contextual.has_ai_turn
+        && let Some(contextual) = build_contextual_ghost_suggestion(input.contextual)
+    {
+        return (Some(contextual), false);
+    }
+
+    // (4) Continuación por similitud / ancla (solo hábitos repetidos `count >= 2` o mismo proyecto <24h).
     if !is_slash && (trimmed_chars >= 3 || (has_space && last_word_chars >= 2)) {
         let mut best_sim = input.usage.suggest_similar_phrase(
             trimmed,
@@ -2298,7 +2362,7 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (d) Predictor Markov personal (trigramas -> bigramas) tras 1 palabra + espacio o palabra parcial (>=2 chars).
+    // (5) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`).
     if !is_slash && (ends_with_space || last_word_chars >= 2) {
         if let Some(markov) = input.usage.predict_next_phrase(trimmed, input.now_secs)
             && !markov.trim().is_empty()
@@ -2307,12 +2371,54 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (e) Siguiente acción contextual derivada de la última respuesta del asistente o proyecto activo.
-    if let Some(contextual) = build_contextual_ghost_suggestion(input.contextual) {
-        return (Some(contextual), false);
+    // (6) Predictor bilingüe (ES + EN) de cláusulas y colocaciones a mitad o inicio de oración.
+    if !is_slash && (ends_with_space || last_word_chars >= 2) {
+        if let Some(mid_clause) =
+            orchestrator_runtime::autocomplete_usage::suggest_bilingual_continuation(
+                input.current_line,
+                input.contextual.last_ai_markdown,
+                input.contextual.prefer_spanish,
+                is_non_dev_chat,
+            )
+        {
+            return (Some(mid_clause), false);
+        }
     }
 
-    // (f) Diccionario curado compacto ES/EN (prioridad más baja: solo si AutocompleteUsage y contexto no tienen match).
+    // (7) Completado de palabra contextual (términos de la última respuesta IA + vocabulario ES/EN).
+    if !is_slash && !ends_with_space && last_word_chars >= 3 {
+        if let Some(word_sfx) =
+            orchestrator_runtime::autocomplete_usage::complete_word_in_context(
+                input.current_line,
+                input.contextual.last_ai_markdown,
+                input.contextual.prefer_spanish,
+                is_non_dev_chat,
+            )
+        {
+            return (Some(word_sfx), false);
+        }
+    }
+
+    // (8) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1` del mismo proyecto.
+    if !input.contextual.has_ai_turn
+        && let Some(contextual) = build_contextual_ghost_suggestion(input.contextual)
+    {
+        return (Some(contextual), false);
+    }
+    if !is_slash && trimmed_chars >= 3 {
+        let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
+        if let Some((_, suffix)) = input.usage.best_phrase_match_min_count(
+            &folded_query,
+            trimmed_chars,
+            input.active_project_dir,
+            input.now_secs,
+            1,
+        ) {
+            return (Some(suffix), false);
+        }
+    }
+
+    // (9) Diccionario curado compacto ES/EN (cold start).
     if !is_slash && (ends_with_space || last_word_chars >= 2) {
         let curated = if is_non_dev_chat {
             orchestrator_runtime::autocomplete_usage::curated_general_fallback_suggestion(
@@ -2737,19 +2843,38 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
         if score < min_score_for_len {
             continue;
         }
-        let phrase_chars = phrase.chars().count();
-        if phrase_chars <= trimmed_chars + 1 {
-            continue;
-        }
         let folded_phrase = orchestrator_runtime::autocomplete_usage::fold_spanish(&phrase);
         // Never suggest a prompt the user already sent in this chat.
         if ctx.prior_user_folded.contains(&folded_phrase) {
             continue;
         }
-        if !folded_phrase.starts_with(&folded_query) {
+        // Match exact accent-folded prefix first; also allow natural comma-less chat typing
+        // (e.g., user types "si ", "yes ", or "no " against "sí, ..." / "yes, ..." / "no, ...").
+        let matched_suffix: Option<String> = if folded_phrase.starts_with(&folded_query)
+            && phrase.chars().count() > trimmed_chars + 1
+        {
+            Some(phrase.chars().skip(trimmed_chars).collect())
+        } else if let Some(comma_idx) = phrase.find(", ")
+            && comma_idx <= 6
+        {
+            let mut comma_less = String::with_capacity(phrase.len() - 1);
+            comma_less.push_str(&phrase[..comma_idx]);
+            comma_less.push_str(&phrase[comma_idx + 1..]);
+            let folded_less = orchestrator_runtime::autocomplete_usage::fold_spanish(&comma_less);
+            if !ctx.prior_user_folded.contains(&folded_less)
+                && folded_less.starts_with(&folded_query)
+                && comma_less.chars().count() > trimmed_chars + 1
+            {
+                Some(comma_less.chars().skip(trimmed_chars).collect())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let Some(suffix) = matched_suffix else {
             continue;
-        }
-        let suffix: String = phrase.chars().skip(trimmed_chars).collect();
+        };
         if suffix.is_empty() {
             continue;
         }
@@ -3004,6 +3129,91 @@ mod contextual_autocomplete_tests {
             contextual: &ctx_plan,
         });
         assert_eq!(got_plan.as_deref(), Some("lica los cambios"));
+
+        // (f) Contextual reply to active AI question beats one-off history from another project
+        let mut noisy_usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+        noisy_usage.record_phrase_at(
+            "si necesito tener todo ese listo para inertia",
+            "/proj/other-inertia",
+            now - 30,
+        );
+        let ctx_q = ContextualAutocompleteInput {
+            trimmed: "si ",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "¿Quieres que arregle ota.rs y lo suba?",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        let got_q = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "si ",
+            trimmed: "si ",
+            usage: &noisy_usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &ws_files,
+            contextual: &ctx_q,
+        });
+        assert!(
+            got_q.as_deref().is_some_and(|s| !s.contains("inertia")),
+            "contextual AI reply must beat other-project one-off: {got_q:?}"
+        );
+
+        // (g) Trailing-preposition recent-file injection ("arregla el bug en " / "fix the bug in ")
+        let mod_files = vec!["crates/runtime/src/updater/ota.rs".to_string()];
+        let ctx_file = ContextualAutocompleteInput {
+            trimmed: "arregla el bug en ",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "Revisé ota.rs.",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &mod_files,
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        let got_file = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "arregla el bug en ",
+            trimmed: "arregla el bug en ",
+            usage: &noisy_usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &ws_files,
+            contextual: &ctx_file,
+        });
+        assert_eq!(got_file.as_deref(), Some("ota.rs"));
+
+        // (h) Mid-sentence bilingual clause & live conversation word completion
+        let ctx_mid = ContextualAutocompleteInput {
+            trimmed: "hola, necesito que ",
+            prefer_spanish: true,
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        let got_mid = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "hola, necesito que ",
+            trimmed: "hola, necesito que ",
+            usage: &noisy_usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &ws_files,
+            contextual: &ctx_mid,
+        });
+        assert_eq!(got_mid.as_deref(), Some("revises y arregles esto"));
     }
 
     #[test]

@@ -24,7 +24,9 @@ internal object ComposerPredictor {
         "puedes", "quiero", "dame", "dime", "por", "para", "con", "sin", "como",
         "donde", "cuando", "cual", "esto", "esta", "estos", "los", "las", "del",
         "una", "uno", "que", "archivo", "archivos", "cambios", "pruebas", "fallo",
-        "problema", "codigo", "paso", "si",
+        "problema", "codigo", "paso", "si", "necesito", "mejores", "sistema",
+        "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
+        "listo", "ahora", "antes", "despues", "porque", "hacer", "rendimiento",
     )
 
     private val enCues = setOf(
@@ -74,6 +76,9 @@ internal object ComposerPredictor {
         "show the diff of the modified files",
         "commit and push these changes",
         "help me debug why this is failing",
+        "make sure all tests pass without warnings",
+        "i need you to fix this and run the tests",
+        "let me know when it's ready",
     )
 
     private val phrasesEs = listOf(
@@ -92,6 +97,44 @@ internal object ComposerPredictor {
         "muestra el diff de los archivos modificados",
         "haz commit y push de estos cambios",
         "ayúdame a depurar por qué falla esto",
+        "necesito que mejores el rendimiento y la precisión",
+        "quiero que arregles esto y subas la actualización",
+        "arréglalo y súbelo a git",
+        "me avisas cuando esté listo",
+    )
+
+    private val midClauseEs = listOf(
+        "necesito que" to "revises y arregles esto",
+        "quiero que" to "arregles esto y lo verifiques",
+        "arreglalo y" to "súbelo a git",
+        "me avisas cuando" to "esté listo",
+        "sin romper" to "compatibilidad ni tests existentes",
+        "para que" to "funcione más rápido y consuma menos",
+        "paso a" to "paso",
+        "antes de" to "hacer commit y push",
+        "asegurate de" to "que pasen todos los tests",
+        "sistema de" to "predicción de texto",
+        "consumo de" to "RAM, CPU y batería",
+        "y verifica" to "que pasen todos los tests",
+        "y sube" to "los cambios a main",
+    )
+
+    private val midClauseEn = listOf(
+        "i need you to" to "fix this and run the tests",
+        "make sure" to "all tests pass without warnings",
+        "without breaking" to "existing behavior or tests",
+        "so that" to "it works cleanly across all platforms",
+        "let me know when" to "it's ready",
+        "step by" to "step",
+        "before" to "committing and pushing",
+        "and verify" to "that everything passes",
+        "and push" to "the changes to main",
+        "and run" to "the unit tests",
+    )
+
+    private val filePreps = setOf(
+        "en", "revisa", "edita", "arregla", "corrige", "archivo",
+        "in", "review", "edit", "fix", "check", "file",
     )
 
     fun foldDiacritics(input: String): String {
@@ -206,12 +249,28 @@ internal object ComposerPredictor {
                 }
         }
 
-        // Mode C: Bilingual prefix/phrase & code identifier completion
+        // Mode C: Bilingual prefix/phrase, mid-clause, file-preposition & word completion
         if (trimmedLine.length >= 2) {
             val out = mutableListOf<ComposerSuggestion>()
             val seen = mutableSetOf<String>()
             val foldedDraft = foldDiacritics(trimmedLine)
             val prefixBeforeLine = draft.dropLast(currentLine.length)
+            val endsWithSpace = currentLine.endsWith(' ') || currentLine.endsWith('\t')
+
+            // 0. Trailing file-preposition recent-file injection ("arregla en " / "fix in ")
+            if (endsWithSpace && recentFiles.isNotEmpty()) {
+                val prevTok = foldDiacritics(trimmedLine.trimEnd().substringAfterLast(' '))
+                if (prevTok in filePreps) {
+                    val draftLow = trimmedLine.lowercase()
+                    for (f in recentFiles) {
+                        val base = f.replace('\\', '/').substringAfterLast('/')
+                        if (base.length >= 3 && base.lowercase() !in draftLow && seen.add(base.lowercase())) {
+                            out.add(ComposerSuggestion(base, "$draft$base ", SuggestionKind.FILE))
+                            if (out.size >= 2) break
+                        }
+                    }
+                }
+            }
 
             // 1. Trailing code identifier / file token from last assistant turn (>= 3 chars)
             if (trailingToken.length >= 3 && !lastAssistantText.isNullOrBlank()) {
@@ -226,7 +285,23 @@ internal object ComposerPredictor {
                 }
             }
 
-            // 2. Recent user prompts in this chat
+            // 2. Mid-sentence bilingual clause continuations (trailing space)
+            if (endsWithSpace) {
+                val clauseFolded = foldDiacritics(trimmedLine.trimEnd())
+                val midBanks = if (english) listOf(midClauseEn, midClauseEs) else listOf(midClauseEs, midClauseEn)
+                for (bank in midBanks) {
+                    for ((trig, cont) in bank) {
+                        if (clauseFolded == trig || clauseFolded.endsWith(" $trig")) {
+                            if (seen.add(foldDiacritics(cont))) {
+                                out.add(ComposerSuggestion(cont.take(42), "$draft$cont", SuggestionKind.COMPLETION))
+                                if (out.size >= 4) return out
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Recent user prompts in this chat
             for (prev in recentUserPrompts.asReversed().take(12)) {
                 val clean = prev.trim()
                 val foldedPrev = foldDiacritics(clean)
@@ -236,7 +311,7 @@ internal object ComposerPredictor {
                 }
             }
 
-            // 3. Curated bilingual EN + ES phrases (detected language first)
+            // 4. Curated bilingual EN + ES phrases (detected language first)
             val banks = if (english) listOf(phrasesEn, phrasesEs) else listOf(phrasesEs, phrasesEn)
             for (bank in banks) {
                 for (phrase in bank) {
@@ -244,6 +319,23 @@ internal object ComposerPredictor {
                     if (phrase.length > trimmedLine.length + 1 && foldedPhrase.startsWith(foldedDraft) && seen.add(foldedPhrase)) {
                         out.add(ComposerSuggestion(phrase.take(46), prefixBeforeLine + phrase, SuggestionKind.COMPLETION))
                         if (out.size >= 4) return out
+                    }
+                }
+            }
+
+            // 5. Live conversation word completion (>= 3 alphabetic chars mid-sentence)
+            if (!endsWithSpace && trailingToken.length >= 3 && trailingToken.all { it.isLetter() } && !lastAssistantText.isNullOrBlank()) {
+                val foldedTok = foldDiacritics(trailingToken)
+                val basePrefix = draft.dropLast(trailingToken.length)
+                for (raw in lastAssistantText.take(6_000).split(whitespaceRegex)) {
+                    val w = raw.trim('.', ',', ';', ':', '!', '?', '(', ')', '"', '`', '*', '#')
+                    if (w.length > trailingToken.length + 1 && w.length <= 28 && w.all { it.isLetter() }) {
+                        val fw = foldDiacritics(w)
+                        if (fw.startsWith(foldedTok) && fw != foldedTok && seen.add(fw)) {
+                            val lower = w.lowercase()
+                            out.add(ComposerSuggestion(lower, "$basePrefix$lower ", SuggestionKind.COMPLETION))
+                            if (out.size >= 4) return out
+                        }
                     }
                 }
             }

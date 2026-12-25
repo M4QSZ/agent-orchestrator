@@ -1471,7 +1471,8 @@ mod codemode_tests {
         let dir_str = dir.path().to_string_lossy().to_string();
         let sample_str = sample.to_string_lossy().to_string();
 
-        // Exact reported bug: `{path, pattern}` sent directly without `tool` -> auto-infers `fs_search`.
+        // Exact reported bug: `{path, pattern}` sent directly without `tool` -> auto-infers `fs_search`
+        // for both directory paths and single-file paths.
         let inferred_search = call_tool(
             "cockpit_execute",
             &json!({ "path": dir_str, "pattern": "auto_heal_check|missing_token" }),
@@ -1484,6 +1485,22 @@ mod codemode_tests {
         let search_txt = inferred_search["content"][0]["text"].as_str().unwrap();
         assert!(search_txt.contains("fs_search"), "expected fs_search: {search_txt}");
         assert!(search_txt.contains("auto_heal_check"), "missing hit: {search_txt}");
+
+        let inferred_file_search = call_tool(
+            "cockpit_execute",
+            &json!({ "path": sample_str, "pattern": "auto_heal_check" }),
+            false,
+        );
+        assert!(
+            inferred_file_search["isError"].is_null(),
+            "inferred single-file fs_search failed: {inferred_file_search}"
+        );
+        assert!(
+            inferred_file_search["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("auto_heal_check")
+        );
 
         // `{path, start_line, end_line}` without `tool` -> auto-infers `fs_read_range`.
         let inferred_read = call_tool(
