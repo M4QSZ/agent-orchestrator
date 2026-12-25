@@ -22,6 +22,7 @@ pub(super) fn is_excluded_process(exe_stem: &str, cmd_line_lower: &str) -> bool 
     if cmd_line_lower.contains("--mcp-bridge")
         || cmd_line_lower.contains("--exec-hidden")
         || cmd_line_lower.contains("cockpit-mcp")
+        || cmd_line_lower.contains("cockpit-shim")
         || cmd_line_lower.contains("mcp-for-blender")
         || cmd_line_lower.contains("mcp-for-unity")
         || cmd_line_lower.contains("chrome-devtools-mcp")
@@ -56,6 +57,7 @@ pub(super) fn is_excluded_process(exe_stem: &str, cmd_line_lower: &str) -> bool 
         exe_stem,
         "orchestrator-ui"
             | "cockpit-mcp"
+            | "cockpit-shim"
             | "claude"
             | "codex"
             | "agy"

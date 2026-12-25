@@ -312,7 +312,11 @@ fn cleanup_old_release_binaries(release_dir: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if (name.starts_with("orchestrator-ui.old") || name.starts_with("cockpit.old"))
+        if (name.starts_with("orchestrator-ui.old")
+            || name.starts_with("cockpit.old")
+            || name.starts_with("cockpit.exe.old")
+            || name.starts_with("cockpit-mcp.old")
+            || name.starts_with("cockpit-shim.old"))
             && (name.ends_with(".exe") || !cfg!(windows))
         {
             let _ = fs::remove_file(entry.path());
@@ -509,12 +513,19 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         &log_path,
         &format!("Building release binary (-j {cargo_jobs}, free RAM {free_ram_gb:.1}GB)..."),
     );
-    let build_args = vec![
+    let mut build_args: Vec<String> = vec![
         "build".into(),
         "-p".into(),
         "orchestrator-runtime".into(),
         "--bin".into(),
         "cockpit-mcp".into(),
+    ];
+    #[cfg(windows)]
+    {
+        build_args.push("--bin".into());
+        build_args.push("cockpit-shim".into());
+    }
+    build_args.extend([
         "-p".into(),
         "orchestrator-ui".into(),
         "--bin".into(),
@@ -522,7 +533,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         "--release".into(),
         "-j".into(),
         cargo_jobs.to_string(),
-    ];
+    ]);
     let build_rc = run_cargo_step(&opts.repo_root, &build_args, &log_path);
     append_log(&log_path, &format!("BUILD_EXIT={build_rc}"));
     if build_rc != 0 {
@@ -581,7 +592,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         } else {
             &exe_path
         };
-        match atomic_swap_binary(mcp_src, &stable_mcp_target, "cockpit-mcp", &log_path) {
+        let mcp_path = match atomic_swap_binary(mcp_src, &stable_mcp_target, "cockpit-mcp", &log_path) {
             Ok(()) => stable_mcp_target,
             Err(e) => {
                 append_log(
@@ -590,7 +601,29 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
                 );
                 mcp_src.clone()
             }
+        };
+        #[cfg(windows)]
+        {
+            let shim_src = release_dir.join("cockpit-shim.exe");
+            let stable_shim = crate::bridges::stable_cockpit_shim_target();
+            let active_shim = if shim_src.is_file() {
+                match atomic_swap_binary(&shim_src, &stable_shim, "cockpit-shim", &log_path) {
+                    Ok(()) => Some(stable_shim),
+                    Err(e) => {
+                        append_log(&log_path, &format!("Stable CLI shim deploy failed ({e})"));
+                        Some(shim_src)
+                    }
+                }
+            } else {
+                None
+            };
+            crate::cli_filter::refresh_windows_cli_shims_in(
+                &crate::cli_filter::cli_shims_dir(),
+                active_shim.as_deref(),
+                true,
+            );
         }
+        mcp_path
     };
 
     if opts.launch_after_build {

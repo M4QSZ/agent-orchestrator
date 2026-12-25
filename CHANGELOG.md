@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.172 (2026-12-25)
+
+- Fix OTA updater (`ota.rs`) to atomically update sibling `cockpit-mcp`, ship a dedicated console-subsystem `cockpit-shim.exe` on Windows, sync `%LOCALAPPDATA%\agent-orchestrator\bin\cockpit-mcp.exe` from headless `cockpit-mcp` instead of overwriting it with the GUI binary, refresh `cli_shims/`, and remove applied `updates/v*` folders immediately after install.
+- Fix Windows CLI shims (`cli_filter`) so `git`, `cargo`, and `npm` run through console-subsystem `cockpit-shim.exe` (preserving synchronous execution, captured output, and `$LASTEXITCODE` in PowerShell 5.1), fix `writing_log_file()` using `GetFileType == FILE_TYPE_DISK` so piped agent shells actually filter and save tokens, and add `--supports-cli-shims` probing so stale binaries never break agent shells.
+- Tighten automatic disk cleanup (`cleanup.rs`) to purge expired `updates/cockpit-updater.*`, already-installed `updates/v*` directories, and stale `bin/cockpit-{mcp,shim}.{old,staging}.*` leftovers after 60s.
+
 ## 0.2.171 (2026-12-25)
 
 - Cut desktop CPU, RAM, and disk usage across Windows, macOS, and Linux: SQLite WAL-only autosaves, 15-min dormant VPN monitor, refcounted wake-lock thread, adaptive idle sysinfo/queue polling, 1-per-line `StyledText` diff rendering, zero-clone model lookups, and automatic pruning of stale updates/history/logs.

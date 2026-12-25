@@ -75,7 +75,7 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let compact_max_age = if low_disk { 3 * 86_400 } else { 7 * 86_400 };
     let _ = prune_old_files_by_age(&dir.join("compaction-snapshots"), compact_max_age);
     let _ = prune_old_files_by_age(&sessions_trash_dir_in(&dir), trash_max_age);
-    let _ = prune_old_files_by_age(&dir.join("updates"), 86_400);
+    let _ = prune_stale_updates(&dir.join("updates"), crate::updater::CURRENT_VERSION, 60);
     let _ = prune_old_files_keeping_newest(&dir.join("bg_delegates"), 7 * 86_400, 64);
     let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 128 * 1024 * 1024, 30 * 86_400);
     // Retirar `workspace_state.json` heredado (>7d) si SQLite WAL e índice JSON ya existen.
@@ -98,13 +98,67 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let _ = prune_old_files_by_age(&bdir.join("sessions-corrupt"), trash_max_age);
     let _ = prune_old_files_by_age(&bdir.join("sessions-shrink"), trash_max_age);
 
-    // 8. Limpiar copias antiguas `bin/cockpit-mcp.old.*.exe` (> 1h) que no estén en uso.
-    let _ = prune_stale_mcp_backups(&dir.join("bin"), 3600);
+    // 8. Limpiar copias antiguas `bin/cockpit-{mcp,shim}.{old,staging}.*` (> 60s) que no estén en uso.
+    let _ = prune_stale_mcp_backups(&dir.join("bin"), 60);
 
     // 9. Compactar WAL y páginas libres de `workspace.db` para minimizar disco y RAM.
     super::sqlite_store::compact_workspace_db_in(&dir);
 
     report
+}
+
+fn prune_stale_updates(updates_dir: &Path, current_version: &str, min_age_secs: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(updates_dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let cutoff_recent = now.checked_sub(std::time::Duration::from_secs(min_age_secs));
+    let cutoff_stale_dir = now.checked_sub(std::time::Duration::from_secs(7 * 86_400));
+    let cutoff_stray_file = now.checked_sub(std::time::Duration::from_secs(86_400));
+    let mut removed = 0usize;
+
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+
+        if meta.is_file() {
+            let expired = if lower.starts_with("cockpit-updater.") {
+                cutoff_recent.is_some_and(|c| mtime < c)
+            } else {
+                cutoff_stray_file.is_some_and(|c| mtime < c)
+            };
+            if expired && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        } else if meta.is_dir() && lower.starts_with('v') {
+            // Avoid deleting a directory that was just written seconds ago (e.g. active extraction).
+            let mut newest = mtime;
+            if let Ok(sub) = std::fs::read_dir(&path) {
+                for child in sub.flatten() {
+                    if let Ok(cm) = child.metadata()
+                        && let Ok(t) = cm.modified()
+                        && t > newest
+                    {
+                        newest = t;
+                    }
+                }
+            }
+            let already_installed_or_older =
+                !crate::updater::is_newer_semver(current_version, &name);
+            let should_remove = (already_installed_or_older
+                && cutoff_recent.is_some_and(|c| newest < c))
+                || cutoff_stale_dir.is_some_and(|c| newest < c);
+            if should_remove && std::fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
 }
 
 fn prune_stale_mcp_backups(bin_dir: &Path, max_age_secs: u64) -> usize {
@@ -116,7 +170,11 @@ fn prune_stale_mcp_backups(bin_dir: &Path, max_age_secs: u64) -> usize {
     let mut removed = 0usize;
     for entry in std::fs::read_dir(bin_dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if !name.starts_with("cockpit-mcp.old.") {
+        let is_stale_backup = name.starts_with("cockpit-mcp.old.")
+            || name.starts_with("cockpit-mcp.staging.")
+            || name.starts_with("cockpit-shim.old.")
+            || name.starts_with("cockpit-shim.staging.");
+        if !is_stale_backup {
             continue;
         }
         if entry
@@ -534,5 +592,52 @@ mod tests {
         assert!(!old_img.exists(), "expired non-favorite image must be removed");
         assert!(fav_img.exists(), "favorite image must be protected");
         assert!(doc.exists(), "non-image attachment must not be pruned as image");
+    }
+
+    #[test]
+    fn prune_stale_updates_removes_updaters_and_installed_versions_but_keeps_newer() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates = dir.path().join("updates");
+        std::fs::create_dir_all(updates.join("v0.2.171/extracted")).unwrap();
+        std::fs::create_dir_all(updates.join("v0.2.170")).unwrap();
+        std::fs::create_dir_all(updates.join("v0.2.175/extracted")).unwrap();
+        std::fs::write(updates.join("cockpit-updater.7632.exe"), b"helper").unwrap();
+        std::fs::write(updates.join("v0.2.171/extracted/orchestrator-ui.exe"), b"ui").unwrap();
+        std::fs::write(updates.join("v0.2.175/extracted/orchestrator-ui.exe"), b"next").unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let removed = prune_stale_updates(&updates, "0.2.171", 0);
+        assert_eq!(removed, 3);
+        assert!(!updates.join("cockpit-updater.7632.exe").exists());
+        assert!(!updates.join("v0.2.171").exists());
+        assert!(!updates.join("v0.2.170").exists());
+        assert!(
+            updates.join("v0.2.175").exists(),
+            "staged update newer than current version must be preserved"
+        );
+    }
+
+    #[test]
+    fn prune_stale_mcp_backups_removes_old_and_staging_for_mcp_and_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in [
+            "cockpit-mcp.exe",
+            "cockpit-shim.exe",
+            "cockpit-mcp.old.7860.1798.exe",
+            "cockpit-mcp.staging.12.99.exe",
+            "cockpit-shim.old.42.100.exe",
+            "cockpit-shim.staging.42.100.exe",
+        ] {
+            std::fs::write(bin.join(name), b"bin").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let removed = prune_stale_mcp_backups(&bin, 0);
+        assert_eq!(removed, 4);
+        assert!(bin.join("cockpit-mcp.exe").exists());
+        assert!(bin.join("cockpit-shim.exe").exists());
+        assert!(!bin.join("cockpit-mcp.old.7860.1798.exe").exists());
+        assert!(!bin.join("cockpit-shim.old.42.100.exe").exists());
     }
 }

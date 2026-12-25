@@ -22,6 +22,8 @@ pub use immunity::{
     extract_compiler_errors, immunity_notes_for_file, merit_handoff_notes, recent_dead_ends,
     record_compiler_outcome, record_dead_end,
 };
+#[cfg(any(target_os = "windows", test))]
+pub(crate) use shims::refresh_windows_cli_shims_in;
 pub use shims::{
     SHIMMED_CLI_TOOLS, cleaned_path_excluding_dir, cli_shims_dir, ensure_cli_shim_dir,
     prepend_cli_shims_to_path, resolve_real_program_excluding_dir, run_cli_filter_exec,
