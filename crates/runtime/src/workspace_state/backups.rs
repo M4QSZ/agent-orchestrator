@@ -391,7 +391,7 @@ pub(super) fn rotate_index_backups_cached(
             .flatten()
             .filter(|e| {
                 let n = e.file_name().to_string_lossy().into_owned();
-                n.starts_with("workspace_index-") && n.ends_with(".json")
+                n.starts_with("workspace_index-") && (n.ends_with(".json") || n.ends_with(".json.gz"))
             })
             .filter_map(|e| e.metadata().ok()?.modified().ok())
             .max();
@@ -406,11 +406,22 @@ pub(super) fn rotate_index_backups_cached(
 
     if need_periodic && std::fs::create_dir_all(&bdir).is_ok() {
         let fname = if shrunk {
-            format!("workspace_index-shrink-{ts}.json")
+            format!("workspace_index-shrink-{ts}.json.gz")
         } else {
-            format!("workspace_index-{ts}.json")
+            format!("workspace_index-{ts}.json.gz")
         };
-        let _ = atomic_write_bytes_inner(&bdir.join(fname), prev_bytes, durable);
+        let mut gz_buf = Vec::with_capacity(prev_bytes.len() / 4 + 64);
+        let compressed = {
+            use std::io::Write as _;
+            let mut enc = flate2::write::GzEncoder::new(&mut gz_buf, flate2::Compression::fast());
+            enc.write_all(prev_bytes).is_ok() && enc.finish().is_ok()
+        };
+        if compressed {
+            let _ = atomic_write_bytes_inner(&bdir.join(fname), &gz_buf, durable);
+        } else {
+            let fallback_name = fname.trim_end_matches(".gz");
+            let _ = atomic_write_bytes_inner(&bdir.join(fallback_name), prev_bytes, durable);
+        }
         if let Some(c) = cache.as_deref_mut() {
             c.last_periodic_at = Some(std::time::Instant::now());
         }
@@ -426,7 +437,9 @@ pub(super) fn prune_old_index_backups(bdir: &Path, keep_newest: usize) {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("workspace_index-") || !name.ends_with(".json") {
+            if !name.starts_with("workspace_index-")
+                || (!name.ends_with(".json") && !name.ends_with(".json.gz"))
+            {
                 return None;
             }
             let mtime = e.metadata().ok()?.modified().ok()?;

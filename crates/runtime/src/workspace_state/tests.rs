@@ -503,3 +503,97 @@ fn sqlite_wal_incremental_save_reload_and_pagination() {
     assert_eq!(reloaded.threads[0].turns.len(), 1);
     assert_eq!(reloaded.threads[0].turns[0].id, 1);
 }
+
+#[test]
+fn cleanup_refs_sqlite_extracts_ids_and_attachments_without_full_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut thread: SavedThread = serde_json::from_value(serde_json::json!({
+        "id": "t-clean-1",
+        "title": "Cleanup Thread",
+        "working_dir": "/proj",
+        "last_kind": "Antigravity",
+        "last_model_label": "Neon",
+        "queued_prompts": [{
+            "text": "queued",
+            "model_kind": "Antigravity",
+            "attachments": [{"path": "C:/data/Queued_Shot.PNG", "name": "Queued_Shot.PNG", "is_image": true, "size_bytes": 128, "compressed": false}]
+        }]
+    }))
+    .unwrap();
+    let turn = SavedTurn {
+        id: 1,
+        is_user: true,
+        user_text: "hello".into(),
+        attachments: vec![SavedAttachment {
+            path: "/tmp/Turn_File.pdf".into(),
+            name: "Turn_File.pdf".into(),
+            is_image: false,
+            size_bytes: 256,
+            compressed: false,
+        }],
+        markdown_text: "x".repeat(4096),
+        kind: orchestrator_core::AgentKind::Antigravity,
+        model_label: "Neon".into(),
+        working_dir: "/proj".into(),
+        was_active: false,
+        thinking_text: String::new(),
+        analyzed_files: vec![],
+        modified_files: vec![],
+        tools: vec![],
+        usage: SavedUsageTotals::default(),
+        error_text: None,
+        task_plan: None,
+        starred: false,
+    };
+    thread.turns.push(turn);
+    let state = SavedWorkspaceState {
+        active_working_dir: "/proj".into(),
+        threads: vec![thread],
+        ..Default::default()
+    };
+    save_workspace_sqlite_in(dir.path(), &state, None).unwrap();
+
+    let refs = super::sqlite_store::load_cleanup_refs_sqlite_in(dir.path())
+        .expect("cleanup refs from sqlite");
+    assert!(refs.thread_ids.contains("t-clean-1"));
+    assert!(refs.queued_attachment_names.contains("queued_shot.png"));
+    assert!(refs.turn_attachment_names.contains("turn_file.pdf"));
+}
+
+#[test]
+fn compressed_index_backup_recovers_when_primary_and_bak_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state: SavedWorkspaceState = serde_json::from_value(serde_json::json!({
+        "active_working_dir": "/proj",
+        "threads": [{
+            "id": "t-gz-1",
+            "title": "GZ Backup Thread",
+            "working_dir": "/proj",
+            "last_kind": "Antigravity",
+            "last_model_label": "Neon"
+        }]
+    }))
+    .unwrap();
+    let index_bytes = serde_json::to_vec(&state).unwrap();
+    std::fs::write(dir.path().join("workspace_index.json"), &index_bytes).unwrap();
+    super::backups::rotate_index_backups_cached(
+        dir.path(),
+        br#"{"active_working_dir":"/proj","threads":[]}"#,
+        0,
+        true,
+        None,
+    );
+    let bdir = backups_dir_in(dir.path());
+    let has_gz = std::fs::read_dir(&bdir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().ends_with(".json.gz"));
+    assert!(has_gz, "rotated index backup must be gzip-compressed");
+
+    // Simulate loss of primary index and .bak
+    let _ = std::fs::remove_file(dir.path().join("workspace_index.json"));
+    let _ = std::fs::remove_file(workspace_index_bak_path_in(dir.path()));
+    let recovered = load_workspace_state_in(dir.path()).expect("recover from .json.gz backup");
+    assert_eq!(recovered.threads.len(), 1);
+    assert_eq!(recovered.threads[0].id, "t-gz-1");
+}

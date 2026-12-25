@@ -432,6 +432,9 @@ pub fn set_parallel_chats(enabled: bool) -> Result<(), String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .store_known(&path, enabled);
+    if enabled {
+        super::metrics::ensure_parallel_lane_worker();
+    }
     notify_queue_workers();
     Ok(())
 }
@@ -603,35 +606,68 @@ fn select_waiting(queue: &[QueuedCommand], parallel: bool, owned: Option<&HashSe
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueueStep {
+    /// A job ran, was cancelled, or contention/resource gates should be retried soon.
+    Ran,
+    /// No job can run right now, but at least one job is still `Ejecutando` or `En espera`
+    /// (e.g. held by another process whose crash releases its file lock without changing dir mtime).
+    Blocked,
+    /// No `Ejecutando` or `En espera` jobs exist in `command_queue/`.
+    Idle,
+}
+
+fn has_live_queue_jobs() -> bool {
+    jobs().into_iter().any(|j| j.state == "Ejecutando" || j.state == "En espera")
+}
+
+#[allow(dead_code)]
 pub(super) fn run_next() -> Result<bool, String> {
+    run_next_step().map(|step| matches!(step, QueueStep::Ran))
+}
+
+pub(super) fn run_next_step() -> Result<QueueStep, String> {
     let root = app_data_dir();
-    let Ok(claim) = lock_in(&root, "queue-claim.lock", false) else { return Ok(true) };
+    let Ok(claim) = lock_in(&root, "queue-claim.lock", false) else {
+        return Ok(QueueStep::Ran);
+    };
     let Some(mut job) = next_pending(STDIO_JOBS.as_ref(), parallel_chats(), jobs) else {
-        return Ok(false);
+        return Ok(if has_live_queue_jobs() {
+            QueueStep::Blocked
+        } else {
+            QueueStep::Idle
+        });
     };
     let resources = for_path(freshest_snapshot(), &job.cwd);
-    if resources.heavy_blocked(&limits()) { return Ok(true); }
+    if resources.heavy_blocked(&limits()) {
+        return Ok(QueueStep::Ran);
+    }
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let slots = resources.build_slots(cores);
     let parallel = parallel_chats() && job.thread_id.is_some() && slots >= 2;
     let Ok(_permit) = lock_in(&root, "heavy-work.lock", parallel) else {
-        return Ok(true);
+        return Ok(QueueStep::Ran);
     };
     // Independent OS locks also cap concurrency if a status file cannot be read.
     let _lane = if parallel {
         let Ok(lane) = lock_in(&root, "queue-0.lock", false)
-            .or_else(|_| lock_in(&root, "queue-1.lock", false)) else { return Ok(true) };
+            .or_else(|_| lock_in(&root, "queue-1.lock", false))
+        else {
+            return Ok(QueueStep::Ran);
+        };
         Some(lane)
-    } else { None };
+    } else {
+        None
+    };
     job = serde_json::from_slice(&std::fs::read(job_path(&job.id)).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if job.state != "En espera" || job.cancel {
-        return Ok(false);
+        return Ok(QueueStep::Ran);
     }
     if job_path(&job.id).with_extension("cancel").exists() {
         job.state = "Cancelado".into();
         write_job(&job)?;
-        return Ok(true);
+        return Ok(QueueStep::Ran);
     }
     let owner = lock_in(&root, &format!("command_queue/{}.lock", job.id), false)
         .map_err(|e| format!("No se pudo reservar el trabajo {}: {e:?}", job.id))?;
@@ -727,7 +763,7 @@ pub(super) fn run_next() -> Result<bool, String> {
     let _ = std::fs::remove_file(base.with_extension("out"));
     let _ = std::fs::remove_file(base.with_extension("err"));
     let _ = std::fs::remove_file(base.with_extension("cancel"));
-    Ok(true)
+    Ok(QueueStep::Ran)
 }
 
 #[cfg(not(windows))]

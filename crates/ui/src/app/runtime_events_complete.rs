@@ -932,7 +932,7 @@ impl AgentCockpitApp {
                                 err_hint.as_deref(),
                             );
                         }
-                        self.save_workspace_snapshot();
+                        self.save_workspace_snapshot_durable();
                     }
                     return is_active;
                 }

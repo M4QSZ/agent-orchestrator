@@ -432,35 +432,43 @@ fn fingerprint_pending_snapshot(ws_meta: &SavedWorkspaceState, thread_fps: &[u64
     h.finish()
 }
 
-fn snapshot_send_gate() -> &'static Mutex<u64> {
-    static GATE: OnceLock<Mutex<u64>> = OnceLock::new();
-    GATE.get_or_init(|| Mutex::new(0))
+fn snapshot_send_gate() -> &'static Mutex<(u64, bool)> {
+    static GATE: OnceLock<Mutex<(u64, bool)>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new((0, false)))
 }
 
-fn snapshot_packer_sender() -> &'static std::sync::mpsc::Sender<(u64, PendingWorkspaceSnapshot)> {
-    static TX: OnceLock<std::sync::mpsc::Sender<(u64, PendingWorkspaceSnapshot)>> = OnceLock::new();
+fn snapshot_packer_sender() -> &'static std::sync::mpsc::Sender<(u64, bool, PendingWorkspaceSnapshot)> {
+    static TX: OnceLock<std::sync::mpsc::Sender<(u64, bool, PendingWorkspaceSnapshot)>> =
+        OnceLock::new();
     TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<(u64, PendingWorkspaceSnapshot)>();
+        let (tx, rx) = std::sync::mpsc::channel::<(u64, bool, PendingWorkspaceSnapshot)>();
         let _ = std::thread::Builder::new()
             .name("cockpit-snap-pack".into())
             .spawn(move || {
-                while let Ok((mut seq, mut pending)) = rx.recv() {
-                    while let Ok((next_seq, next_pending)) = rx.try_recv() {
+                while let Ok((mut seq, mut durable, mut pending)) = rx.recv() {
+                    while let Ok((next_seq, next_durable, next_pending)) = rx.try_recv() {
                         seq = next_seq;
+                        durable |= next_durable;
                         pending = next_pending;
                     }
                     let still_current = snapshot_send_gate()
                         .lock()
-                        .map(|g| *g == seq)
+                        .map(|g| g.0 == seq)
                         .unwrap_or(true);
                     if !still_current {
                         continue;
                     }
                     let ws = materialize_pending_snapshot(pending);
-                    if let Ok(gate) = snapshot_send_gate().lock()
-                        && *gate == seq
+                    if let Ok(mut gate) = snapshot_send_gate().lock()
+                        && gate.0 == seq
                     {
-                        workspace_state::save_workspace_state_async(ws);
+                        let do_durable = durable || gate.1;
+                        gate.1 = false;
+                        if do_durable {
+                            workspace_state::save_workspace_state_durable_async(ws);
+                        } else {
+                            workspace_state::save_workspace_state_async(ws);
+                        }
                     }
                 }
             });
@@ -508,7 +516,8 @@ impl AgentCockpitApp {
         }
         // Invalidate any stale async snapshot still being packed so close-flush always wins.
         if let Ok(mut gate) = snapshot_send_gate().lock() {
-            *gate = gate.wrapping_add(1);
+            gate.0 = gate.0.wrapping_add(1);
+            gate.1 = false;
         }
         snap
     }
@@ -603,18 +612,50 @@ impl AgentCockpitApp {
         }
         let seq = match snapshot_send_gate().lock() {
             Ok(mut gate) => {
-                *gate = gate.wrapping_add(1);
-                *gate
+                gate.0 = gate.0.wrapping_add(1);
+                gate.0
             }
             Err(_) => {
                 workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
                 return;
             }
         };
-        if let Err(std::sync::mpsc::SendError((_, pending))) =
-            snapshot_packer_sender().send((seq, pending))
+        if let Err(std::sync::mpsc::SendError((_, _, pending))) =
+            snapshot_packer_sender().send((seq, false, pending))
         {
             workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
+        }
+    }
+
+    /// Triggers an immediate non-blocking durable flush (`sync_all()` on the background persist
+    /// thread) via `cockpit-snap-pack`, keeping deep-cloning off the GPUI UI thread so completed
+    /// turns survive sudden power loss without waiting for the 45s timer or stalling frames.
+    pub(in crate::app) fn save_workspace_snapshot_durable(&self) {
+        self.sync_history_search();
+        let (pending, thread_fps) = self.build_pending_workspace_snapshot();
+        let ws_fp = fingerprint_pending_snapshot(&pending.ws, &thread_fps);
+        SNAPSHOT_CACHE.with(|c| {
+            c.borrow_mut().last_async_ws_fp = Some(ws_fp);
+        });
+        let seq = match snapshot_send_gate().lock() {
+            Ok(mut gate) => {
+                gate.0 = gate.0.wrapping_add(1);
+                gate.1 = true;
+                gate.0
+            }
+            Err(_) => {
+                workspace_state::save_workspace_state_durable_async(
+                    materialize_pending_snapshot(pending),
+                );
+                return;
+            }
+        };
+        if let Err(std::sync::mpsc::SendError((_, _, pending))) =
+            snapshot_packer_sender().send((seq, true, pending))
+        {
+            workspace_state::save_workspace_state_durable_async(materialize_pending_snapshot(
+                pending,
+            ));
         }
     }
 
@@ -627,7 +668,8 @@ impl AgentCockpitApp {
         });
         let snap = self.build_workspace_snapshot();
         let result = if let Ok(mut gate) = snapshot_send_gate().lock() {
-            *gate = gate.wrapping_add(1);
+            gate.0 = gate.0.wrapping_add(1);
+            gate.1 = false;
             workspace_state::save_history_edit_async(snap, id.to_string())
         } else {
             workspace_state::save_history_edit_async(snap, id.to_string())

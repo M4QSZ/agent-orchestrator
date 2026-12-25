@@ -7,7 +7,39 @@ use crate::skills::app_data_dir;
 use super::backups::prune_old_index_backups;
 use super::io::{atomic_write_bytes, backups_dir_in, sessions_dir_in, sessions_trash_dir_in};
 use super::split_store::load_workspace_state_in;
+use super::sqlite_store::{CleanupRefs, load_cleanup_refs_sqlite_in};
 use super::types::AppDataCleanupReport;
+
+fn cleanup_refs_from_state(state: &super::types::SavedWorkspaceState) -> CleanupRefs {
+    let mut refs = CleanupRefs::default();
+    for thread in &state.threads {
+        refs.thread_ids.insert(thread.id.clone());
+        for q in &thread.queued_prompts {
+            for a in &q.attachments {
+                if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
+                    refs.queued_attachment_names
+                        .insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+        for turn in &thread.turns {
+            for a in &turn.attachments {
+                if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
+                    refs.turn_attachment_names
+                        .insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    refs
+}
+
+fn load_cleanup_refs_in(app_dir: &Path) -> Option<CleanupRefs> {
+    if let Some(refs) = load_cleanup_refs_sqlite_in(app_dir) {
+        return Some(refs);
+    }
+    load_workspace_state_in(app_dir).map(|ws| cleanup_refs_from_state(&ws))
+}
 
 /// Limpia archivos `.tmp*` huérfanos, sesiones/checkpoints/jobs caducados, adjuntos
 /// no referenciados y logs sobredimensionados en `app_data_dir()`. Seguro fuera del hilo UI.
@@ -38,21 +70,22 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     };
 
     // 5. Limpieza automática de imágenes de chat > 48h, adjuntos huérfanos, sesiones huérfanas y
-    //    `cockpit_brain.db` reutilizando una sola carga del workspace (evita deserializar varias veces).
-    let workspace_once = load_workspace_state_in(&dir);
-    report.pruned_expired_images = prune_expired_chat_images_with_state(
+    //    `cockpit_brain.db` leyendo solo IDs y nombres de adjuntos desde SQLite (evita la 4ª copia
+    //    completa del historial en RAM a T+15s).
+    let cleanup_refs = load_cleanup_refs_in(&dir);
+    report.pruned_expired_images = prune_expired_chat_images_with_refs(
         &dir,
         crate::attachments::DEFAULT_IMAGE_RETENTION_SECS,
-        workspace_once.as_ref(),
+        cleanup_refs.as_ref(),
     );
 
     // 5b. Adjuntos no-imagen o huérfanos en staging sin referencia (> 7d con disco bajo, > 14d normal).
     let attach_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     report.pruned_attachments =
-        prune_unreferenced_attachments_with_state(&dir, attach_max_age, workspace_once.as_ref());
+        prune_unreferenced_attachments_with_refs(&dir, attach_max_age, cleanup_refs.as_ref());
 
     // 5c. Purgar solo archivos `sessions/<id>.jsonl(.bak)` huérfanos cuyo hilo ya no existe en el índice.
-    let _ = prune_orphaned_session_files(&dir, workspace_once.as_ref());
+    let _ = prune_orphaned_session_files_with_refs(&dir, cleanup_refs.as_ref());
 
     // 6. Recortar `self-update.log`, `crash.log`, `console-catcher.log` y `usage_events.jsonl`.
     if cap_log_file(&dir.join("self-update.log"), 256 * 1024, 128 * 1024) {
@@ -79,7 +112,7 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     // freshly applied OTA staging folders immediately instead of losing a 15s-vs-60s race.
     let _ = prune_stale_updates(&dir.join("updates"), crate::updater::CURRENT_VERSION, 5);
     let _ = prune_stale_agy_settings(&dir, 7 * 86_400);
-    let _ = prune_browser_profile_caches(&dir, 50 * 1024 * 1024);
+    let _ = prune_browser_profile_caches(&dir, 25 * 1024 * 1024);
     let _ = prune_old_files_keeping_newest(&dir.join("bg_delegates"), 7 * 86_400, 64);
     let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 128 * 1024 * 1024, 30 * 86_400);
     // Retirar `workspace_state.json` heredado (>7d) si SQLite WAL e índice JSON ya existen.
@@ -107,13 +140,8 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
 
     // 9. Compactar WAL y páginas libres de `workspace.db` y `cockpit_brain.db`.
     super::sqlite_store::compact_workspace_db_in(&dir);
-    let active_thread_ids = workspace_once.as_ref().map(|ws| {
-        ws.threads
-            .iter()
-            .map(|t| t.id.clone())
-            .collect::<std::collections::HashSet<String>>()
-    });
-    crate::memory_db::compact_brain_db_in(&dir, active_thread_ids.as_ref());
+    let active_thread_ids = cleanup_refs.as_ref().map(|r| &r.thread_ids);
+    crate::memory_db::compact_brain_db_in(&dir, active_thread_ids);
 
     report
 }
@@ -186,7 +214,9 @@ fn prune_stale_mcp_backups(bin_dir: &Path, max_age_secs: u64) -> usize {
             || name.starts_with("cockpit-exec.old.")
             || name.starts_with("cockpit-exec.staging.")
             || name.starts_with("cockpit-shim.old.")
-            || name.starts_with("cockpit-shim.staging.");
+            || name.starts_with("cockpit-shim.staging.")
+            || name.contains(".old.")
+            || name.ends_with(".running.old");
         if !is_stale_backup {
             continue;
         }
@@ -305,14 +335,14 @@ fn draft_attachment_names(app_dir: &Path) -> Option<std::collections::HashSet<St
 /// Protege siempre: (1) imágenes marcadas como favoritas (`favorite_images.json`) y
 /// (2) imágenes adjuntas en prompts en cola todavía no enviados.
 pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize {
-    let state = load_workspace_state_in(app_dir);
-    prune_expired_chat_images_with_state(app_dir, max_age_secs, state.as_ref())
+    let refs = load_cleanup_refs_in(app_dir);
+    prune_expired_chat_images_with_refs(app_dir, max_age_secs, refs.as_ref())
 }
 
-fn prune_expired_chat_images_with_state(
+fn prune_expired_chat_images_with_refs(
     app_dir: &Path,
     max_age_secs: u64,
-    state: Option<&super::types::SavedWorkspaceState>,
+    refs: Option<&CleanupRefs>,
 ) -> usize {
     let attach_dir = app_dir.join("attachments");
     let Ok(entries) = std::fs::read_dir(&attach_dir) else {
@@ -325,16 +355,8 @@ fn prune_expired_chat_images_with_state(
     };
     let favorites = crate::attachments::load_favorite_images_in(app_dir);
     let Some(mut queued) = draft_attachment_names(app_dir) else { return 0; };
-    if let Some(state) = state {
-        for thread in &state.threads {
-            for q in &thread.queued_prompts {
-                for a in &q.attachments {
-                    if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
-                        queued.insert(name.to_ascii_lowercase());
-                    }
-                }
-            }
-        }
+    if let Some(refs) = refs {
+        queued.extend(refs.queued_attachment_names.iter().cloned());
     }
     let mut removed = 0usize;
     for entry in entries.flatten() {
@@ -366,14 +388,14 @@ fn prune_expired_chat_images_with_state(
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
-    let state = load_workspace_state_in(app_dir);
-    prune_unreferenced_attachments_with_state(app_dir, max_age_secs, state.as_ref())
+    let refs = load_cleanup_refs_in(app_dir);
+    prune_unreferenced_attachments_with_refs(app_dir, max_age_secs, refs.as_ref())
 }
 
-fn prune_unreferenced_attachments_with_state(
+fn prune_unreferenced_attachments_with_refs(
     app_dir: &Path,
     max_age_secs: u64,
-    state: Option<&super::types::SavedWorkspaceState>,
+    refs: Option<&CleanupRefs>,
 ) -> usize {
     let attach_dir = app_dir.join("attachments");
     let Ok(entries) = std::fs::read_dir(&attach_dir) else {
@@ -385,23 +407,9 @@ fn prune_unreferenced_attachments_with_state(
         return 0;
     };
     let Some(mut referenced) = draft_attachment_names(app_dir) else { return 0; };
-    if let Some(state) = state {
-        for thread in &state.threads {
-            for turn in &thread.turns {
-                for a in &turn.attachments {
-                    if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
-                        referenced.insert(name.to_ascii_lowercase());
-                    }
-                }
-            }
-            for q in &thread.queued_prompts {
-                for a in &q.attachments {
-                    if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
-                        referenced.insert(name.to_ascii_lowercase());
-                    }
-                }
-            }
-        }
+    if let Some(refs) = refs {
+        referenced.extend(refs.turn_attachment_names.iter().cloned());
+        referenced.extend(refs.queued_attachment_names.iter().cloned());
     }
     let favorites = crate::attachments::load_favorite_images_in(app_dir);
     let mut removed = 0usize;
@@ -778,18 +786,17 @@ fn prune_browser_profile_caches(app_dir: &Path, profile_threshold_bytes: u64) ->
 
 /// Removes ONLY orphaned `sessions/<id>.jsonl` / `.jsonl.bak` files whose thread ID is no longer
 /// present in the loaded workspace state (active threads always keep their `.jsonl` + `.jsonl.bak`).
-fn prune_orphaned_session_files(
+fn prune_orphaned_session_files_with_refs(
     app_dir: &Path,
-    workspace: Option<&super::types::SavedWorkspaceState>,
+    refs: Option<&CleanupRefs>,
 ) -> usize {
-    let Some(ws) = workspace else {
+    let Some(refs) = refs else {
         return 0;
     };
-    if ws.threads.is_empty() {
+    if refs.thread_ids.is_empty() {
         return 0;
     }
-    let live_ids: std::collections::HashSet<&str> =
-        ws.threads.iter().map(|t| t.id.as_str()).collect();
+    let live_ids = &refs.thread_ids;
     let sdir = sessions_dir_in(app_dir);
     let Some(cutoff) =
         std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(24 * 3600))
