@@ -29,7 +29,9 @@ enum ComposerPredictor {
         "puedes", "quiero", "dame", "dime", "por", "para", "con", "sin", "como",
         "donde", "cuando", "cual", "esto", "esta", "estos", "los", "las", "del",
         "una", "uno", "que", "archivo", "archivos", "cambios", "pruebas", "fallo",
-        "problema", "codigo", "paso", "si",
+        "problema", "codigo", "paso", "si", "necesito", "mejores", "sistema",
+        "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
+        "listo", "ahora", "antes", "despues", "porque", "hacer", "rendimiento",
     ]
 
     private static let enCues: Set<String> = [
@@ -95,6 +97,9 @@ enum ComposerPredictor {
         "show the diff of the modified files",
         "commit and push these changes",
         "help me debug why this is failing",
+        "make sure all tests pass without warnings",
+        "i need you to fix this and run the tests",
+        "let me know when it's ready",
     ]
 
     private static let phrasesEs: [String] = [
@@ -113,6 +118,44 @@ enum ComposerPredictor {
         "muestra el diff de los archivos modificados",
         "haz commit y push de estos cambios",
         "ayúdame a depurar por qué falla esto",
+        "necesito que mejores el rendimiento y la precisión",
+        "quiero que arregles esto y subas la actualización",
+        "arréglalo y súbelo a git",
+        "me avisas cuando esté listo",
+    ]
+
+    private static let midClauseEs: [(String, String)] = [
+        ("necesito que", "revises y arregles esto"),
+        ("quiero que", "arregles esto y lo verifiques"),
+        ("arreglalo y", "súbelo a git"),
+        ("me avisas cuando", "esté listo"),
+        ("sin romper", "compatibilidad ni tests existentes"),
+        ("para que", "funcione más rápido y consuma menos"),
+        ("paso a", "paso"),
+        ("antes de", "hacer commit y push"),
+        ("asegurate de", "que pasen todos los tests"),
+        ("sistema de", "predicción de texto"),
+        ("consumo de", "RAM, CPU y batería"),
+        ("y verifica", "que pasen todos los tests"),
+        ("y sube", "los cambios a main"),
+    ]
+
+    private static let midClauseEn: [(String, String)] = [
+        ("i need you to", "fix this and run the tests"),
+        ("make sure", "all tests pass without warnings"),
+        ("without breaking", "existing behavior or tests"),
+        ("so that", "it works cleanly across all platforms"),
+        ("let me know when", "it's ready"),
+        ("step by", "step"),
+        ("before", "committing and pushing"),
+        ("and verify", "that everything passes"),
+        ("and push", "the changes to main"),
+        ("and run", "the unit tests"),
+    ]
+
+    private static let filePreps: Set<String> = [
+        "en", "revisa", "edita", "arregla", "corrige", "archivo",
+        "in", "review", "edit", "fix", "check", "file",
     ]
 
     static func foldDiacritics(_ input: String) -> String {
@@ -253,12 +296,29 @@ enum ComposerPredictor {
             }
         }
 
-        // Mode C: Bilingual prefix/phrase & code identifier completion
+        // Mode C: Bilingual prefix/phrase, mid-clause, file-preposition & word completion
         if trimmedLine.count >= 2 {
             var out: [ComposerSuggestion] = []
             var seen: Set<String> = []
             let foldedDraft = foldDiacritics(trimmedLine)
             let prefixBeforeLine = String(draft.dropLast(currentLine.count))
+            let endsWithSpace = currentLine.hasSuffix(" ") || currentLine.hasSuffix("\t")
+
+            // 0. Trailing file-preposition recent-file injection ("arregla en " / "fix in ")
+            if endsWithSpace && !recentFiles.isEmpty {
+                let noTrail = trimmedLine.trimmingCharacters(in: .whitespaces)
+                let prevTok = foldDiacritics(String(noTrail.split(whereSeparator: { $0.isWhitespace }).last ?? ""))
+                if filePreps.contains(prevTok) {
+                    let draftLow = trimmedLine.lowercased()
+                    for f in recentFiles {
+                        let base = (f.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+                        if base.count >= 3 && !draftLow.contains(base.lowercased()) && seen.insert(base.lowercased()).inserted {
+                            out.append(ComposerSuggestion(label: base, replacement: "\(draft)\(base) ", kind: .file))
+                            if out.count >= 2 { break }
+                        }
+                    }
+                }
+            }
 
             if trailingToken.count >= 3, let ai = lastAssistantText, !ai.isEmpty {
                 let tokLow = trailingToken.lowercased()
@@ -268,6 +328,22 @@ enum ComposerPredictor {
                         && seen.insert(sym.lowercased()).inserted {
                         out.append(ComposerSuggestion(label: sym, replacement: "\(basePrefix)\(sym) ", kind: .completion))
                         if out.count >= 2 { break }
+                    }
+                }
+            }
+
+            // Mid-sentence bilingual clause continuations
+            if endsWithSpace {
+                let clauseFolded = foldDiacritics(trimmedLine.trimmingCharacters(in: .whitespaces))
+                let midBanks = english ? [midClauseEn, midClauseEs] : [midClauseEs, midClauseEn]
+                for bank in midBanks {
+                    for (trig, cont) in bank {
+                        if clauseFolded == trig || clauseFolded.hasSuffix(" \(trig)") {
+                            if seen.insert(foldDiacritics(cont)).inserted {
+                                out.append(ComposerSuggestion(label: String(cont.prefix(42)), replacement: "\(draft)\(cont)", kind: .completion))
+                                if out.count >= 4 { return out }
+                            }
+                        }
                     }
                 }
             }
@@ -290,6 +366,25 @@ enum ComposerPredictor {
                         && seen.insert(foldedPhrase).inserted {
                         out.append(ComposerSuggestion(label: String(phrase.prefix(46)), replacement: prefixBeforeLine + phrase, kind: .completion))
                         if out.count >= 4 { return out }
+                    }
+                }
+            }
+
+            // Live conversation word completion (>= 3 letters mid-sentence)
+            if !endsWithSpace && trailingToken.count >= 3 && trailingToken.allSatisfy({ $0.isLetter }),
+               let ai = lastAssistantText, !ai.isEmpty {
+                let foldedTok = foldDiacritics(trailingToken)
+                let basePrefix = String(draft.dropLast(trailingToken.count))
+                let trimChars = CharacterSet(charactersIn: ".,;:!?()\"`*#")
+                for raw in String(ai.prefix(6_000)).split(whereSeparator: { $0.isWhitespace }) {
+                    let w = String(raw).trimmingCharacters(in: trimChars)
+                    if w.count > trailingToken.count + 1 && w.count <= 28 && w.allSatisfy({ $0.isLetter }) {
+                        let fw = foldDiacritics(w)
+                        if fw.hasPrefix(foldedTok) && fw != foldedTok && seen.insert(fw).inserted {
+                            let lower = w.lowercased()
+                            out.append(ComposerSuggestion(label: lower, replacement: "\(basePrefix)\(lower) ", kind: .completion))
+                            if out.count >= 4 { return out }
+                        }
                     }
                 }
             }

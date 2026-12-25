@@ -22,10 +22,23 @@ pub struct HunkRisk {
 }
 
 fn hidden_git(root: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    // Bypass `cli_shims/` directly so internal diff analysis never breaks if a shim is stale
+    // and never wastes a shim hop on machine-parsed `git diff` / `git log`.
+    let shim_dir = crate::cli_filter::cli_shims_dir();
+    let raw_path = std::env::var_os("PATH");
+    let clean_path = crate::cli_filter::cleaned_path_excluding_dir(raw_path.as_deref(), &shim_dir);
+    let git_bin = crate::cli_filter::resolve_real_program_excluding_dir(
+        "git",
+        raw_path.as_deref(),
+        &shim_dir,
+    )
+    .unwrap_or_else(|| std::path::PathBuf::from("git"));
+    let mut cmd = Command::new(git_bin);
     cmd.current_dir(root)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("COCKPIT_FILTER_ACTIVE", "1")
+        .env("PATH", &clean_path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

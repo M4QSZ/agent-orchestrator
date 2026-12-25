@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.173 (2026-12-25)
+
+- Upgrade Predictive Text across Desktop (Windows/macOS/Linux), Android, and iOS: add bilingual English + Spanish mid-sentence clause & collocation continuations, trailing-preposition recent-file injection (`"arregla en "` / `"fix in "` -> active file), live conversation word harvesting + curated EN/ES vocabulary completion, stricter project isolation and `count >= 2` gating so one-off typos/rants never hijack suggestions, prioritize contextual AI replies over stale history, and add legible ghost contrast + an inline `Tab` hint badge on Desktop.
+- Fix reported tool errors: bypass `cli_shims/` inside `cockpit_diff_radar` (`diff_radar.rs`) so internal `git diff` never fails on stale shims, gate the `Suite-IPC` prompt hint (`hints.rs`) behind `pc_control`, and add single-file `{path, pattern}` inference test coverage in `codemode.rs`.
+
 ## 0.2.172 (2026-12-25)
 
 - Fix OTA updater (`ota.rs`) to atomically update sibling `cockpit-mcp`, ship a dedicated console-subsystem `cockpit-shim.exe` on Windows, sync `%LOCALAPPDATA%\agent-orchestrator\bin\cockpit-mcp.exe` from headless `cockpit-mcp` instead of overwriting it with the GUI binary, refresh `cli_shims/`, and remove applied `updates/v*` folders immediately after install.
