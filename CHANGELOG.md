@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.179 (2026-12-25)
+
+- Fix Android Kotlin visibility and backing-field access (`CockpitBgWatcherService`, `CockpitOnlineDocs`, `CockpitActivity`, `CockpitLayout`, `CockpitChatView`) so all 5 platforms (Windows, macOS, Linux, Android, iOS) build and publish cleanly with the `v0.2.178` Mobile/PWA Liquid Glass, exact Gemini 4-color mark, `+` New Chat, `En proceso` chats, collapsed composer, scroll-hide navbars, and `↑ Inicio` button updates.
+
 ## 0.2.178 (2026-12-25)
 
 - Upgrade Android, iOS, and Web PWA visual parity with Cockpit Desktop: sync all 23 Desktop palettes + Liquid Glass blur/tint surfaces, unify soft duotone iconography, add inline online-document cards & image lightbox/share flows, add mascot header/editor parity, and enable background turn completion & attention notifications across Desktop (Windows/macOS/Linux), Android, iOS, and Web PWA.

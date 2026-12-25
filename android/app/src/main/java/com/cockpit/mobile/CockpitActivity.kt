@@ -314,6 +314,9 @@ class CockpitActivity : Activity() {
 
     internal fun isInputReady(): Boolean = ::input.isInitialized
     internal fun isDockReady(): Boolean = ::dockContainer.isInitialized
+    internal fun isRunningStripReady(): Boolean = ::runningStripScroll.isInitialized && ::runningStripRow.isInitialized
+    internal fun isComposerReady(): Boolean = ::composerCardView.isInitialized && ::input.isInitialized
+    internal fun isActivityStarted(): Boolean = started
     internal fun isLiveVoiceHudReady(): Boolean = ::liveVoiceHud.isInitialized
     internal fun isDictationStripReady(): Boolean = ::dictationStrip.isInitialized && ::dictationBars.isInitialized
 
