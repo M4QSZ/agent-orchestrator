@@ -19,22 +19,12 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, RenderImage, Styled, Transformation, WeakEntity, Window, div, percentage, rgba, svg,
+    Render, RenderImage, Styled, Transformation, Window, div, percentage, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
 
-const SHARED_TICK_INTERVAL_MS: u64 = 90;
-
-/// Returns the shared aligned animation tick interval (in ms) so ancillary animations
-/// (e.g. timeline pulse bars) stay phase-aligned with spinners instead of running a
-/// separate unaligned 30 FPS timer that triggers redundant root GPUI redraws.
-pub(crate) fn shared_tick_delay_ms() -> u64 {
-    next_aligned_tick_delay_ms(
-        anim_epoch().elapsed().as_millis() as u64,
-        SHARED_TICK_INTERVAL_MS,
-    )
-}
+const SHARED_TICK_INTERVAL_MS: u64 = 125;
 
 pub(crate) fn shared_anim_elapsed_secs() -> f64 {
     anim_epoch().elapsed().as_secs_f64()
@@ -61,15 +51,116 @@ fn next_aligned_tick_delay_ms(elapsed_ms: u64, interval_ms: u64) -> u64 {
     }
 }
 
+pub(crate) fn next_shared_anim_id() -> u64 {
+    NEXT_ANIM_VIEW_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Default)]
 struct SharedAnimTicker {
-    subscribers: HashMap<u64, WeakEntity<IsolatedAnimView>>,
+    subscribers: HashMap<u64, Box<dyn Fn(&mut App) -> bool>>,
     running: bool,
 }
 
 thread_local! {
     static SHARED_ANIM_TICKER: RefCell<SharedAnimTicker> =
         RefCell::new(SharedAnimTicker::default());
+}
+
+/// Registers any GPUI view entity on the single shared phase-aligned animation ticker so
+/// spinners, equalizer bars, and timeline pulses coalesce into one wakeup per tick instead
+/// of running parallel unaligned timers that multiply root GPUI redraws.
+pub(crate) fn subscribe_shared_anim_entity<T: 'static>(id: u64, cx: &mut Context<T>) {
+    let weak = cx.weak_entity();
+    let should_spawn = SHARED_ANIM_TICKER.with(|cell| {
+        let mut ticker = cell.borrow_mut();
+        ticker.subscribers.insert(
+            id,
+            Box::new(move |app: &mut App| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(app, |_, cx| cx.notify());
+                    true
+                } else {
+                    false
+                }
+            }),
+        );
+        if ticker.running {
+            false
+        } else {
+            ticker.running = true;
+            true
+        }
+    });
+    if should_spawn {
+        cx.spawn(async move |_weak, cx| {
+            loop {
+                let delay_ms = next_aligned_tick_delay_ms(
+                    anim_epoch().elapsed().as_millis() as u64,
+                    SHARED_TICK_INTERVAL_MS,
+                );
+                cx.background_executor()
+                    .timer(Duration::from_millis(delay_ms))
+                    .await;
+                let keep_running = cx.update(|app| {
+                    let ids: Vec<u64> = SHARED_ANIM_TICKER.with(|cell| {
+                        let mut ticker = cell.borrow_mut();
+                        if ticker.subscribers.is_empty() {
+                            ticker.running = false;
+                            return Vec::new();
+                        }
+                        ticker.subscribers.keys().copied().collect()
+                    });
+                    if ids.is_empty() {
+                        return false;
+                    }
+                    // Extract callbacks before invoking `entity.update` so re-entrant
+                    // subscribe/unsubscribe calls inside render/drop never borrow-conflict.
+                    let mut batch: Vec<(u64, Box<dyn Fn(&mut App) -> bool>)> =
+                        Vec::with_capacity(ids.len());
+                    SHARED_ANIM_TICKER.with(|cell| {
+                        let mut ticker = cell.borrow_mut();
+                        for id in ids {
+                            if let Some(cb) = ticker.subscribers.remove(&id) {
+                                batch.push((id, cb));
+                            }
+                        }
+                    });
+                    let mut alive: Vec<(u64, Box<dyn Fn(&mut App) -> bool>)> =
+                        Vec::with_capacity(batch.len());
+                    for (id, cb) in batch {
+                        if cb(app) {
+                            alive.push((id, cb));
+                        }
+                    }
+                    SHARED_ANIM_TICKER.with(|cell| {
+                        let mut ticker = cell.borrow_mut();
+                        for (id, cb) in alive {
+                            ticker.subscribers.entry(id).or_insert(cb);
+                        }
+                        if ticker.subscribers.is_empty() {
+                            ticker.running = false;
+                            false
+                        } else {
+                            true
+                        }
+                    })
+                });
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+/// Removes a subscriber from the shared animation ticker (used on pause, hide, or drop).
+pub(crate) fn unsubscribe_shared_anim(id: u64) {
+    let _ = SHARED_ANIM_TICKER.try_with(|cell| {
+        if let Ok(mut ticker) = cell.try_borrow_mut() {
+            ticker.subscribers.remove(&id);
+        }
+    });
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,12 +177,7 @@ struct IsolatedAnimView {
 
 impl Drop for IsolatedAnimView {
     fn drop(&mut self) {
-        let id = self.id;
-        let _ = SHARED_ANIM_TICKER.try_with(|cell| {
-            if let Ok(mut ticker) = cell.try_borrow_mut() {
-                ticker.subscribers.remove(&id);
-            }
-        });
+        unsubscribe_shared_anim(self.id);
     }
 }
 
@@ -101,79 +187,10 @@ impl Render for IsolatedAnimView {
             || cx.reduce_motion()
             || crate::tray::is_hidden_in_tray();
         let elapsed_secs = if paused {
-            SHARED_ANIM_TICKER.with(|cell| {
-                cell.borrow_mut().subscribers.remove(&self.id);
-            });
+            unsubscribe_shared_anim(self.id);
             0.0
         } else {
-            // Single shared phase-aligned 30 FPS ticker across all active spinners so N
-            // concurrent running threads coalesce into 1 wakeup/frame instead of N unaligned timers.
-            let should_spawn = SHARED_ANIM_TICKER.with(|cell| {
-                let mut ticker = cell.borrow_mut();
-                ticker.subscribers.insert(self.id, cx.weak_entity());
-                if ticker.running {
-                    false
-                } else {
-                    ticker.running = true;
-                    true
-                }
-            });
-            if should_spawn {
-                cx.spawn(async move |_weak, cx| {
-                    loop {
-                        let delay_ms = next_aligned_tick_delay_ms(
-                            anim_epoch().elapsed().as_millis() as u64,
-                            SHARED_TICK_INTERVAL_MS,
-                        );
-                        cx.background_executor()
-                            .timer(Duration::from_millis(delay_ms))
-                            .await;
-                        let keep_running = cx.update(|app| {
-                            let batch: Vec<(u64, WeakEntity<IsolatedAnimView>)> =
-                                SHARED_ANIM_TICKER.with(|cell| {
-                                    let mut ticker = cell.borrow_mut();
-                                    ticker.subscribers.retain(|_, w| w.upgrade().is_some());
-                                    if ticker.subscribers.is_empty() {
-                                        ticker.running = false;
-                                        return Vec::new();
-                                    }
-                                    ticker
-                                        .subscribers
-                                        .iter()
-                                        .map(|(&id, w)| (id, w.clone()))
-                                        .collect()
-                                });
-                            if batch.is_empty() {
-                                return false;
-                            }
-                            let mut dead = Vec::new();
-                            for (id, weak) in batch {
-                                if let Some(entity) = weak.upgrade() {
-                                    entity.update(app, |_, cx| cx.notify());
-                                } else {
-                                    dead.push(id);
-                                }
-                            }
-                            SHARED_ANIM_TICKER.with(|cell| {
-                                let mut ticker = cell.borrow_mut();
-                                for id in dead {
-                                    ticker.subscribers.remove(&id);
-                                }
-                                if ticker.subscribers.is_empty() {
-                                    ticker.running = false;
-                                    false
-                                } else {
-                                    true
-                                }
-                            })
-                        });
-                        if !keep_running {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-            }
+            subscribe_shared_anim_entity(self.id, cx);
             anim_epoch().elapsed().as_secs_f64()
         };
 

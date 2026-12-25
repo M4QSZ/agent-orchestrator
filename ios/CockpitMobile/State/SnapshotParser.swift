@@ -96,6 +96,7 @@ enum SnapshotParser {
                     let error = nonNullString(turn["error"])
                     let thinking = nonNullString(turn["thinking"])
                     let turnModel = nonNullString(turn["model"])
+                    let turnProvider = nonNullString(turn["provider"])
                     let steps = (turn["steps"] as? NSNumber)?.intValue ?? 0
                     let tokens = (turn["tokens"] as? NSNumber)?.int64Value ?? 0
                     let attachments = (turn["attachments"] as? [Any])?.compactMap { $0 as? String } ?? []
@@ -159,12 +160,13 @@ enum SnapshotParser {
                         activity: turn["activity"] as? [String] ?? [],
                         attachmentFiles: attFiles,
                         analyzedFiles: analyzedFiles,
-                        taskPlan: taskPlan
+                        taskPlan: taskPlan,
+                        provider: turnProvider
                     )
                 }
                 return ChatThread(
                     id: tid,
-                    title: title,
+                    title: PairingHelpers.cleanThreadTitle(title, turns: turns),
                     project: project,
                     projectPath: projectPath,
                     pinned: pinned,
@@ -182,7 +184,8 @@ enum SnapshotParser {
                     assistantStride: nonNullString(t["assistant_stride"]),
                     assistantIcon: nonNullString(t["assistant_icon"]),
                     assistantHead: nonNullString(t["assistant_head"]),
-                    assistantGaze: nonNullString(t["assistant_gaze"])
+                    assistantGaze: nonNullString(t["assistant_gaze"]),
+                    provider: nonNullString(t["provider"])
                 )
             }
         }

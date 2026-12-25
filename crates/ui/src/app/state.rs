@@ -274,6 +274,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) attach_notice: Option<String>,
     pub(in crate::app) remote: Option<orchestrator_runtime::remote_server::Remote>,
     pub(in crate::app) remote_snapshot_fp: Option<(u64, std::time::Instant)>,
+    /// Bounded idempotency ring of acknowledged remote prompt IDs (replaces raw `[Android · <uuid>]` markers).
+    pub(in crate::app) processed_remote_prompt_ids: std::collections::VecDeque<AgentId>,
     pub(in crate::app) remote_address: Entity<InputState>,
     pub(in crate::app) remote_pairing: Option<(String, Option<qrcode::QrCode>, std::time::Instant)>,
     pub(in crate::app) remote_notice: Option<String>,

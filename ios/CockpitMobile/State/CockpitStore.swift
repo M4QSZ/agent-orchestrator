@@ -339,7 +339,8 @@ final class CockpitStore: ObservableObject {
         if localAiMode { return currentLocalChatTitle }
         if node == nil { return "Cockpit" }
         if isPendingNewThread { return uiText("New chat", "Nuevo chat") }
-        let title = activeThread?.title ?? ""
+        guard let thread = activeThread else { return "Cockpit" }
+        let title = PairingHelpers.cleanThreadTitle(thread.title, turns: thread.turns)
         return title.isEmpty ? "Cockpit" : title
     }
 

@@ -145,9 +145,18 @@ struct ComposerDockView: View {
                                 }
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 12))
-                                        .foregroundColor((isAutoModel || store.localAiMode) ? CockpitTheme.ink : CockpitTheme.muted)
+                                    let pillBrand: CockpitAiBrand = {
+                                        if store.localAiMode {
+                                            return CockpitAiBrand.resolve(provider: store.localAiProviderLabel, model: store.localAiProviderLabel)
+                                        }
+                                        let activeHint = store.activeThread?.model ?? ""
+                                        let activeProv = store.activeThread?.provider
+                                        if isAutoModel && activeHint.isEmpty && (activeProv ?? "").isEmpty {
+                                            return .auto
+                                        }
+                                        return CockpitAiBrand.resolve(provider: activeProv, model: store.selectedModelLabel ?? store.selectedModelId ?? activeHint)
+                                    }()
+                                    CockpitBrandLogo(brand: pillBrand, size: 13)
                                     Text(pillLabel)
                                         .font(.caption.weight(.bold))
                                         .foregroundColor(CockpitTheme.ink)

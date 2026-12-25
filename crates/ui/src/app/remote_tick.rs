@@ -617,6 +617,7 @@ impl AgentCockpitApp {
                         text: String,
                         thinking: Option<String>,
                         model: String,
+                        provider: &'static str,
                         status: Option<String>,
                         error: Option<String>,
                         steps: usize,
@@ -646,6 +647,7 @@ impl AgentCockpitApp {
                         pinned: bool,
                         working_dir: PathBuf,
                         model: String,
+                        provider: &'static str,
                         model_id: Option<String>,
                         model_label: String,
                         model_auto: bool,
@@ -823,7 +825,7 @@ impl AgentCockpitApp {
                                         user: turn.is_user,
                                         text: clip_chars(
                                             if turn.is_user {
-                                                &turn.user_text
+                                                strip_remote_source_prefix(&turn.user_text).1
                                             } else {
                                                 &turn.markdown_text
                                             },
@@ -831,6 +833,10 @@ impl AgentCockpitApp {
                                         ),
                                         thinking,
                                         model: turn.model_label.clone(),
+                                        provider: crate::usage_ring::provider_brand_key(
+                                            turn.kind,
+                                            &turn.model_label,
+                                        ),
                                         status: turn.status_reason.clone(),
                                         error: turn.error_text.clone(),
                                         steps: turn
@@ -916,9 +922,13 @@ impl AgentCockpitApp {
                                 PermissionProfile::FullAutoBypass => "FullAutoBypass",
                                 PermissionProfile::SafeReadOnly => "SafeReadOnly",
                             };
+                            let resolved_provider = crate::usage_ring::provider_brand_key(
+                                resolved_m.kind,
+                                &model_label,
+                            );
                             ThreadSnap {
                                 id: thread.id,
-                                title: thread.title.clone(),
+                                title: clean_remote_thread_title(&thread.title, &thread.turns),
                                 assistant,
                                 pinned: thread.pinned,
                                 working_dir: thread.working_dir.clone(),
@@ -927,6 +937,7 @@ impl AgentCockpitApp {
                                 } else {
                                     thread.last_model_label.clone()
                                 },
+                                provider: resolved_provider,
                                 model_id,
                                 model_label,
                                 model_auto,
@@ -1098,6 +1109,7 @@ impl AgentCockpitApp {
                                                 "text": turn.text,
                                                 "thinking": turn.thinking,
                                                 "model": turn.model,
+                                                "provider": turn.provider,
                                                 "status": turn.status,
                                                 "error": turn.error,
                                                 "steps": turn.steps,
@@ -1139,6 +1151,7 @@ impl AgentCockpitApp {
                                         "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
                                         "project_path": thread.working_dir.display().to_string(),
                                         "model": thread.model,
+                                        "provider": thread.provider,
                                         "model_id": thread.model_id,
                                         "model_label": thread.model_label,
                                         "model_auto": thread.model_auto,
@@ -1316,9 +1329,17 @@ impl AgentCockpitApp {
                 }
                 Action::Prompt(prompt) => {
                     let desktop = prompt.from_desktop();
-                    let marker = if desktop { format!("[Cockpit remoto · {}]", prompt.id) } else { format!("[Android · {}]", prompt.id) };
+                    if self.processed_remote_prompt_ids.contains(&prompt.id) {
+                        let _ = remote.acknowledge(prompt.id);
+                        continue;
+                    }
+                    let legacy_marker = if desktop {
+                        format!("[Cockpit remoto · {}]", prompt.id)
+                    } else {
+                        format!("[Android · {}]", prompt.id)
+                    };
                     if !self.threads.iter().any(|thread| thread.id == prompt.thread) {
-                        // Allow Android or a desktop peer to start a fresh chat in an open project (or default working dir).
+                        // Allow mobile or a desktop peer to start a fresh chat in an open project (or default working dir).
                         let folder = prompt
                             .project
                             .as_deref()
@@ -1337,7 +1358,7 @@ impl AgentCockpitApp {
                     let Some(thread) = self.threads.iter().find(|thread| thread.id == prompt.thread && !thread.is_trashed()) else {
                         let _ = remote.acknowledge(prompt.id); continue;
                     };
-                    if thread.turns.iter().any(|turn| turn.is_user && turn.user_text.starts_with(&marker)) {
+                    if thread.turns.iter().any(|turn| turn.is_user && turn.user_text.starts_with(&legacy_marker)) {
                         let _ = remote.acknowledge(prompt.id); continue;
                     }
                     let req_effort = saved_effort(prompt.effort.as_deref());
@@ -1400,7 +1421,7 @@ impl AgentCockpitApp {
                         if let Some(prof) = prompt.profile {
                             self.remote_profile = Some(prof);
                         }
-                        "Desde Android"
+                        "Desde móvil"
                     };
                     let effort = req_effort
                         .or_else(|| thread.model_selection.as_ref().and_then(|model| saved_effort(model.effort.as_deref())))
@@ -1421,7 +1442,12 @@ impl AgentCockpitApp {
                             target.permission_profile = prof;
                         }
                     }
-                    self.dispatch_turn_in_thread(Some(prompt.thread), format!("{marker}\n{}", prompt.text), model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);
+                    if self.processed_remote_prompt_ids.len() >= 512 {
+                        self.processed_remote_prompt_ids.pop_front();
+                    }
+                    self.processed_remote_prompt_ids.push_back(prompt.id);
+                    let clean_prompt = strip_remote_source_prefix(&prompt.text).1.to_owned();
+                    self.dispatch_turn_in_thread(Some(prompt.thread), clean_prompt, model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);
                     deferred.insert(prompt.thread);
                     self.remote_profile = None;
                     handled_any = true;

@@ -561,10 +561,14 @@ struct SidebarDrawerView: View {
                                     store.selectThread(pt.id, project: item.name)
                                 } label: {
                                     HStack(spacing: 7) {
+                                        let ptBrand = CockpitAiBrand.resolve(provider: pt.provider, model: pt.model)
                                         if pt.running {
-                                            Circle().fill(CockpitTheme.workingAmber).frame(width: 6, height: 6)
+                                            CockpitEqBars(color: ptBrand.accentColor, size: CGSize(width: 12, height: 10))
+                                        } else {
+                                            CockpitBrandLogo(brand: ptBrand, size: 13)
+                                                .opacity(ptCur ? 1.0 : 0.75)
                                         }
-                                        Text(pt.title)
+                                        Text(PairingHelpers.cleanThreadTitle(pt.title, turns: pt.turns))
                                             .font(.footnote.weight(ptCur ? .bold : .regular))
                                             .foregroundColor(CockpitTheme.ink)
                                             .lineLimit(1)
@@ -675,12 +679,16 @@ struct SidebarDrawerView: View {
             store.selectThread(t.id)
         } label: {
             row {
+                let rowBrand = CockpitAiBrand.resolve(provider: t.provider, model: t.model)
                 if t.assistant != nil {
                     assistantGlyph(t)
                 } else if t.running {
-                    Circle().fill(CockpitTheme.workingAmber).frame(width: 7, height: 7)
+                    CockpitEqBars(color: rowBrand.accentColor, size: CGSize(width: 14, height: 11))
+                } else {
+                    CockpitBrandLogo(brand: rowBrand, size: 14)
+                        .opacity(isCur ? 1.0 : 0.78)
                 }
-                Text(t.assistant ?? t.title)
+                Text(t.assistant ?? PairingHelpers.cleanThreadTitle(t.title, turns: t.turns))
                     .font(.subheadline.weight(isCur ? .bold : .regular))
                     .foregroundColor(CockpitTheme.ink)
                     .lineLimit(textSize >= .xxLarge ? 3 : 1)
