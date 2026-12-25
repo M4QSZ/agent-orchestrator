@@ -431,7 +431,7 @@ internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boo
     val target = expanded || forceOpen
     if (composerExpanded == target) return
     composerExpanded = target
-    if (target) setNavBarsHidden(false)
+    if (target) updateNavBarsHidden(false)
     if (animate && isActivityStarted() && android.animation.ValueAnimator.areAnimatorsEnabled()) {
         runCatching {
             val tr = android.transition.AutoTransition().apply { duration = 200L }
@@ -485,7 +485,7 @@ internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
         addView(text(uiText("Start", "Inicio"), 12, CockpitTheme.ink, bold = true))
         setOnClickListener {
             ignoreChatScrollUntilMs = android.os.SystemClock.uptimeMillis() + 650L
-            setNavBarsHidden(false)
+            updateNavBarsHidden(false)
             chatScroll.smoothScrollTo(0, 0)
         }
     }

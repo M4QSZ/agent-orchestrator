@@ -370,7 +370,7 @@ class CockpitActivity : Activity() {
         messages = column().apply {
             setPadding(dp(16), dp(6), dp(16), dp(18))
             setOnClickListener {
-                if (navBarsHidden) setNavBarsHidden(false)
+                if (navBarsHidden) updateNavBarsHidden(false)
                 if (composerExpanded && input.text.isNullOrBlank()) {
                     input.clearFocus()
                     val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
@@ -400,7 +400,7 @@ class CockpitActivity : Activity() {
                     }
                     android.view.MotionEvent.ACTION_UP -> {
                         if (!moved && ev.eventTime - downTime < 240L && navBarsHidden) {
-                            setNavBarsHidden(false)
+                            updateNavBarsHidden(false)
                         }
                     }
                 }
@@ -462,13 +462,13 @@ class CockpitActivity : Activity() {
             lastChatScrollY = y
             if (maxScroll < dp(72) || y <= dp(12) || maxScroll - y <= dp(24)) {
                 chatScrollAccum = 0
-                setNavBarsHidden(false)
+                updateNavBarsHidden(false)
                 return@addOnScrollChangedListener
             }
             chatScrollAccum += kotlin.math.abs(dy)
             if (chatScrollAccum >= dp(22)) {
                 chatScrollAccum = 0
-                setNavBarsHidden(true)
+                updateNavBarsHidden(true)
             }
         }
 
@@ -503,7 +503,7 @@ class CockpitActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    internal fun setNavBarsHidden(hide: Boolean) {
+    internal fun updateNavBarsHidden(hide: Boolean) {
         if (!::topBar.isInitialized || !::dockContainer.isInitialized) return
         val blocked = composerExpanded || dictationRecording || liveVoiceManager?.snapshot?.isActive == true
         val next = hide && !blocked
@@ -991,7 +991,7 @@ class CockpitActivity : Activity() {
         updateAiPillUi()
         updateTransportIndicator()
         if (!hasNode && !inLocalAi) {
-            setNavBarsHidden(false)
+            updateNavBarsHidden(false)
             setScrollTopButtonVisible(false)
             if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = "Cockpit"
