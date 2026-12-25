@@ -167,6 +167,7 @@ struct ChatThread: Identifiable, Equatable {
     var assistantHead: String? = nil
     var assistantGaze: String? = nil
     var provider: String? = nil
+    var needsAttention: String? = nil
 }
 
 struct DeviceRequest: Identifiable, Equatable {
@@ -211,6 +212,8 @@ struct CloudDeviceItem: Identifiable, Equatable {
 struct RemoteThemeState: Equatable {
     let id: String
     let monochromeAccent: Bool
+    var glass: Bool = true
+    var glassOpacityPct: Int = 55
 }
 
 struct RemoteCloudAuthConfig: Equatable {
@@ -257,7 +260,7 @@ enum PairingHelpers {
         pattern: #"(?i)\s*[·•(-]?\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)?"#
     )
     private static let imageExtRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i).*\.(png|jpe?g|webp|gif|bmp)(\?.*)?$"#
+        pattern: #"(?i).*\.(png|jpe?g|webp|gif|bmp|avif|heic)(\?.*)?$"#
     )
     private static let markdownImageRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"!\[[^\]]*\]\(([^)]+)\)"#

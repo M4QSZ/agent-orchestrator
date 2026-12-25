@@ -18,7 +18,25 @@ struct ContentView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var playingThread: String?
     @State private var petPointer = PetPointer()
+    @State private var drawerDragX: CGFloat = 0
+    @State private var navBarsHidden = false
+    @State private var composerExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var drawerSpring: Animation? {
+        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+    }
+
+    private var runningStripThreads: [ChatThread] {
+        guard !store.localAiMode else { return [] }
+        let running = store.snapshot.threads.filter { $0.running || $0.queued > 0 }
+        guard !running.isEmpty else { return [] }
+        let curId = store.activeThread?.id
+        if store.isPendingNewThread || running.count > 1 || running.contains(where: { $0.id != curId }) {
+            return Array(running.prefix(8))
+        }
+        return []
+    }
 
     var body: some View {
         let _ = store.themeRevision
@@ -26,26 +44,69 @@ struct ContentView: View {
 
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
+            let drawerWidth = geo.size.width
+            let openProgress: CGFloat = store.showDrawer
+                ? max(0, min(1, 1 + drawerDragX / max(1, drawerWidth)))
+                : 0
 
             ZStack(alignment: .leading) {
                 CockpitTheme.bg.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if !inWelcome {
-                        topBar(isLandscape: isLandscape)
-                    }
+                Group {
                     if inWelcome {
                         PairingWelcomeView()
                     } else {
-                        ChatView(playingThread: playingThread)
-                        ComposerDockView(
-                            draft: store.composerDraft,
-                            voice: voice,
-                            liveVoice: liveVoice,
-                            isLandscape: isLandscape
-                        )
+                        let hasRunStrip = !runningStripThreads.isEmpty
+                        let hideTop = navBarsHidden
+                        let hideDock = navBarsHidden && !composerExpanded && !voice.isRecording && !liveVoice.isActive
+                        ZStack {
+                            ChatView(
+                                playingThread: playingThread,
+                                topInset: hasRunStrip ? 104 : 62,
+                                bottomInset: composerExpanded ? 148 : 112,
+                                navBarsHidden: $navBarsHidden,
+                                composerExpanded: $composerExpanded
+                            )
+
+                            VStack(spacing: 0) {
+                                VStack(spacing: 0) {
+                                    topBar(isLandscape: isLandscape)
+                                    if hasRunStrip {
+                                        runningChatsStrip
+                                    }
+                                }
+                                .background(
+                                    LinearGradient(
+                                        colors: [CockpitTheme.bg, CockpitTheme.bg.opacity(0.92), CockpitTheme.bg.opacity(0)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .ignoresSafeArea(edges: .top)
+                                )
+                                .offset(y: hideTop ? -140 : 0)
+                                .opacity(hideTop ? 0 : 1)
+                                .allowsHitTesting(!hideTop)
+
+                                Spacer(minLength: 0)
+
+                                ComposerDockView(
+                                    draft: store.composerDraft,
+                                    voice: voice,
+                                    liveVoice: liveVoice,
+                                    isLandscape: isLandscape,
+                                    isExpanded: $composerExpanded
+                                )
+                                .offset(y: hideDock ? 160 : 0)
+                                .opacity(hideDock ? 0 : 1)
+                                .allowsHitTesting(!hideDock)
+                            }
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hideTop)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hideDock)
+                        }
                     }
                 }
+                .scaleEffect(reduceMotion ? 1.0 : (1.0 - 0.016 * openProgress))
+                .blur(radius: (reduceMotion || !CockpitTheme.glassEnabled) ? 0 : (14.0 * openProgress))
                 .disabled(store.showDrawer)
                 .accessibilityElement(children: store.showDrawer ? .ignore : .contain)
                 .accessibilityHidden(store.showDrawer)
@@ -62,18 +123,33 @@ struct ContentView: View {
                 .onChange(of: store.activeThread?.id) { _ in
                     playingThread = nil
                     petPointer.follow(nil)
+                    navBarsHidden = false
+                }
+                .onChange(of: store.showDrawer) { open in
+                    if open { navBarsHidden = false }
                 }
 
                 if store.showDrawer {
-                    Color.black.opacity(0.28)
+                    Color.black.opacity(0.20 * Double(openProgress))
                         .accessibilityHidden(true)
                         .ignoresSafeArea()
-                        .onTapGesture { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = false } }
-                    SidebarDrawerView(availableWidth: geo.size.width)
+                        .transition(.opacity)
+                    SidebarDrawerView(availableWidth: drawerWidth, dragOffsetX: $drawerDragX)
+                        .offset(x: drawerDragX)
                         .accessibilityElement(children: .contain)
                         .accessibilityAddTraits(.isModal)
-                        .accessibilityAction(.escape) { store.showDrawer = false }
-                        .transition(.move(edge: .leading))
+                        .accessibilityAction(.escape) {
+                            withAnimation(drawerSpring) {
+                                drawerDragX = 0
+                                store.showDrawer = false
+                            }
+                        }
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: .leading).combined(with: .opacity),
+                                removal: .move(edge: .leading).combined(with: .opacity)
+                            )
+                        )
                 }
 
                 if !store.showDrawer, let toast = store.toastMessage {
@@ -88,21 +164,24 @@ struct ContentView: View {
                             .foregroundColor(CockpitTheme.ink)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
-                            .background(CockpitTheme.elevated)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
-                            .cornerRadius(12)
+                            .background(.ultraThinMaterial)
+                            .background(CockpitTheme.panelTintBase.opacity(CockpitTheme.isDark ? 0.65 : 0.78))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CockpitTheme.glassPanelBorder, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .shadow(color: .black.opacity(CockpitTheme.isDark ? 0.34 : 0.14), radius: 14, y: 6)
                             .padding(.bottom, 86)
                     }
                     .frame(maxWidth: .infinity)
-                    .transition(.opacity)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
         }
         .onChange(of: store.showDrawer) { open in
+            drawerDragX = 0
             if !open { menuFocused = true }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.showDrawer)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.toastMessage)
+        .animation(drawerSpring, value: store.showDrawer)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: store.toastMessage)
         .sheet(isPresented: $store.showNodesSheet) {
             NodesSheetView().environmentObject(store)
         }
@@ -180,12 +259,14 @@ struct ContentView: View {
     private func topBar(isLandscape: Bool) -> some View {
         HStack(spacing: 6) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
+                withAnimation(drawerSpring) {
+                    drawerDragX = 0
+                    store.showDrawer = true
+                }
             } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundColor(CockpitTheme.ink)
+                CockpitDuotoneIcon(glyph: .panelLeftClosed, size: 19, color: CockpitTheme.ink)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(uiText("Open menu", "Abrir menú"))
             .accessibilityFocused($menuFocused)
@@ -203,7 +284,10 @@ struct ContentView: View {
                         if store.proMode && store.node != nil && !store.localAiMode {
                             store.showUsageSheet = true
                         } else {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
+                            withAnimation(drawerSpring) {
+                                drawerDragX = 0
+                                store.showDrawer = true
+                            }
                         }
                     } label: {
                         VStack(spacing: 1) {
@@ -234,14 +318,26 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
+            Button {
+                if store.localAiMode {
+                    store.startNewLocalChat()
+                } else {
+                    store.startNewChat(project: store.selectedProjectFilter)
+                }
+            } label: {
+                CockpitDuotoneIcon(glyph: .plus, size: 19, color: CockpitTheme.ink)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(uiText("New chat", "Nuevo chat"))
+
             if !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
                 Button {
                     store.showModifiedFilesSheet = true
                 } label: {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 16))
-                        .foregroundColor(CockpitTheme.muted)
-                        .frame(width: 44, height: 44)
+                    CockpitDuotoneIcon(glyph: .panelRightClosed, size: 18, color: CockpitTheme.muted)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(uiText("Modified files", "Archivos modificados"))
             }
@@ -249,8 +345,45 @@ struct ContentView: View {
             transportButton(isLandscape: isLandscape)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(CockpitTheme.bg)
+        .padding(.vertical, 6)
+    }
+
+    private var runningChatsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(runningStripThreads) { rt in
+                    let isCur = !store.isPendingNewThread && rt.id == store.activeThread?.id
+                    let brand = CockpitAiBrand.resolve(provider: rt.provider, model: rt.model)
+                    let title = rt.assistant ?? PairingHelpers.cleanThreadTitle(rt.title, turns: rt.turns)
+                    Button {
+                        navBarsHidden = false
+                        store.selectThread(rt.id)
+                    } label: {
+                        HStack(spacing: 6) {
+                            CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
+                            Text(title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(CockpitTheme.ink)
+                                .lineLimit(1)
+                            if !rt.running && rt.queued > 0 {
+                                Text(uiText("\(rt.queued)q", "\(rt.queued) fila"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(CockpitTheme.workingAmber)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(.ultraThinMaterial)
+                        .background(CockpitTheme.card.opacity(CockpitTheme.isDark ? 0.78 : 0.88))
+                        .overlay(Capsule().stroke(isCur ? CockpitTheme.primaryBg : CockpitTheme.border, lineWidth: 1))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+        }
     }
 
     private func transportButton(isLandscape: Bool) -> some View {

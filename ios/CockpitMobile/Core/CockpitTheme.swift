@@ -91,73 +91,78 @@ enum CockpitTheme {
         ThemeSpec(id: "suite-obliterate", name: "Obliterate", shortName: "Obliterate", category: .suite, isDark: true, tag: "Suite",
                   sidebar: 0x161720, sidebarBorder: 0x313445, sidebarAccent: 0x2e292b, bg: 0x1e202b, card: 0x272936, secondary: 0x313444, border: 0x464a5e,
                   fg: 0xd4d0c7, muted: 0x9493a1, primary: 0xe0ba60, primaryFg: 0x1c1709, ok: 0x15b79d, warn: 0xffc43b, err: 0xf4609e, sel: 0xffc43b),
-        // 1. Neutros (3)
+        // 1. Neutros (3) — 1:1 exact Desktop presets_catalog.rs
         ThemeSpec(id: "cockpit-graphite", name: "Nadir", shortName: "Nadir", category: .neutral, isDark: true, tag: "Base B/N",
-                  sidebar: 0x09090b, sidebarBorder: 0x1f1f24, sidebarAccent: 0x1c1c20, bg: 0x0d0d0f, card: 0x151518, secondary: 0x1c1c20, border: 0x27272d,
-                  fg: 0xf4f4f6, muted: 0x8e8e98, primary: 0xfafafa, primaryFg: 0x0b0b0d, ok: 0x4ade80, warn: 0xfbbf24, err: 0xf87171, sel: 0xe4e4e7),
+                  sidebar: 0x121215, sidebarBorder: 0x25252d, sidebarAccent: 0x222229, bg: 0x18181c, card: 0x1e1e23, secondary: 0x202026, border: 0x2b2b34,
+                  fg: 0xccced6, muted: 0x8a8b98, primary: 0xe8e8ed, primaryFg: 0x16161a, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0x4f79ff),
         ThemeSpec(id: "obsidian-oled", name: "Umbra", shortName: "Umbra", category: .neutral, isDark: true, tag: "OLED",
-                  sidebar: 0x000000, sidebarBorder: 0x1a1a1f, sidebarAccent: 0x141418, bg: 0x000000, card: 0x0c0c0e, secondary: 0x16161a, border: 0x24242a,
-                  fg: 0xffffff, muted: 0x888892, primary: 0xffffff, primaryFg: 0x000000, ok: 0x4ade80, warn: 0xfbbf24, err: 0xf87171, sel: 0xe4e4e7),
+                  sidebar: 0x0f1117, sidebarBorder: 0x1d202b, sidebarAccent: 0x171923, bg: 0x161821, card: 0x1f222d, secondary: 0x282c3a, border: 0x3a3f52,
+                  fg: 0xc8ccd9, muted: 0x82889b, primary: 0xd0d6eb, primaryFg: 0x11131c, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0x15aef4),
         ThemeSpec(id: "github-dimmed", name: "Ceres", shortName: "Ceres", category: .neutral, isDark: true, tag: "Suave 8h+",
-                  sidebar: 0x1c2128, sidebarBorder: 0x2d333b, sidebarAccent: 0x2b313a, bg: 0x22272e, card: 0x272d36, secondary: 0x2d333b, border: 0x3d444d,
-                  fg: 0xcdd9e5, muted: 0x8b949e, primary: 0x539bf5, primaryFg: 0x0d1117, ok: 0x57ab5a, warn: 0xc69026, err: 0xe5534b, sel: 0x539bf5),
+                  sidebar: 0x181e27, sidebarBorder: 0x2c3647, sidebarAccent: 0x293345, bg: 0x202733, card: 0x283140, secondary: 0x323d50, border: 0x404e66,
+                  fg: 0xd2dae8, muted: 0x8a97ad, primary: 0x6b90ff, primaryFg: 0x0b1121, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0x4f79ff),
 
-        // 2. Clásicos Dev (6)
+        // 2. Clásicos Dev (6) — 1:1 exact Desktop presets_catalog.rs
         ThemeSpec(id: "tokyo-night", name: "Vega", shortName: "Vega", category: .classic, isDark: true, tag: "Favorito",
-                  sidebar: 0x16161e, sidebarBorder: 0x25293b, sidebarAccent: 0x23283d, bg: 0x1a1b26, card: 0x1f2335, secondary: 0x24283b, border: 0x323850,
-                  fg: 0xc0caf5, muted: 0x828bb8, primary: 0x7aa2f7, primaryFg: 0x131520, ok: 0x9ece6a, warn: 0xe0af68, err: 0xf7768e, sel: 0x7aa2f7),
+                  sidebar: 0x161926, sidebarBorder: 0x272d47, sidebarAccent: 0x252c47, bg: 0x1e2233, card: 0x262c42, secondary: 0x2b324e, border: 0x3c456b,
+                  fg: 0xd4daf0, muted: 0x8c96b8, primary: 0x7696eb, primaryFg: 0x0d1226, ok: 0x15b79d, warn: 0xffc43b, err: 0xf4609e, sel: 0x4f79ff),
         ThemeSpec(id: "tokyo-storm", name: "Triton", shortName: "Triton", category: .classic, isDark: true, tag: "Cian",
-                  sidebar: 0x1f2335, sidebarBorder: 0x323954, sidebarAccent: 0x2c324a, bg: 0x24283b, card: 0x292e42, secondary: 0x313750, border: 0x3e4666,
-                  fg: 0xc0caf5, muted: 0x8d98c0, primary: 0x7dcfff, primaryFg: 0x161926, ok: 0x9ece6a, warn: 0xe0af68, err: 0xf7768e, sel: 0x7aa2f7),
+                  sidebar: 0x1b2033, sidebarBorder: 0x313a5c, sidebarAccent: 0x2f3859, bg: 0x232940, card: 0x2c3452, secondary: 0x364064, border: 0x46527d,
+                  fg: 0xd4daf0, muted: 0x8f9bc2, primary: 0x58bcf0, primaryFg: 0x0a1a29, ok: 0xaed421, warn: 0xffc43b, err: 0xf4609e, sel: 0x15aef4),
         ThemeSpec(id: "catppuccin-mocha", name: "Lyra", shortName: "Lyra", category: .classic, isDark: true, tag: "Mauve",
-                  sidebar: 0x181825, sidebarBorder: 0x2b2c3d, sidebarAccent: 0x28283b, bg: 0x1e1e2e, card: 0x242436, secondary: 0x2c2c40, border: 0x3b3d52,
-                  fg: 0xcdd6f4, muted: 0x9399b2, primary: 0xcba6f7, primaryFg: 0x181825, ok: 0xa6e3a1, warn: 0xf9e2af, err: 0xf38ba8, sel: 0x89b4fa),
+                  sidebar: 0x181826, sidebarBorder: 0x2e2e4a, sidebarAccent: 0x2c2a47, bg: 0x202033, card: 0x292940, secondary: 0x32324f, border: 0x454469,
+                  fg: 0xd7d5eb, muted: 0x9593b2, primary: 0xc982d4, primaryFg: 0x1a0b1e, ok: 0x15b79d, warn: 0xffc43b, err: 0xf4609e, sel: 0xcd5bd7),
         ThemeSpec(id: "one-dark-pro", name: "Altair", shortName: "Altair", category: .classic, isDark: true, tag: "Clásico",
-                  sidebar: 0x21252b, sidebarBorder: 0x30353f, sidebarAccent: 0x2c313a, bg: 0x282c34, card: 0x2d323b, secondary: 0x333842, border: 0x3e4451,
-                  fg: 0xdcdfe4, muted: 0x8a919e, primary: 0x61afef, primaryFg: 0x1b1e24, ok: 0x98c379, warn: 0xe5c07b, err: 0xe06c75, sel: 0x61afef),
+                  sidebar: 0x1c2028, sidebarBorder: 0x303745, sidebarAccent: 0x303847, bg: 0x242933, card: 0x2d3440, secondary: 0x373f4e, border: 0x475166,
+                  fg: 0xd3d8e2, muted: 0x8c95a6, primary: 0x52b4e8, primaryFg: 0x0b1924, ok: 0xaed421, warn: 0xffc43b, err: 0xff775c, sel: 0x15aef4),
         ThemeSpec(id: "dracula", name: "Pulsar", shortName: "Pulsar", category: .classic, isDark: true, tag: "Vibrante",
-                  sidebar: 0x21222c, sidebarBorder: 0x363848, sidebarAccent: 0x323446, bg: 0x282a36, card: 0x2e3140, secondary: 0x373a4c, border: 0x484c63,
-                  fg: 0xf8f8f2, muted: 0x9aa4c4, primary: 0xbd93f9, primaryFg: 0x1b1c24, ok: 0x50fa7b, warn: 0xf1fa8c, err: 0xff6e6e, sel: 0xbd93f9),
+                  sidebar: 0x1c1d2a, sidebarBorder: 0x353852, sidebarAccent: 0x353554, bg: 0x252738, card: 0x2f3247, secondary: 0x3b3e59, border: 0x4f5375,
+                  fg: 0xdad8eb, muted: 0x979cbd, primary: 0xa880eb, primaryFg: 0x150b26, ok: 0x15b79d, warn: 0xffc43b, err: 0xf4609e, sel: 0x9956ff),
         ThemeSpec(id: "nord", name: "Polaris", shortName: "Polaris", category: .classic, isDark: true, tag: "Ártico",
-                  sidebar: 0x242933, sidebarBorder: 0x38404f, sidebarAccent: 0x343b49, bg: 0x2e3440, card: 0x353c4a, secondary: 0x3b4252, border: 0x495266,
-                  fg: 0xeceff4, muted: 0x9aa6bc, primary: 0x88c0d0, primaryFg: 0x1d222b, ok: 0xa3be8c, warn: 0xebcb8b, err: 0xd06f79, sel: 0x81a1c1),
+                  sidebar: 0x212733, sidebarBorder: 0x374154, sidebarAccent: 0x343f54, bg: 0x2a3140, card: 0x333c4f, secondary: 0x3d475e, border: 0x4e5b75,
+                  fg: 0xd8e0ec, muted: 0x95a2ba, primary: 0x6ac0e8, primaryFg: 0x0d1b26, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0x4f79ff),
 
-        // 3. Cálidos / Retro (6)
+        // 3. Cálidos / Retro (6) — 1:1 exact Desktop presets_catalog_warm.rs
         ThemeSpec(id: "gruvbox-dark", name: "Io", shortName: "Io", category: .warm, isDark: true, tag: "Retro",
-                  sidebar: 0x1d2021, sidebarBorder: 0x383533, sidebarAccent: 0x32302f, bg: 0x282828, card: 0x302e2d, secondary: 0x3c3836, border: 0x4d4743,
-                  fg: 0xebdbb2, muted: 0xa89984, primary: 0xfabd2f, primaryFg: 0x1d2021, ok: 0xb8bb26, warn: 0xfe8019, err: 0xfb4934, sel: 0x83a598),
+                  sidebar: 0x1d1e1f, sidebarBorder: 0x383430, sidebarAccent: 0x36322d, bg: 0x272625, card: 0x32312f, secondary: 0x3d3a36, border: 0x524c45,
+                  fg: 0xdcd1b6, muted: 0xa69884, primary: 0xe6bc58, primaryFg: 0x1c1708, ok: 0xaed421, warn: 0xff775c, err: 0xf4609e, sel: 0xffc43b),
         ThemeSpec(id: "kanagawa-wave", name: "Nereida", shortName: "Nereida", category: .warm, isDark: true, tag: "Editorial",
-                  sidebar: 0x16161d, sidebarBorder: 0x2a2a37, sidebarAccent: 0x262633, bg: 0x1f1f28, card: 0x252531, secondary: 0x2d2d3b, border: 0x3b3b4d,
-                  fg: 0xdcd7ba, muted: 0x9893a8, primary: 0x7e9cd8, primaryFg: 0x16161d, ok: 0x98bb6c, warn: 0xe6c384, err: 0xff5d62, sel: 0x7e9cd8),
+                  sidebar: 0x171822, sidebarBorder: 0x2b2e40, sidebarAccent: 0x2a2d40, bg: 0x20222f, card: 0x292c3c, secondary: 0x313447, border: 0x424661,
+                  fg: 0xd6d0bc, muted: 0x9692a8, primary: 0x7c9ceb, primaryFg: 0x101526, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0x4f79ff),
         ThemeSpec(id: "rose-pine", name: "Rosetta", shortName: "Rosetta", category: .warm, isDark: true, tag: "Elegante",
-                  sidebar: 0x14121f, sidebarBorder: 0x29263b, sidebarAccent: 0x252236, bg: 0x191724, card: 0x1f1d2e, secondary: 0x26233a, border: 0x373352,
-                  fg: 0xe0def4, muted: 0x9591b0, primary: 0xebbcba, primaryFg: 0x191724, ok: 0x9ccfd8, warn: 0xf6c177, err: 0xeb6f92, sel: 0xc4a7e7),
+                  sidebar: 0x181524, sidebarBorder: 0x2e2645, sidebarAccent: 0x2d2440, bg: 0x211d30, card: 0x2a253d, secondary: 0x312a47, border: 0x453b63,
+                  fg: 0xdad4e6, muted: 0x9b93b5, primary: 0xe07aa8, primaryFg: 0x1c0814, ok: 0x15b79d, warn: 0xffc43b, err: 0xff775c, sel: 0xcd5bd7),
         ThemeSpec(id: "everforest-dark", name: "Borealis", shortName: "Borealis", category: .warm, isDark: true, tag: "Anti-fatiga",
-                  sidebar: 0x232a2e, sidebarBorder: 0x394348, sidebarAccent: 0x333d42, bg: 0x2d353b, card: 0x333d43, secondary: 0x3b464d, border: 0x4b565c,
-                  fg: 0xd3c6aa, muted: 0x9ea9a0, primary: 0x7fbbb3, primaryFg: 0x1e2326, ok: 0xa7c080, warn: 0xdbbc7f, err: 0xe67e80, sel: 0x7fbbb3),
+                  sidebar: 0x1f2629, sidebarBorder: 0x37454a, sidebarAccent: 0x344245, bg: 0x293236, card: 0x333e43, secondary: 0x3e4b50, border: 0x506066,
+                  fg: 0xd4cbb6, muted: 0x9ba89f, primary: 0x3ebea8, primaryFg: 0x081e1a, ok: 0xaed421, warn: 0xffc43b, err: 0xff775c, sel: 0x15b79d),
         ThemeSpec(id: "ayu-mirage", name: "Helios", shortName: "Helios", category: .warm, isDark: true, tag: "Ámbar",
-                  sidebar: 0x171b24, sidebarBorder: 0x293040, sidebarAccent: 0x242b3a, bg: 0x1f2430, card: 0x242a38, secondary: 0x2c3344, border: 0x394257,
-                  fg: 0xd8d6ce, muted: 0x8c96ab, primary: 0xffcc66, primaryFg: 0x171b24, ok: 0x87d96c, warn: 0xffad66, err: 0xf28779, sel: 0x73d0ff),
+                  sidebar: 0x181d28, sidebarBorder: 0x2c354a, sidebarAccent: 0x2b344a, bg: 0x212836, card: 0x2a3245, secondary: 0x323c52, border: 0x43506e,
+                  fg: 0xd6d4cc, muted: 0x909bb0, primary: 0xe8be5a, primaryFg: 0x191408, ok: 0x15b79d, warn: 0xff775c, err: 0xf4609e, sel: 0x15aef4),
         ThemeSpec(id: "monokai-pro", name: "Solaris", shortName: "Solaris", category: .warm, isDark: true, tag: "Clásico",
-                  sidebar: 0x221f22, sidebarBorder: 0x383439, sidebarAccent: 0x353136, bg: 0x2d2a2e, card: 0x333035, secondary: 0x3d393f, border: 0x4d484f,
-                  fg: 0xfcfcfa, muted: 0x9e9a9f, primary: 0xffd866, primaryFg: 0x221f22, ok: 0xa9dc76, warn: 0xfc9867, err: 0xff6188, sel: 0xab9df2),
+                  sidebar: 0x1f1c21, sidebarBorder: 0x3d3642, sidebarAccent: 0x3d3440, bg: 0x2a262d, card: 0x353039, secondary: 0x423c47, border: 0x564e5c,
+                  fg: 0xded9d2, muted: 0xa098a6, primary: 0xe0745e, primaryFg: 0x1e0906, ok: 0xaed421, warn: 0xffc43b, err: 0xf4609e, sel: 0xcd5bd7),
 
-        // 4. Claros (3)
+        // 4. Claros (3) — 1:1 exact Desktop presets_catalog_warm.rs
         ThemeSpec(id: "paper-light", name: "Luna", shortName: "Luna", category: .light, isDark: false, tag: "Claro base",
-                  sidebar: 0xf3f4f6, sidebarBorder: 0xe2e5ec, sidebarAccent: 0xe5e7ee, bg: 0xffffff, card: 0xf8f9fb, secondary: 0xeff1f5, border: 0xd5dae4,
-                  fg: 0x18181b, muted: 0x5a6170, primary: 0x18181b, primaryFg: 0xffffff, ok: 0x15803d, warn: 0xb45309, err: 0xdc2626, sel: 0x2563eb),
+                  sidebar: 0xedf0f6, sidebarBorder: 0xe3e7f2, sidebarAccent: 0xe3e7f6, bg: 0xf5f6fa, card: 0xfcfdfe, secondary: 0xedf0f8, border: 0xd8deec,
+                  fg: 0x353845, muted: 0x676d7d, primary: 0x343847, primaryFg: 0xf5f6fa, ok: 0x0e8a75, warn: 0xb57400, err: 0xd94330, sel: 0x3b66f5),
         ThemeSpec(id: "tokyo-day", name: "Atlas", shortName: "Atlas", category: .light, isDark: false, tag: "Claro técnico",
-                  sidebar: 0xd5d6db, sidebarBorder: 0xb5bad0, sidebarAccent: 0xc6cada, bg: 0xe1e2e7, card: 0xf2f3f7, secondary: 0xd6d9e4, border: 0xb0b6cc,
-                  fg: 0x293252, muted: 0x4f5c87, primary: 0x246bd1, primaryFg: 0xffffff, ok: 0x2d6a62, warn: 0x8c6122, err: 0xc64343, sel: 0x246bd1),
+                  sidebar: 0xe6ebf5, sidebarBorder: 0xd4dcef, sidebarAccent: 0xdce4f7, bg: 0xf0f3fa, card: 0xf8f9fd, secondary: 0xe4eaf7, border: 0xc6d0e8,
+                  fg: 0x303954, muted: 0x5c688a, primary: 0x456ae0, primaryFg: 0xf8f9fd, ok: 0x0f8a75, warn: 0xb37400, err: 0xd13372, sel: 0x4f79ff),
         ThemeSpec(id: "catppuccin-latte", name: "Nova", shortName: "Nova", category: .light, isDark: false, tag: "Claro pastel",
-                  sidebar: 0xe6e9ef, sidebarBorder: 0xcbd0de, sidebarAccent: 0xdce0e8, bg: 0xeff1f5, card: 0xf8f9fc, secondary: 0xe4e7ef, border: 0xc2c8d6,
-                  fg: 0x4c4f69, muted: 0x62667d, primary: 0x8839ef, primaryFg: 0xffffff, ok: 0x2e8b22, warn: 0xb56d0b, err: 0xd20f39, sel: 0x1e66f5),
+                  sidebar: 0xede8f6, sidebarBorder: 0xe0d7f3, sidebarAccent: 0xe3daf7, bg: 0xf4f1fa, card: 0xfaf8fd, secondary: 0xebe5f8, border: 0xd3c8ec,
+                  fg: 0x3a3452, muted: 0x696185, primary: 0x784ae0, primaryFg: 0xfaf8fd, ok: 0x0f8a75, warn: 0xb57400, err: 0xcf2f74, sel: 0x9956ff),
     ]
 
     static private(set) var currentSpec: ThemeSpec = presets[0]
     static private(set) var currentId: String = presets[0].id
     static private(set) var monochromeAccent: Bool = false
+    static private(set) var glassEnabled: Bool = true
+    static private(set) var glassOpacityPct: Int = 55
     static private(set) var isDark: Bool = true
+    static private(set) var panelTintBase = Color(hex: 0x1f1c2e)
+    static private(set) var glassPanelBorder = Color.white.opacity(0.18)
+    static private(set) var glassComposerBorder = Color.white.opacity(0.22)
 
     static private(set) var bg = Color(hex: 0x0d0d0f)
     static private(set) var sidebarBg = Color(hex: 0x09090b)
@@ -208,11 +213,13 @@ enum CockpitTheme {
         return (r << 16) | (g << 8) | bl
     }
 
-    static func apply(id: String?, mono: Bool = false) {
+    static func apply(id: String?, mono: Bool = false, glass: Bool = glassEnabled, opacityPct: Int = glassOpacityPct) {
         let s = findById(id)
         currentSpec = s
         currentId = s.id
         monochromeAccent = mono
+        glassEnabled = glass
+        glassOpacityPct = opacityPct <= 0 ? 55 : max(20, min(95, opacityPct))
         isDark = s.isDark
 
         let liftTarget: UInt32 = s.isDark ? 0xFFFFFF : 0x000000
@@ -234,8 +241,8 @@ enum CockpitTheme {
         border = Color(hex: s.border)
         let strongHex = blendHex(s.border, liftTarget, t: s.isDark ? 0.16 : 0.14)
         hairlineStrong = Color(hex: strongHex)
-        userPillBg = Color(hex: s.isDark ? blendHex(s.card, effPrimaryHex, t: 0.10) : blendHex(s.secondary, effPrimaryHex, t: 0.10))
-        userPillBorder = Color(hex: blendHex(s.border, effPrimaryHex, t: 0.25))
+        userPillBg = Color(hex: s.id == "cockpit-graphite" ? 0x1c1c22 : (s.isDark ? blendHex(s.secondary, effPrimaryHex, t: 0.04) : s.secondary))
+        userPillBorder = Color(hex: s.isDark ? blendHex(s.border, 0xFFFFFF, t: 0.08) : s.border)
         primaryBg = Color(hex: effPrimaryHex)
         primaryFg = Color(hex: effPrimaryFgHex)
 
@@ -244,6 +251,19 @@ enum CockpitTheme {
         accent = Color(hex: accentBaseHex)
         accentTint = Color(hex: isNeutral ? s.secondary : blendHex(s.card, accentBaseHex, t: s.isDark ? 0.14 : 0.10))
         accentBorder = Color(hex: isNeutral ? strongHex : blendHex(s.border, accentBaseHex, t: s.isDark ? 0.38 : 0.34))
+
+        let surfaceTintHex = s.isDark ? blendHex(s.sidebar, s.card, t: 0.50) : blendHex(s.sidebar, 0xFFFFFF, t: 0.28)
+        let tintHex = (mono || isNeutral) ? surfaceTintHex : blendHex(surfaceTintHex, effPrimaryHex, t: s.isDark ? 0.07 : 0.05)
+        panelTintBase = Color(hex: tintHex)
+        if mono || isNeutral {
+            glassPanelBorder = s.isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14)
+            glassComposerBorder = s.isDark ? Color(hex: 0xd6d8e3, opacity: 0.22) : Color(hex: 0x18181b, opacity: 0.17)
+        } else {
+            let rimHex = blendHex(s.isDark ? 0xFFFFFF : s.fg, effPrimaryHex, t: 0.30)
+            let compRimHex = blendHex(s.isDark ? 0xFFFFFF : s.fg, effPrimaryHex, t: 0.45)
+            glassPanelBorder = Color(hex: rimHex, opacity: s.isDark ? 0.23 : 0.20)
+            glassComposerBorder = Color(hex: compRimHex, opacity: s.isDark ? 0.27 : 0.24)
+        }
 
         connectedGreen = Color(hex: s.ok)
         greenTint = Color(hex: blendHex(s.card, s.ok, t: s.isDark ? 0.16 : 0.12))

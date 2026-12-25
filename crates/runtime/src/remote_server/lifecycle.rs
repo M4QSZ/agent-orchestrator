@@ -66,6 +66,16 @@ pub(super) fn extract_attachment_allowlist_from_value(snap_val: &Value) -> (Vec<
                                 }
                             }
                         }
+                        if let Some(att_files) = turn.get("attachment_files").and_then(Value::as_array) {
+                            for af in att_files {
+                                if let Some(raw) = af.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                                    let clean = crate::attachments::strip_file_uri(raw);
+                                    if !clean.is_empty() && seen_files.insert(clean.clone()) {
+                                        files.push(PathBuf::from(clean));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

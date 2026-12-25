@@ -92,10 +92,12 @@ final class CockpitStore: ObservableObject {
     @Published var activeLocalChatId: String? { didSet { bindDraft() } }
     @Published var localTurns: [LocalAiTurn] = []
 
-    // Apariencia (23 paletas + monocromo + sync Desktop)
+    // Apariencia (23 paletas + monocromo + vidrio líquido + sync Desktop)
     @Published var themeId: String = "suite-cockpit"
     @Published var monochromeAccent: Bool = false
-    @Published var themeSyncWithDesktop: Bool = false
+    @Published var glassEnabled: Bool = true
+    @Published var glassOpacityPct: Int = 55
+    @Published var themeSyncWithDesktop: Bool = true
     @Published var uiLanguage = MobileLanguage.current {
         didSet {
             MobileLanguage.current = uiLanguage
@@ -244,6 +246,11 @@ final class CockpitStore: ObservableObject {
 
     private var shownDeviceReqId: String?
     private var previousProgress: ChatProgress?
+    private var prevRunningByThread: [String: Bool] = [:]
+    private var prevAttnByThread: [String: String] = [:]
+    private var prevProgressNodeUrl: String?
+    private var isAppActive: Bool = true
+    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
     private var pushRegisteredFor: String?
     private var pollingTask: Task<Void, Never>?
     private var isRefreshing = false
@@ -261,12 +268,16 @@ final class CockpitStore: ObservableObject {
         composerDraft.onTextChanged = { [weak self] oldValue, newValue in
             self?.handleComposerTextChanged(oldValue: oldValue, newValue: newValue)
         }
-        themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
+        themeSyncWithDesktop = store.get("mobile_theme_sync") != "0"
         let savedTheme = store.get("mobile_theme_id") ?? "suite-cockpit"
         let savedMono = store.get("mobile_theme_mono") == "1"
-        CockpitTheme.apply(id: savedTheme, mono: savedMono)
+        let savedGlass = store.get("mobile_theme_glass") != "0"
+        let savedGlassPct = Int(store.get("mobile_theme_glass_pct") ?? "") ?? 55
+        CockpitTheme.apply(id: savedTheme, mono: savedMono, glass: savedGlass, opacityPct: savedGlassPct)
         themeId = CockpitTheme.currentId
         monochromeAccent = CockpitTheme.monochromeAccent
+        glassEnabled = CockpitTheme.glassEnabled
+        glassOpacityPct = CockpitTheme.glassOpacityPct
         isDarkTheme = CockpitTheme.isDark
 
         if let rawForce = store.get(Self.forceRelayKey),
@@ -446,17 +457,22 @@ final class CockpitStore: ObservableObject {
 
     // MARK: - Apariencia (23 temas)
 
-    func applyTheme(id: String, mono: Bool, persistManual: Bool) {
+    func applyTheme(id: String, mono: Bool, persistManual: Bool, glass: Bool = CockpitTheme.glassEnabled, opacityPct: Int = CockpitTheme.glassOpacityPct) {
         let spec = CockpitTheme.findById(id)
+        let clampedPct = opacityPct <= 0 ? 55 : max(20, min(95, opacityPct))
         store.put("mobile_theme_id", value: spec.id)
         store.put("mobile_theme_mono", value: mono ? "1" : "0")
+        store.put("mobile_theme_glass", value: glass ? "1" : "0")
+        store.put("mobile_theme_glass_pct", value: "\(clampedPct)")
         if persistManual {
             themeSyncWithDesktop = false
             store.put("mobile_theme_sync", value: "0")
         }
-        CockpitTheme.apply(id: spec.id, mono: mono)
+        CockpitTheme.apply(id: spec.id, mono: mono, glass: glass, opacityPct: clampedPct)
         themeId = CockpitTheme.currentId
         monochromeAccent = CockpitTheme.monochromeAccent
+        glassEnabled = CockpitTheme.glassEnabled
+        glassOpacityPct = CockpitTheme.glassOpacityPct
         isDarkTheme = CockpitTheme.isDark
         themeRevision &+= 1
     }
@@ -465,7 +481,7 @@ final class CockpitStore: ObservableObject {
         themeSyncWithDesktop.toggle()
         store.put("mobile_theme_sync", value: themeSyncWithDesktop ? "1" : "0")
         if themeSyncWithDesktop, let remote = snapshot.theme {
-            applyTheme(id: remote.id, mono: remote.monochromeAccent, persistManual: false)
+            applyTheme(id: remote.id, mono: remote.monochromeAccent, persistManual: false, glass: remote.glass, opacityPct: remote.glassOpacityPct)
         }
         showToast(themeSyncWithDesktop ? uiText("Syncing theme with your PC", "Sincronizando tema con tu PC") : uiText("Using a separate theme on this phone", "Tema independiente en el teléfono"))
     }
@@ -635,6 +651,37 @@ final class CockpitStore: ObservableObject {
     func stopPolling() {
         pollingTask?.cancel()
         pollingTask = nil
+    }
+
+    func handleBecomeActive() {
+        isAppActive = true
+        endBackgroundWatchTask()
+        startPolling()
+    }
+
+    func handleEnterBackground() {
+        isAppActive = false
+        guard !localAiMode, node != nil, snapshot.threads.contains(where: \.running) else {
+            stopPolling()
+            return
+        }
+        // Keep watching active PC turns during iOS's background execution window so
+        // the user immediately gets a local notification if the agent finishes after locking the screen.
+        endBackgroundWatchTask()
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "CockpitTurnWatch") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.stopPolling()
+                self?.endBackgroundWatchTask()
+            }
+        }
+        startPolling()
+    }
+
+    private func endBackgroundWatchTask() {
+        if bgTaskId != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskId)
+            bgTaskId = .invalid
+        }
     }
 
     func toggleProMode() {
@@ -810,17 +857,60 @@ final class CockpitStore: ObservableObject {
     private func updateChatProgress(for target: Node) {
         guard !localAiMode else {
             previousProgress = nil
+            prevRunningByThread = [:]
+            prevAttnByThread = [:]
             return
         }
+        if prevProgressNodeUrl != target.url {
+            prevProgressNodeUrl = target.url
+            prevRunningByThread = [:]
+            prevAttnByThread = [:]
+        }
+        var nextRunning: [String: Bool] = [:]
+        var nextAttn: [String: String] = [:]
+        var anyRunning = false
+        for t in snapshot.threads {
+            nextRunning[t.id] = t.running
+            if t.running { anyRunning = true }
+            let attn = t.needsAttention ?? ""
+            nextAttn[t.id] = attn
+            let cleanTitle = PairingHelpers.cleanThreadTitle(t.title, turns: t.turns)
+            let watchingThis = isAppActive && t.id == activeThread?.id
+            if !attn.isEmpty && attn != (prevAttnByThread[t.id] ?? "") && !watchingThis {
+                postLocalNotification(
+                    title: uiText("Attention · \(cleanTitle)", "Atención · \(cleanTitle)"),
+                    body: attn,
+                    threadId: t.id
+                )
+            } else if prevRunningByThread[t.id] == true && !t.running && !watchingThis {
+                let lastAi = t.turns.last(where: { !$0.isUser })
+                let snippet: String = {
+                    if let err = lastAi?.error, !err.isEmpty { return err }
+                    if let text = lastAi?.text {
+                        let line = text.components(separatedBy: .newlines)
+                            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*> ` \t")) }
+                            .first(where: { !$0.isEmpty })
+                        if let line { return line }
+                    }
+                    return uiText("Your agent on PC has finished.", "Tu agente en la PC terminó.")
+                }()
+                postLocalNotification(
+                    title: uiText("Chat complete · \(cleanTitle)", "Chat completado · \(cleanTitle)"),
+                    body: snippet,
+                    threadId: t.id
+                )
+            }
+        }
+        prevRunningByThread = nextRunning
+        prevAttnByThread = nextAttn
+        if !isAppActive && !anyRunning && bgTaskId != .invalid {
+            stopPolling()
+            endBackgroundWatchTask()
+        }
+
         let thread = activeThread
         let current = ChatProgress(server: target.url, thread: thread?.id, running: thread?.running == true,
                                    queued: max(0, thread?.queued ?? 0), connected: isConnected)
-        if current.finished(since: previousProgress) {
-            postLocalNotification(
-                title: uiText("Turn complete", "Turno completado"),
-                body: thread?.title ?? uiText("The agent on your PC has finished.", "Tu agente en la PC terminó.")
-            )
-        }
         if !showDrawer, let text = current.announcement(since: previousProgress) {
             announceStatus(text)
         }
@@ -883,8 +973,17 @@ final class CockpitStore: ObservableObject {
                     saveCloudSupabaseConfig(url: ca.supabaseUrl, key: ca.supabaseKey)
                 }
                 if themeSyncWithDesktop, let remoteTheme = parsed.theme {
-                    if remoteTheme.id != themeId || remoteTheme.monochromeAccent != monochromeAccent {
-                        applyTheme(id: remoteTheme.id, mono: remoteTheme.monochromeAccent, persistManual: false)
+                    if remoteTheme.id != themeId
+                        || remoteTheme.monochromeAccent != monochromeAccent
+                        || remoteTheme.glass != glassEnabled
+                        || remoteTheme.glassOpacityPct != glassOpacityPct {
+                        applyTheme(
+                            id: remoteTheme.id,
+                            mono: remoteTheme.monochromeAccent,
+                            persistManual: false,
+                            glass: remoteTheme.glass,
+                            opacityPct: remoteTheme.glassOpacityPct
+                        )
                     }
                 }
                 if !isPendingNewThread, let resolved = activeThread?.id {
@@ -1083,11 +1182,17 @@ final class CockpitStore: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    func postLocalNotification(title: String, body: String) {
+    func postLocalNotification(title: String, body: String, threadId: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = String(body.prefix(180))
         content.sound = .default
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .active
+        }
+        if let threadId, !threadId.isEmpty {
+            content.userInfo = ["thread_id": threadId]
+        }
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
     }

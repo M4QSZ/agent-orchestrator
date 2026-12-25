@@ -166,7 +166,7 @@ internal fun CockpitActivity.openLocalAiControlSheet() {
         body.addView(sheetOptionCard(
             title = uiText("View my local chats", "Ver mis chats locales"),
             subtitle = (if (MobileLanguage.english) "Saved conversations: ${loadLocalChats().size}" else "${loadLocalChats().size} conversación(es) guardada(s)"),
-            leadingIcon = CockpitIcon.MENU,
+            leadingIcon = CockpitIcon.PANEL_LEFT_CLOSED,
         ) {
             dialog.dismiss()
             openChatsDrawer()

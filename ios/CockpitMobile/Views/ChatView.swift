@@ -17,6 +17,16 @@ private enum AssistantIconCache {
     }
 }
 
+private struct ChatScrollTopOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct ChatScrollBottomOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// Vista de conversación en vivo: burbujas del usuario, respuestas Markdown + bloques de código
 /// copiables, imágenes adjuntas autenticadas, pensamiento plegable, subagentes y archivos modificados.
 struct ChatView: View {
@@ -24,26 +34,178 @@ struct ChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var reading = ChatReading()
     var playingThread: String?
-    @State private var fullscreenImage: UIImage?
+    var topInset: CGFloat = 62
+    var bottomInset: CGFloat = 112
+    @Binding var navBarsHidden: Bool
+    @Binding var composerExpanded: Bool
+    @State private var lightboxImage: LightboxImageItem?
+    @State private var safariUrl: IdentifiableURL?
+    @State private var remoteFileTarget: RemoteFileTarget?
+    @State private var sharePayload: SharePayload?
+    @State private var showBackToTop = false
+    @State private var lastTopOffset: CGFloat = 0
+    @State private var scrollHideAccum: CGFloat = 0
+    @State private var bottomOffset: CGFloat = 0
+    @State private var ignoreScrollUntil: Date = .distantPast
+
+    init(
+        reading: ChatReading = ChatReading(),
+        playingThread: String? = nil,
+        topInset: CGFloat = 62,
+        bottomInset: CGFloat = 112,
+        navBarsHidden: Binding<Bool> = .constant(false),
+        composerExpanded: Binding<Bool> = .constant(false)
+    ) {
+        self.reading = reading
+        self.playingThread = playingThread
+        self.topInset = topInset
+        self.bottomInset = bottomInset
+        self._navBarsHidden = navBarsHidden
+        self._composerExpanded = composerExpanded
+    }
+
+    private func handleOpenUrl(_ url: URL) -> OpenURLAction.Result {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "https" || scheme == "http" {
+            safariUrl = IdentifiableURL(url: url)
+            return .handled
+        }
+        if scheme == "file" {
+            var p = url.path
+            if p.count >= 3, p.first == "/", p[p.index(p.startIndex, offsetBy: 2)] == ":" {
+                p.removeFirst()
+            }
+            if !p.isEmpty {
+                let name = (p as NSString).lastPathComponent
+                remoteFileTarget = RemoteFileTarget(path: p, name: name.isEmpty ? p : name)
+                return .handled
+            }
+        }
+        return .systemAction
+    }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: reading.spacing) {
-                    if store.localAiMode {
-                        localAiTranscript
-                    } else {
-                        remoteTranscript
+        GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: reading.spacing) {
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-top")
+                                .background(
+                                    GeometryReader { g in
+                                        Color.clear.preference(
+                                            key: ChatScrollTopOffsetKey.self,
+                                            value: g.frame(in: .named("cockpit-chat-scroll")).minY
+                                        )
+                                    }
+                                )
+                            if store.localAiMode {
+                                localAiTranscript
+                            } else {
+                                remoteTranscript
+                            }
+                            Color.clear
+                                .frame(height: 6)
+                                .id("chat-bottom")
+                                .background(
+                                    GeometryReader { g in
+                                        Color.clear.preference(
+                                            key: ChatScrollBottomOffsetKey.self,
+                                            value: g.frame(in: .named("cockpit-chat-scroll")).maxY
+                                        )
+                                    }
+                                )
+                        }
+                        .font(reading.messageFont)
+                        .padding(.horizontal, 16)
+                        .padding(.top, topInset)
+                        .padding(.bottom, bottomInset)
                     }
-                    Color.clear.frame(height: 6).id("chat-bottom")
-                }
-                .font(reading.messageFont)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-            }
-            .onChange(of: scrollFingerprint) { _ in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    .coordinateSpace(name: "cockpit-chat-scroll")
+                    .onPreferenceChange(ChatScrollBottomOffsetKey.self) { val in
+                        bottomOffset = val
+                    }
+                    .onPreferenceChange(ChatScrollTopOffsetKey.self) { topY in
+                        let scrolledDown = topY < -110
+                        if showBackToTop != scrolledDown {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                                showBackToTop = scrolledDown
+                            }
+                        }
+                        if Date() < ignoreScrollUntil {
+                            lastTopOffset = topY
+                            scrollHideAccum = 0
+                            return
+                        }
+                        let dy = abs(topY - lastTopOffset)
+                        lastTopOffset = topY
+                        let atTop = topY >= topInset - 14
+                        let atBottom = bottomOffset <= viewport.size.height + 24
+                        let overflows = (bottomOffset - topY) > viewport.size.height + 64
+                        if !overflows || atTop || atBottom {
+                            scrollHideAccum = 0
+                            if navBarsHidden { navBarsHidden = false }
+                            return
+                        }
+                        scrollHideAccum += dy
+                        if scrollHideAccum >= 24 {
+                            scrollHideAccum = 0
+                            if !composerExpanded && !navBarsHidden {
+                                navBarsHidden = true
+                            }
+                        }
+                    }
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            if navBarsHidden { navBarsHidden = false }
+                            if composerExpanded && store.composerDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                composerExpanded = false
+                            }
+                        }
+                    )
+                    .environment(\.openURL, OpenURLAction(handler: handleOpenUrl))
+                    .onChange(of: scrollFingerprint) { _ in
+                        ignoreScrollUntil = Date().addingTimeInterval(0.35)
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
+                    }
+
+                    if showBackToTop {
+                        Button {
+                            ignoreScrollUntil = Date().addingTimeInterval(0.65)
+                            navBarsHidden = false
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                                proxy.scrollTo("chat-top", anchor: .top)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text(uiText("Start", "Inicio"))
+                                    .font(.caption.weight(.bold))
+                            }
+                            .foregroundColor(CockpitTheme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background(.ultraThinMaterial)
+                            .background(CockpitTheme.card.opacity(CockpitTheme.isDark ? 0.78 : 0.90))
+                            .overlay(Capsule().stroke(CockpitTheme.glassComposerBorder, lineWidth: 1))
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(CockpitTheme.isDark ? 0.32 : 0.12), radius: 10, y: 4)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(uiText("Back to start of conversation", "Volver al inicio de la conversación"))
+                        .padding(.trailing, 14)
+                        .padding(.bottom, navBarsHidden ? 18 : (composerExpanded ? 124 : 84))
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: navBarsHidden)
+                    }
                 }
             }
         }
@@ -56,33 +218,17 @@ struct ChatView: View {
                     .accessibilityHidden(true)
             }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { fullscreenImage != nil },
-            set: { if !$0 { fullscreenImage = nil } }
-        )) {
-            if let img = fullscreenImage {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel(uiText("Attached image", "Imagen adjunta"))
-                        .onTapGesture { fullscreenImage = nil }
-                    Button {
-                        fullscreenImage = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(12)
-                            .background(Color.black.opacity(0.6))
-                            .clipShape(Circle())
-                    }
-                    .accessibilityLabel(uiText("Close image", "Cerrar imagen"))
-                    .padding()
-                }
-            }
+        .fullScreenCover(item: $lightboxImage) { item in
+            ZoomableImageLightboxView(item: item) { lightboxImage = nil }
+        }
+        .sheet(item: $safariUrl) { item in
+            SafariSheetView(url: item.url).ignoresSafeArea()
+        }
+        .sheet(item: $remoteFileTarget) { target in
+            RemoteFileViewerSheet(target: target).environmentObject(store)
+        }
+        .sheet(item: $sharePayload) { payload in
+            ShareSheetView(items: payload.items)
         }
     }
 
@@ -133,7 +279,10 @@ struct ChatView: View {
                         ),
                         proMode: store.proMode,
                         answerPadding: reading.answerPadding,
-                        onOpenImage: { fullscreenImage = $0 }
+                        onOpenImage: { lightboxImage = $0 },
+                        onOpenUrl: { safariUrl = IdentifiableURL(url: $0) },
+                        onOpenFile: { remoteFileTarget = $0 },
+                        onShareItems: { sharePayload = SharePayload(items: $0) }
                     )
                 }
             }
@@ -144,14 +293,36 @@ struct ChatView: View {
     private var remoteTranscript: some View {
         let turns = store.activeThread?.turns ?? []
         if turns.isEmpty {
-            VStack(spacing: 6) {
-                Text(store.isPendingNewThread ? uiText("How can I help?", "¿En qué te ayudo?") : uiText("Ready to start", "Listo para empezar"))
-                    .font(.headline.weight(.bold))
-                    .foregroundColor(CockpitTheme.ink)
-                Text(uiText("Type below or open ☰ to see your chats and projects.", "Escribe abajo o abre ☰ para ver tus chats y proyectos."))
-                    .font(.footnote)
-                    .foregroundColor(CockpitTheme.muted)
-                    .multilineTextAlignment(.center)
+            VStack(spacing: 8) {
+                if let asst = store.activeThread, let name = asst.assistant,
+                   let encoded = asst.assistantIcon ?? asst.assistantHead,
+                   let img = AssistantIconCache.image(for: encoded) {
+                    Image(uiImage: img)
+                        .interpolation(img.size.width == 48 ? .none : .high)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 58, height: 58)
+                        .padding(.bottom, 4)
+                    Text(name)
+                        .font(.headline.weight(.bold))
+                        .foregroundColor(CockpitTheme.ink)
+                    Text(uiText("Tap your mascot above to play or type below.", "Toca a tu mascota arriba para jugar o escribe abajo."))
+                        .font(.footnote)
+                        .foregroundColor(CockpitTheme.muted)
+                        .multilineTextAlignment(.center)
+                } else {
+                    CockpitLogoShape()
+                        .fill(CockpitTheme.ink)
+                        .frame(width: 34, height: 34)
+                        .padding(.bottom, 6)
+                    Text(store.isPendingNewThread ? uiText("How can I help?", "¿En qué te ayudo?") : uiText("Ready to start", "Listo para empezar"))
+                        .font(.headline.weight(.bold))
+                        .foregroundColor(CockpitTheme.ink)
+                    Text(uiText("Type below or open the sidebar to see your chats and projects.", "Escribe abajo o abre el panel para ver tus chats y proyectos."))
+                        .font(.footnote)
+                        .foregroundColor(CockpitTheme.muted)
+                        .multilineTextAlignment(.center)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 64)
@@ -168,7 +339,10 @@ struct ChatView: View {
                         turn: turn,
                         proMode: store.proMode,
                         answerPadding: reading.answerPadding,
-                        onOpenImage: { fullscreenImage = $0 }
+                        onOpenImage: { lightboxImage = $0 },
+                        onOpenUrl: { safariUrl = IdentifiableURL(url: $0) },
+                        onOpenFile: { remoteFileTarget = $0 },
+                        onShareItems: { sharePayload = SharePayload(items: $0) }
                     )
                 }
             }
@@ -182,6 +356,7 @@ struct ChatView: View {
     ) -> some View {
         let imgs = PairingHelpers.extractImagePaths(text: text, attachments: attachments)
         let nonImageFiles = attachmentFiles.filter { !$0.isImage }
+        let userDocs = OnlineDocExtractor.extract(from: text)
         return VStack(alignment: .trailing, spacing: 8) {
             HStack {
                 Spacer(minLength: 48)
@@ -199,26 +374,46 @@ struct ChatView: View {
                     HStack(spacing: 6) {
                         ForEach(nonImageFiles.prefix(6)) { af in
                             let sz = PairingHelpers.formatFileSize(af.sizeBytes)
-                            HStack(spacing: 5) {
-                                Image(systemName: "doc.text")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(CockpitTheme.muted)
-                                Text(sz.isEmpty ? af.name : "\(af.name) · \(sz)")
-                                    .font(.caption)
-                                    .foregroundColor(CockpitTheme.ink)
-                                    .lineLimit(1)
+                            Button {
+                                if !af.path.isEmpty {
+                                    remoteFileTarget = RemoteFileTarget(path: af.path, name: af.name)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    CockpitDuotoneIcon(glyph: .fileText, size: 12, color: CockpitTheme.muted)
+                                    Text(sz.isEmpty ? af.name : "\(af.name) · \(sz)")
+                                        .font(.caption)
+                                        .foregroundColor(CockpitTheme.ink)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(CockpitTheme.card)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                                .cornerRadius(12)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(CockpitTheme.card)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
-                            .cornerRadius(12)
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
             if !imgs.isEmpty {
-                InlineAttachmentsRow(paths: imgs, onTap: { fullscreenImage = $0 })
+                InlineAttachmentsRow(
+                    paths: imgs,
+                    onTap: { lightboxImage = $0 },
+                    onShareImage: { sharePayload = SharePayload(items: [$0]) }
+                )
+            }
+            if !userDocs.isEmpty {
+                OnlineDocumentCardsList(
+                    docs: userDocs,
+                    onOpen: { safariUrl = IdentifiableURL(url: $0) },
+                    onShare: { sharePayload = SharePayload(items: [$0]) },
+                    onCopy: {
+                        UIPasteboard.general.string = $0
+                        store.showToast(uiText("Link copied", "Enlace copiado"))
+                    }
+                )
             }
         }
     }
@@ -229,7 +424,10 @@ private struct AssistantTurnCard: View {
     let turn: ChatTurn
     let proMode: Bool
     let answerPadding: CGFloat
-    let onOpenImage: (UIImage) -> Void
+    let onOpenImage: (LightboxImageItem) -> Void
+    let onOpenUrl: (URL) -> Void
+    let onOpenFile: (RemoteFileTarget) -> Void
+    let onShareItems: ([Any]) -> Void
 
     @State private var showDetails = false
     @State private var showSubagents = false
@@ -289,7 +487,11 @@ private struct AssistantTurnCard: View {
                 modifiedFiles: turn.modifiedFiles
             )
             if !imgs.isEmpty {
-                InlineAttachmentsRow(paths: imgs, onTap: onOpenImage)
+                InlineAttachmentsRow(
+                    paths: imgs,
+                    onTap: onOpenImage,
+                    onShareImage: { onShareItems([$0]) }
+                )
             }
 
             if let plan = turn.taskPlan, !plan.steps.isEmpty {
@@ -361,17 +563,26 @@ private struct AssistantTurnCard: View {
                                     .font(.caption2.weight(.bold))
                                     .foregroundColor(CockpitTheme.dim)
                                 ForEach(turn.analyzedFiles.prefix(10)) { af in
-                                    HStack(spacing: 6) {
-                                        Text(af.name)
-                                            .font(.system(.caption2, design: .monospaced))
-                                            .foregroundColor(CockpitTheme.ink)
-                                            .lineLimit(1)
-                                        Text(af.path)
-                                            .font(.caption2)
-                                            .foregroundColor(CockpitTheme.dim)
-                                            .lineLimit(1)
-                                            .truncationMode(.head)
+                                    Button {
+                                        if !af.path.isEmpty {
+                                            onOpenFile(RemoteFileTarget(path: af.path, name: af.name))
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            CockpitDuotoneIcon(glyph: .fileText, size: 11, color: CockpitTheme.muted)
+                                            Text(af.name)
+                                                .font(.system(.caption2, design: .monospaced))
+                                                .foregroundColor(CockpitTheme.ink)
+                                                .lineLimit(1)
+                                            Text(af.path)
+                                                .font(.caption2)
+                                                .foregroundColor(CockpitTheme.dim)
+                                                .lineLimit(1)
+                                                .truncationMode(.head)
+                                        }
+                                        .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -423,6 +634,18 @@ private struct AssistantTurnCard: View {
                     }
                     if !choices.after.isEmpty { MarkdownProseText(raw: choices.after) }
                 }
+                let onlineDocs = OnlineDocExtractor.extract(from: turn.text)
+                if !onlineDocs.isEmpty {
+                    OnlineDocumentCardsList(
+                        docs: onlineDocs,
+                        onOpen: onOpenUrl,
+                        onShare: { onShareItems([$0]) },
+                        onCopy: {
+                            UIPasteboard.general.string = $0
+                            store.showToast(uiText("Link copied", "Enlace copiado"))
+                        }
+                    )
+                }
             } else if thinkingOrStatus == nil && turn.error == nil && !isStreamingTurn {
                 HStack(spacing: 8) {
                     CockpitThinkingRipple(size: 14, color: brand.accentColor)
@@ -454,14 +677,13 @@ private struct AssistantTurnCard: View {
             }
 
             if !isStreamingTurn && !bodyEmpty {
-                HStack(spacing: 12) {
+                HStack(spacing: 16) {
                     Button {
                         UIPasteboard.general.string = turn.text
                         store.showToast(uiText("Copied", "Copiado"))
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 11))
+                        HStack(spacing: 5) {
+                            CockpitDuotoneIcon(glyph: .copy, size: 12, color: CockpitTheme.muted)
                             Text(uiText("Copy", "Copiar"))
                                 .font(.caption2.weight(.medium))
                         }
@@ -471,6 +693,21 @@ private struct AssistantTurnCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(uiText("Copy reply", "Copiar respuesta"))
+
+                    Button {
+                        onShareItems([turn.text])
+                    } label: {
+                        HStack(spacing: 5) {
+                            CockpitDuotoneIcon(glyph: .share, size: 12, color: CockpitTheme.muted)
+                            Text(uiText("Share", "Compartir"))
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundColor(CockpitTheme.muted)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(uiText("Share reply", "Compartir respuesta"))
                     Spacer()
                 }
             }
@@ -620,7 +857,7 @@ private struct AssistantTurnCard: View {
         let totalRemoved = turn.modifiedFiles.reduce(0) { $0 + $1.removed }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
+                CockpitDuotoneIcon(glyph: .fileDiff, size: 13, color: CockpitTheme.muted)
                 Text(uiText("Files changed · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
                     .font(.caption.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
@@ -692,14 +929,19 @@ private struct AssistantTurnCard: View {
                             ForEach(Array(mf.diffLines.prefix(6).enumerated()), id: \.offset) { _, line in
                                 let isAdd = line.hasPrefix("+")
                                 let isDel = line.hasPrefix("-")
-                                Text(line)
-                                    .font(.system(.caption2, design: .monospaced))
-                                    .foregroundColor(isAdd ? CockpitTheme.connectedGreen : (isDel ? CockpitTheme.dangerRed : CockpitTheme.muted))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(isAdd ? CockpitTheme.greenTint : (isDel ? CockpitTheme.dangerTint : Color.clear))
+                                HStack(spacing: 5) {
+                                    Rectangle()
+                                        .fill(isAdd ? CockpitTheme.connectedGreen : (isDel ? CockpitTheme.dangerRed : Color.clear))
+                                        .frame(width: 2)
+                                    Text(line)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundColor(isAdd ? CockpitTheme.connectedGreen : (isDel ? CockpitTheme.dangerRed : CockpitTheme.muted))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 2)
+                                }
+                                .padding(.trailing, 5)
+                                .background(isAdd ? CockpitTheme.greenTint : (isDel ? CockpitTheme.dangerTint : Color.clear))
                             }
                         }
                         .padding(6)
@@ -751,7 +993,16 @@ private struct MarkdownProseText: View {
         if raw.count <= 16_000, let hit = Self.cache.object(forKey: key) {
             return hit
         }
-        let cleaned = PairingHelpers.cleanMarkdownLinks(raw)
+        let stripped = raw
+            .components(separatedBy: .newlines)
+            .filter { line in
+                let t = line.trimmingCharacters(in: .whitespaces)
+                guard t.count >= 3 else { return true }
+                let noSpaces = t.filter { !$0.isWhitespace }
+                return !(noSpaces.count >= 3 && (noSpaces.allSatisfy { $0 == "-" } || noSpaces.allSatisfy { $0 == "*" } || noSpaces.allSatisfy { $0 == "_" }))
+            }
+            .joined(separator: "\n")
+        let cleaned = PairingHelpers.cleanMarkdownLinks(stripped)
         let attr = try? AttributedString(
             markdown: cleaned,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -823,12 +1074,13 @@ private struct CodeBlockCard: View {
 private struct InlineAttachmentsRow: View {
     @EnvironmentObject var store: CockpitStore
     let paths: [String]
-    let onTap: (UIImage) -> Void
+    let onTap: (LightboxImageItem) -> Void
+    let onShareImage: (UIImage) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(paths.prefix(4), id: \.self) { path in
-                RemoteAttachmentImage(path: path, onTap: onTap)
+                RemoteAttachmentImage(path: path, onTap: onTap, onShareImage: onShareImage)
             }
         }
     }
@@ -837,32 +1089,100 @@ private struct InlineAttachmentsRow: View {
 private struct RemoteAttachmentImage: View {
     @EnvironmentObject var store: CockpitStore
     let path: String
-    let onTap: (UIImage) -> Void
+    let onTap: (LightboxImageItem) -> Void
+    let onShareImage: (UIImage) -> Void
     @State private var image: UIImage?
     @State private var loaded = false
+
+    private var shortName: String {
+        let base = path.split(separator: "?").first.map(String.init) ?? path
+        let last = (base as NSString).lastPathComponent
+        return last.isEmpty ? uiText("Image", "Imagen") : last
+    }
 
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 240)
-                    .cornerRadius(10)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
-                    .onTapGesture { onTap(image) }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(uiText("Open attached image", "Abrir imagen adjunta"))
+                VStack(spacing: 0) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 260)
+                        .contentShape(Rectangle())
+                        .onTapGesture { onTap(LightboxImageItem(image: image, name: shortName)) }
+
+                    HStack(spacing: 6) {
+                        Text(shortName)
+                            .font(.caption2)
+                            .foregroundColor(CockpitTheme.muted)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button {
+                            CockpitPhotoSaver.save(image) { err in
+                                store.showToast(err == nil
+                                    ? uiText("Saved to Photos", "Guardada en Fotos")
+                                    : uiText("Allow Photos permission in Settings", "Permite acceso a Fotos en Ajustes"))
+                            }
+                        } label: {
+                            CockpitDuotoneIcon(glyph: .download, size: 14, color: CockpitTheme.muted)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(uiText("Save image", "Guardar imagen"))
+
+                        Button {
+                            onShareImage(image)
+                        } label: {
+                            CockpitDuotoneIcon(glyph: .share, size: 14, color: CockpitTheme.muted)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(uiText("Share image", "Compartir imagen"))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 2)
+                    .background(CockpitTheme.card)
+                }
+                .background(CockpitTheme.codeBg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
+                .contextMenu {
+                    Button {
+                        CockpitPhotoSaver.save(image) { err in
+                            store.showToast(err == nil
+                                ? uiText("Saved to Photos", "Guardada en Fotos")
+                                : uiText("Allow Photos permission in Settings", "Permite acceso a Fotos en Ajustes"))
+                        }
+                    } label: {
+                        Label(uiText("Save to Photos", "Guardar en Fotos"), systemImage: "square.and.arrow.down")
+                    }
+                    Button { onShareImage(image) } label: {
+                        Label(uiText("Share", "Compartir"), systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        UIPasteboard.general.image = image
+                        store.showToast(uiText("Image copied", "Imagen copiada"))
+                    } label: {
+                        Label(uiText("Copy image", "Copiar imagen"), systemImage: "doc.on.doc")
+                    }
+                }
+                .accessibilityLabel(uiText("Open attached image", "Abrir imagen adjunta"))
             } else if !loaded {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(CockpitTheme.codeBg)
                     .frame(height: 120)
                     .overlay(ProgressView().tint(CockpitTheme.muted))
             }
         }
         .task(id: path) {
-            guard !loaded, let target = store.node else { return }
-            image = await store.transport.fetchAttachmentImage(target: target, rawPath: path)
+            guard !loaded else { return }
+            if path.lowercased().hasPrefix("https://") {
+                image = await store.transport.fetchHttpsImage(urlString: path)
+            } else if let target = store.node {
+                image = await store.transport.fetchAttachmentImage(target: target, rawPath: path)
+            }
             loaded = true
         }
     }

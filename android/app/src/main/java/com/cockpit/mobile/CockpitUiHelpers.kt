@@ -1,7 +1,12 @@
 package com.cockpit.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Dialog
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -13,10 +18,13 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -218,23 +226,63 @@ internal fun CockpitActivity.field(label: String, type: Int) = EditText(this).ap
     setPadding(dp(12), dp(10), dp(12), dp(10))
 }
 
+internal val COCKPIT_PANEL_OPEN_INTERP = PathInterpolator(0.16f, 1f, 0.30f, 1f)
+internal val COCKPIT_PANEL_CLOSE_INTERP = PathInterpolator(0.40f, 0f, 0.20f, 1f)
+
+/** Drives live GPU blur (API 31+) and subtle depth recession on the chat root behind Liquid Glass overlays. */
+internal fun CockpitActivity.setBackdropGlassProgress(progress: Float) {
+    val root = rootContentView ?: return
+    val p = progress.coerceIn(0f, 1f)
+    if (p <= 0.005f) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            root.setRenderEffect(null)
+        }
+        root.scaleX = 1f
+        root.scaleY = 1f
+        return
+    }
+    val scale = 1f - 0.014f * p
+    root.scaleX = scale
+    root.scaleY = scale
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && CockpitTheme.glassEnabled) {
+        val radiusPx = (dp(20) * p).coerceAtLeast(1f)
+        root.setRenderEffect(RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP))
+    }
+}
+
 internal fun CockpitActivity.liquidGlassSurface(
     baseColor: Int,
     radiusDp: Int = 0,
     cornerRadiiDp: FloatArray? = null,
-    borderColor: Int = CockpitTheme.border,
+    borderColor: Int = CockpitTheme.glassPanelBorder,
+    isFloatingPanel: Boolean = false,
 ): Drawable {
     val isDark = CockpitTheme.currentSpec.isDark
+    val glassOn = CockpitTheme.glassEnabled
+    val glassT = ((CockpitTheme.glassOpacityPct - 20f) / 75f).coerceIn(0f, 1f)
     val hasLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val alpha = if (hasLiveBlur) {
-        if (isDark) 0xBE else 0xCA
+    val alpha = if (!glassOn) {
+        0xFF
+    } else if (isFloatingPanel) {
+        val lo = if (hasLiveBlur) (if (isDark) 0.36f else 0.46f) else (if (isDark) 0.68f else 0.74f)
+        val hi = if (hasLiveBlur) (if (isDark) 0.66f else 0.74f) else (if (isDark) 0.84f else 0.90f)
+        ((lo + (hi - lo) * glassT) * 255f).toInt().coerceIn(0x5C, 0xE6)
     } else {
-        if (isDark) 0xE8 else 0xEE
+        val lo = if (hasLiveBlur) (if (isDark) 0.64f else 0.70f) else (if (isDark) 0.84f else 0.88f)
+        val hi = if (hasLiveBlur) (if (isDark) 0.86f else 0.90f) else (if (isDark) 0.95f else 0.97f)
+        ((lo + (hi - lo) * glassT) * 255f).toInt().coerceIn(0x9E, 0xF8)
     }
     val tintedFill = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-    val rimColor = if (isDark) 0x36FFFFFF.toInt() else 0x88FFFFFF.toInt()
-    val sheenTop = if (isDark) 0x22FFFFFF.toInt() else 0x5EFFFFFF.toInt()
-    val sheenMid = if (isDark) 0x07FFFFFF.toInt() else 0x18FFFFFF.toInt()
+    val rimColor = if (borderColor == Color.TRANSPARENT) {
+        Color.TRANSPARENT
+    } else if (glassOn) {
+        borderColor
+    } else {
+        CockpitTheme.border
+    }
+    val sheenTop = if (!glassOn) Color.TRANSPARENT else if (isDark) 0x26FFFFFF.toInt() else 0x74FFFFFF.toInt()
+    val sheenMid = if (!glassOn) Color.TRANSPARENT else if (isDark) 0x09FFFFFF.toInt() else 0x22FFFFFF.toInt()
+    val sheenBot = if (!glassOn) Color.TRANSPARENT else if (isDark) 0x0BFFFFFF.toInt() else 0x16FFFFFF.toInt()
 
     val pxRadii = cornerRadiiDp?.let { arr -> FloatArray(arr.size) { dp(arr[it].toInt()).toFloat() } }
     val pxRadius = dp(radiusDp).toFloat()
@@ -242,33 +290,40 @@ internal fun CockpitActivity.liquidGlassSurface(
     val base = GradientDrawable().apply {
         setColor(tintedFill)
         if (pxRadii != null) cornerRadii = pxRadii else if (radiusDp > 0) cornerRadius = pxRadius
-        if (borderColor != Color.TRANSPARENT) setStroke(maxOf(1, dp(1)), rimColor)
+        if (rimColor != Color.TRANSPARENT) setStroke(maxOf(1, dp(1)), rimColor)
     }
+    if (!glassOn) return base
     val sheen = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(sheenTop, sheenMid, Color.TRANSPARENT),
+        intArrayOf(sheenTop, sheenMid, Color.TRANSPARENT, sheenBot),
     ).apply {
         if (pxRadii != null) cornerRadii = pxRadii else if (radiusDp > 0) cornerRadius = pxRadius
     }
     return LayerDrawable(arrayOf(base, sheen))
 }
 
-internal fun CockpitActivity.applyLiquidGlassWindowBlur(window: Window, dimAmount: Float = 0.28f) {
-    window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-    window.setDimAmount(dimAmount)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+internal fun CockpitActivity.applyLiquidGlassWindowBlur(window: Window, dimAmount: Float = 0.0f) {
+    if (dimAmount > 0f) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setDimAmount(dimAmount)
+    } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && CockpitTheme.glassEnabled) {
         window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         window.attributes = window.attributes.apply {
-            blurBehindRadius = dp(28)
+            blurBehindRadius = dp(24)
         }
-        window.setBackgroundBlurRadius(dp(32))
+        window.setBackgroundBlurRadius(dp(30))
     }
 }
 
 internal fun CockpitActivity.sheetDrawable(): Drawable =
     liquidGlassSurface(
-        CockpitTheme.popoverBg,
-        cornerRadiiDp = floatArrayOf(22f, 22f, 22f, 22f, 0f, 0f, 0f, 0f),
+        CockpitTheme.panelTintBase,
+        cornerRadiiDp = floatArrayOf(24f, 24f, 24f, 24f, 0f, 0f, 0f, 0f),
+        borderColor = CockpitTheme.glassPanelBorder,
+        isFloatingPanel = true,
     )
 
 internal fun CockpitActivity.sectionHeader(
@@ -371,35 +426,121 @@ internal fun CockpitActivity.sheetOptionCard(
     return item
 }
 
-/** Hoja modal inferior minimalista con insets seguros de barra/teclado y contenido desplazable completo. */
+/** Hoja modal inferior Liquid Glass con transición suave de entrada/salida, desenfoque vivo y arrastre para cerrar. */
 internal fun CockpitActivity.showSheet(
     title: String,
     subtitle: String? = null,
     hasInput: Boolean = false,
     buildBody: (Dialog, LinearLayout) -> Unit,
 ): Dialog {
-    val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+    var dismissSheetAnimated: (() -> Unit)? = null
+    val dialog = object : Dialog(this, android.R.style.Theme_Material_NoActionBar) {
+        override fun onBackPressed() {
+            dismissSheetAnimated?.invoke() ?: super.onBackPressed()
+        }
+    }
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dialog.setCanceledOnTouchOutside(true)
 
+    val scrimView = View(this).apply {
+        setBackgroundColor(Color.BLACK)
+        alpha = 0f
+    }
     val outer = android.widget.FrameLayout(this).apply {
         setBackgroundColor(Color.TRANSPARENT)
-        setOnClickListener { dialog.dismiss() }
     }
+    outer.addView(scrimView, android.widget.FrameLayout.LayoutParams(-1, -1))
 
     val sheet = column().apply {
         background = sheetDrawable()
+        elevation = dp(24).toFloat()
+        outlineProvider = ViewOutlineProvider.BACKGROUND
+        clipToOutline = true
         setPadding(dp(20), dp(10), dp(20), dp(22))
         isClickable = true
     }
 
+    var closing = false
+    fun applyProgress(p: Float) {
+        val k = p.coerceIn(0f, 1f)
+        scrimView.alpha = 0.42f * k
+        setBackdropGlassProgress(k)
+    }
+    fun animateDismiss() {
+        if (closing) return
+        closing = true
+        val startY = sheet.translationY
+        val targetY = maxOf(sheet.height.toFloat(), dp(260).toFloat())
+        val startP = (1f - (startY / targetY.coerceAtLeast(1f))).coerceIn(0f, 1f)
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 210L
+            interpolator = COCKPIT_PANEL_CLOSE_INTERP
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                sheet.translationY = startY + (targetY - startY) * f
+                sheet.alpha = (1f - 0.12f * f).coerceIn(0f, 1f)
+                applyProgress(startP * (1f - f))
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    setBackdropGlassProgress(0f)
+                    runCatching { dialog.dismiss() }
+                }
+            })
+            start()
+        }
+    }
+    dismissSheetAnimated = { animateDismiss() }
+    scrimView.setOnClickListener { animateDismiss() }
+
+    val handleZone = column().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        var startRawY = 0f
+        setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawY = ev.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = (ev.rawY - startRawY).coerceAtLeast(0f)
+                    sheet.translationY = dy
+                    val h = maxOf(sheet.height.toFloat(), dp(260).toFloat())
+                    applyProgress(1f - dy / h)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val h = maxOf(sheet.height.toFloat(), dp(260).toFloat())
+                    if (sheet.translationY > h * 0.24f) {
+                        animateDismiss()
+                    } else {
+                        val fromY = sheet.translationY
+                        ValueAnimator.ofFloat(0f, 1f).apply {
+                            duration = 220L
+                            interpolator = COCKPIT_PANEL_OPEN_INTERP
+                            addUpdateListener { anim ->
+                                val f = anim.animatedValue as Float
+                                sheet.translationY = fromY * (1f - f)
+                                applyProgress((1f - sheet.translationY / h).coerceIn(0f, 1f))
+                            }
+                            start()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
     val handle = View(this).apply {
         background = cardDrawable(CockpitTheme.hairlineStrong, Color.TRANSPARENT, 4)
     }
-    sheet.addView(handle, LinearLayout.LayoutParams(dp(34), dp(4)).apply {
+    handleZone.addView(handle, LinearLayout.LayoutParams(dp(36), dp(4)).apply {
         gravity = Gravity.CENTER_HORIZONTAL
-        bottomMargin = dp(14)
+        topMargin = dp(2)
+        bottomMargin = dp(12)
     })
+    sheet.addView(handleZone, LinearLayout.LayoutParams(-1, -2))
 
     val header = row().apply { gravity = Gravity.CENTER_VERTICAL }
     val titleBlock = column()
@@ -414,10 +555,10 @@ internal fun CockpitActivity.showSheet(
         isFocusable = true
         setImageDrawable(CockpitIcons.drawable(CockpitIcon.CLOSE, dp(14), CockpitTheme.muted))
         scaleType = ImageView.ScaleType.CENTER
-        background = cardDrawable(CockpitTheme.elevated, Color.TRANSPARENT, 16)
-        setOnClickListener { dialog.dismiss() }
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 18)
+        setOnClickListener { animateDismiss() }
     }
-    header.addView(closeBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+    header.addView(closeBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
     sheet.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     sheet.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(14) })
 
@@ -455,20 +596,38 @@ internal fun CockpitActivity.showSheet(
         insets
     }
 
+    dialog.setOnDismissListener { setBackdropGlassProgress(0f) }
     dialog.setContentView(outer)
     dialog.window?.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setWindowAnimations(0)
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.BOTTOM)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        applyLiquidGlassWindowBlur(this, 0.30f)
+        applyLiquidGlassWindowBlur(this, 0f)
         setSoftInputMode(
             if (hasInput) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             else WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED,
         )
     }
+    sheet.alpha = 0f
     dialog.show()
     outer.requestApplyInsets()
+    sheet.post {
+        val h = maxOf(sheet.height.toFloat(), dp(260).toFloat())
+        sheet.translationY = h
+        sheet.alpha = 1f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 290L
+            interpolator = COCKPIT_PANEL_OPEN_INTERP
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                sheet.translationY = h * (1f - f)
+                applyProgress(f)
+            }
+            start()
+        }
+    }
     return dialog
 }
 

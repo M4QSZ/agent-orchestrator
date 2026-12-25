@@ -7,6 +7,7 @@ mod win {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -16,6 +17,7 @@ mod win {
     static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
     static HIDDEN_IN_TRAY: AtomicBool = AtomicBool::new(false);
     static TRAY_INIT: std::sync::Once = std::sync::Once::new();
+    static PENDING_NOTIFICATION: OnceLock<Mutex<Option<(String, String, bool)>>> = OnceLock::new();
 
     const WM_DESTROY: u32 = 0x0002;
     const WM_CLOSE: u32 = 0x0010;
@@ -23,6 +25,7 @@ mod win {
     const WM_TRAY_CB: u32 = WM_APP + 101;
     const WM_SHOW_EXISTING: u32 = WM_APP + 102;
     const WM_SET_ATTENTION_BADGE: u32 = WM_APP + 107;
+    const WM_SHOW_NOTIFICATION: u32 = WM_APP + 108;
     const WM_PC_CONTROL_PULSE: u32 = orchestrator_runtime::pc_overlay::WM_PC_CONTROL_PULSE;
     const WM_PC_CONTROL_STOP: u32 = orchestrator_runtime::pc_overlay::WM_PC_CONTROL_STOP;
     const _: () = assert!(
@@ -30,6 +33,11 @@ mod win {
             && WM_SET_ATTENTION_BADGE != WM_SHOW_EXISTING
             && WM_SET_ATTENTION_BADGE != WM_PC_CONTROL_PULSE
             && WM_SET_ATTENTION_BADGE != WM_PC_CONTROL_STOP
+            && WM_SHOW_NOTIFICATION != WM_SET_ATTENTION_BADGE
+            && WM_SHOW_NOTIFICATION != WM_TRAY_CB
+            && WM_SHOW_NOTIFICATION != WM_SHOW_EXISTING
+            && WM_SHOW_NOTIFICATION != WM_PC_CONTROL_PULSE
+            && WM_SHOW_NOTIFICATION != WM_PC_CONTROL_STOP
     );
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const ASFW_ANY: u32 = 0xFFFF_FFFF;
@@ -37,6 +45,7 @@ mod win {
     const WM_LBUTTONDBLCLK: u32 = 0x0203;
     const WM_RBUTTONUP: u32 = 0x0205;
     const WM_CONTEXTMENU: u32 = 0x007B;
+    const NIN_BALLOONUSERCLICK: u32 = 0x0405;
 
     const NIM_ADD: u32 = 0x0000_0000;
     const NIM_MODIFY: u32 = 0x0000_0001;
@@ -44,6 +53,9 @@ mod win {
     const NIF_MESSAGE: u32 = 0x0000_0001;
     const NIF_ICON: u32 = 0x0000_0002;
     const NIF_TIP: u32 = 0x0000_0004;
+    const NIF_INFO: u32 = 0x0000_0010;
+    const NIIF_INFO: u32 = 0x0000_0001;
+    const NIIF_ERROR: u32 = 0x0000_0003;
 
     const SW_HIDE: i32 = 0;
     const SW_SHOW: i32 = 5;
@@ -277,7 +289,7 @@ mod win {
             match msg {
                 WM_TRAY_CB => {
                     let event = (l_param as u32) & 0xFFFF;
-                    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK || event == NIN_BALLOONUSERCLICK {
                         restore_main_window();
                     } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                         let mut pt = POINT { x: 0, y: 0 };
@@ -333,6 +345,26 @@ mod win {
                     let copy_len = tip.len().min(nid.sz_tip.len());
                     nid.sz_tip[..copy_len].copy_from_slice(&tip[..copy_len]);
                     Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    0
+                }
+                WM_SHOW_NOTIFICATION => {
+                    let payload = PENDING_NOTIFICATION
+                        .get()
+                        .and_then(|m| m.lock().ok().and_then(|mut g| g.take()));
+                    if let Some((title, body, is_error)) = payload {
+                        let mut nid = make_nid(hwnd, 0);
+                        nid.u_flags = NIF_INFO;
+                        nid.dw_info_flags = if is_error { NIIF_ERROR } else { NIIF_INFO };
+                        let t16: Vec<u16> = title.encode_utf16().collect();
+                        let tlen = t16.len().min(nid.sz_info_title.len() - 1);
+                        nid.sz_info_title[..tlen].copy_from_slice(&t16[..tlen]);
+                        nid.sz_info_title[tlen] = 0;
+                        let b16: Vec<u16> = body.encode_utf16().collect();
+                        let blen = b16.len().min(nid.sz_info.len() - 1);
+                        nid.sz_info[..blen].copy_from_slice(&b16[..blen]);
+                        nid.sz_info[blen] = 0;
+                        Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    }
                     0
                 }
                 WM_PC_CONTROL_PULSE => {
@@ -472,6 +504,24 @@ mod win {
         }
     }
 
+    pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
+        let tray_hwnd = TRAY_HWND.load(Ordering::Acquire);
+        if tray_hwnd == 0 {
+            return;
+        }
+        let slot = PENDING_NOTIFICATION.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some((
+                title.chars().take(60).collect(),
+                body.chars().take(240).collect(),
+                is_error,
+            ));
+        }
+        unsafe {
+            PostMessageW(tray_hwnd, WM_SHOW_NOTIFICATION, 0, 0);
+        }
+    }
+
     pub fn exit_completely() {
         orchestrator_runtime::pc_overlay::handle_tray_stop(MAIN_HWND.load(Ordering::Acquire));
         let tray = TRAY_HWND.load(Ordering::Acquire);
@@ -496,7 +546,7 @@ mod win {
 #[cfg(target_os = "windows")]
 pub use win::{
     acquire_single_instance_or_activate_existing, allow_close_now, exit_completely, hide_to_tray,
-    init_tray, is_hidden_in_tray, remove_tray_icon, set_attention_badge,
+    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification, set_attention_badge,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -507,5 +557,5 @@ mod unix_instance;
 #[allow(unused_imports)]
 pub use unix_instance::{
     acquire_single_instance_or_activate_existing, allow_close_now, exit_completely, hide_to_tray,
-    init_tray, is_hidden_in_tray, remove_tray_icon, set_attention_badge,
+    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification, set_attention_badge,
 };

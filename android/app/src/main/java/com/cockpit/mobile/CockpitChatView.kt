@@ -84,7 +84,60 @@ internal fun CockpitActivity.renderState() {
     }
     headerDiffBtn.visibility = if (hasAnyDiffs) View.VISIBLE else View.GONE
 
+    if (::runningStripScroll.isInitialized && ::runningStripRow.isInitialized) {
+        val runningAll = list.filter { it.optBoolean("running") || it.optInt("queued", 0) > 0 }
+        val showStrip = runningAll.isNotEmpty() && (isPendingNewThread || runningAll.any { it.optString("id") != selected } || runningAll.size > 1)
+        runningStripRow.removeAllViews()
+        if (showStrip) {
+            for (rt in runningAll.take(8)) {
+                val rtId = rt.optString("id")
+                val rtCur = !isPendingNewThread && rtId == selected
+                val rtBrand = CockpitBrandIcons.resolve(rt.optString("provider"), rt.optString("model"))
+                val rtTitle = rt.assistantName() ?: cleanMobileThreadTitle(rt.optString("title"), rt.optJSONArray("turns"))
+                val rtQueued = rt.optInt("queued", 0)
+                val pill = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(
+                        if (rtCur) CockpitTheme.elevated else CockpitTheme.card,
+                        if (rtCur) CockpitTheme.primaryBg else CockpitTheme.border,
+                        16,
+                    )
+                    setPadding(dp(9), dp(5), dp(10), dp(5))
+                    addView(
+                        CockpitEqBarsView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
+                        LinearLayout.LayoutParams(dp(12), dp(10)).apply { rightMargin = dp(6) },
+                    )
+                    addView(
+                        text(rtTitle, 12, CockpitTheme.ink, bold = true).apply {
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                            maxWidth = dp(160)
+                        },
+                    )
+                    if (!rt.optBoolean("running") && rtQueued > 0) {
+                        addView(
+                            text(if (MobileLanguage.english) " · ${rtQueued}q" else " · $rtQueued fila", 11, CockpitTheme.workingAmber),
+                        )
+                    }
+                    setOnClickListener {
+                        selected = rtId
+                        selectedProjectFilter = null
+                        localAiMode = false
+                        visibleTranscript = ""
+                        setNavBarsHidden(false)
+                        renderState()
+                    }
+                }
+                runningStripRow.addView(pill, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
+            }
+            runningStripScroll.visibility = View.VISIBLE
+        } else {
+            runningStripScroll.visibility = View.GONE
+        }
+    }
+
     val switched = visibleThread != selected
+    if (switched) setNavBarsHidden(false)
     syncSelectedConfigFromThread(thread, force = switched)
     updateAiPillUi()
 
@@ -112,7 +165,8 @@ internal fun CockpitActivity.renderState() {
     if (switched) expandedSubagentTurns.clear()
     val visibleSubagentTurns = mutableSetOf<String>()
 
-    val nearBottom = chatScroll.scrollY + chatScroll.height >= messages.height - dp(120)
+    val maxScrollNow = (messages.height + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
+    val nearBottom = maxScrollNow - chatScroll.scrollY <= dp(120)
     val startIndex = if (canUpdateLastInPlace) {
         messages.removeViewAt(messages.childCount - 1)
         turns.length() - 1
@@ -123,15 +177,33 @@ internal fun CockpitActivity.renderState() {
                 gravity = Gravity.CENTER
                 setPadding(dp(24), dp(64), dp(24), dp(24))
             }
-            empty.addView(
-                iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
-                LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
-            )
-            empty.addView(text(if (isPendingNewThread) uiText("How can I help?", "¿En qué te ayudo?") else uiText("Ready to start", "Listo para empezar"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
-            empty.addView(text(uiText("Type below or open ☰ to see your chats.", "Escribe abajo o abre ☰ para ver tus chats."), 13, CockpitTheme.muted).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, 0)
-            })
+            val asstName = thread?.assistantName()
+            val asstBmp = if (asstName != null) thread.petBitmap("assistant_icon") ?: thread.petBitmap("assistant_head") else null
+            if (asstBmp != null && asstName != null) {
+                empty.addView(
+                    android.widget.ImageView(this).apply {
+                        setImageBitmap(asstBmp)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        setOnClickListener { companion.performClick() }
+                    },
+                    LinearLayout.LayoutParams(dp(58), dp(58)).apply { bottomMargin = dp(12) },
+                )
+                empty.addView(text(asstName, 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+                empty.addView(text(uiText("Tap your mascot to play or type below.", "Toca a tu mascota para jugar o escribe abajo."), 13, CockpitTheme.muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                })
+            } else {
+                empty.addView(
+                    iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
+                    LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
+                )
+                empty.addView(text(if (isPendingNewThread) uiText("How can I help?", "¿En qué te ayudo?") else uiText("Ready to start", "Listo para empezar"), 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+                empty.addView(text(uiText("Type below or open the sidebar to see your chats.", "Escribe abajo o abre el panel para ver tus chats."), 13, CockpitTheme.muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                })
+            }
             messages.addView(empty)
         }
         0
@@ -186,7 +258,13 @@ internal fun CockpitActivity.renderState() {
     if (!canUpdateLastInPlace) expandedSubagentTurns.retainAll(visibleSubagentTurns)
     cachedSuggestKey = ""
     updateComposerSuggestions()
-    if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
+    if (switched || nearBottom) {
+        ignoreChatScrollUntilMs = android.os.SystemClock.uptimeMillis() + 260L
+        chatScroll.post {
+            chatScroll.scrollTo(0, messages.height + chatScroll.paddingTop + chatScroll.paddingBottom)
+            lastChatScrollY = chatScroll.scrollY
+        }
+    }
 }
 
 private val remotePrefixRegex = Regex(
@@ -312,11 +390,14 @@ internal fun CockpitActivity.addUserBubble(
     attachmentFiles: JSONArray? = null,
 ) {
     val wrap = column().apply { gravity = Gravity.END }
-    val bubble = text(message, chatReading.size, CockpitTheme.ink).apply {
+    val bubble = text("", chatReading.size, CockpitTheme.ink).apply {
+        text = LanDiscovery.formatMarkdown(message) { handleChatLinkClick(it) }
         background = cardDrawable(CockpitTheme.userPillBg, CockpitTheme.userPillBorder, 16)
         setPadding(dp(14), dp(chatReading.bubblePadding), dp(14), dp(chatReading.bubblePadding))
         setLineSpacing(dp(2).toFloat(), 1.15f)
         setTextIsSelectable(true)
+        movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        highlightColor = android.graphics.Color.TRANSPARENT
     }
     wrap.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(48); gravity = Gravity.END })
     if (attachmentFiles != null && attachmentFiles.length() > 0) {
@@ -325,16 +406,21 @@ internal fun CockpitActivity.addUserBubble(
         for (i in 0 until minOf(attachmentFiles.length(), 6)) {
             val af = attachmentFiles.optJSONObject(i) ?: continue
             if (af.optBoolean("is_image", false)) continue
-            val name = af.optString("name").ifBlank { af.optString("path").substringAfterLast('/').substringAfterLast('\\') }
+            val path = af.optString("path").trim()
+            val name = af.optString("name").ifBlank { path.substringAfterLast('/').substringAfterLast('\\') }
             if (name.isBlank()) continue
             val sz = formatFileSizeBytes(af.optLong("size_bytes", 0L))
             val lbl = if (sz.isNotBlank()) "$name · $sz" else name
             val chip = row().apply {
                 gravity = Gravity.CENTER_VERTICAL
                 background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                addView(iconView(CockpitIcon.FILE_DIFF, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(5) })
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                addView(iconView(CockpitIcon.FILE_TEXT, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(5) })
                 addView(text(lbl, 11, CockpitTheme.ink).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                if (path.isNotBlank()) {
+                    isFocusable = true
+                    setOnClickListener { openRemoteFile(path, name) }
+                }
             }
             chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
             added++
@@ -349,6 +435,8 @@ internal fun CockpitActivity.addUserBubble(
     }
     val imgs = extractImagePaths(message, attachments)
     if (imgs.isNotEmpty()) appendInlineImages(wrap, imgs)
+    val userDocs = extractOnlineDocLinks(message)
+    if (userDocs.isNotEmpty()) appendOnlineDocCards(wrap, userDocs)
     messages.addView(wrap, messageLayout())
 }
 
@@ -486,7 +574,14 @@ internal fun CockpitActivity.addAssistantCard(
                 val af = analyzedFiles.optJSONObject(fIx) ?: continue
                 val fName = af.optString("name").ifBlank { af.optString("path") }
                 val fPath = af.optString("path")
-                val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                val fRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    if (fPath.isNotBlank()) {
+                        isFocusable = true
+                        setOnClickListener { openRemoteFile(fPath, fName) }
+                    }
+                }
+                fRow.addView(iconView(CockpitIcon.FILE_TEXT, 11, CockpitTheme.muted), LinearLayout.LayoutParams(dp(11), dp(11)).apply { rightMargin = dp(5) })
                 fRow.addView(text(fName, 11, CockpitTheme.ink).apply {
                     typeface = Typeface.MONOSPACE
                     maxLines = 1
@@ -496,7 +591,7 @@ internal fun CockpitActivity.addAssistantCard(
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.START
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                detailsBox.addView(fRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+                detailsBox.addView(fRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
             }
         }
         toggle.setOnClickListener {
@@ -526,9 +621,11 @@ internal fun CockpitActivity.addAssistantCard(
             when (block) {
                 is MessageBlock.TextBlock -> {
                     val tv = text("", chatReading.size, CockpitTheme.ink).apply {
-                        text = LanDiscovery.formatMarkdown(block.text)
+                        text = LanDiscovery.formatMarkdown(block.text) { handleChatLinkClick(it) }
                         setLineSpacing(dp(3).toFloat(), 1.2f)
                         setTextIsSelectable(true)
+                        movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                        highlightColor = android.graphics.Color.TRANSPARENT
                     }
                     cardView.addView(tv, LinearLayout.LayoutParams(-1, -2).apply { if (ix > 0) topMargin = dp(8) })
                 }
@@ -538,6 +635,10 @@ internal fun CockpitActivity.addAssistantCard(
                     })
                 }
             }
+        }
+        val onlineDocs = extractOnlineDocLinks(rawText)
+        if (onlineDocs.isNotEmpty()) {
+            appendOnlineDocCards(cardView, onlineDocs)
         }
         if (choices != null) {
             choices.labels.forEachIndexed { index, label ->
@@ -559,9 +660,11 @@ internal fun CockpitActivity.addAssistantCard(
             }
             if (choices.after.isNotEmpty()) {
                 cardView.addView(text("", chatReading.size, CockpitTheme.ink).apply {
-                    text = LanDiscovery.formatMarkdown(choices.after)
+                    text = LanDiscovery.formatMarkdown(choices.after) { handleChatLinkClick(it) }
                     setLineSpacing(dp(3).toFloat(), 1.2f)
                     setTextIsSelectable(true)
+                    movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                    highlightColor = android.graphics.Color.TRANSPARENT
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
         }
@@ -603,7 +706,7 @@ internal fun CockpitActivity.addAssistantCard(
             minimumHeight = dp(32)
             isFocusable = true
             contentDescription = uiText("Copy reply", "Copiar respuesta")
-            setPadding(dp(2), dp(4), dp(10), dp(4))
+            setPadding(dp(2), dp(4), dp(12), dp(4))
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("reply", rawText))
@@ -612,7 +715,18 @@ internal fun CockpitActivity.addAssistantCard(
             addView(iconView(CockpitIcon.COPY, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(5) })
             addView(text(uiText("Copy", "Copiar"), 11, CockpitTheme.muted))
         }
+        val shareTurnBtn = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(32)
+            isFocusable = true
+            contentDescription = uiText("Share reply", "Compartir respuesta")
+            setPadding(dp(2), dp(4), dp(10), dp(4))
+            setOnClickListener { shareTextContent(rawText) }
+            addView(iconView(CockpitIcon.SHARE, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(5) })
+            addView(text(uiText("Share", "Compartir"), 11, CockpitTheme.muted))
+        }
         actionsRow.addView(copyTurnBtn, LinearLayout.LayoutParams(-2, -2))
+        actionsRow.addView(shareTurnBtn, LinearLayout.LayoutParams(-2, -2))
         cardView.addView(actionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
@@ -826,6 +940,19 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
                 if (lineText.isBlank()) continue
                 val isAdd = lineText.startsWith("+")
                 val isDel = lineText.startsWith("-")
+                val lineRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    if (isAdd) setBackgroundColor(CockpitTheme.greenTint)
+                    else if (isDel) setBackgroundColor(CockpitTheme.dangerTint)
+                }
+                val bar = View(this).apply {
+                    setBackgroundColor(when {
+                        isAdd -> CockpitTheme.connectedGreen
+                        isDel -> CockpitTheme.dangerRed
+                        else -> android.graphics.Color.TRANSPARENT
+                    })
+                }
+                lineRow.addView(bar, LinearLayout.LayoutParams(dp(2), -1).apply { rightMargin = dp(5) })
                 val lineTv = text(lineText, 11, when {
                     isAdd -> CockpitTheme.connectedGreen
                     isDel -> CockpitTheme.dangerRed
@@ -834,11 +961,10 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
                     typeface = Typeface.MONOSPACE
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(4), dp(1), dp(4), dp(1))
-                    if (isAdd) setBackgroundColor(CockpitTheme.greenTint)
-                    else if (isDel) setBackgroundColor(CockpitTheme.dangerTint)
+                    setPadding(dp(2), dp(2), dp(4), dp(2))
                 }
-                previewBox.addView(lineTv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(1) })
+                lineRow.addView(lineTv, LinearLayout.LayoutParams(0, -2, 1f))
+                previewBox.addView(lineRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(1) })
             }
             var diffOpen = false
             fRow.isFocusable = true

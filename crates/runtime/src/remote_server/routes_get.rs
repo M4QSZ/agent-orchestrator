@@ -152,7 +152,7 @@ impl Remote {
                 .header("referrer-policy", "no-referrer")
                 .header(
                     "content-security-policy",
-                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self'; frame-src https://docs.google.com https://drive.google.com https://www.figma.com https://view.officeapps.live.com https://onedrive.live.com; frame-ancestors 'none'; base-uri 'none'",
                 )
                 .body(Full::new(Bytes::from_static(WEB_CLIENT_HTML.as_bytes())))
                 .expect("static headers");
@@ -502,7 +502,8 @@ impl Remote {
                 None => reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})),
             });
         }
-        if path == "/v1/attachment" {
+        if path == "/v1/attachment" || path == "/v1/file" {
+            let images_only = path == "/v1/attachment";
             let (snapshot_bytes, rev, snapshot_hash) = {
                 let state = self.lock_state();
                 if device(&state, token).is_none() {
@@ -520,6 +521,24 @@ impl Remote {
             if pb.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
                 return Some(reply(StatusCode::FORBIDDEN, json!({"error":"ruta no permitida"})));
             }
+            let file_name_lower = pb
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if file_name_lower.starts_with(".env")
+                || matches!(
+                    file_name_lower.as_str(),
+                    "id_rsa"
+                        | "id_ed25519"
+                        | "remote_key.json"
+                        | "remote_devices.json"
+                        | "credentials.json"
+                        | "secrets.json"
+                )
+            {
+                return Some(reply(StatusCode::FORBIDDEN, json!({"error":"archivo sensible bloqueado"})));
+            }
             let ext = pb
                 .extension()
                 .and_then(|e| e.to_str())
@@ -531,8 +550,41 @@ impl Remote {
                 "webp" => "image/webp",
                 "gif" => "image/gif",
                 "bmp" => "image/bmp",
-                _ => return Some(reply(StatusCode::FORBIDDEN, json!({"error":"solo imágenes permitidas"}))),
+                "avif" => "image/avif",
+                "heic" => "image/heic",
+                "svg" => "image/svg+xml",
+                _ if images_only => {
+                    return Some(reply(
+                        StatusCode::FORBIDDEN,
+                        json!({"error":"solo imágenes permitidas"}),
+                    ));
+                }
+                "pdf" => "application/pdf",
+                "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "odt" => "application/vnd.oasis.opendocument.text",
+                "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+                "odp" => "application/vnd.oasis.opendocument.presentation",
+                "rtf" => "application/rtf",
+                "md" | "markdown" => "text/markdown; charset=utf-8",
+                "txt" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "py" | "kt"
+                | "kts" | "swift" | "go" | "java" | "c" | "cc" | "cpp" | "h" | "hpp" | "cs"
+                | "css" | "scss" | "sql" | "sh" | "bash" | "ps1" | "rb" | "php" | "lua"
+                | "luau" | "toml" | "yaml" | "yml" => "text/plain; charset=utf-8",
+                "json" | "jsonl" => "application/json; charset=utf-8",
+                "csv" => "text/csv; charset=utf-8",
+                "tsv" => "text/tab-separated-values; charset=utf-8",
+                "xml" => "application/xml; charset=utf-8",
+                "html" | "htm" => "text/html; charset=utf-8",
+                _ => {
+                    return Some(reply(
+                        StatusCode::FORBIDDEN,
+                        json!({"error":"tipo de archivo no permitido"}),
+                    ));
+                }
             };
+            let needs_sandbox = matches!(ext.as_str(), "svg" | "html" | "htm" | "xml");
             let download_mode = query
                 .split('&')
                 .any(|kv| kv == "download=1" || kv == "download=true");
@@ -577,7 +629,7 @@ impl Remote {
                 if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
                     return Err((
                         StatusCode::PAYLOAD_TOO_LARGE,
-                        "imagen demasiado grande (máx 25 MB)",
+                        "archivo demasiado grande (máx 25 MB)",
                     ));
                 }
                 let Ok(bytes) = std::fs::read(&canon) else {
@@ -606,8 +658,12 @@ impl Remote {
                 .header("content-type", mime)
                 .header("cache-control", "private, max-age=300")
                 .header("x-content-type-options", "nosniff");
+            if needs_sandbox {
+                builder = builder.header("content-security-policy", "sandbox");
+            }
             if download_mode {
-                let raw_fname = file_name.as_deref().unwrap_or("imagen.png");
+                let fallback_name = if images_only { "imagen.png" } else { "archivo" };
+                let raw_fname = file_name.as_deref().unwrap_or(fallback_name);
                 let cleaned: String = raw_fname
                     .chars()
                     .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
@@ -615,7 +671,7 @@ impl Remote {
                     .collect();
                 let trimmed = cleaned.trim();
                 let fname = if trimmed.is_empty() || trimmed.starts_with('.') {
-                    "imagen.png"
+                    fallback_name
                 } else {
                     trimmed
                 };

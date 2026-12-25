@@ -1,12 +1,19 @@
 package com.cockpit.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Dialog
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.ImageView
@@ -14,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import java.net.URI
 import java.util.UUID
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,20 +40,147 @@ internal fun CockpitActivity.startNewChat(project: String? = null) {
 }
 
 internal fun CockpitActivity.openChatsDrawer() {
-    val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+    var closeAnimated: ((() -> Unit)?) -> Unit = {}
+    val dialog = object : Dialog(this, android.R.style.Theme_Translucent_NoTitleBar) {
+        override fun onBackPressed() {
+            closeAnimated(null)
+        }
+    }
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dialog.setCanceledOnTouchOutside(true)
 
-    val outer = android.widget.FrameLayout(this).apply {
-        setBackgroundColor(Color.TRANSPARENT)
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnClickListener { dialog.dismiss() }
-        isFocusable = false
+    val screenW = resources.displayMetrics.widthPixels
+    val panelW = ViewGroup.LayoutParams.MATCH_PARENT
+    val slideSpan = screenW.toFloat().coerceAtLeast(dp(320).toFloat())
+
+    val scrim = View(this).apply {
+        setBackgroundColor(Color.BLACK)
+        alpha = 0f
     }
 
-    val panel = column().apply {
-        background = liquidGlassSurface(CockpitTheme.sidebarBg, radiusDp = 0)
-        setPadding(dp(16), dp(18), dp(16), dp(18))
+    var closing = false
+    lateinit var panel: LinearLayout
+    fun applyDrawerProgress(progress: Float) {
+        val k = progress.coerceIn(0f, 1f)
+        scrim.alpha = 0.22f * k
+        setBackdropGlassProgress(k)
+    }
+
+    closeAnimated = { after ->
+        if (!closing) {
+            closing = true
+            val startX = panel.translationX
+            val startP = (1f + startX / slideSpan).coerceIn(0f, 1f)
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 230L
+                interpolator = COCKPIT_PANEL_CLOSE_INTERP
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    panel.translationX = startX + (-slideSpan - startX) * f
+                    panel.alpha = (1f - 0.08f * f).coerceIn(0f, 1f)
+                    applyDrawerProgress(startP * (1f - f))
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        setBackdropGlassProgress(0f)
+                        runCatching { dialog.dismiss() }
+                        after?.invoke()
+                    }
+                })
+                start()
+            }
+        }
+    }
+
+    val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+    val outer = object : android.widget.FrameLayout(this) {
+        private var downX = 0f
+        private var downY = 0f
+        private var dragging = false
+        private var tracker: VelocityTracker? = null
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    dragging = false
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(ev)
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!dragging && dx < -touchSlop && abs(dx) > abs(dy) * 1.25f) {
+                        dragging = true
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    tracker?.recycle()
+                    tracker = null
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (!dragging) return super.onTouchEvent(ev)
+            tracker?.addMovement(ev)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - downX).coerceIn(-slideSpan, 0f)
+                    panel.translationX = dx
+                    applyDrawerProgress(1f + dx / slideSpan)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tracker?.computeCurrentVelocity(1000)
+                    val vx = tracker?.xVelocity ?: 0f
+                    tracker?.recycle()
+                    tracker = null
+                    dragging = false
+                    val shouldClose = panel.translationX < -slideSpan * 0.28f || vx < -dp(420)
+                    if (shouldClose) {
+                        closeAnimated(null)
+                    } else {
+                        val fromX = panel.translationX
+                        val fromP = (1f + fromX / slideSpan).coerceIn(0f, 1f)
+                        ValueAnimator.ofFloat(0f, 1f).apply {
+                            duration = 240L
+                            interpolator = COCKPIT_PANEL_OPEN_INTERP
+                            addUpdateListener { anim ->
+                                val f = anim.animatedValue as Float
+                                panel.translationX = fromX * (1f - f)
+                                applyDrawerProgress(fromP + (1f - fromP) * f)
+                            }
+                            start()
+                        }
+                    }
+                    return true
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+    }.apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        isFocusable = false
+    }
+    outer.addView(scrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+    scrim.setOnClickListener { closeAnimated(null) }
+
+    panel = column().apply {
+        background = liquidGlassSurface(
+            CockpitTheme.panelTintBase,
+            radiusDp = 0,
+            borderColor = Color.TRANSPARENT,
+            isFloatingPanel = true,
+        )
+        elevation = dp(20).toFloat()
+        setPadding(dp(16), dp(14), dp(16), dp(14))
         isClickable = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         isFocusable = false
@@ -53,25 +188,6 @@ internal fun CockpitActivity.openChatsDrawer() {
 
     val top = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        var dragStartX = 0f
-        setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    dragStartX = ev.rawX
-                    false
-                }
-                android.view.MotionEvent.ACTION_UP -> {
-                    val dx = ev.rawX - dragStartX
-                    if (dx < -dp(56)) {
-                        dialog.dismiss()
-                        true
-                    } else {
-                        false
-                    }
-                }
-                else -> false
-            }
-        }
     }
     top.addView(
         iconView(CockpitIcon.COCKPIT_LOGO, 20, CockpitTheme.ink),
@@ -82,26 +198,30 @@ internal fun CockpitActivity.openChatsDrawer() {
         LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
     )
 
+    val newChatDrawerBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 17)
+        isFocusable = true
+        contentDescription = uiText("New chat", "Nuevo chat")
+        addView(iconView(CockpitIcon.PLUS, 19, CockpitTheme.ink), LinearLayout.LayoutParams(dp(19), dp(19)))
+        setOnClickListener {
+            closeAnimated {
+                if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+            }
+        }
+    }
+    top.addView(newChatDrawerBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(2) })
+
     val closeFullBtn = row().apply {
         gravity = Gravity.CENTER
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 17)
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 17)
         isFocusable = true
-        contentDescription = uiText("Close sidebar", "Cerrar cajón")
-        addView(iconView(CockpitIcon.CLOSE, 15, CockpitTheme.muted), LinearLayout.LayoutParams(dp(15), dp(15)))
-        setOnClickListener { dialog.dismiss() }
+        contentDescription = uiText("Hide chats sidebar", "Ocultar panel de chats")
+        addView(iconView(CockpitIcon.PANEL_LEFT_OPEN, 19, CockpitTheme.muted), LinearLayout.LayoutParams(dp(19), dp(19)))
+        setOnClickListener { closeAnimated(null) }
     }
-    top.addView(closeFullBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) })
-
-    val newBtn = iconPillButton(CockpitIcon.PLUS, uiText("New", "Nuevo"), CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12, bold = true) {
-        dialog.dismiss()
-        if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
-    }.apply {
-        minimumHeight = dp(34)
-        background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 17)
-        setPadding(dp(11), dp(7), dp(13), dp(7))
-    }
-    top.addView(newBtn, LinearLayout.LayoutParams(-2, -2))
-    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+    top.addView(closeFullBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
+    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
     val listContainer = column()
     val chats = threads()
@@ -144,24 +264,25 @@ internal fun CockpitActivity.openChatsDrawer() {
                     addView(text(title, 14, CockpitTheme.ink, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                     addView(text(draft.getString("text"), 12, CockpitTheme.muted).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
                     setOnClickListener {
-                        dialog.dismiss()
-                        val project = draft.optString("project").takeIf { it.isNotEmpty() }
-                        if (offline) {
-                            selectLocalChat(thread)
-                        } else if (thread == "new") {
-                            val text = draft.getString("text")
-                            startNewChat(project)
-                            input.setText(text)
-                            input.setSelection(text.length)
-                            chatDrafts.finish(draft.getString("server") + "|new", text.trim())
-                        } else {
-                            selected = thread
-                            selectedProjectFilter = project
-                            localAiMode = false
-                            showingInbox = false
-                            visibleTranscript = ""
-                            updateLayoutForConnection()
-                            renderState()
+                        closeAnimated {
+                            val project = draft.optString("project").takeIf { it.isNotEmpty() }
+                            if (offline) {
+                                selectLocalChat(thread)
+                            } else if (thread == "new") {
+                                val text = draft.getString("text")
+                                startNewChat(project)
+                                input.setText(text)
+                                input.setSelection(text.length)
+                                chatDrafts.finish(draft.getString("server") + "|new", text.trim())
+                            } else {
+                                selected = thread
+                                selectedProjectFilter = project
+                                localAiMode = false
+                                showingInbox = false
+                                visibleTranscript = ""
+                                updateLayoutForConnection()
+                                renderState()
+                            }
                         }
                     }
                 }
@@ -175,8 +296,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 11)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 setOnClickListener {
-                    dialog.dismiss()
-                    exitLocalAiMode()
+                    closeAnimated { exitLocalAiMode() }
                 }
             }
             exitRow.addView(iconView(CockpitIcon.ARROW_LEFT, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(9) })
@@ -203,8 +323,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                         background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
                         setPadding(dp(10), dp(9), dp(6), dp(9))
                         setOnClickListener {
-                            dialog.dismiss()
-                            selectLocalChat(cid)
+                            closeAnimated { selectLocalChat(cid) }
                         }
                     }
                     lcRow.addView(text(cTitle, 14, CockpitTheme.ink).apply {
@@ -250,8 +369,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), dp(9), dp(10), dp(9))
                 setOnClickListener {
-                    dialog.dismiss()
-                    openLocalAiKeySheet(openAfterSave = false)
+                    closeAnimated { openLocalAiKeySheet(openAfterSave = false) }
                 }
             }
             keyRow.addView(iconView(CockpitIcon.KEYBOARD, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
@@ -263,8 +381,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(10), dp(9), dp(10), dp(9))
                     setOnClickListener {
-                        dialog.dismiss()
-                        showNodes()
+                        closeAnimated { showNodes() }
                     }
                 }
                 pcRow.addView(iconView(CockpitIcon.MONITOR, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
@@ -279,20 +396,20 @@ internal fun CockpitActivity.openChatsDrawer() {
         }
 
         fun openThread(t: JSONObject) {
-            selected = t.optString("id")
-            selectedProjectFilter = null
-            localAiMode = false
-            visibleTranscript = ""
-            dialog.dismiss()
-            updateLayoutForConnection()
-            renderState()
+            closeAnimated {
+                selected = t.optString("id")
+                selectedProjectFilter = null
+                localAiMode = false
+                visibleTranscript = ""
+                updateLayoutForConnection()
+                renderState()
+            }
         }
 
         val matches = assistants.filter { it.assistantName().orEmpty().lowercase().contains(q) }
         val editable = isTrustedDevice == true && snapshot.optBoolean("assistant_editor")
         fun editProfile(thread: String?) {
-            dialog.dismiss()
-            openAssistantEditor(thread)
+            closeAnimated { openAssistantEditor(thread) }
         }
         fun addThreadRow(t: JSONObject, showProject: Boolean, group: List<JSONObject> = emptyList()) {
             val tid = t.optString("id")
@@ -398,8 +515,20 @@ internal fun CockpitActivity.openChatsDrawer() {
                 setOnClickListener { editProfile(null) }
             })
         }
+        val inProgress = filtered.filter { it.optBoolean("running") || it.optInt("queued", 0) > 0 }
+        val inProgressIds = inProgress.map { it.optString("id") }.toSet()
+        if (inProgress.isNotEmpty()) {
+            listContainer.addView(
+                sectionHeader(uiText("In progress", "En proceso"), "${inProgress.size}"),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(2) },
+            )
+            for (t in inProgress) addThreadRow(t, showProject = true)
+        }
+
         val expanded = expandedProjects.filter { q.isEmpty() || it.lowercase().contains(q) }.map { it.lowercase() }.toSet()
-        val outsideFolders = filtered.filterNot { it.optString("project").lowercase() in expanded }
+        val outsideFolders = filtered.filterNot {
+            it.optString("id") in inProgressIds || it.optString("project").lowercase() in expanded
+        }
         val pinned = outsideFolders.filter { it.optBoolean("pinned") }
         if (pinned.isNotEmpty()) {
             listContainer.addView(sectionHeader(uiText("Pinned", "Fijados"), "${pinned.size}"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
@@ -462,8 +591,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(10), dp(8), dp(10), dp(8))
                         setOnClickListener {
-                            dialog.dismiss()
-                            startNewChat(pName)
+                            closeAnimated { startNewChat(pName) }
                         }
                     }
                     newInProj.addView(iconView(CockpitIcon.PLUS, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) })
@@ -485,13 +613,14 @@ internal fun CockpitActivity.openChatsDrawer() {
                                 background = cardDrawable(if (ptCur) CockpitTheme.elevated else Color.TRANSPARENT, if (ptCur) CockpitTheme.border else Color.TRANSPARENT, 10)
                                 setPadding(dp(10), dp(8), dp(10), dp(8))
                                 setOnClickListener {
-                                    selected = ptId
-                                    selectedProjectFilter = pName
-                                    localAiMode = false
-                                    visibleTranscript = ""
-                                    dialog.dismiss()
-                                    updateLayoutForConnection()
-                                    renderState()
+                                    closeAnimated {
+                                        selected = ptId
+                                        selectedProjectFilter = pName
+                                        localAiMode = false
+                                        visibleTranscript = ""
+                                        updateLayoutForConnection()
+                                        renderState()
+                                    }
                                 }
                             }
                             if (ptRun) {
@@ -548,10 +677,11 @@ internal fun CockpitActivity.openChatsDrawer() {
                     background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
                     setPadding(dp(10), dp(9), dp(10), dp(9))
                     setOnClickListener {
-                        dialog.dismiss()
-                        if (!isCur) {
-                            localAiMode = false
-                            switchNode(n)
+                        closeAnimated {
+                            if (!isCur) {
+                                localAiMode = false
+                                switchNode(n)
+                            }
                         }
                     }
                 }
@@ -565,8 +695,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 background = cardDrawable(if (localAiMode) CockpitTheme.elevated else Color.TRANSPARENT, if (localAiMode) CockpitTheme.border else Color.TRANSPARENT, 11)
                 setPadding(dp(10), dp(9), dp(10), dp(9))
                 setOnClickListener {
-                    dialog.dismiss()
-                    openLocalAiChat()
+                    closeAnimated { openLocalAiChat() }
                 }
             }
             phoneRow.addView(iconView(CockpitIcon.SPARKLES, 13, CockpitTheme.accent), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) })
@@ -580,17 +709,15 @@ internal fun CockpitActivity.openChatsDrawer() {
     populateDrawer("")
 
     val scroll = ScrollView(this).apply { addView(listContainer, LinearLayout.LayoutParams(-1, -2)) }
-    panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+    panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
 
-    panel.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { topMargin = dp(8); bottomMargin = dp(8) })
     val themeSpec = CockpitTheme.currentSpec
     val themeRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
         background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 11)
         setPadding(dp(10), dp(9), dp(10), dp(9))
         setOnClickListener {
-            dialog.dismiss()
-            openThemePickerSheet()
+            closeAnimated { openThemePickerSheet() }
         }
     }
     val swatchMini = row().apply { gravity = Gravity.CENTER_VERTICAL }
@@ -620,13 +747,14 @@ internal fun CockpitActivity.openChatsDrawer() {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(6), dp(4), dp(4))
         setOnClickListener {
-            proMode = !proMode
-            store.put("mobile_pro_mode", if (proMode) "1" else "0")
-            visibleTranscript = ""
-            dialog.dismiss()
-            updateLayoutForConnection()
-            renderState()
-            this@openChatsDrawer.showNotice(if (proMode) uiText("Developer mode enabled", "Modo Programador activado") else uiText("Simple mode enabled", "Modo Sencillo activado"))
+            closeAnimated {
+                proMode = !proMode
+                store.put("mobile_pro_mode", if (proMode) "1" else "0")
+                visibleTranscript = ""
+                updateLayoutForConnection()
+                renderState()
+                this@openChatsDrawer.showNotice(if (proMode) uiText("Developer mode enabled", "Modo Programador activado") else uiText("Simple mode enabled", "Modo Sencillo activado"))
+            }
         }
     }
     val modeCol = column()
@@ -645,27 +773,46 @@ internal fun CockpitActivity.openChatsDrawer() {
     footer.addView(toggleTrack, LinearLayout.LayoutParams(dp(38), dp(22)))
     panel.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
-    outer.addView(panel, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -1, Gravity.START))
+    val panelLp = android.widget.FrameLayout.LayoutParams(panelW, -1, Gravity.START)
+    outer.addView(panel, panelLp)
     outer.setOnApplyWindowInsetsListener { _, insets ->
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val bars = insets.getInsets(
                 android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
             )
-            panel.setPadding(dp(16), dp(16) + bars.top, dp(14), dp(18) + bars.bottom)
+            panel.setPadding(dp(16) + bars.left, dp(14) + bars.top, dp(16) + bars.right, dp(14) + bars.bottom)
         }
         insets
     }
 
+    dialog.setOnDismissListener { setBackdropGlassProgress(0f) }
     dialog.setContentView(outer)
     dialog.window?.apply {
+        setFormat(PixelFormat.TRANSLUCENT)
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setWindowAnimations(0)
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.START)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        applyLiquidGlassWindowBlur(this, 0.28f)
+        applyLiquidGlassWindowBlur(this, 0f)
     }
     dialog.setTitle(uiText("Chats and projects", "Chats y proyectos"))
+    panel.translationX = -slideSpan
+    panel.alpha = 0.92f
     dialog.show()
     closeFullBtn.requestFocus()
     outer.requestApplyInsets()
+    panel.post {
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320L
+            interpolator = COCKPIT_PANEL_OPEN_INTERP
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                panel.translationX = -slideSpan * (1f - f)
+                panel.alpha = 0.92f + 0.08f * f
+                applyDrawerProgress(f)
+            }
+            start()
+        }
+    }
 }

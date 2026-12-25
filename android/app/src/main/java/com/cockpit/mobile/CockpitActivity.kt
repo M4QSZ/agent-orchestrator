@@ -59,6 +59,9 @@ class CockpitActivity : Activity() {
     internal val mediaWorker = Executors.newFixedThreadPool(2)
     internal lateinit var store: PrivateStore
 
+    // Contenedor raíz para desenfoque GPU y profundidad en vivo al abrir paneles Liquid Glass
+    internal var rootContentView: View? = null
+
     // Barra superior
     internal lateinit var topBar: LinearLayout
     internal lateinit var menuBtn: LinearLayout
@@ -72,7 +75,10 @@ class CockpitActivity : Activity() {
     internal lateinit var devicePill: LinearLayout
     internal lateinit var deviceTransportIcon: ImageView
     internal lateinit var devicePillLabel: TextView
+    internal lateinit var headerNewChatBtn: LinearLayout
     internal lateinit var headerDiffBtn: LinearLayout
+    internal lateinit var runningStripScroll: HorizontalScrollView
+    internal lateinit var runningStripRow: LinearLayout
 
     // Áreas principales de contenido (emparejamiento vs chat)
     internal lateinit var pairingScroll: ScrollView
@@ -80,6 +86,12 @@ class CockpitActivity : Activity() {
     internal lateinit var discoveryHint: TextView
     internal lateinit var chatScroll: ScrollView
     internal lateinit var messages: LinearLayout
+    internal lateinit var scrollTopBtn: LinearLayout
+    internal var navBarsHidden = false
+    internal var scrollTopBtnVisible = false
+    internal var lastChatScrollY = 0
+    internal var chatScrollAccum = 0
+    internal var ignoreChatScrollUntilMs = 0L
     internal var showingInbox = false
     internal var localAiMode = false
     internal var proMode = false
@@ -91,6 +103,12 @@ class CockpitActivity : Activity() {
 
     // Compositor flotante inferior
     internal lateinit var dockContainer: LinearLayout
+    internal lateinit var composerCardView: LinearLayout
+    internal lateinit var composerTopRow: LinearLayout
+    internal lateinit var composerExtrasRow: LinearLayout
+    internal lateinit var composerPlusCompact: ImageView
+    internal lateinit var composerRightActions: LinearLayout
+    internal var composerExpanded = false
     internal lateinit var suggestionScroll: android.widget.HorizontalScrollView
     internal lateinit var suggestionRow: LinearLayout
     internal var lastSuggestionKey: String = ""
@@ -176,6 +194,9 @@ class CockpitActivity : Activity() {
     @Volatile internal var isConnected = false
     @Volatile internal var isRunning = false
     private var previousProgress: ChatProgress? = null
+    private var prevRunningByThread: Map<String, Boolean> = emptyMap()
+    private var prevAttnByThread: Map<String, String> = emptyMap()
+    private var prevProgressNodeUrl: String? = null
     private var pushRegisteredFor: String? = null
     private val refreshSession = RefreshSession()
     private val started get() = refreshSession.current != null
@@ -186,14 +207,38 @@ class CockpitActivity : Activity() {
     private var lastPendingCheckMs: Long = 0L
     private val refreshTick = Runnable { refresh() }
 
-    internal fun postLocalAlert(title: String, body: String, notifId: Int) {
+    internal fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val perm = android.Manifest.permission.POST_NOTIFICATIONS
+            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && store.get("mobile_notif_perm_asked") != "1"
+            ) {
+                store.put("mobile_notif_perm_asked", "1")
+                requestPermissions(arrayOf(perm), REQUEST_POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    internal fun postLocalAlert(title: String, body: String, notifId: Int, threadId: String? = null) {
         runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channelId = "cockpit_alerts"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(channelId, uiText("Cockpit alerts", "Alertas de Cockpit"), NotificationManager.IMPORTANCE_HIGH)
+                val ch = NotificationChannel(channelId, uiText("Cockpit alerts", "Alertas de Cockpit"), NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                }
                 nm.createNotificationChannel(ch)
             }
+            val openIntent = Intent(this, CockpitActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!threadId.isNullOrBlank()) putExtra(EXTRA_OPEN_THREAD_ID, threadId)
+            }
+            val pi = android.app.PendingIntent.getActivity(
+                this,
+                notifId,
+                openIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(this, channelId)
             } else {
@@ -201,9 +246,11 @@ class CockpitActivity : Activity() {
                 Notification.Builder(this)
             }
             val notif = builder
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body.take(180))
+                .setStyle(Notification.BigTextStyle().bigText(body.take(280)))
+                .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
             nm.notify(notifId, notif)
@@ -216,11 +263,13 @@ class CockpitActivity : Activity() {
         store = PrivateStore(this)
         restoreUiLanguage(store)
         proMode = store.get("mobile_pro_mode") == "1"
-        themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
+        themeSyncWithDesktop = store.get("mobile_theme_sync") != "0"
         chatReading = ChatReading.load(store)
         val savedThemeId = store.get("mobile_theme_id") ?: "suite-cockpit"
         val savedThemeMono = store.get("mobile_theme_mono") == "1"
-        CockpitTheme.apply(savedThemeId, savedThemeMono)
+        val savedGlass = store.get("mobile_theme_glass") != "0"
+        val savedGlassPct = store.get("mobile_theme_glass_pct")?.toIntOrNull() ?: 55
+        CockpitTheme.apply(savedThemeId, savedThemeMono, savedGlass, savedGlassPct)
 
         node = runCatching { nodes().lastOrNull() }.getOrNull()
         ensureVoiceControllers()
@@ -235,12 +284,24 @@ class CockpitActivity : Activity() {
         updateLayoutForConnection()
         liveVoiceManager?.snapshot?.let { renderLiveVoiceHud(it) }
         handleCloudAuthIntent(intent)
+        handleOpenThreadIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleCloudAuthIntent(intent)
+        handleOpenThreadIntent(intent)
+    }
+
+    private fun handleOpenThreadIntent(intent: Intent?) {
+        val targetThread = intent?.getStringExtra(EXTRA_OPEN_THREAD_ID)?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra(EXTRA_OPEN_THREAD_ID)
+        selected = targetThread
+        localAiMode = false
+        visibleTranscript = ""
+        updateLayoutForConnection()
+        renderState()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -298,21 +359,122 @@ class CockpitActivity : Activity() {
     }
 
     private fun buildMainContent(savedDraft: String = "") {
-        val root = column().apply { setBackgroundColor(CockpitTheme.bg) }
+        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(CockpitTheme.bg) }
         if (::companion.isInitialized) companion.stop()
-        root.addView(buildTopBar())
-        root.addView(buildPairingView(), LinearLayout.LayoutParams(-1, 0, 1f))
 
-        messages = column().apply { setPadding(dp(16), dp(6), dp(16), dp(18)) }
-        chatScroll = ScrollView(this).apply {
+        root.addView(buildPairingView(), android.widget.FrameLayout.LayoutParams(-1, -1))
+
+        messages = column().apply {
+            setPadding(dp(16), dp(6), dp(16), dp(18))
+            setOnClickListener {
+                if (navBarsHidden) setNavBarsHidden(false)
+                if (composerExpanded && input.text.isNullOrBlank()) {
+                    input.clearFocus()
+                    val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(input.windowToken, 0)
+                    setComposerExpanded(false, animate = true)
+                }
+            }
+        }
+        val tapSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        chatScroll = object : ScrollView(this) {
+            private var downX = 0f
+            private var downY = 0f
+            private var downTime = 0L
+            private var moved = false
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downX = ev.rawX
+                        downY = ev.rawY
+                        downTime = ev.eventTime
+                        moved = false
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (kotlin.math.abs(ev.rawX - downX) > tapSlop || kotlin.math.abs(ev.rawY - downY) > tapSlop) {
+                            moved = true
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (!moved && ev.eventTime - downTime < 240L && navBarsHidden) {
+                            setNavBarsHidden(false)
+                        }
+                    }
+                }
+                return super.onInterceptTouchEvent(ev)
+            }
+        }.apply {
             isFillViewport = true
+            clipToPadding = false
+            setPadding(0, dp(64), 0, dp(128))
             addView(messages)
         }
-        root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(buildComposerDock())
+        root.addView(chatScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
+
+        val topOverlay = buildTopBar()
+        root.addView(topOverlay, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        val dockOverlay = buildComposerDock()
+        root.addView(dockOverlay, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        val topBtn = buildScrollTopButton()
+        root.addView(
+            topBtn,
+            android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(14)
+                bottomMargin = dp(84)
+            },
+        )
+
+        fun syncOverlayInsets() {
+            val topH = if (topBar.visibility == View.VISIBLE) topBar.height.coerceAtLeast(dp(58)) else 0
+            val dockH = if (dockContainer.visibility == View.VISIBLE) dockContainer.height.coerceAtLeast(dp(64)) else 0
+            val padBottom = dockH + dp(56)
+            if (chatScroll.paddingTop != topH || chatScroll.paddingBottom != padBottom) {
+                chatScroll.setPadding(0, topH, 0, padBottom)
+            }
+            val lp = scrollTopBtn.layoutParams as? android.widget.FrameLayout.LayoutParams
+            val targetBottom = if (navBarsHidden) dp(18) else dockH + dp(12)
+            if (lp != null && lp.bottomMargin != targetBottom) {
+                lp.bottomMargin = targetBottom
+                scrollTopBtn.layoutParams = lp
+            }
+        }
+        topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncOverlayInsets() }
+        dockContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncOverlayInsets() }
+
+        chatScroll.viewTreeObserver.addOnScrollChangedListener {
+            if (chatScroll.visibility != View.VISIBLE) return@addOnScrollChangedListener
+            val childH = messages.height
+            val maxScroll = (childH + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
+            val y = chatScroll.scrollY.coerceIn(0, maxScroll)
+            setScrollTopButtonVisible(y > dp(110))
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now < ignoreChatScrollUntilMs) {
+                lastChatScrollY = y
+                chatScrollAccum = 0
+                return@addOnScrollChangedListener
+            }
+            val dy = y - lastChatScrollY
+            lastChatScrollY = y
+            if (maxScroll < dp(72) || y <= dp(12) || maxScroll - y <= dp(24)) {
+                chatScrollAccum = 0
+                setNavBarsHidden(false)
+                return@addOnScrollChangedListener
+            }
+            chatScrollAccum += kotlin.math.abs(dy)
+            if (chatScrollAccum >= dp(22)) {
+                chatScrollAccum = 0
+                setNavBarsHidden(true)
+            }
+        }
+
+        navBarsHidden = false
+        scrollTopBtnVisible = false
         if (savedDraft.isNotEmpty()) {
             input.setText(savedDraft)
             input.setSelection(savedDraft.length)
+            setComposerExpanded(true, animate = false)
         }
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -334,20 +496,75 @@ class CockpitActivity : Activity() {
             insets
         }
         setContentView(root)
+        rootContentView = root
         root.requestApplyInsets()
     }
 
-    internal fun applyThemeAndRebuild(presetId: String, mono: Boolean, persistManual: Boolean) {
+    internal fun setNavBarsHidden(hide: Boolean) {
+        if (!::topBar.isInitialized || !::dockContainer.isInitialized) return
+        val blocked = composerExpanded || dictationRecording || liveVoiceManager?.snapshot?.isActive == true
+        val next = hide && !blocked
+        if (navBarsHidden == next) return
+        navBarsHidden = next
+        val topShift = if (next) -(topBar.height.coerceAtLeast(dp(64)) + dp(8)).toFloat() else 0f
+        val dockShift = if (next) (dockContainer.height.coerceAtLeast(dp(72)) + dp(12)).toFloat() else 0f
+        topBar.animate().cancel()
+        dockContainer.animate().cancel()
+        topBar.animate().translationY(topShift).alpha(if (next) 0f else 1f).setDuration(220L).start()
+        dockContainer.animate().translationY(dockShift).alpha(if (next) 0f else 1f).setDuration(220L).start()
+        topBar.isEnabled = !next
+        dockContainer.isEnabled = !next
+        if (::scrollTopBtn.isInitialized) {
+            val lp = scrollTopBtn.layoutParams as? android.widget.FrameLayout.LayoutParams
+            val dockH = dockContainer.height.coerceAtLeast(dp(64))
+            val targetBottom = if (next) dp(18) else dockH + dp(12)
+            if (lp != null && lp.bottomMargin != targetBottom) {
+                lp.bottomMargin = targetBottom
+                scrollTopBtn.layoutParams = lp
+            }
+        }
+    }
+
+    internal fun setScrollTopButtonVisible(show: Boolean) {
+        if (!::scrollTopBtn.isInitialized) return
+        val visible = show && chatScroll.visibility == View.VISIBLE
+        if (scrollTopBtnVisible == visible) return
+        scrollTopBtnVisible = visible
+        scrollTopBtn.animate().cancel()
+        if (visible) {
+            scrollTopBtn.visibility = View.VISIBLE
+            scrollTopBtn.animate().alpha(1f).translationY(0f).setDuration(200L).start()
+        } else {
+            scrollTopBtn.animate().alpha(0f).translationY(dp(14).toFloat()).setDuration(180L)
+                .withEndAction {
+                    if (!scrollTopBtnVisible) scrollTopBtn.visibility = View.GONE
+                }.start()
+        }
+    }
+
+    internal fun applyThemeAndRebuild(
+        presetId: String,
+        mono: Boolean,
+        persistManual: Boolean,
+        glass: Boolean = CockpitTheme.glassEnabled,
+        glassOpacityPct: Int = CockpitTheme.glassOpacityPct,
+    ) {
         val targetSpec = CockpitTheme.findById(presetId)
-        val changed = targetSpec.id != CockpitTheme.currentId || mono != CockpitTheme.monochromeAccent
+        val clampedPct = if (glassOpacityPct <= 0) 55 else glassOpacityPct.coerceIn(20, 95)
+        val changed = targetSpec.id != CockpitTheme.currentId ||
+            mono != CockpitTheme.monochromeAccent ||
+            glass != CockpitTheme.glassEnabled ||
+            clampedPct != CockpitTheme.glassOpacityPct
         store.put("mobile_theme_id", targetSpec.id)
         store.put("mobile_theme_mono", if (mono) "1" else "0")
+        store.put("mobile_theme_glass", if (glass) "1" else "0")
+        store.put("mobile_theme_glass_pct", clampedPct.toString())
         if (persistManual) {
             themeSyncWithDesktop = false
             store.put("mobile_theme_sync", "0")
         }
         if (!changed) return
-        CockpitTheme.apply(targetSpec.id, mono)
+        CockpitTheme.apply(targetSpec.id, mono, glass, clampedPct)
         rebuildAppearance()
     }
 
@@ -373,12 +590,22 @@ class CockpitActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        CockpitBgWatcherService.stop(this)
         refreshSession.start()
         refresh()
     }
 
     override fun onStop() {
         chatDrafts.flush()
+        val target = node
+        if (!localAiMode && target != null) {
+            val runningIds = threads()
+                .filter { it.optBoolean("running", false) }
+                .mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
+            if (runningIds.isNotEmpty()) {
+                CockpitBgWatcherService.start(this, target, activeEndpoint, runningIds)
+            }
+        }
         refreshSession.stop()
         ui.removeCallbacks(refreshTick)
         companion.stop()
@@ -756,17 +983,21 @@ class CockpitActivity : Activity() {
         dockContainer.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
         menuBtn.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.INVISIBLE
         if (::menuBtnIcon.isInitialized) {
-            menuBtnIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MENU, dp(20), CockpitTheme.ink))
+            menuBtnIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.PANEL_LEFT_CLOSED, dp(20), CockpitTheme.ink))
         }
         updateAiPillUi()
         updateTransportIndicator()
         if (!hasNode && !inLocalAi) {
+            setNavBarsHidden(false)
+            setScrollTopButtonVisible(false)
+            if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = "Cockpit"
             headerStatusRow.visibility = View.GONE
             headerWorkingEq.visibility = View.GONE
             statusLine.visibility = View.GONE
             headerDiffBtn.visibility = View.GONE
         } else if (inLocalAi) {
+            if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = currentLocalChatTitle()
             headerWorkingEq.visibility = View.GONE
             statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
@@ -779,20 +1010,64 @@ class CockpitActivity : Activity() {
     private fun updateChatProgress(target: Node) {
         if (localAiMode) {
             previousProgress = null
+            prevRunningByThread = emptyMap()
+            prevAttnByThread = emptyMap()
             return
         }
-        val thread = threads().find { it.optString("id") == selected }
+        if (prevProgressNodeUrl != target.url) {
+            prevProgressNodeUrl = target.url
+            prevRunningByThread = emptyMap()
+            prevAttnByThread = emptyMap()
+        }
+        val all = threads()
+        val nextRunning = HashMap<String, Boolean>(all.size)
+        val nextAttn = HashMap<String, String>(all.size)
+        for (t in all) {
+            val id = t.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val isRun = t.optBoolean("running", false)
+            nextRunning[id] = isRun
+            val attn = t.optString("needs_attention").takeUnless { it.isBlank() || it == "null" }.orEmpty()
+            nextAttn[id] = attn
+            val cleanTitle = cleanMobileThreadTitle(t.optString("title"), t.optJSONArray("turns")).ifBlank { "Cockpit" }
+            val watchingThis = hasWindowFocus() && id == selected
+            if (attn.isNotBlank() && attn != prevAttnByThread[id].orEmpty() && !watchingThis) {
+                postLocalAlert(
+                    uiText("Attention · $cleanTitle", "Atención · $cleanTitle"),
+                    attn,
+                    9100 + (id.hashCode() and 0x3FF),
+                    threadId = id,
+                )
+            } else if (prevRunningByThread[id] == true && !isRun && !watchingThis) {
+                val turnsArr = t.optJSONArray("turns")
+                var snippet: String? = null
+                if (turnsArr != null) {
+                    for (ix in turnsArr.length() - 1 downTo 0) {
+                        val tu = turnsArr.optJSONObject(ix) ?: continue
+                        if (tu.optBoolean("user", false)) continue
+                        snippet = tu.optString("error").takeUnless { it.isBlank() || it == "null" }
+                            ?: tu.optString("text").lines()
+                                .map { it.trim().trimStart('#', '-', '*', '>', '`', ' ') }
+                                .firstOrNull { it.isNotBlank() }
+                        if (snippet != null) break
+                    }
+                }
+                postLocalAlert(
+                    uiText("Chat complete · $cleanTitle", "Chat completado · $cleanTitle"),
+                    snippet ?: uiText("Your agent on PC has finished.", "Tu agente en la PC terminó."),
+                    9100 + (id.hashCode() and 0x3FF),
+                    threadId = id,
+                )
+            }
+        }
+        prevRunningByThread = nextRunning
+        prevAttnByThread = nextAttn
+
+        val thread = all.find { it.optString("id") == selected }
         val current = ChatProgress(
             server = target.url, thread = thread?.optString("id"),
             running = thread?.optBoolean("running") == true,
             queued = (thread?.optInt("queued") ?: 0).coerceAtLeast(0), connected = isConnected,
         )
-        if (current.finished(previousProgress)) {
-            val title = thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
-            postLocalAlert(uiText("Turn complete", "Turno completado"), title, 9011)
-        }
-        // The visible subtitle can include project names and changing resource counters.
-        // Only announce the transition itself, and never interrupt a dialog or another app.
         if (started && hasWindowFocus()) {
             @Suppress("DEPRECATION")
             current.announcement(previousProgress)?.let { hostTitle.announceForAccessibility(it) }
@@ -901,8 +1176,10 @@ class CockpitActivity : Activity() {
                                 val remoteTheme = state.optJSONObject("theme")
                                 val rid = remoteTheme?.optString("id")?.takeIf { it.isNotBlank() }
                                 val rmono = remoteTheme?.optBoolean("monochrome_accent", false) ?: false
-                                if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent)) {
-                                    applyThemeAndRebuild(rid, rmono, persistManual = false)
+                                val rglass = remoteTheme?.optBoolean("glass", true) ?: true
+                                val rpct = remoteTheme?.optInt("glass_opacity_pct", 55) ?: 55
+                                if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent || rglass != CockpitTheme.glassEnabled || rpct != CockpitTheme.glassOpacityPct)) {
+                                    applyThemeAndRebuild(rid, rmono, persistManual = false, glass = rglass, glassOpacityPct = rpct)
                                 }
                             }
                             renderState()
@@ -912,6 +1189,7 @@ class CockpitActivity : Activity() {
                         }
                         if (pushRegisteredFor != target.url) {
                             pushRegisteredFor = target.url
+                            ensureNotificationPermissionIfNeeded()
                             worker.execute {
                                 runCatching {
                                     callNode(
@@ -1149,5 +1427,10 @@ class CockpitActivity : Activity() {
                 }
             }
         }
+    }
+
+    companion object {
+        internal const val EXTRA_OPEN_THREAD_ID = "cockpit_open_thread_id"
+        private const val REQUEST_POST_NOTIFICATIONS = 402
     }
 }
