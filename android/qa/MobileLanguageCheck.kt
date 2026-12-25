@@ -64,4 +64,55 @@ fun main() {
     MobileLanguage.restore("unknown", listOf("fr"))
     check(!MobileLanguage.english)
     println("PASS language preference, fallback, live theme and voice labels, stable IDs and host name")
+
+    // Bilingual EN + ES predictive composer checks
+    check(ComposerPredictor.detectEnglish("please fix the build", null, uiEnglish = false))
+    check(!ComposerPredictor.detectEnglish("revisa los cambios", null, uiEnglish = true))
+    val enPred = ComposerPredictor.suggest(
+        draft = "fix ",
+        lastAssistantText = null,
+        lastTurnHasError = false,
+        recentFiles = emptyList(),
+        recentUserPrompts = emptyList(),
+        isRunning = false,
+        hasReplyChoices = false,
+        uiEnglish = false,
+    )
+    check(enPred.any { it.replacement.contains("tests") })
+    val esPred = ComposerPredictor.suggest(
+        draft = "revi",
+        lastAssistantText = null,
+        lastTurnHasError = false,
+        recentFiles = emptyList(),
+        recentUserPrompts = emptyList(),
+        isRunning = false,
+        hasReplyChoices = false,
+        uiEnglish = true,
+    )
+    check(esPred.any { it.replacement.contains("cambios") })
+    val slashEn = ComposerPredictor.suggest(
+        draft = "/fix",
+        lastAssistantText = null,
+        lastTurnHasError = false,
+        recentFiles = emptyList(),
+        recentUserPrompts = emptyList(),
+        isRunning = false,
+        hasReplyChoices = false,
+        uiEnglish = true,
+    )
+    check(slashEn.firstOrNull()?.kind == SuggestionKind.SLASH)
+    val trivial = ComposerPredictor.suggest(
+        draft = "",
+        lastAssistantText = "OK",
+        lastTurnHasError = false,
+        recentFiles = emptyList(),
+        recentUserPrompts = emptyList(),
+        isRunning = false,
+        hasReplyChoices = false,
+        uiEnglish = true,
+    )
+    check(trivial.isEmpty())
+    val rc = ReplyChoices.parseCached("Que quieres hacer?\n1. Probar\n2. Subir")
+    check(rc != null && rc.labels.size == 2)
+    println("PASS bilingual EN/ES predictive composer and cached reply choices")
 }

@@ -47,9 +47,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 // bursts to ~60 FPS (>=16ms between UI updates) so clicks/scroll/paint never starve.
                 if !has_terminal {
                     let target_gap = if all_deltas {
-                        std::time::Duration::from_millis(33)
+                        std::time::Duration::from_millis(50)
                     } else {
-                        std::time::Duration::from_millis(16)
+                        std::time::Duration::from_millis(24)
                     };
                     if let Some(wait) = target_gap.checked_sub(last_flush.elapsed()) {
                         cx.background_executor().timer(wait).await;
@@ -230,7 +230,11 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let wants_quota = this.quota_dirty
                             || matches!(
                                 this.active_modal,
-                                Some(ActiveModal::Usage | ActiveModal::Accounts)
+                                Some(
+                                    ActiveModal::Usage
+                                        | ActiveModal::Quotas
+                                        | ActiveModal::Accounts
+                                )
                             );
                         (
                             scoped_ws,
@@ -474,10 +478,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             this.tick_disk_binary_update_check(cx);
                         }
                         let procs_changed = if let Some(procs) = active_procs {
-                            let changed = this.active_processes != procs;
-                            this.active_processes = procs.into_iter().filter(|p| {
-                                p.thread_id == this.active_thread.map(|id| id.to_string())
-                            }).collect();
+                            let active_tid_s = this.active_thread.map(|id| id.to_string());
+                            let filtered: Vec<_> = procs
+                                .into_iter()
+                                .filter(|p| p.thread_id == active_tid_s)
+                                .collect();
+                            let changed = this.active_processes != filtered;
+                            this.active_processes = filtered;
                             changed
                         } else {
                             false

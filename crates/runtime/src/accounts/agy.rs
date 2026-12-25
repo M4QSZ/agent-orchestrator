@@ -15,7 +15,7 @@ use super::types::{ModelTokenStat, PlanQuotaWindow};
 /// para evitar invocar `agy` en cada tick/clic cuando los datos siguen frescos.
 const AGY_MODELS_TTL: Duration = Duration::from_secs(900);
 const AGY_QUOTA_TTL: Duration = Duration::from_secs(45);
-const AGY_QUOTA_RETRY_TTL: Duration = Duration::from_secs(15);
+const AGY_QUOTA_RETRY_TTL: Duration = Duration::from_secs(120);
 const AGY_CACHE_MAX_ACCOUNTS: usize = 32;
 
 static AGY_MODELS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<ModelTokenStat>)>>> =

@@ -76,7 +76,8 @@ pub fn math_music_context_hint(_working_dir: &Path, prompt: &str) -> Option<Stri
         "soundfont", "pedalboard", "matchering", "dawdreamer", "librosa", "basic pitch",
         "espectrograma", "piano roll", "piano-roll", "lilypond", "partitura", "faust", "csound",
         "dsp", "vst3", "reaper", "fl studio", "ableton", "suno", "supercollider", "contrapunto",
-        "microtonal", "lufs", "mastering", "humaniz", "acorde musical", "progresión de acordes",
+        "microtonal", "lufs", "mastering", "midi humaniz", "humanize midi", "midi_humanize",
+        "humanizar midi", "acorde musical", "progresión de acordes",
         "progresion de acordes", "melodía", "melodia",
     ]
     .iter()
@@ -108,6 +109,8 @@ mod playbook_tests {
             "Ajusta el diseño acorde a las reglas del proyecto",
             "Haz el refactor acorde con el plan acordado",
             "Revisa los permisos acorde al perfil actual",
+            "[Skills] Personal: caveman, agent-browser, humanizer, grill-me",
+            "Por favor humaniza este correo para clientes",
         ] {
             assert!(
                 math_music_context_hint(cwd, plain).is_none(),

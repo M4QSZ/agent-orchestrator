@@ -223,13 +223,11 @@ impl AgentCockpitApp {
                     {
                         if exit_code == Some(0) && turn.markdown_text.trim().is_empty() && turn.error_text.is_none() {
                             let eng = format!("{turn_kind:?}");
-                            std::thread::spawn(move || {
-                                orchestrator_runtime::telemetry::record_silent_failure(
-                                    "empty_response",
-                                    &eng,
-                                    "exit 0 with empty markdown and no explicit error",
-                                );
-                            });
+                            orchestrator_runtime::telemetry::record_silent_failure(
+                                "empty_response",
+                                &eng,
+                                "exit 0 with empty markdown and no explicit error",
+                            );
                         }
                         let tail = collect_turn_ansi_tail(&turn.ansi_lines, 40);
                         let message = prefer_failure_text(
@@ -267,23 +265,32 @@ impl AgentCockpitApp {
                             accepted: true,
                             hunks: turn.modified_files.len() as u32,
                         };
-                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&df));
+                        orchestrator_runtime::telemetry::append_event(&df);
                     }
+                    // Exclude cached input tokens and scale baseline by tool steps so high-cache
+                    // multi-tool turns don't trigger false burn-anomaly alarms.
+                    let uncached_in = if matches!(turn_kind, AgentKind::CodexCli | AgentKind::Antigravity) {
+                        turn.usage.input.saturating_sub(turn.usage.cache)
+                    } else {
+                        turn.usage.input
+                    };
+                    let effective_burn_tok = uncached_in.saturating_add(turn.usage.output);
+                    let dynamic_baseline = 45_000u64.saturating_add((turn.tools.len() as u64).saturating_mul(8_000));
                     if let Some(reason) = orchestrator_runtime::telemetry::detect_turn_anomaly(
-                        turn_tok,
-                        45_000,
+                        effective_burn_tok,
+                        dynamic_baseline,
                         turn.tools.len() as u32,
                         turn.modified_files.len() as u32,
                     ) {
                         let anom = orchestrator_runtime::telemetry::TelemetryEvent::BurnAnomaly {
                             ts_utc: now_ts,
                             model_key: turn_model_key.clone(),
-                            tokens: turn_tok,
+                            tokens: effective_burn_tok,
                             tool_calls: turn.tools.len() as u32,
                             modified_files: turn.modified_files.len() as u32,
                             reason,
                         };
-                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&anom));
+                        orchestrator_runtime::telemetry::append_event(&anom);
                     }
                     if let Some(err_txt) = err_hint.as_deref() {
                         let eval_case = orchestrator_runtime::telemetry::EvalCase {
@@ -294,7 +301,7 @@ impl AgentCockpitApp {
                             prompt_preview: clip_chars(&thread.title, 160),
                             error_summary: clip_chars(err_txt, 180),
                         };
-                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_eval_case(&eval_case));
+                        orchestrator_runtime::telemetry::append_eval_case(&eval_case);
                     }
                     let turn_err_short = turn
                         .error_text
@@ -517,17 +524,15 @@ impl AgentCockpitApp {
                                 success: turn_ok,
                                 failure_signature: fail_sig,
                             };
-                            std::thread::spawn(move || {
-                                orchestrator_runtime::telemetry::record_turn_timing(
-                                    &eng_lbl,
-                                    &mkey,
-                                    ttft_ms,
-                                    ms,
-                                    tps,
-                                    cache_pct,
-                                );
-                                orchestrator_runtime::telemetry::append_trajectory_trace(&trace);
-                            });
+                            orchestrator_runtime::telemetry::record_turn_timing(
+                                &eng_lbl,
+                                &mkey,
+                                ttft_ms,
+                                ms,
+                                tps,
+                                cache_pct,
+                            );
+                            orchestrator_runtime::telemetry::append_trajectory_trace(&trace);
                         }
                     }
                     if let Some((k, m_label, msg, tail)) = pending_bug {
@@ -1191,10 +1196,8 @@ impl AgentCockpitApp {
                 t.markdown_text.len()
             })
         });
-        // The optional semantic summary chooses a separate provider. Manual
-        // chats keep their saved memory and use local context compaction.
+        // Refresh Level-B `$0` semantic compaction anchor for both Auto and manual long chats.
         let need_anchor = !game_mode
-            && th.model_selection.as_ref().is_some_and(routing::auto_enabled)
             && compact_context::should_refresh_anchor(
                 th.compaction_anchor.as_ref(),
                 total_turns,

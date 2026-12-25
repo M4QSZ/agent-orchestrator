@@ -185,22 +185,21 @@ pub(super) fn locate_cockpit_mcp_exe(current_exe: &Path) -> Option<PathBuf> {
     if matches!(stem.as_deref(), Some("cockpit-mcp" | "cockpit_mcp")) && current_exe.is_file() {
         return Some(current_exe.to_path_buf());
     }
-    let parent = current_exe.parent()?;
-    let cur_mtime = std::fs::metadata(current_exe).ok().and_then(|m| m.modified().ok());
-    for name in ["cockpit-mcp.exe", "cockpit_mcp.exe"] {
-        let candidate = parent.join(name);
-        if candidate.is_file() {
-            // Avoid hardlinking a stale pre-update cockpit-mcp.exe that predates argv[0] shim dispatch.
-            if !cfg!(test)
-                && let (Some(cur_t), Some(cand_t)) = (
-                    cur_mtime,
-                    std::fs::metadata(&candidate).ok().and_then(|m| m.modified().ok()),
-                )
-                && cur_t.duration_since(cand_t).is_ok_and(|age| age > std::time::Duration::from_secs(600))
-            {
-                continue;
+    if let Some(parent) = current_exe.parent() {
+        for name in ["cockpit-mcp.exe", "cockpit_mcp.exe"] {
+            let candidate = parent.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
             }
-            return Some(candidate);
+        }
+    }
+    #[cfg(not(test))]
+    {
+        let stable = crate::skills::app_data_dir()
+            .join("bin")
+            .join("cockpit-mcp.exe");
+        if stable.is_file() {
+            return Some(stable);
         }
     }
     None
@@ -308,9 +307,21 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
     let result = (|| {
         let exe = std::env::current_exe().ok()?;
         let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
-        if !(stem.contains("orchestrator-ui") || stem == "cockpit") || !exe.is_file() {
+        if !(stem.contains("orchestrator-ui") || stem == "cockpit" || stem == "cockpit-mcp")
+            || !exe.is_file()
+        {
             return None;
         }
+        // Prefer headless `cockpit-mcp` on macOS/Linux too to avoid launching the full GPUI binary.
+        let shim_exe = exe
+            .parent()
+            .map(|p| p.join("cockpit-mcp"))
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                let stable = crate::skills::app_data_dir().join("bin").join("cockpit-mcp");
+                stable.is_file().then_some(stable)
+            })
+            .unwrap_or(exe);
         let dir = cli_shims_dir();
         std::fs::create_dir_all(&dir).ok()?;
         let current_path = std::env::var_os("PATH")?;
@@ -321,7 +332,7 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
             if let Some(real_tool) =
                 resolve_real_program_excluding_dir(tool, Some(current_path.as_os_str()), &dir)
             {
-                let posix_body = format_cli_shim_script(tool, &exe, &real_tool, false);
+                let posix_body = format_cli_shim_script(tool, &shim_exe, &real_tool, false);
                 installed_any |= write_file_if_changed(&posix_path, &posix_body, true);
             } else {
                 let _ = std::fs::remove_file(&posix_path);

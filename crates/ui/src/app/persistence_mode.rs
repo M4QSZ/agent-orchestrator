@@ -7,7 +7,7 @@ const HARD_LIMIT: u8 = 24;
 const WAIT_BACKOFF_SECS: u64 = 45;
 const STALL_BACKOFF_SECS: u64 = 30;
 const INSTRUCTIONS: &str = "\n\n[Persistent mode] Complete the user's requested work and verify it in as few turns as possible. Choose reasonable defaults for routine decisions, avoid optional questions and keep going while authorized work remains. Keep the task plan current, mark real blockers as blocked, and stop on cancellation, a required decision, consent or missing credentials. Never expand scope or permissions. Do NOT end a turn just to wait or poll running builds, tests, or subagents — wait inside the same turn (e.g., delegate_status with wait_secs or command completion) so no extra LLM turns are wasted. Output discipline: while executing a plan autonomously, emit NO intermediate chat messages (no status narration, no 'esperando'/'en cola', no per-milestone chatter, and never emit placeholder text like 'blank', '(blank)', or '.'); record all live progress and milestone evidence strictly in the task plan (cockpit_tasks/update_steps). Emit visible chat text ONLY when: (1) all planned tasks are completed and verified (single final summary), (2) a real blocker stops work (end with [WORK_BLOCKED]), or (3) the user directly asks or redirects you. Never emit [CONTINUE_WORK] when pausing for a background task or tool wakeup; only emit [CONTINUE_WORK] on its own last line if the CLI session must actually exit with concrete unblocked work remaining and no active task plan.";
-const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Resume silently from the last verified step; wait for builds/tests/subagents inside this turn. Record progress only in the task plan; emit visible chat text ONLY when all tasks are done (final summary) or on a real blocker ([WORK_BLOCKED]); never emit placeholder text like 'blank'.";
+const INSTRUCTIONS_CONTINUATION: &str = "\n\n[Persistent mode] Continue silently from the last verified step; wait inside this turn for running builds/tests/subagents; emit chat text ONLY on final verified summary or [WORK_BLOCKED].";
 
 pub(super) struct Progress {
     run: AgentId,
@@ -416,9 +416,9 @@ impl AgentCockpitApp {
         let model = self.thread_model(id);
         let effort = routing::thread_effort(th);
         let prompt_text = if delay_secs > 0 {
-            "Continue silently from the last verified step. Wait for any running builds, tests, or subagents inside this turn (e.g., delegate_status with wait_secs) instead of ending early. Record progress only in the task plan; emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]; never emit placeholder text like 'blank'."
+            "Continue from the last verified step and finish pending tasks (wait for active builds/tests/subagents inside this turn)."
         } else {
-            "Continue silently from the last verified step. Finish pending work within scope, verify results and update the task plan. Emit chat text only when all tasks are done (final summary) or on [WORK_BLOCKED]; never emit placeholder text like 'blank'."
+            "Continue from the last verified step, finish remaining work within scope, verify results and update the task plan."
         };
         let th = self.threads.iter_mut().find(|t| t.id == id).unwrap();
         if delay_secs > 0 {

@@ -72,7 +72,7 @@ pub(super) fn should_auto_isolate_worktree(
     };
     let root_norm = root.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     active_sessions.iter().any(|s| {
-        if s.status != "running" {
+        if !matches!(s.status.as_str(), "Trabajando" | "running") {
             return false;
         }
         if parent_run_id.is_some_and(|p| s.run_id == p) {

@@ -37,30 +37,61 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
         crate::resource_guard::prune_old_jobs(20, 86_400)
     };
 
-    // 5. Limpieza automática de imágenes de chat > 48h (protegiendo siempre las marcadas como ★ Favoritas
-    //    y las que están en prompts en cola pendientes de envío).
-    report.pruned_expired_images = prune_expired_chat_images_in(
+    // 5. Limpieza automática de imágenes de chat > 48h y adjuntos huérfanos reutilizando una sola
+    //    carga del workspace (evita deserializar todos los hilos dos veces a T+15s).
+    let attach_dir = dir.join("attachments");
+    let workspace_once = attach_dir
+        .is_dir()
+        .then(|| load_workspace_state_in(&dir))
+        .flatten();
+    report.pruned_expired_images = prune_expired_chat_images_with_state(
         &dir,
         crate::attachments::DEFAULT_IMAGE_RETENTION_SECS,
+        workspace_once.as_ref(),
     );
 
     // 5b. Adjuntos no-imagen o huérfanos en staging sin referencia (> 7d con disco bajo, > 14d normal).
     let attach_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
-    report.pruned_attachments = prune_unreferenced_attachments(&dir, attach_max_age);
+    report.pruned_attachments =
+        prune_unreferenced_attachments_with_state(&dir, attach_max_age, workspace_once.as_ref());
 
-    // 6. Recortar `self-update.log` y `crash.log` a 128 KB si superan 256 KB.
+    // 6. Recortar `self-update.log`, `crash.log`, `console-catcher.log` y `usage_events.jsonl`.
     if cap_log_file(&dir.join("self-update.log"), 256 * 1024, 128 * 1024) {
         report.truncated_logs += 1;
     }
     if cap_log_file(&dir.join("crash.log"), 256 * 1024, 128 * 1024) {
         report.truncated_logs += 1;
     }
+    if cap_log_file(&dir.join("console-catcher.log"), 256 * 1024, 128 * 1024) {
+        report.truncated_logs += 1;
+    }
+    if cap_jsonl_lines(&dir.join("usage_events.jsonl"), 2 * 1024 * 1024, 3_000) {
+        report.truncated_logs += 1;
+    }
 
-    // 7. Purgar papelera de sesiones, snapshots de compactación antiguos e índices corruptos.
+    // 7. Purgar papelera de sesiones, snapshots de compactación antiguos, updates viejos,
+    //    delegados antiguos, historial local sobredimensionado e índices corruptos.
     let trash_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     let compact_max_age = if low_disk { 3 * 86_400 } else { 7 * 86_400 };
     let _ = prune_old_files_by_age(&dir.join("compaction-snapshots"), compact_max_age);
     let _ = prune_old_files_by_age(&sessions_trash_dir_in(&dir), trash_max_age);
+    let _ = prune_old_files_by_age(&dir.join("updates"), 86_400);
+    let _ = prune_old_files_keeping_newest(&dir.join("bg_delegates"), 7 * 86_400, 64);
+    let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 128 * 1024 * 1024, 30 * 86_400);
+    // Retirar `workspace_state.json` heredado (>7d) si SQLite WAL e índice JSON ya existen.
+    let legacy_json = dir.join("workspace_state.json");
+    if legacy_json.is_file()
+        && super::sqlite_store::workspace_db_path_in(&dir).is_file()
+        && dir.join("workspace_index.json").is_file()
+        && let Some(cutoff) =
+            std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(7 * 86_400))
+        && std::fs::metadata(&legacy_json)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < cutoff)
+    {
+        let _ = std::fs::remove_file(&legacy_json);
+    }
     let bdir = backups_dir_in(&dir);
     prune_old_index_backups(&bdir, 15);
     let _ = prune_old_corrupt_backups(&bdir, trash_max_age);
@@ -203,6 +234,15 @@ fn draft_attachment_names(app_dir: &Path) -> Option<std::collections::HashSet<St
 /// Protege siempre: (1) imágenes marcadas como favoritas (`favorite_images.json`) y
 /// (2) imágenes adjuntas en prompts en cola todavía no enviados.
 pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize {
+    let state = load_workspace_state_in(app_dir);
+    prune_expired_chat_images_with_state(app_dir, max_age_secs, state.as_ref())
+}
+
+fn prune_expired_chat_images_with_state(
+    app_dir: &Path,
+    max_age_secs: u64,
+    state: Option<&super::types::SavedWorkspaceState>,
+) -> usize {
     let attach_dir = app_dir.join("attachments");
     let Ok(entries) = std::fs::read_dir(&attach_dir) else {
         return 0;
@@ -214,7 +254,7 @@ pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize 
     };
     let favorites = crate::attachments::load_favorite_images_in(app_dir);
     let Some(mut queued) = draft_attachment_names(app_dir) else { return 0; };
-    if let Some(state) = load_workspace_state_in(app_dir) {
+    if let Some(state) = state {
         for thread in &state.threads {
             for q in &thread.queued_prompts {
                 for a in &q.attachments {
@@ -253,7 +293,17 @@ pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize 
     removed
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
+    let state = load_workspace_state_in(app_dir);
+    prune_unreferenced_attachments_with_state(app_dir, max_age_secs, state.as_ref())
+}
+
+fn prune_unreferenced_attachments_with_state(
+    app_dir: &Path,
+    max_age_secs: u64,
+    state: Option<&super::types::SavedWorkspaceState>,
+) -> usize {
     let attach_dir = app_dir.join("attachments");
     let Ok(entries) = std::fs::read_dir(&attach_dir) else {
         return 0;
@@ -264,7 +314,7 @@ fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
         return 0;
     };
     let Some(mut referenced) = draft_attachment_names(app_dir) else { return 0; };
-    if let Some(state) = load_workspace_state_in(app_dir) {
+    if let Some(state) = state {
         for thread in &state.threads {
             for turn in &thread.turns {
                 for a in &turn.attachments {
@@ -319,6 +369,112 @@ pub(super) fn cap_log_file(path: &Path, max_bytes: u64, keep_tail_bytes: usize) 
     };
     let start = bytes.len().saturating_sub(keep_tail_bytes);
     atomic_write_bytes(path, &bytes[start..]).is_ok()
+}
+
+fn cap_jsonl_lines(path: &Path, max_bytes: u64, keep_lines: usize) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() <= max_bytes {
+        return false;
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() <= keep_lines {
+        return false;
+    }
+    let start = lines.len().saturating_sub(keep_lines);
+    let mut out = String::new();
+    for line in &lines[start..] {
+        out.push_str(line);
+        out.push('\n');
+    }
+    atomic_write_bytes(path, out.as_bytes()).is_ok()
+}
+
+fn prune_old_files_keeping_newest(dir: &Path, max_age_secs: u64, keep_newest: usize) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(max_age_secs));
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    for entry in rd.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file() {
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            files.push((mtime, entry.path()));
+        }
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut removed = 0usize;
+    for (idx, (mtime, path)) in files.into_iter().enumerate() {
+        if idx >= keep_newest && cutoff.is_none_or(|c| mtime < c) && std::fs::remove_file(path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn prune_dir_size_cap(dir: &Path, max_bytes: u64, max_age_secs: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(max_age_secs));
+    let mut buckets: Vec<(std::time::SystemTime, u64, std::path::PathBuf, bool)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        let (mtime, size) = if is_dir {
+            let mut sum = 0u64;
+            let mut newest = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            if let Ok(sub) = std::fs::read_dir(&path) {
+                for f in sub.flatten() {
+                    if let Ok(fm) = f.metadata() {
+                        sum = sum.saturating_add(fm.len());
+                        if let Ok(t) = fm.modified()
+                            && t > newest
+                        {
+                            newest = t;
+                        }
+                    }
+                }
+            }
+            (newest, sum)
+        } else {
+            (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len())
+        };
+        total_bytes = total_bytes.saturating_add(size);
+        buckets.push((mtime, size, path, is_dir));
+    }
+    buckets.sort_by(|a, b| a.0.cmp(&b.0)); // oldest first
+    let mut removed = 0usize;
+    for (mtime, size, path, is_dir) in buckets {
+        let too_old = cutoff.is_some_and(|c| mtime < c);
+        if !too_old && total_bytes <= max_bytes {
+            break;
+        }
+        let ok = if is_dir {
+            std::fs::remove_dir_all(&path).is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        if ok {
+            total_bytes = total_bytes.saturating_sub(size);
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]

@@ -172,6 +172,55 @@ final class MobileStateTests: XCTestCase {
         XCTAssertEqual(voice.resolvedApiKey(), "AIza-fixture-local")
     }
 
+    func testBilingualComposerPredictorAndCachedReplyChoices() {
+        XCTAssertEqual(
+            ComposerPredictor.detectLanguage(draft: "please fix the build", lastAssistantText: nil, uiLanguage: .es),
+            .en
+        )
+        XCTAssertEqual(
+            ComposerPredictor.detectLanguage(draft: "revisa los cambios", lastAssistantText: nil, uiLanguage: .en),
+            .es
+        )
+        let enHits = ComposerPredictor.suggest(
+            draft: "fix ",
+            lastAssistantText: nil,
+            lastTurnHasError: false,
+            recentFiles: [],
+            recentUserPrompts: [],
+            isRunning: false,
+            hasReplyChoices: false,
+            uiLanguage: .es
+        )
+        XCTAssertTrue(enHits.contains(where: { $0.replacement.contains("tests") }))
+
+        let esHits = ComposerPredictor.suggest(
+            draft: "revi",
+            lastAssistantText: nil,
+            lastTurnHasError: false,
+            recentFiles: [],
+            recentUserPrompts: [],
+            isRunning: false,
+            hasReplyChoices: false,
+            uiLanguage: .en
+        )
+        XCTAssertTrue(esHits.contains(where: { $0.replacement.contains("cambios") }))
+
+        let trivial = ComposerPredictor.suggest(
+            draft: "",
+            lastAssistantText: "OK",
+            lastTurnHasError: false,
+            recentFiles: [],
+            recentUserPrompts: [],
+            isRunning: false,
+            hasReplyChoices: false,
+            uiLanguage: .en
+        )
+        XCTAssertTrue(trivial.isEmpty)
+
+        let rc = ReplyChoices.cached("Que quieres hacer?\n1. Probar\n2. Subir")
+        XCTAssertEqual(rc?.labels.count, 2)
+    }
+
     private func requireTestHost() throws {
         #if targetEnvironment(simulator)
         try XCTSkipUnless(Bundle.main.bundleIdentifier == "com.cockpit.qa.client")

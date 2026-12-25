@@ -341,7 +341,9 @@ impl AgentCockpitApp {
             PersonalAssistant(u64),
             SearchChats,
             ForkLatest,
+            OpenQuotas,
             OpenUsage,
+            OpenColab,
             OpenBenchmarks,
             OpenBlindCompare,
             OpenModels,
@@ -393,9 +395,19 @@ impl AgentCockpitApp {
                 PaletteCmd::OpenComputerControl,
             ),
             (
-                crate::i18n::t("Usage & real limits (4 engines)", "Usos y límites reales (4 motores)"),
-                crate::i18n::t("View 5h/7d quotas and consumption per engine", "Ver cuotas 5h/7d y consumo por motor"),
+                crate::i18n::t("Live Quotas (4 engines)", "Cuotas en vivo (4 motores)"),
+                crate::i18n::t("View real-time 5h/7d limits per connected provider", "Ver límites 5h/7d en tiempo real por proveedor"),
+                PaletteCmd::OpenQuotas,
+            ),
+            (
+                crate::i18n::t("Usage & statistics", "Uso y estadísticas"),
+                crate::i18n::t("View session breakdown, savings, trends, and benchmarks", "Ver desglose de sesión, ahorro, tendencias y benchmarks"),
                 PaletteCmd::OpenUsage,
+            ),
+            (
+                crate::i18n::t("Google Colab GPU", "Google Colab GPU"),
+                crate::i18n::t("Open dedicated Colab GPU runtime, sessions, and model controls", "Abrir panel dedicado de Google Colab GPU, sesiones y modelos"),
+                PaletteCmd::OpenColab,
             ),
             (
                 crate::i18n::t("Benchmarks & real comparison", "Benchmarks y comparativa real"),
@@ -499,7 +511,21 @@ impl AgentCockpitApp {
                                     this.fork_thread_at_turn(last_id, window, cx);
                                 }
                             }
-                            PaletteCmd::OpenUsage => this.active_modal = Some(ActiveModal::Usage),
+                            PaletteCmd::OpenQuotas => {
+                                this.modal_standalone = true;
+                                this.active_modal = Some(ActiveModal::Quotas);
+                                this.refresh_all_accounts_telemetry(cx);
+                            }
+                            PaletteCmd::OpenUsage => {
+                                this.modal_standalone = false;
+                                this.active_modal = Some(ActiveModal::Usage);
+                                this.refresh_all_accounts_telemetry(cx);
+                            }
+                            PaletteCmd::OpenColab => {
+                                this.modal_standalone = true;
+                                this.active_modal = Some(ActiveModal::Colab);
+                                this.refresh_colab_status_async(cx);
+                            }
                             PaletteCmd::OpenBenchmarks => this.active_modal = Some(ActiveModal::Benchmarks),
                             PaletteCmd::OpenBlindCompare => this.open_blind_compare_modal("", window, cx),
                             PaletteCmd::OpenModels => this.active_modal = Some(ActiveModal::Models),

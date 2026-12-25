@@ -369,7 +369,7 @@ impl AgentCockpitApp {
 
         cockpit_button::keyboard_button(
             div().id("sidebar-footer-quota-rings"),
-            crate::i18n::t("Quota & Usage", "Cuota y usos").to_string(),
+            crate::i18n::t("Live Quotas", "Cuotas en vivo").to_string(),
         )
         .flex_shrink_0()
         .size(ui_px(26.))
@@ -383,14 +383,13 @@ impl AgentCockpitApp {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
-            if this.active_modal == Some(ActiveModal::Usage) {
+            if this.active_modal == Some(ActiveModal::Quotas) {
                 this.active_modal = None;
                 this.modal_standalone = false;
             } else {
                 this.modal_standalone = true;
-                this.active_modal = Some(ActiveModal::Usage);
+                this.active_modal = Some(ActiveModal::Quotas);
                 this.refresh_all_accounts_telemetry(cx);
-                this.refresh_colab_status_async(cx);
             }
             cx.notify();
         }))

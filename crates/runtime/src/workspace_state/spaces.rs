@@ -18,6 +18,7 @@ pub struct Spaces {
 pub enum SpaceMode {
     SimpleChat,
     Work,
+    Creative,
     #[default]
     Programming,
 }
@@ -25,6 +26,10 @@ pub enum SpaceMode {
 impl SpaceMode {
     pub fn is_simple(self) -> bool {
         matches!(self, Self::SimpleChat)
+    }
+
+    pub fn is_creative(self) -> bool {
+        matches!(self, Self::Creative)
     }
 
     pub fn is_programming(self) -> bool {
@@ -47,6 +52,15 @@ impl SpaceMode {
                 permissions_and_skills: true,
                 tool_activity_and_subagents: true,
                 analyzed_and_diffs: true,
+                raw_console_and_tech_errors: false,
+                dev_panels_and_bugs: false,
+                timeline_and_projects: true,
+            },
+            Self::Creative => ResolvedSpaceDisplay {
+                advanced_model_picker: true,
+                permissions_and_skills: true,
+                tool_activity_and_subagents: true,
+                analyzed_and_diffs: false,
                 raw_console_and_tech_errors: false,
                 dev_panels_and_bugs: false,
                 timeline_and_projects: true,
@@ -544,5 +558,42 @@ mod tests {
         prefs.reset();
         assert!(!prefs.has_overrides());
         assert_eq!(prefs.resolve(SpaceMode::Work), work);
+    }
+
+    #[test]
+    fn creative_space_mode_round_trip_and_default_display() {
+        assert!(SpaceMode::Creative.is_creative());
+        assert!(!SpaceMode::Creative.is_simple());
+        assert!(!SpaceMode::Creative.is_programming());
+        assert!(!SpaceMode::Work.is_creative());
+
+        let creative = SpaceMode::Creative.default_display();
+        assert!(creative.advanced_model_picker);
+        assert!(creative.permissions_and_skills);
+        assert!(creative.tool_activity_and_subagents);
+        assert!(!creative.analyzed_and_diffs);
+        assert!(!creative.raw_console_and_tech_errors);
+        assert!(!creative.dev_panels_and_bugs);
+        assert!(creative.timeline_and_projects);
+
+        let json = serde_json::to_string(&SpaceMode::Creative).unwrap();
+        assert_eq!(json, "\"creative\"");
+        assert_eq!(
+            serde_json::from_str::<SpaceMode>(&json).unwrap(),
+            SpaceMode::Creative
+        );
+
+        let mut spaces = Spaces::default().restore();
+        let id = spaces.create_with_mode(
+            "Creative".into(),
+            ":creative".into(),
+            SpaceMode::Creative,
+            Some(orchestrator_core::PermissionProfile::AcceptEdits),
+        );
+        spaces.active = id;
+        let saved = serde_json::to_string(&spaces).unwrap();
+        let restored = serde_json::from_str::<Spaces>(&saved).unwrap().restore();
+        assert_eq!(restored.current().mode, SpaceMode::Creative);
+        assert_eq!(restored.current().resolved_display(), creative);
     }
 }

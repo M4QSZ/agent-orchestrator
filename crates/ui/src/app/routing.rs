@@ -270,7 +270,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn thread_model(&self, id: ThreadId) -> ActiveModel {
-        let list = self.available_models();
+        let list = self.available_models_cached();
         if let Some(thread) = self.threads.iter().find(|th| th.id == id) {
             if let Some(pin) = &thread.model_selection {
                 return pinned_model(&list, pin);
@@ -286,7 +286,8 @@ impl AgentCockpitApp {
         if let Some(tid) = self.active_thread {
             return self.thread_model(tid);
         }
-        pinned_model(&self.available_models(), &self.new_chat_selection())
+        let list = self.available_models_cached();
+        pinned_model(&list, &self.new_chat_selection())
     }
 
     pub(in crate::app) fn automatic_model(&self) -> bool {

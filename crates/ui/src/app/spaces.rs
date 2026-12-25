@@ -33,7 +33,7 @@ const SPACE_ICONS: &[SpaceIconDef] = &[
 const QUICK_SPACE_TEMPLATES: &[(&str, &str, &str, SpaceMode)] = &[
     ("study", "Study", "Estudio", SpaceMode::Work),
     ("personal", "Personal", "Personal", SpaceMode::SimpleChat),
-    ("creative", "Creative", "Creativo", SpaceMode::Work),
+    ("creative", "Creative", "Creativo", SpaceMode::Creative),
     ("research", "Research", "Investigación", SpaceMode::Work),
     ("finance", "Finance", "Finanzas", SpaceMode::Work),
 ];
@@ -69,6 +69,12 @@ pub(super) fn space_display_name(
         {
             crate::i18n::tr(lang, "Work", "Trabajo").to_owned()
         }
+        SpaceMode::Creative
+            if trimmed.eq_ignore_ascii_case("Creative")
+                || trimmed.eq_ignore_ascii_case("Creativo") =>
+        {
+            crate::i18n::tr(lang, "Creative", "Creativo").to_owned()
+        }
         SpaceMode::Programming
             if trimmed.eq_ignore_ascii_case("Code")
                 || trimmed.eq_ignore_ascii_case("Código")
@@ -84,6 +90,7 @@ fn default_icon_key_for_mode(mode: SpaceMode) -> &'static str {
     match mode {
         SpaceMode::SimpleChat => "personal",
         SpaceMode::Work => "work",
+        SpaceMode::Creative => "creative",
         SpaceMode::Programming => "code",
     }
 }
@@ -273,9 +280,46 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn open_spaces_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_space_fields(window, cx);
+        self.spaces_modal_tab = SpacesModalTab::Modes;
         self.modal_standalone = false;
         self.active_modal = Some(ActiveModal::Spaces);
         cx.notify();
+    }
+
+    pub(super) fn activate_or_create_space_mode(
+        &mut self,
+        mode: SpaceMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_id = if let Some(id) = self.spaces.items.iter().find(|s| s.mode == mode).map(|s| s.id) {
+            id
+        } else {
+            let (name, icon, default_perm) = match mode {
+                SpaceMode::SimpleChat => (
+                    "Chat",
+                    ":personal",
+                    Some(orchestrator_core::PermissionProfile::SafeReadOnly),
+                ),
+                SpaceMode::Work => (
+                    "Work",
+                    ":work",
+                    Some(orchestrator_core::PermissionProfile::AcceptEdits),
+                ),
+                SpaceMode::Creative => (
+                    "Creative",
+                    ":creative",
+                    Some(orchestrator_core::PermissionProfile::AcceptEdits),
+                ),
+                SpaceMode::Programming => ("Code", ":code", None),
+            };
+            self.spaces
+                .create_with_mode(name.into(), icon.into(), mode, default_perm)
+        };
+        if target_id != self.spaces.active {
+            self.change_space_internal(target_id, false, true, window, cx);
+        }
+        self.set_simple_mode(mode.is_simple(), cx);
     }
 
     fn save_space_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -484,8 +528,8 @@ impl AgentCockpitApp {
             "Cockpit · {current_label}\n{}",
             crate::i18n::tr(
                 lang,
-                "Switch between Chat, Work, Code, or add a space",
-                "Cambiar entre Chat, Trabajo, Código o agregar un espacio",
+                "Switch between Chat, Work, Creative, Code, or add a space",
+                "Cambiar entre Chat, Trabajo, Creativo, Código o agregar un espacio",
             ),
         );
 
@@ -577,6 +621,11 @@ impl AgentCockpitApp {
                         lang,
                         "Projects, docs & daily work",
                         "Proyectos, documentos y tareas",
+                    ),
+                    SpaceMode::Creative => crate::i18n::tr(
+                        lang,
+                        "Design, 3D, media & visual studio",
+                        "Diseño, 3D, media y estudio creativo",
                     ),
                     SpaceMode::Programming => crate::i18n::tr(
                         lang,
@@ -798,6 +847,7 @@ impl AgentCockpitApp {
             match m {
                 SpaceMode::SimpleChat => crate::i18n::tr(lang, "Chat", "Chat"),
                 SpaceMode::Work => crate::i18n::tr(lang, "Work", "Trabajo"),
+                SpaceMode::Creative => crate::i18n::tr(lang, "Creative", "Creativo"),
                 SpaceMode::Programming => crate::i18n::tr(lang, "Code", "Código"),
             }
         };
@@ -812,6 +862,11 @@ impl AgentCockpitApp {
                     lang,
                     "Focused workspace for projects, documents, and daily workflows.",
                     "Entorno enfocado en proyectos, documentos y tareas diarias.",
+                ),
+                SpaceMode::Creative => crate::i18n::tr(
+                    lang,
+                    "Visual studio for Canva, Blender 3D, Roblox, and media without code clutter.",
+                    "Estudio visual para Canva, Blender 3D, Roblox y media sin ruido de código.",
                 ),
                 SpaceMode::Programming => crate::i18n::tr(
                     lang,
@@ -923,55 +978,148 @@ impl AgentCockpitApp {
         let active_display = current.resolved_display();
         let has_display_overrides = active_display_prefs.has_overrides();
         let can_delete_active = active != 0;
-        let mode_picker = h_flex().gap_1p5().children(
-            [
-                (SpaceMode::SimpleChat, crate::i18n::tr(lang, "Chat", "Chat")),
-                (SpaceMode::Work, crate::i18n::tr(lang, "Work", "Trabajo")),
-                (SpaceMode::Programming, crate::i18n::tr(lang, "Code", "Código")),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (m, lbl))| {
-                let picked = active_mode == m;
+        let active_tab = self.spaces_modal_tab;
+
+        let tab_bar = h_flex()
+            .w_full()
+            .p_1()
+            .gap_1()
+            .rounded_full()
+            .bg(card_bg)
+            .border_1()
+            .border_color(card_border)
+            .children(SpacesModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
+                let selected = active_tab == tab;
                 h_flex()
-                    .id(("space-mode-choice", ix))
+                    .id(("spaces-modal-tab", ix))
                     .flex_1()
-                    .h(ui_px(30.))
-                    .px_2p5()
+                    .h(ui_px(28.))
+                    .px_3()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(if picked {
+                    .cursor_pointer()
+                    .bg(if selected {
                         gpui::Background::from(primary.opacity(0.16))
                     } else {
-                        gpui::Background::from(hover)
+                        gpui::Background::from(rgba(0x00000000))
                     })
                     .border_1()
-                    .border_color(if picked { primary } else { muted.opacity(0.18) })
-                    .text_size(ui_px(11.5))
-                    .font_weight(if picked {
+                    .border_color(if selected {
+                        primary.opacity(0.45)
+                    } else {
+                        primary.opacity(0.0)
+                    })
+                    .text_xs()
+                    .font_weight(if selected {
                         gpui::FontWeight::SEMIBOLD
                     } else {
                         gpui::FontWeight::MEDIUM
                     })
-                    .text_color(if picked { primary } else { muted })
-                    .cursor_pointer()
-                    .hover(move |s| s.border_color(primary).text_color(fg))
-                    .child(lbl)
+                    .text_color(if selected { primary } else { muted })
+                    .hover(move |s| s.text_color(fg))
+                    .child(tab.label(lang))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.spaces.current_mut().mode = m;
-                        this.simple_mode = m.is_simple();
-                        if !m.is_programming() {
-                            this.model_picker_options = false;
-                        }
-                        if m.is_simple() && this.active_thread.is_none() {
-                            this.working_dir = this.space_chat_dir();
-                        }
-                        this.save_workspace_snapshot();
+                        this.spaces_modal_tab = tab;
                         cx.notify();
                     }))
-            }),
-        );
+            }));
+
+        let mode_card = |ix: usize,
+                         m: SpaceMode,
+                         svg: &'static [u8],
+                         cx: &mut Context<Self>| {
+            let picked = active_mode == m;
+            let lbl = mode_label(m);
+            let desc = mode_desc(m);
+            v_flex()
+                .id(("space-mode-choice", ix))
+                .flex_1()
+                .min_w_0()
+                .p_2p5()
+                .gap_1()
+                .rounded(crate::theme::radius::control())
+                .bg(if picked {
+                    gpui::Background::from(primary.opacity(0.14))
+                } else {
+                    gpui::Background::from(hover)
+                })
+                .border_1()
+                .border_color(if picked { primary } else { muted.opacity(0.18) })
+                .cursor_pointer()
+                .hover(move |s| s.border_color(primary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.spaces.current_mut().mode = m;
+                    this.simple_mode = m.is_simple();
+                    if !m.is_programming() {
+                        this.model_picker_options = false;
+                    }
+                    if m.is_simple() && this.active_thread.is_none() {
+                        this.working_dir = this.space_chat_dir();
+                    }
+                    this.save_workspace_snapshot();
+                    cx.notify();
+                }))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Icon::empty()
+                                        .data(svg)
+                                        .size(ui_px(14.))
+                                        .text_color(if picked { primary } else { muted }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if picked {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::MEDIUM
+                                        })
+                                        .text_color(if picked { primary } else { fg })
+                                        .child(lbl),
+                                ),
+                        )
+                        .when(picked, |r| {
+                            r.child(
+                                Icon::new(LucideIconName::Check)
+                                    .size(ui_px(12.))
+                                    .text_color(primary),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(10.5))
+                        .text_color(muted)
+                        .whitespace_normal()
+                        .child(desc),
+                )
+        };
+        let mode_picker = v_flex()
+            .w_full()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(mode_card(0, SpaceMode::SimpleChat, SPACE_PERSONAL_DUOTONE_SVG, cx))
+                    .child(mode_card(1, SpaceMode::Work, SPACE_WORK_DUOTONE_SVG, cx)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(mode_card(2, SpaceMode::Creative, SPACE_CREATIVE_DUOTONE_SVG, cx))
+                    .child(mode_card(3, SpaceMode::Programming, SPACE_CODE_DUOTONE_SVG, cx)),
+            );
 
         let perm_picker = h_flex().gap_1p5().children(
             [
@@ -1027,44 +1175,92 @@ impl AgentCockpitApp {
         );
 
         let item_count = items.len();
+        let active_mode_lbl = mode_label(active_mode);
         v_flex()
             .w_full()
-            .gap_4()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .whitespace_normal()
-                    .child(crate::i18n::tr(
-                        lang,
-                        "Starts with 3 spaces (Chat, Work, Code). Add more anytime, reorder them, and configure each space's mode, permissions, icon, and rules.",
-                        "Incluye 3 espacios base (Chat, Trabajo, Código). Puedes agregar más cuando quieras, ordenarlos y configurar modo, permisos, icono y reglas.",
-                    )),
-            )
-            // Card 1: Sidebar slider items (visibility, order, switch, create)
-            .child(
-                v_flex()
+            .gap_3p5()
+            .child(tab_bar)
+            .child(match active_tab {
+                SpacesModalTab::Modes => v_flex()
                     .w_full()
-                    .p_3()
-                    .gap_2p5()
-                    .rounded(crate::theme::radius::surface())
-                    .bg(card_bg)
-                    .border_1()
-                    .border_color(card_border)
+                    .gap_3p5()
                     .child(
-                        h_flex()
+                        v_flex()
                             .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
+                            .p_3()
+                            .gap_2p5()
+                            .rounded(crate::theme::radius::surface())
+                            .bg(card_bg)
+                            .border_1()
+                            .border_color(card_border)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(menu_section_header(
+                                        &format!(
+                                            "{}: {current_name}",
+                                            crate::i18n::tr(lang, "ACTIVE SPACE", "ESPACIO ACTIVO")
+                                        ),
+                                        muted,
+                                    ))
+                                    .child(
+                                        Button::new("spaces-go-edit")
+                                            .xsmall()
+                                            .ghost()
+                                            .rounded_full()
+                                            .label(crate::i18n::tr(
+                                                lang,
+                                                "Edit details…",
+                                                "Editar detalles…",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.spaces_modal_tab = SpacesModalTab::Edit;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                            .child(menu_section_header(
+                                crate::i18n::tr(lang, "Interface mode", "Modo de interfaz"),
+                                muted,
+                            ))
+                            .child(mode_picker)
                             .child(menu_section_header(
                                 crate::i18n::tr(
                                     lang,
-                                    "SIDEBAR SLIDER & SPACES",
-                                    "SELECTOR LATERAL Y ESPACIOS",
+                                    "Default permissions",
+                                    "Permisos por defecto",
                                 ),
                                 muted,
                             ))
+                            .child(perm_picker),
+                    )
+                    // Sidebar slider items (visibility, order, switch, create)
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .p_3()
+                            .gap_2p5()
+                            .rounded(crate::theme::radius::surface())
+                            .bg(card_bg)
+                            .border_1()
+                            .border_color(card_border)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(menu_section_header(
+                                        crate::i18n::tr(
+                                            lang,
+                                            "SIDEBAR SLIDER & SPACES",
+                                            "SELECTOR LATERAL Y ESPACIOS",
+                                        ),
+                                        muted,
+                                    ))
                             .child(
                                 Button::new("add-space")
                                     .small()
@@ -1379,16 +1575,15 @@ impl AgentCockpitApp {
                                                     tpl_mode,
                                                     None,
                                                 );
-                                                this.change_space_internal(id, false, true, w, cx);
-                                            }))
-                                    },
-                                )),
-                        )
-                    }),
+                                        this.change_space_internal(id, false, true, w, cx);
+                                    }))
+                            },
+                        )),
+                )
+            }),
             )
-            // Card 2: Current space configuration
-            .child(
-                v_flex()
+            .into_any_element(),
+                SpacesModalTab::Edit => v_flex()
                     .w_full()
                     .p_3()
                     .gap_2p5()
@@ -1396,30 +1591,65 @@ impl AgentCockpitApp {
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
-                    .child(menu_section_header(
-                        &format!(
-                            "{}: {current_name}",
-                            crate::i18n::tr(lang, "ACTIVE SPACE", "ESPACIO ACTIVO")
-                        ),
-                        muted,
-                    ))
-                    .child(menu_section_header(
-                        crate::i18n::tr(lang, "Interface mode", "Modo de interfaz"),
-                        muted,
-                    ))
-                    .child(mode_picker)
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .whitespace_normal()
-                            .child(mode_desc(active_mode)),
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(menu_section_header(
+                                &format!(
+                                    "{}: {current_name}",
+                                    crate::i18n::tr(lang, "ACTIVE SPACE", "ESPACIO ACTIVO")
+                                ),
+                                muted,
+                            ))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(ui_px(1.5))
+                                    .rounded_full()
+                                    .bg(gpui::Background::from(primary.opacity(0.14)))
+                                    .border_1()
+                                    .border_color(primary.opacity(0.35))
+                                    .text_size(ui_px(10.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(primary)
+                                    .child(active_mode_lbl),
+                            ),
                     )
                     .child(menu_section_header(
-                        crate::i18n::tr(lang, "Default permissions", "Permisos por defecto"),
+                        crate::i18n::tr(lang, "Icon & name", "Icono y nombre"),
                         muted,
                     ))
-                    .child(perm_picker)
+                    .child(space_picker)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().w(ui_px(96.)).child(Input::new(&icon_field).small()))
+                            .child(div().flex_1().child(Input::new(&name_field).small())),
+                    )
+                    .when(!general && movable, |v| {
+                        v.child(menu_section_header(
+                            crate::i18n::tr(
+                                lang,
+                                "Project icon · click again to reset",
+                                "Icono del proyecto · repite para quitar",
+                            ),
+                            muted,
+                        ))
+                        .child(project_picker)
+                    })
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "Space rules", "Reglas del espacio"),
+                        muted,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(ui_px(90.))
+                            .child(Textarea::new(&rules_field).w_full().h_full()),
+                    )
                     .child(
                         h_flex()
                             .w_full()
@@ -1606,38 +1836,6 @@ impl AgentCockpitApp {
                             }),
                         ),
                     )
-                    .child(menu_section_header(
-                        crate::i18n::tr(lang, "Icon & name", "Icono y nombre"),
-                        muted,
-                    ))
-                    .child(space_picker)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().w(ui_px(96.)).child(Input::new(&icon_field).small()))
-                            .child(div().flex_1().child(Input::new(&name_field).small())),
-                    )
-                    .when(!general && movable, |v| {
-                        v.child(menu_section_header(
-                            crate::i18n::tr(
-                                lang,
-                                "Project icon · click again to reset",
-                                "Icono del proyecto · repite para quitar",
-                            ),
-                            muted,
-                        ))
-                        .child(project_picker)
-                    })
-                    .child(menu_section_header(
-                        crate::i18n::tr(lang, "Space rules", "Reglas del espacio"),
-                        muted,
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(ui_px(90.))
-                            .child(Textarea::new(&rules_field).w_full().h_full()),
-                    )
                     .child(
                         div()
                             .text_xs()
@@ -1689,7 +1887,8 @@ impl AgentCockpitApp {
                                         this.save_space_fields(w, cx);
                                     })),
                             ),
-                    ),
-            )
+                    )
+                    .into_any_element(),
+            })
     }
 }

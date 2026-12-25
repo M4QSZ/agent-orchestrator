@@ -9,13 +9,15 @@ pub(super) enum ChatContextAction {
     Mention,
     Skills,
     Rules,
+    Colab,
 }
 
-pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 4] = [
+pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 5] = [
     ChatContextAction::Attach,
     ChatContextAction::Mention,
     ChatContextAction::Skills,
     ChatContextAction::Rules,
+    ChatContextAction::Colab,
 ];
 
 fn chat_context_action_spec(
@@ -32,6 +34,10 @@ fn chat_context_action_spec(
         ChatContextAction::Rules => (
             Some(LucideIconName::Pin),
             crate::i18n::tr(lang, "Chat rules", "Reglas del chat"),
+        ),
+        ChatContextAction::Colab => (
+            None,
+            crate::i18n::tr(lang, "Google Colab GPU", "Google Colab GPU"),
         ),
     }
 }
@@ -66,9 +72,16 @@ impl AgentCockpitApp {
                 .children(CHAT_CONTEXT_ACTIONS.into_iter().enumerate().map(|(ix, action)| {
                     let (icon, label) = chat_context_action_spec(action, lang);
                     let owner = view.clone();
-                    let glyph = match icon {
-                        Some(icon) => Icon::new(icon).size(ui_px(15.)).text_color(muted).into_any_element(),
-                        None => div().text_color(muted).child("@").into_any_element(),
+                    let glyph = match (action, icon) {
+                        (ChatContextAction::Colab, _) => {
+                            colab_ui::colab_brand_icon(15., pop_cx.theme().is_dark())
+                                .into_any_element()
+                        }
+                        (_, Some(icon)) => Icon::new(icon)
+                            .size(ui_px(15.))
+                            .text_color(muted)
+                            .into_any_element(),
+                        (_, None) => div().text_color(muted).child("@").into_any_element(),
                     };
                     cockpit_button::keyboard_button(h_flex().id(("chat-action", ix)), label)
                         .w_full().px_2().h(ui_px(32.)).gap_2().items_center()
@@ -84,6 +97,11 @@ impl AgentCockpitApp {
                                     ChatContextAction::Mention => this.trigger_mention(window, cx),
                                     ChatContextAction::Rules => this.open_chat_rules_modal(true, window, cx),
                                     ChatContextAction::Skills => this.open_skill_picker(window, cx),
+                                    ChatContextAction::Colab => {
+                                        this.modal_standalone = true;
+                                        this.active_modal = Some(ActiveModal::Colab);
+                                        this.refresh_colab_status_async(cx);
+                                    }
                                 }
                                 cx.notify();
                             });
@@ -429,7 +447,7 @@ mod tests {
     use super::{CHAT_CONTEXT_ACTIONS, ChatContextAction, chat_context_action_spec};
 
     #[test]
-    fn chat_actions_popover_has_strictly_four_context_actions_without_compare() {
+    fn chat_actions_popover_has_strictly_five_context_actions_including_colab_without_compare() {
         assert_eq!(
             CHAT_CONTEXT_ACTIONS,
             [
@@ -437,6 +455,7 @@ mod tests {
                 ChatContextAction::Mention,
                 ChatContextAction::Skills,
                 ChatContextAction::Rules,
+                ChatContextAction::Colab,
             ]
         );
         for lang in [crate::i18n::UiLanguage::En, crate::i18n::UiLanguage::Es] {

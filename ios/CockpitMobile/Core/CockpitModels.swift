@@ -209,6 +209,32 @@ enum MessageBlock: Identifiable, Equatable {
 }
 
 enum PairingHelpers {
+    private static let remotePrefixRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\[(?:Android|iOS|Cockpit remoto) · [^\]]+\]\s*"#
+    )
+    private static let imageExtRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i).*\.(png|jpe?g|webp|gif|bmp)(\?.*)?$"#
+    )
+    private static let markdownImageRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"!\[[^\]]*\]\(([^)]+)\)"#
+    )
+    private static let markdownFileLinkRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\[([^\]]+)\]\((file://[^)]+)\)"#
+    )
+    private static let modelStripRegexes: [NSRegularExpression] = [
+        #"(?i):free$"#,
+        #"(?i)\s*\((?:low|medium|high|xhigh|max|free)\)$"#,
+        #"(?i)-(?:xhigh|high|medium|low|free)$"#,
+        #"(?i)^(?:gemini[\s-]*(?:\d+(?:\.\d+)?)?[\s-]*)"#,
+        #"(?i)^(?:claude[\s-]*)"#,
+        #"(?i)^(?:gpt[\s-]*(?:\d+(?:\.\d+)?)?[\s-]*)"#,
+        #"(?i)^(?:deepseek[\s-]*)"#,
+        #"(?i)^(?:nvidia[\s-]*|qwen[\s-]*|openai[\s-]*|anthropic[\s-]*|google[\s-]*)"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    private static let modelVersionDashRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(\d)-(\d)"#
+    )
+
     static func normalizeOtp(_ raw: String) -> String? {
         let digits = raw.filter { !$0.isWhitespace && $0 != "-" }
         guard digits.count == 8, digits.allSatisfy({ $0.isNumber }) else { return nil }
@@ -245,9 +271,11 @@ enum PairingHelpers {
 
     static func stripRemotePrefix(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"^\[(?:Android|iOS|Cockpit remoto) · [^\]]+\]\s*"#
-        if let range = trimmed.range(of: pattern, options: .regularExpression) {
-            return String(trimmed[range.upperBound...])
+        if let regex = remotePrefixRegex {
+            let ns = trimmed as NSString
+            if let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) {
+                return ns.substring(from: match.range.length)
+            }
         }
         return trimmed
     }
@@ -311,18 +339,18 @@ enum PairingHelpers {
     static func extractImagePaths(text: String, attachments: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
-        let imgExtPattern = #"(?i).*\.(png|jpe?g|webp|gif|bmp)(\?.*)?$"#
 
         func appendIfImage(_ raw: String) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty,
-                  trimmed.range(of: imgExtPattern, options: .regularExpression) != nil,
+            guard !trimmed.isEmpty, let extRe = imageExtRegex else { return }
+            let ns = trimmed as NSString
+            guard extRe.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) != nil,
                   seen.insert(trimmed).inserted else { return }
             result.append(trimmed)
         }
 
         attachments.forEach(appendIfImage)
-        if let regex = try? NSRegularExpression(pattern: #"!\[[^\]]*\]\(([^)]+)\)"#) {
+        if let regex = markdownImageRegex {
             let nsText = text as NSString
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
             for m in matches where m.numberOfRanges >= 2 {
@@ -337,25 +365,19 @@ enum PairingHelpers {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "" }
         if let last = s.split(separator: "/").last { s = String(last) }
-        let stripPatterns = [
-            #"(?i):free$"#,
-            #"(?i)\s*\((?:low|medium|high|xhigh|max|free)\)$"#,
-            #"(?i)-(?:xhigh|high|medium|low|free)$"#,
-            #"(?i)^(?:gemini[\s-]*(?:\d+(?:\.\d+)?)?[\s-]*)"#,
-            #"(?i)^(?:claude[\s-]*)"#,
-            #"(?i)^(?:gpt[\s-]*(?:\d+(?:\.\d+)?)?[\s-]*)"#,
-            #"(?i)^(?:deepseek[\s-]*)"#,
-            #"(?i)^(?:nvidia[\s-]*|qwen[\s-]*|openai[\s-]*|anthropic[\s-]*|google[\s-]*)"#,
-        ]
-        for pat in stripPatterns {
-            s = s.replacingOccurrences(of: pat, with: "", options: .regularExpression)
+        for re in modelStripRegexes {
+            let ns = s as NSString
+            s = re.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
         }
         s = s.trimmingCharacters(in: CharacterSet(charactersIn: "-_ "))
         if s.isEmpty {
             return String((raw.split(separator: "/").last.map(String.init) ?? raw).prefix(12))
         }
-        s = s.replacingOccurrences(of: #"(\d)-(\d)"#, with: "$1.$2", options: .regularExpression)
-            .replacingOccurrences(of: "-", with: " ")
+        if let verRe = modelVersionDashRegex {
+            let ns = s as NSString
+            s = verRe.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "$1.$2")
+        }
+        s = s.replacingOccurrences(of: "-", with: " ")
         let words = s.split(whereSeparator: { $0.isWhitespace }).map { part -> String in
             let w = String(part)
             guard let first = w.first, !first.isNumber else { return w }
@@ -366,7 +388,7 @@ enum PairingHelpers {
 
     /// Convierte enlaces `[archivo](file://...)` en chips de código en línea `` `archivo` ``.
     static func cleanMarkdownLinks(_ raw: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\((file://[^)]+)\)"#) else {
+        guard raw.contains("file://"), let regex = markdownFileLinkRegex else {
             return raw
         }
         let range = NSRange(location: 0, length: (raw as NSString).length)

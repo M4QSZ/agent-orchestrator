@@ -47,7 +47,7 @@ impl AgentCockpitApp {
         let kind = model.kind;
         let slot = kind_slot(kind);
 
-        self.autocomplete = None;
+        self.clear_composer_ephemeral_overlays();
         self.draft_was_empty = true;
         self.update_draft_text(String::new(), cx);
         self.prompt_input.update(cx, |input, cx| {

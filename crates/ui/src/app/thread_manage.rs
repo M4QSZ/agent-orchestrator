@@ -1197,15 +1197,39 @@ impl AgentCockpitApp {
         }
     }
 
-    /// Calcula una sugerencia inline ultra-rápida (`<0.5ms`, `$0`) para completar con `Tab`:
-    /// 1) argumentos de comandos `/slash`, 2) archivos/rutas del proyecto en mitad de frase,
-    /// Sugerencia inline (ghost text) contextual al chat activo y a la última respuesta:
-    /// 1) argumentos de comandos `/slash`,
-    /// 2) archivos modificados/analizados del hilo, símbolos en backticks de la última respuesta o rutas del workspace,
-    /// 3) continuaciones accionables derivadas de la última respuesta (preguntas, opciones, errores, plan pendiente, archivos tocados o tema) sin repetir prompts que el usuario ya envió.
+    pub(in crate::app) fn clear_composer_ephemeral_overlays(&mut self) {
+        self.autocomplete = None;
+        self.inline_ghost_suggestion = None;
+        self.inline_ghost_from_curated = false;
+        self.dismissed_ghost_prefix = None;
+        self.last_ghost_text.clear();
+    }
+
+    pub(in crate::app) fn dismiss_inline_ghost_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(dismissed) = self.inline_ghost_suggestion.take() else {
+            return;
+        };
+        let draft = self.prompt_input.read(cx).value().to_string();
+        let trimmed = draft.trim_start().to_string();
+        self.autocomplete_usage.record_dismiss(&trimmed, &dismissed);
+        self.inline_ghost_from_curated = false;
+        self.dismissed_ghost_prefix = Some(trimmed);
+        cx.notify();
+    }
+
+    /// Calcula una sugerencia inline ultra-rápida (`<0.5ms`, `$0`) para completar con `Tab`
+    /// devolviendo `(sufijo, vino_de_curado)` para evitar lock-in de Stage (f) sobre tiers superiores.
     pub(in crate::app) fn compute_inline_ghost_suggestion(&self, text: &str, cursor: usize) -> Option<String> {
+        self.compute_inline_ghost_suggestion_with_tier(text, cursor).0
+    }
+
+    pub(in crate::app) fn compute_inline_ghost_suggestion_with_tier(
+        &self,
+        text: &str,
+        cursor: usize,
+    ) -> (Option<String>, bool) {
         if self.autocomplete.is_some() {
-            return None;
+            return (None, false);
         }
         let mut cursor_byte = cursor.min(text.len());
         while cursor_byte > 0 && !text.is_char_boundary(cursor_byte) {
@@ -1214,7 +1238,7 @@ impl AgentCockpitApp {
         // Solo sugiere si el cursor está al final del texto o al final de la línea actual.
         let tail_after_cursor = &text[cursor_byte..];
         if !tail_after_cursor.is_empty() && !tail_after_cursor.starts_with('\n') {
-            return None;
+            return (None, false);
         }
         let before_cursor = &text[..cursor_byte];
         let line_start = before_cursor.rfind('\n').map_or(0, |i| i + 1);
@@ -1222,50 +1246,56 @@ impl AgentCockpitApp {
         let trimmed = current_line.trim_start();
         let trimmed_chars = trimmed.chars().count();
         if trimmed_chars < 2 {
-            return None;
+            return (None, false);
         }
 
-        // 1. Argumentos frecuentes de comandos `/slash` (insensible a mayúsculas, sin slicing crudo de bytes).
+        // 1. Argumentos frecuentes de comandos `/slash` (ES + EN, insensible a mayúsculas).
         const SLASH_ARGS: &[(&str, &[&str])] = &[
             ("/effort ", &["low", "medium", "high", "xhigh", "max", "auto"]),
             ("/goal ", &["--no-ask ", "--verify \"cargo test\" ", "--max 20 ", "status", "stop"]),
-            ("/compact ", &["nuevo", "ia"]),
+            ("/compact ", &["nuevo", "new", "ia", "ai"]),
             ("/juego ", &["on", "off"]),
+            ("/game ", &["on", "off"]),
             ("/memoria ", &["guardar ", "buscar ", "listar", "borrar "]),
+            ("/memory ", &["save ", "search ", "list", "delete "]),
             ("/nota ", &["listar", "leer ", "titulo :: "]),
+            ("/note ", &["list", "read ", "title :: "]),
             ("/recordar ", &["15 ", "30 ", "60 ", "listar", "hecho "]),
-            ("/agenda ", &["7", "agregar ", "hoy"]),
-            ("/undo ", &["confirmar", "editar"]),
+            ("/remind ", &["15 ", "30 ", "60 ", "list", "done "]),
+            ("/agenda ", &["7", "agregar ", "hoy", "add ", "today"]),
+            ("/undo ", &["confirmar", "confirm", "editar", "edit"]),
             ("/sync-skills ", &["push", "pull", "status"]),
             ("/recover ", &["24", "72", "168"]),
-            ("/verify-play ", &["UI y consola sin errores", "perf y memoria"]),
-            ("/marathon ", &["stop", "status"]),
+            ("/verify-play ", &["UI y consola sin errores", "UI and console zero errors", "perf y memoria"]),
+            ("/plan ", &["arquitectura y pasos", "step-by-step architecture"]),
         ];
         for &(prefix, options) in SLASH_ARGS {
             if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
                 for &opt in options {
                     if let Some(suffix) = strip_prefix_case_insensitive_suffix(opt, rest) {
-                        return Some(suffix);
+                        return (Some(suffix), false);
                     }
                 }
-                return None;
+                return (None, false);
             }
         }
-        if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/model ") {
+        if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/model ")
+            .or_else(|| strip_prefix_case_insensitive(trimmed, "/modelo "))
+        {
             if !rest.is_empty() {
-                for m in self.available_models() {
+                for m in self.available_models_cached().iter() {
                     let cand = m.id.as_str();
                     if let Some(suffix) = strip_prefix_case_insensitive_suffix(cand, rest) {
-                        return Some(suffix);
+                        return (Some(suffix), false);
                     }
                     if let Some((_, short)) = cand.rsplit_once('/')
                         && let Some(suffix) = strip_prefix_case_insensitive_suffix(short, rest)
                     {
-                        return Some(suffix);
+                        return (Some(suffix), false);
                     }
                 }
             }
-            return None;
+            return (None, false);
         }
 
         // Contexto vivo del hilo activo (última respuesta del asistente, archivos, errores, plan).
@@ -1312,27 +1342,49 @@ impl AgentCockpitApp {
             }
         }
 
-        // Avoid allocating and normalizing thousands of workspace paths on every keystroke:
-        // only pre-filter up to 64 candidate paths matching the trailing token when it looks
-        // like a path/filename (or >= 3 chars).
+        // Fix 2-char cue-word regression & `.take(64)` truncation bug:
+        // Enable 2-char lookup right after file action cues ("edit ", "fix ", "revisa ", "edita ")
+        // and prioritize exact basename/rel prefix matches before substring hits.
         let last_tok = current_line.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");
         let last_tok_low = last_tok.trim_start_matches('@').to_ascii_lowercase();
-        let wants_ws_files = last_tok_low.len() >= 3
+        let prev_word_folded = if trimmed.len() > last_tok.len() {
+            trimmed[..trimmed.len() - last_tok.len()]
+                .split_whitespace()
+                .last()
+                .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let is_file_cue = !prev_word_folded.is_empty() && is_file_action_cue_word(&prev_word_folded);
+        let wants_ws_files = (is_file_cue && last_tok_low.len() >= 2)
+            || last_tok_low.len() >= 3
             || last_tok_low.contains('/')
             || last_tok_low.contains('.')
             || last_tok_low.contains('_');
         let workspace_files: Vec<String> = if wants_ws_files {
-            self.workspace_entries
-                .iter()
-                .filter(|e| !e.is_dir)
-                .filter_map(|e| {
-                    let norm = e.rel_path.replace('\\', "/");
-                    let low = norm.to_ascii_lowercase();
-                    let base = low.rsplit('/').next().unwrap_or(&low);
-                    (base.starts_with(&last_tok_low) || low.contains(&last_tok_low)).then_some(norm)
-                })
-                .take(64)
-                .collect()
+            let mut prefix_hits: Vec<String> = Vec::new();
+            let mut sub_hits: Vec<String> = Vec::new();
+            for e in &self.workspace_entries {
+                if e.is_dir {
+                    continue;
+                }
+                let norm = e.rel_path.replace('\\', "/");
+                let low = norm.to_ascii_lowercase();
+                let base = low.rsplit('/').next().unwrap_or(&low);
+                if base.starts_with(&last_tok_low) || low.starts_with(&last_tok_low) {
+                    prefix_hits.push(norm);
+                    if prefix_hits.len() >= 64 {
+                        break;
+                    }
+                } else if sub_hits.len() < 32 && low.contains(&last_tok_low) {
+                    sub_hits.push(norm);
+                }
+            }
+            if prefix_hits.len() < 64 {
+                prefix_hits.extend(sub_hits.into_iter().take(64 - prefix_hits.len()));
+            }
+            prefix_hits
         } else {
             Vec::new()
         };
@@ -1343,6 +1395,9 @@ impl AgentCockpitApp {
         let next_plan_step = last_ai
             .and_then(|t| t.task_plan.as_ref())
             .and_then(first_unfinished_plan_step);
+        let is_non_dev_chat = self.simple_mode
+            || active_th.is_some_and(|t| t.is_assistant_bot)
+            || is_general_chat_dir(&self.working_dir);
         let project_label = (!is_general_chat_dir(&self.working_dir))
             .then(|| short_file_label(&self.working_dir.to_string_lossy()));
         let active_project_dir = if is_general_chat_dir(&self.working_dir) {
@@ -1350,10 +1405,15 @@ impl AgentCockpitApp {
         } else {
             self.working_dir.to_string_lossy().to_string()
         };
+        let prefer_spanish = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
+            trimmed,
+            last_ai_text,
+            self.ui_language != crate::i18n::UiLanguage::En,
+        );
 
         let ctx = ContextualAutocompleteInput {
             trimmed,
-            prefer_spanish: self.ui_language != crate::i18n::UiLanguage::En,
+            prefer_spanish,
             has_ai_turn: last_ai.is_some(),
             last_ai_markdown: last_ai_text,
             has_error,
@@ -1373,7 +1433,7 @@ impl AgentCockpitApp {
             workspace_files: &workspace_files,
             contextual: &ctx,
         };
-        predict_ghost_suggestion_pipeline(&pipeline_input)
+        predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat)
     }
 
     fn set_composer_text_and_cursor(
@@ -1407,19 +1467,18 @@ impl AgentCockpitApp {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let mut insert_at = cursor.min(current.len());
-        while insert_at > 0 && !current.is_char_boundary(insert_at) {
-            insert_at -= 1;
-        }
-        let next = format!("{}{}{}", &current[..insert_at], suffix, &current[insert_at..]);
-        let next_cursor = insert_at + suffix.len();
+        let (next, next_cursor) = apply_inline_ghost_full(&current, cursor, &suffix);
+        self.last_ghost_text = next.clone();
+        self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
-        self.inline_ghost_suggestion = self.compute_inline_ghost_suggestion(&next, next_cursor);
+        let (next_g, from_cur) = self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+        self.inline_ghost_suggestion = next_g;
+        self.inline_ghost_from_curated = from_cur;
         cx.notify();
         true
     }
 
-    /// Acepta una sola palabra del ghost suggestion (`Ctrl+→`) para completar por partes.
+    /// Acepta una sola palabra del ghost suggestion (`Ctrl+→` / `Option+→` macOS) para completar por partes.
     pub(in crate::app) fn accept_inline_ghost_word(
         &mut self,
         window: &mut Window,
@@ -1428,36 +1487,22 @@ impl AgentCockpitApp {
         let Some(suffix) = self.inline_ghost_suggestion.take() else {
             return false;
         };
-        let mut split_at = suffix.len();
-        let mut saw_non_ws = false;
-        for (idx, ch) in suffix.char_indices() {
-            if ch.is_whitespace() {
-                if saw_non_ws {
-                    split_at = idx + ch.len_utf8();
-                    break;
-                }
-            } else {
-                saw_non_ws = true;
-            }
-        }
-        let chunk = &suffix[..split_at];
         let (current, cursor) = {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let mut insert_at = cursor.min(current.len());
-        while insert_at > 0 && !current.is_char_boundary(insert_at) {
-            insert_at -= 1;
-        }
-        let next = format!("{}{}{}", &current[..insert_at], chunk, &current[insert_at..]);
-        let next_cursor = insert_at + chunk.len();
+        let (next, next_cursor, rest) = apply_inline_ghost_word(&current, cursor, &suffix);
+        self.last_ghost_text = next.clone();
+        self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
-        let rest = &suffix[split_at..];
-        self.inline_ghost_suggestion = if rest.is_empty() {
-            self.compute_inline_ghost_suggestion(&next, next_cursor)
+        if rest.is_empty() {
+            let (next_g, from_cur) =
+                self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+            self.inline_ghost_suggestion = next_g;
+            self.inline_ghost_from_curated = from_cur;
         } else {
-            Some(rest.to_string())
-        };
+            self.inline_ghost_suggestion = Some(rest);
+        }
         cx.notify();
         true
     }
@@ -1530,10 +1575,20 @@ impl AgentCockpitApp {
         } else if let Some(file) = replacement.strip_prefix('@') {
             self.autocomplete_usage.record_file(file);
             self.autocomplete_usage.save_async();
+            // Proactively warm PASTE skeleton cache while the user finishes composing their prompt.
+            if !matches!(file, "diff" | "errors" | "last") {
+                let candidate = self.working_dir.join(file);
+                if candidate.is_file() {
+                    orchestrator_runtime::speculative_cache::prefetch_skeletons(vec![candidate]);
+                }
+            }
         }
         self.autocomplete = None;
+        self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
-        self.inline_ghost_suggestion = self.compute_inline_ghost_suggestion(&next, next_cursor);
+        let (next_g, from_cur) = self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+        self.inline_ghost_suggestion = next_g;
+        self.inline_ghost_from_curated = from_cur;
         cx.notify();
     }
 
@@ -2076,10 +2131,17 @@ fn is_file_action_cue_word(folded_word: &str) -> bool {
 /// d) Predictor Markov personal (trigramas -> bigramas `predict_next_phrase`)
 /// e) Siguiente acción contextual derivada de la última respuesta del asistente
 fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option<String> {
+    predict_ghost_suggestion_with_tier(input, false).0
+}
+
+fn predict_ghost_suggestion_with_tier(
+    input: &GhostPredictionInput<'_>,
+    is_non_dev_chat: bool,
+) -> (Option<String>, bool) {
     let trimmed = input.trimmed;
     let trimmed_chars = trimmed.chars().count();
     if trimmed_chars < 2 {
-        return None;
+        return (None, false);
     }
     let is_slash = trimmed.starts_with('/');
     let has_space = trimmed.chars().any(char::is_whitespace);
@@ -2119,7 +2181,7 @@ fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option
             }
         }
         if let Some((_, suffix)) = best_prefix {
-            return Some(suffix);
+            return (Some(suffix), false);
         }
     }
 
@@ -2202,7 +2264,7 @@ fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option
             }
 
             if let Some((_, suffix)) = best_tok {
-                return Some(suffix);
+                return (Some(suffix), false);
             }
         }
     }
@@ -2232,21 +2294,168 @@ fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option
             }
         }
         if let Some((_, suffix)) = best_sim {
-            return Some(suffix);
+            return (Some(suffix), false);
         }
     }
 
-    // (d) Predictor Markov personal (trigramas -> bigramas) tras espacio o palabra parcial (>=2 chars).
-    if !is_slash && has_space && (ends_with_space || last_word_chars >= 2) {
+    // (d) Predictor Markov personal (trigramas -> bigramas) tras 1 palabra + espacio o palabra parcial (>=2 chars).
+    if !is_slash && (ends_with_space || last_word_chars >= 2) {
         if let Some(markov) = input.usage.predict_next_phrase(trimmed, input.now_secs)
             && !markov.trim().is_empty()
         {
-            return Some(markov);
+            return (Some(markov), false);
         }
     }
 
-    // (e) Siguiente acción contextual derivada de la última respuesta del asistente.
-    build_contextual_ghost_suggestion(input.contextual)
+    // (e) Siguiente acción contextual derivada de la última respuesta del asistente o proyecto activo.
+    if let Some(contextual) = build_contextual_ghost_suggestion(input.contextual) {
+        return (Some(contextual), false);
+    }
+
+    // (f) Diccionario curado compacto ES/EN (prioridad más baja: solo si AutocompleteUsage y contexto no tienen match).
+    if !is_slash && (ends_with_space || last_word_chars >= 2) {
+        let curated = if is_non_dev_chat {
+            orchestrator_runtime::autocomplete_usage::curated_general_fallback_suggestion(
+                trimmed,
+                input.contextual.prefer_spanish,
+            )
+        } else {
+            orchestrator_runtime::autocomplete_usage::curated_fallback_suggestion(
+                trimmed,
+                input.contextual.prefer_spanish,
+            )
+        };
+        return (curated, true);
+    }
+
+    (None, false)
+}
+
+fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn is_horizontal_space(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+fn chars_match_ghost_prefix(typed: char, ghost: char) -> bool {
+    if typed == ghost || typed.to_lowercase().eq(ghost.to_lowercase()) {
+        return true;
+    }
+    let ft = orchestrator_runtime::autocomplete_usage::fold_spanish(&typed.to_string());
+    let fg = orchestrator_runtime::autocomplete_usage::fold_spanish(&ghost.to_string());
+    ft == fg
+}
+
+/// Flicker-free prefix trimming on typing: if `new_text` extends `prev_text` at the cursor
+/// (end of line or end of text) and the newly typed suffix matches the start of `current_ghost`
+/// (exact, case-insensitive, or accent-folded char match), returns the remaining trimmed suffix.
+/// Returns `Some("")` if the user typed the entire ghost suggestion (caller should recompute).
+pub(in crate::app) fn advance_inline_ghost_on_typing(
+    prev_text: &str,
+    new_text: &str,
+    cursor: usize,
+    current_ghost: &str,
+) -> Option<String> {
+    if current_ghost.is_empty() || new_text.len() <= prev_text.len() {
+        return None;
+    }
+    let cursor_byte = clamp_char_boundary(new_text, cursor);
+    let tail_after_cursor = &new_text[cursor_byte..];
+    if !tail_after_cursor.is_empty() && !tail_after_cursor.starts_with('\n') {
+        return None;
+    }
+    let prev_before = prev_text.strip_suffix(tail_after_cursor)?;
+    let new_before = &new_text[..cursor_byte];
+    let typed = new_before.strip_prefix(prev_before)?;
+    if typed.is_empty() || typed.contains('\n') {
+        return None;
+    }
+    if let Some(rest) = current_ghost.strip_prefix(typed) {
+        return Some(rest.to_string());
+    }
+    let mut g_chars = current_ghost.char_indices();
+    for tc in typed.chars() {
+        let (_, gc) = g_chars.next()?;
+        if !chars_match_ghost_prefix(tc, gc) {
+            return None;
+        }
+    }
+    let next_byte = g_chars.next().map_or(current_ghost.len(), |(idx, _)| idx);
+    Some(current_ghost[next_byte..].to_string())
+}
+
+fn sanitize_ghost_chunk<'a>(before: &str, chunk: &'a str, after: &str) -> &'a str {
+    let mut out = chunk;
+    if before.chars().last().is_some_and(is_horizontal_space) {
+        out = out.trim_start_matches(is_horizontal_space);
+    }
+    if after.chars().next().is_some_and(is_horizontal_space) {
+        out = out.trim_end_matches(is_horizontal_space);
+    }
+    out
+}
+
+/// Inserts the full ghost suggestion at `cursor`, avoiding double spaces and invalid UTF-8 cuts.
+fn apply_inline_ghost_full(current: &str, cursor: usize, suffix: &str) -> (String, usize) {
+    let insert_at = clamp_char_boundary(current, cursor);
+    let before = &current[..insert_at];
+    let after = &current[insert_at..];
+    let clean = sanitize_ghost_chunk(before, suffix, after);
+    let next = format!("{before}{clean}{after}");
+    let next_cursor = insert_at + clean.len();
+    (next, next_cursor)
+}
+
+/// Inserts one word from `suffix` at `cursor` (`Ctrl+Right`), preventing double spaces and
+/// UTF-8 / Spanish accent mid-word cuts. Returns `(next_text, next_cursor, remaining_ghost)`.
+fn apply_inline_ghost_word(current: &str, cursor: usize, suffix: &str) -> (String, usize, String) {
+    let insert_at = clamp_char_boundary(current, cursor);
+    let before = &current[..insert_at];
+    let after = &current[insert_at..];
+
+    let effective = if before.chars().last().is_some_and(is_horizontal_space) {
+        suffix.trim_start_matches(is_horizontal_space)
+    } else {
+        suffix
+    };
+
+    // Consume optional leading spaces, then one full Unicode word (preserving accents/combining marks),
+    // then the immediately following horizontal whitespace run so `rest` starts cleanly on the next word.
+    let mut split_at = effective.len();
+    let mut saw_non_ws = false;
+    let mut in_trailing_ws = false;
+    for (idx, ch) in effective.char_indices() {
+        if is_horizontal_space(ch) {
+            if saw_non_ws {
+                in_trailing_ws = true;
+                split_at = idx + ch.len_utf8();
+            }
+        } else if ch.is_whitespace() {
+            if saw_non_ws {
+                split_at = idx;
+                break;
+            }
+        } else {
+            if in_trailing_ws {
+                split_at = idx;
+                break;
+            }
+            saw_non_ws = true;
+        }
+    }
+
+    let raw_chunk = &effective[..split_at];
+    let rest = effective[split_at..].trim_start_matches(is_horizontal_space);
+    let clean_chunk = sanitize_ghost_chunk(before, raw_chunk, after);
+    let next = format!("{before}{clean_chunk}{after}");
+    let next_cursor = insert_at + clean_chunk.len();
+    (next, next_cursor, rest.to_string())
 }
 
 fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> Option<String> {
@@ -2256,16 +2465,27 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
     }
     let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(ctx.trimmed);
 
-    // Language bias from UI language + latest reply text.
-    let ai_low = ctx.last_ai_markdown.to_lowercase();
-    let ai_looks_es = ai_low.contains('¿')
-        || ai_low.contains(" los ")
-        || ai_low.contains(" para ")
-        || ai_low.contains(" cambios");
-    let ai_looks_en = !ai_looks_es
-        && (ai_low.contains(" the ") || ai_low.contains(" changes ") || ai_low.contains(" would you "));
-    let es_bonus: i32 = if ai_looks_es || (ctx.prefer_spanish && !ai_looks_en) { 8 } else { 0 };
-    let en_bonus: i32 = if ai_looks_en || !ctx.prefer_spanish { 8 } else { 0 };
+    // Language bias: prioritize the user's current draft language (EN vs ES), then last reply, then UI language.
+    // Sample a bounded window of `last_ai_markdown` (head 2KB + tail 4KB) to avoid cloning 100KB replies per keystroke.
+    let ai_sample: std::borrow::Cow<'_, str> = if ctx.last_ai_markdown.len() <= 6_144 {
+        std::borrow::Cow::Borrowed(ctx.last_ai_markdown)
+    } else {
+        let head_end = clamp_char_boundary(ctx.last_ai_markdown, 2_048);
+        let tail_start = clamp_char_boundary(ctx.last_ai_markdown, ctx.last_ai_markdown.len() - 4_096);
+        let mut s = String::with_capacity(6_160);
+        s.push_str(&ctx.last_ai_markdown[..head_end]);
+        s.push('\n');
+        s.push_str(&ctx.last_ai_markdown[tail_start..]);
+        std::borrow::Cow::Owned(s)
+    };
+    let ai_low = ai_sample.to_lowercase();
+    let effective_es = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
+        ctx.trimmed,
+        &ai_sample,
+        ctx.prefer_spanish,
+    );
+    let es_bonus: i32 = if effective_es { 12 } else { 0 };
+    let en_bonus: i32 = if !effective_es { 12 } else { 0 };
 
     let mut candidates: Vec<(i32, String)> = Vec::new();
 
@@ -2507,7 +2727,11 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
         }
     }
 
-    let min_score_for_len = if trimmed_chars == 2 { 248 } else { 0 };
+    let min_score_for_len = if trimmed_chars == 2 && ctx.has_ai_turn {
+        248
+    } else {
+        0
+    };
     let mut best: Option<(i32, String)> = None;
     for (score, phrase) in candidates {
         if score < min_score_for_len {
@@ -2780,6 +3004,221 @@ mod contextual_autocomplete_tests {
             contextual: &ctx_plan,
         });
         assert_eq!(got_plan.as_deref(), Some("lica los cambios"));
+    }
+
+    #[test]
+    fn flicker_free_prefix_trimming_advances_ghost_on_exact_case_and_accent_match() {
+        // Exact char match
+        assert_eq!(
+            advance_inline_ghost_on_typing("revisa ", "revisa l", 8, "los cambios"),
+            Some("os cambios".to_string())
+        );
+        // Case-insensitive match
+        assert_eq!(
+            advance_inline_ghost_on_typing("fix ", "fix T", 5, "the error"),
+            Some("he error".to_string())
+        );
+        // Accent-folded UTF-8 match (typing 'o' matches 'ó' without mid-char panic)
+        assert_eq!(
+            advance_inline_ghost_on_typing("opci", "opcio", 5, "ón 1: Flotar"),
+            Some("n 1: Flotar".to_string())
+        );
+        // Completing the full ghost returns Some("") so caller recomputes next suggestion
+        assert_eq!(
+            advance_inline_ghost_on_typing("revisa ", "revisa todo", 11, "todo"),
+            Some(String::new())
+        );
+        // Multiline prompt at end of first line
+        assert_eq!(
+            advance_inline_ghost_on_typing("fix \nsecond", "fix t\nsecond", 5, "the bug"),
+            Some("he bug".to_string())
+        );
+        // Diverging input returns None so caller recomputes
+        assert_eq!(
+            advance_inline_ghost_on_typing("revisa ", "revisa x", 8, "los cambios"),
+            None
+        );
+    }
+
+    #[test]
+    fn cold_start_es_en_and_curated_fallback_lowest_priority() {
+        let now = 1_800_000_000u64;
+        let empty_usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+        let empty_prior = HashSet::new();
+
+        // Cold-start ES (no prior turns, no usage): 1 word + space & 2-char partial word
+        let ctx_es_space = ContextualAutocompleteInput {
+            trimmed: "corrige ",
+            prefer_spanish: true,
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        let got_es = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "corrige ",
+            trimmed: "corrige ",
+            usage: &empty_usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx_es_space,
+        })
+        .expect("cold-start ES after 1 word + space should suggest curated continuation");
+        assert!(!got_es.starts_with(' '), "must not introduce double space: {got_es:?}");
+
+        // Cold-start EN (no prior turns, no usage): 2-char partial word
+        let ctx_en_part = ContextualAutocompleteInput {
+            trimmed: "fi",
+            prefer_spanish: false,
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: None,
+            prior_user_folded: &empty_prior,
+        };
+        let got_en = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "fi",
+            trimmed: "fi",
+            usage: &empty_usage,
+            active_project_dir: "",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx_en_part,
+        })
+        .expect("cold-start EN 2-char partial word should suggest curated continuation");
+        assert!(got_en.starts_with("x "), "got: {got_en}");
+
+        // AutocompleteUsage must override curated fallback
+        let mut usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+        usage.record_phrase_at("corrige el parser custom de cockpit", "/proj/app", now - 5);
+        let got_override = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "corrige ",
+            trimmed: "corrige ",
+            usage: &usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx_es_space,
+        })
+        .expect("usage should override curated fallback");
+        assert_eq!(got_override, "el parser custom de cockpit");
+    }
+
+    #[test]
+    fn accept_full_and_word_prevent_double_spaces_and_accent_mid_word_cuts() {
+        // Tab full accept: trailing space in draft + leading space in ghost -> single space
+        let (next, cursor) = apply_inline_ghost_full("revisa ", 7, " los cambios");
+        assert_eq!(next, "revisa los cambios");
+        assert_eq!(cursor, next.len());
+
+        // Tab full accept in middle of text before space -> no double space
+        let (next_mid, _) = apply_inline_ghost_full("revisa  ahora", 7, " rápido ");
+        assert_eq!(next_mid, "revisa rápido ahora");
+
+        // Ctrl+Right word accept with Spanish accents: never splits accented word mid-word
+        let (w1, c1, r1) = apply_inline_ghost_word("op", 2, "ción rápida y útil");
+        assert_eq!(w1, "opción ");
+        assert_eq!(c1, "opción ".len());
+        assert_eq!(r1, "rápida y útil");
+
+        let (w2, c2, r2) = apply_inline_ghost_word(&w1, c1, &r1);
+        assert_eq!(w2, "opción rápida ");
+        assert_eq!(c2, "opción rápida ".len());
+        assert_eq!(r2, "y útil");
+
+        // Ctrl+Right with leading space in ghost when draft already ends with space -> no double space
+        let (w_sp, _, r_sp) = apply_inline_ghost_word("revisa ", 7, "  código español");
+        assert_eq!(w_sp, "revisa código ");
+        assert_eq!(r_sp, "español");
+
+        // Non-char-boundary cursor index clamps safely on multi-byte UTF-8
+        let (safe_next, safe_cur) = apply_inline_ghost_full("añ", 2, "ade tests");
+        assert!(safe_next.is_char_boundary(safe_cur));
+    }
+
+    #[test]
+    fn bilingual_english_draft_in_spanish_ui_suggests_english_without_contamination() {
+        use orchestrator_runtime::autocomplete_usage::{
+            AutocompleteUsage, detect_draft_prefer_spanish,
+        };
+        let now = 1_800_000_000u64;
+        let empty_usage = AutocompleteUsage::default();
+        let empty_prior = HashSet::new();
+
+        // English draft inside Spanish UI -> auto-switches to English
+        assert!(!detect_draft_prefer_spanish("please fix the ", "", true));
+        assert!(!detect_draft_prefer_spanish("review ", "", true));
+        assert!(detect_draft_prefer_spanish("revisa ", "", false));
+        assert!(detect_draft_prefer_spanish("qué pasó", "", false));
+
+        // 2-char cue word & English draft in Spanish UI produces English completion
+        let ctx_en_in_es = ContextualAutocompleteInput {
+            trimmed: "please fix ",
+            prefer_spanish: detect_draft_prefer_spanish("please fix ", "", true),
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("cockpit"),
+            prior_user_folded: &empty_prior,
+        };
+        let got = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "please fix ",
+            trimmed: "please fix ",
+            usage: &empty_usage,
+            active_project_dir: "/proj/cockpit",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx_en_in_es,
+        })
+        .expect("English polite prefix must yield an English completion");
+        assert!(
+            got.is_ascii(),
+            "expected clean English completion for English draft, got: {got:?}"
+        );
+
+        // Spanish draft inside English UI -> auto-switches to Spanish
+        let ctx_es_in_en = ContextualAutocompleteInput {
+            trimmed: "por favor revisa ",
+            prefer_spanish: detect_draft_prefer_spanish("por favor revisa ", "", false),
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("cockpit"),
+            prior_user_folded: &empty_prior,
+        };
+        let got_es = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "por favor revisa ",
+            trimmed: "por favor revisa ",
+            usage: &empty_usage,
+            active_project_dir: "/proj/cockpit",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx_es_in_en,
+        })
+        .expect("Spanish polite prefix must yield a Spanish completion");
+        assert!(
+            got_es.contains("cambio") || got_es.contains("test") || got_es.contains("error") || got_es.contains("código"),
+            "expected Spanish completion for Spanish draft, got: {got_es:?}"
+        );
     }
 }
 

@@ -8,7 +8,7 @@ enum CockpitLocalAi {
         guard !key.isEmpty else {
             return uiText("Set up your OpenRouter or Gemini API key to chat directly.", "Configura tu API key de OpenRouter o Gemini para usar el modo directo.")
         }
-        let window = Array(history.suffix(12))
+        let window = compactHistory(history)
         guard !window.isEmpty else {
             return uiText("Type a message to start.", "Escribe un mensaje para comenzar.")
         }
@@ -77,5 +77,31 @@ enum CockpitLocalAi {
             return uiText("Gemini error: \(err)", "Error Gemini: \(err)")
         }
         return uiText("No response from Gemini.", "Sin respuesta de Gemini.")
+    }
+
+    private static let maxHistoryTurns = 12
+    private static let maxHistoryChars = 16_000
+    private static let maxSingleTurnChars = 4_000
+
+    private static func compactHistory(_ history: [LocalAiTurn]) -> [LocalAiTurn] {
+        let nonEmpty = history.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !nonEmpty.isEmpty else { return [] }
+        let recent = Array(nonEmpty.suffix(maxHistoryTurns))
+        var kept: [LocalAiTurn] = []
+        var totalChars = 0
+        for turn in recent.reversed() {
+            let text: String
+            if turn.text.count > maxSingleTurnChars {
+                text = String(turn.text.prefix(maxSingleTurnChars)) + "…"
+            } else {
+                text = turn.text
+            }
+            if !kept.isEmpty && totalChars + text.count > maxHistoryChars {
+                break
+            }
+            kept.append(LocalAiTurn(id: turn.id, isUser: turn.isUser, text: text))
+            totalChars += text.count
+        }
+        return kept.reversed()
     }
 }

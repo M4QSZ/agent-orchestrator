@@ -579,541 +579,789 @@ impl AgentCockpitApp {
                                     }),
                             ),
                     )
+                    // ── BARRA DE PESTAÑAS DEL PROYECTO ──────────────────────────
                     .when(is_real_project, |col| {
-                        col.child(section_card()
-                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
-                                .child(crate::i18n::tr(lang, "Project rules", "Reglas del proyecto")))
-                            .child(div().text_xs().text_color(muted).whitespace_normal()
-                                .child(crate::i18n::tr(lang,
-                                    "Applies to every chat in this project. Use the pin in a chat to set rules just for it.",
-                                    "Se aplican a todos los chats del proyecto. Usa la chincheta del chat para fijar reglas solo allí.")))
-                            .child(self.render_rule_editor(&proj_rules, true, cx)))
-                    })
-                    // ── SECCIÓN 2: DEFAULTS DEL PROYECTO ─────────────────────────
-                    .when(is_real_project, |col| {
-                        let perm_now = cfg.permission_profile.as_deref();
-                        let eff_now = cfg.default_effort.as_deref();
-                        let model_now = cfg.default_model.as_deref();
-                        let cur_id_btn = current_model_id.clone();
-
+                        let active_tab = self.projects_modal_tab;
                         col.child(
-                            section_card()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(crate::i18n::tr(
-                                            lang,
-                                            "Project defaults (.cockpit/project.json)",
-                                            "Defaults del proyecto (.cockpit/project.json)",
-                                        )),
-                                )
-                                // Permisos
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
                                 .child(
                                     h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(crate::i18n::tr(lang, "Permissions", "Permisos")),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_1()
-                                                .children(
-                                                    [
-                                                        (None, crate::i18n::tr(lang, "Inherit", "Heredar")),
-                                                        (Some("read_only"), crate::i18n::tr(lang, "Read-only", "Lectura")),
-                                                        (Some("accept_edits"), crate::i18n::tr(lang, "Edit", "Editar")),
-                                                        (Some("full_access"), "Turbo"),
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .map(|(ix, (val, lbl))| {
-                                                        let active = perm_now == val;
-                                                        pill_btn(
-                                                            ("proj-perm", ix).into(),
-                                                            lbl.to_string(),
-                                                            active,
-                                                        )
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.update_modal_project_config(cx, |c| {
-                                                                c.permission_profile =
-                                                                    val.map(str::to_string);
-                                                            });
-                                                        }))
-                                                    }),
-                                                ),
-                                        ),
-                                )
-                                // Modelo
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(crate::i18n::tr(lang, "Default model", "Modelo por defecto")),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(
-                                                    pill_btn(
-                                                        "proj-model-inherit".into(),
-                                                        crate::i18n::tr(lang, "Inherit", "Heredar").into(),
-                                                        model_now.is_none(),
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.update_modal_project_config(cx, |c| {
-                                                            c.default_model = None;
-                                                        });
-                                                    })),
-                                                )
-                                                .child(
-                                                    pill_btn(
-                                                        "proj-model-auto".into(),
-                                                        "Auto".into(),
-                                                        model_now.is_some_and(|m| m.eq_ignore_ascii_case("auto")),
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.update_modal_project_config(cx, |c| {
-                                                            c.default_model = Some("auto".into());
-                                                        });
-                                                    })),
-                                                )
-                                                .child(
-                                                    pill_btn(
-                                                        "proj-model-current".into(),
-                                                        format!(
-                                                            "{} ({})",
-                                                            crate::i18n::tr(lang, "Use current", "Usar actual"),
-                                                            current_model_label
-                                                        ),
-                                                        model_now.is_some_and(|m| m.eq_ignore_ascii_case(&current_model_id)),
-                                                    )
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        let id = cur_id_btn.clone();
-                                                        this.update_modal_project_config(cx, |c| {
-                                                            c.default_model = Some(id);
-                                                        });
-                                                    })),
-                                                )
-                                                .when_some(
-                                                    model_now.filter(|m| {
-                                                        !m.eq_ignore_ascii_case("auto")
-                                                            && !m.eq_ignore_ascii_case(&current_model_id)
-                                                    }),
-                                                    |r, custom_m| {
-                                                        r.child(menu_pill_badge(
-                                                            custom_m.to_string(),
-                                                            true,
-                                                            true,
-                                                            is_dark,
-                                                            fg,
-                                                            muted,
-                                                        ))
-                                                    },
-                                                ),
-                                        ),
-                                )
-                                // Esfuerzo
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(crate::i18n::tr(lang, "Effort for new chats", "Esfuerzo para chats nuevos")),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_1()
-                                                .children(
-                                                    [
-                                                        (None, crate::i18n::tr(lang, "Inherit", "Heredar")),
-                                                        (Some("auto"), "Auto"),
-                                                        (Some("low"), crate::i18n::tr(lang, "Low", "Bajo")),
-                                                        (Some("medium"), crate::i18n::tr(lang, "Med", "Medio")),
-                                                        (Some("high"), crate::i18n::tr(lang, "High", "Alto")),
-                                                        (Some("max"), "Max"),
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .map(|(ix, (val, lbl))| {
-                                                        pill_btn(
-                                                            ("proj-eff", ix).into(),
-                                                            lbl.to_string(),
-                                                            eff_now == val,
-                                                        )
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.update_modal_project_config(cx, |c| {
-                                                                c.default_effort =
-                                                                    val.map(str::to_string);
-                                                            });
-                                                        }))
-                                                    }),
-                                                ),
-                                        ),
-                                )
-                                // Caveman + MCP ligero
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(muted)
-                                                        .child("Caveman:"),
-                                                )
-                                                .children(
-                                                    [
-                                                        (None, crate::i18n::tr(lang, "Inherit", "Heredar")),
-                                                        (Some(true), "ON"),
-                                                        (Some(false), "OFF"),
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .map(|(ix, (val, lbl))| {
-                                                        pill_btn(
-                                                            ("proj-cav", ix).into(),
-                                                            lbl.to_string(),
-                                                            cfg.caveman_mode == val,
-                                                        )
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.update_modal_project_config(cx, |c| {
-                                                                c.caveman_mode = val;
-                                                            });
-                                                        }))
-                                                    }),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(muted)
-                                                        .child(crate::i18n::tr(lang, "Lean MCP:", "MCP ligero:")),
-                                                )
-                                                .children(
-                                                    [
-                                                        (None, crate::i18n::tr(lang, "Inherit", "Heredar")),
-                                                        (Some(true), "ON"),
-                                                        (Some(false), "OFF"),
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .map(|(ix, (val, lbl))| {
-                                                        pill_btn(
-                                                            ("proj-lean", ix).into(),
-                                                            lbl.to_string(),
-                                                            cfg.lean_mcp == val,
-                                                        )
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.update_modal_project_config(cx, |c| {
-                                                                c.lean_mcp = val;
-                                                            });
-                                                        }))
-                                                    }),
-                                                ),
-                                        ),
-                                ),
-                        )
-                        // ── SECCIÓN 3: PUENTES MCP DEL PROYECTO ──────────────────
-                        .child(
-                            section_card()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            v_flex()
-                                                .gap(ui_px(1.))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(fg)
-                                                        .child(crate::i18n::tr(
-                                                            lang,
-                                                            "Project MCP bridges",
-                                                            "Puentes MCP del proyecto",
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(10.5))
-                                                        .text_color(muted)
-                                                        .child(crate::i18n::tr(
-                                                            lang,
-                                                            "Empty = inherit global bridges. Pick a subset to reduce noise and tokens.",
-                                                            "Vacío = hereda globales. Marca solo los que usa este repo para ahorrar tokens.",
-                                                        )),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(menu_pill_badge(
-                                                    if cfg.enabled_bridges.is_empty() {
-                                                        crate::i18n::tr(lang, "Inherit global", "Heredando globales").into()
-                                                    } else {
-                                                        format!("{} ON", cfg.enabled_bridges.len())
-                                                    },
-                                                    !cfg.enabled_bridges.is_empty(),
-                                                    !cfg.enabled_bridges.is_empty(),
-                                                    is_dark,
-                                                    fg,
-                                                    muted,
-                                                ))
-                                                .when(!cfg.enabled_bridges.is_empty(), |r| {
-                                                    r.child(
-                                                        Button::new("proj-bridges-clear")
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .label(crate::i18n::tr(lang, "Inherit", "Heredar"))
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                this.update_modal_project_config(cx, |c| {
-                                                                    c.enabled_bridges.clear();
-                                                                });
-                                                            })),
-                                                    )
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .gap_1p5()
-                                        .children(bridge_ids.iter().enumerate().map(|(ix, bid)| {
-                                            let selected = cfg
-                                                .enabled_bridges
-                                                .iter()
-                                                .any(|x| x.eq_ignore_ascii_case(bid));
-                                            let display = bridges::CATALOG
-                                                .iter()
-                                                .find(|b| b.id == bid)
-                                                .map(|b| b.name.to_string())
-                                                .unwrap_or_else(|| bid.clone());
-                                            let bid_click = bid.clone();
-                                            pill_btn(("proj-br", ix).into(), display, selected)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    let id = bid_click.clone();
-                                                    this.update_modal_project_config(cx, |c| {
-                                                        if let Some(pos) = c
-                                                            .enabled_bridges
-                                                            .iter()
-                                                            .position(|x| x.eq_ignore_ascii_case(&id))
-                                                        {
-                                                            c.enabled_bridges.remove(pos);
-                                                        } else {
-                                                            c.enabled_bridges.push(id);
-                                                        }
-                                                    });
-                                                }))
-                                        })),
-                                ),
-                        )
-                        // ── SECCIÓN 4: VERIFICACIÓN, INSTRUCCIONES Y HOOKS ───────
-                        .child(
-                            section_card()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(crate::i18n::tr(
-                                            lang,
-                                            "Verification, instructions & workspace hooks",
-                                            "Verificación, instrucciones y hooks",
-                                        )),
-                                )
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .gap(ui_px(4.))
-                                        .child(
-                                            div()
-                                                .text_size(ui_px(10.5))
-                                                .text_color(muted)
-                                                .child(crate::i18n::tr(
-                                                    lang,
-                                                    "Verification command (Stop-Gate)",
-                                                    "Comando de verificación (Stop-Gate)",
-                                                )),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .w_full()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .child(Input::new(&self.project_verify_input).small()),
-                                                )
-                                                .child(
-                                                    Button::new("proj-save-verify")
-                                                        .small()
-                                                        .ghost()
-                                                        .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.save_project_modal_text_fields(cx);
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .gap(ui_px(4.))
-                                        .child(
-                                            div()
-                                                .text_size(ui_px(10.5))
-                                                .text_color(muted)
-                                                .child(crate::i18n::tr(
-                                                    lang,
-                                                    "Instructions for all project chats",
-                                                    "Instrucciones para todos los chats del proyecto",
-                                                )),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .w_full()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .child(Input::new(&self.project_instr_input).small()),
-                                                )
-                                                .child(
-                                                    Button::new("proj-save-instr")
-                                                        .small()
-                                                        .ghost()
-                                                        .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.save_project_modal_text_fields(cx);
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .pt_1()
-                                        .border_t_1()
+                                        .p(ui_px(3.))
+                                        .gap(ui_px(2.))
+                                        .rounded_full()
+                                        .bg(surface)
+                                        .border_1()
                                         .border_color(pal.hairline)
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    Icon::new(LucideIconName::ShieldCheck)
-                                                        .size(ui_px(13.))
-                                                        .text_color(if is_trusted_hooks {
-                                                            ok_col
-                                                        } else {
-                                                            muted
-                                                        }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(fg)
-                                                        .child(if !has_hooks {
-                                                            crate::i18n::tr(
-                                                                lang,
-                                                                "Workspace hooks (.cockpit/hooks.json): none",
-                                                                "Hooks del proyecto (.cockpit/hooks.json): ninguno",
-                                                            )
-                                                        } else if is_trusted_hooks {
-                                                            crate::i18n::tr(
-                                                                lang,
-                                                                "Workspace hooks (.cockpit/hooks.json): trusted",
-                                                                "Hooks del proyecto (.cockpit/hooks.json): confiado",
-                                                            )
-                                                        } else {
-                                                            crate::i18n::tr(
-                                                                lang,
-                                                                "Workspace hooks (.cockpit/hooks.json): needs approval",
-                                                                "Hooks del proyecto (.cockpit/hooks.json): requiere aprobación",
-                                                            )
-                                                        }),
-                                                ),
-                                        )
-                                        .when(has_hooks, |r| {
-                                            let is_trusted = is_trusted_hooks;
-                                            let dir_trust = selected_dir.clone();
-                                            r.child(
-                                                Button::new("proj-hooks-trust-btn")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .label(if is_trusted {
-                                                        crate::i18n::tr(lang, "Revoke", "Revocar")
+                                        .children(ProjectsModalTab::ALL.into_iter().enumerate().map(
+                                            |(ix, tab)| {
+                                                let sel = active_tab == tab;
+                                                div()
+                                                    .id(("proj-modal-tab", ix))
+                                                    .px_3()
+                                                    .py(ui_px(4.))
+                                                    .rounded_full()
+                                                    .cursor_pointer()
+                                                    .text_size(ui_px(11.5))
+                                                    .font_weight(if sel {
+                                                        gpui::FontWeight::SEMIBOLD
                                                     } else {
-                                                        crate::i18n::tr(lang, "Trust", "Confiar")
+                                                        gpui::FontWeight::MEDIUM
                                                     })
-                                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                                        if is_trusted {
-                                                            let _ = orchestrator_runtime::hooks::untrust_workspace(
-                                                                &dir_trust,
-                                                            );
-                                                        } else {
-                                                            let _ = orchestrator_runtime::hooks::trust_workspace(
-                                                                &dir_trust,
-                                                            );
-                                                        }
-                                                        invalidate_workspace_hooks_cache(&dir_trust);
+                                                    .when(sel, |d| {
+                                                        d.bg(pal.row_active)
+                                                            .border_1()
+                                                            .border_color(pal.row_active_border)
+                                                            .text_color(fg)
+                                                    })
+                                                    .when(!sel, |d| {
+                                                        d.border_1()
+                                                            .border_color(rgba(0x00000000))
+                                                            .text_color(muted)
+                                                            .hover(move |s| {
+                                                                s.bg(row_hover).text_color(fg)
+                                                            })
+                                                    })
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.projects_modal_tab = tab;
                                                         cx.notify();
-                                                    })),
-                                            )
-                                        }),
+                                                    }))
+                                                    .child(tab.label(lang))
+                                            },
+                                        )),
                                 ),
                         )
-                    }),
+                    })
+                    // ── PESTAÑA 1: GENERAL Y MODELO (DEFAULTS DEL PROYECTO) ─────
+                    .when(
+                        is_real_project
+                            && self.projects_modal_tab == ProjectsModalTab::GeneralModel,
+                        |col| {
+                            let perm_now = cfg.permission_profile.as_deref();
+                            let eff_now = cfg.default_effort.as_deref();
+                            let model_now = cfg.default_model.as_deref();
+                            let cur_id_btn = current_model_id.clone();
+
+                            col.child(
+                                section_card()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Project defaults (.cockpit/project.json)",
+                                                "Defaults del proyecto (.cockpit/project.json)",
+                                            )),
+                                    )
+                                    // Permisos
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Permissions",
+                                                        "Permisos",
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .children(
+                                                        [
+                                                            (
+                                                                None,
+                                                                crate::i18n::tr(
+                                                                    lang, "Inherit", "Heredar",
+                                                                ),
+                                                            ),
+                                                            (
+                                                                Some("read_only"),
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Read-only",
+                                                                    "Lectura",
+                                                                ),
+                                                            ),
+                                                            (
+                                                                Some("accept_edits"),
+                                                                crate::i18n::tr(
+                                                                    lang, "Edit", "Editar",
+                                                                ),
+                                                            ),
+                                                            (Some("full_access"), "Turbo"),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(ix, (val, lbl))| {
+                                                            let active = perm_now == val;
+                                                            pill_btn(
+                                                                ("proj-perm", ix).into(),
+                                                                lbl.to_string(),
+                                                                active,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.update_modal_project_config(
+                                                                        cx,
+                                                                        |c| {
+                                                                            c.permission_profile =
+                                                                                val.map(
+                                                                                    str::to_string,
+                                                                                );
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ))
+                                                        }),
+                                                    ),
+                                            ),
+                                    )
+                                    // Modelo
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Default model",
+                                                        "Modelo por defecto",
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        pill_btn(
+                                                            "proj-model-inherit".into(),
+                                                            crate::i18n::tr(
+                                                                lang, "Inherit", "Heredar",
+                                                            )
+                                                            .into(),
+                                                            model_now.is_none(),
+                                                        )
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.update_modal_project_config(
+                                                                cx,
+                                                                |c| {
+                                                                    c.default_model = None;
+                                                                },
+                                                            );
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        pill_btn(
+                                                            "proj-model-auto".into(),
+                                                            "Auto".into(),
+                                                            model_now.is_some_and(|m| {
+                                                                m.eq_ignore_ascii_case("auto")
+                                                            }),
+                                                        )
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.update_modal_project_config(
+                                                                cx,
+                                                                |c| {
+                                                                    c.default_model =
+                                                                        Some("auto".into());
+                                                                },
+                                                            );
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        pill_btn(
+                                                            "proj-model-current".into(),
+                                                            format!(
+                                                                "{} ({})",
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Use current",
+                                                                    "Usar actual"
+                                                                ),
+                                                                current_model_label
+                                                            ),
+                                                            model_now.is_some_and(|m| {
+                                                                m.eq_ignore_ascii_case(
+                                                                    &current_model_id,
+                                                                )
+                                                            }),
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                let id = cur_id_btn.clone();
+                                                                this.update_modal_project_config(
+                                                                    cx,
+                                                                    |c| {
+                                                                        c.default_model = Some(id);
+                                                                    },
+                                                                );
+                                                            },
+                                                        )),
+                                                    )
+                                                    .when_some(
+                                                        model_now.filter(|m| {
+                                                            !m.eq_ignore_ascii_case("auto")
+                                                                && !m.eq_ignore_ascii_case(
+                                                                    &current_model_id,
+                                                                )
+                                                        }),
+                                                        |r, custom_m| {
+                                                            r.child(menu_pill_badge(
+                                                                custom_m.to_string(),
+                                                                true,
+                                                                true,
+                                                                is_dark,
+                                                                fg,
+                                                                muted,
+                                                            ))
+                                                        },
+                                                    ),
+                                            ),
+                                    )
+                                    // Esfuerzo
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Effort for new chats",
+                                                        "Esfuerzo para chats nuevos",
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .children(
+                                                        [
+                                                            (
+                                                                None,
+                                                                crate::i18n::tr(
+                                                                    lang, "Inherit", "Heredar",
+                                                                ),
+                                                            ),
+                                                            (Some("auto"), "Auto"),
+                                                            (
+                                                                Some("low"),
+                                                                crate::i18n::tr(
+                                                                    lang, "Low", "Bajo",
+                                                                ),
+                                                            ),
+                                                            (
+                                                                Some("medium"),
+                                                                crate::i18n::tr(
+                                                                    lang, "Med", "Medio",
+                                                                ),
+                                                            ),
+                                                            (
+                                                                Some("high"),
+                                                                crate::i18n::tr(
+                                                                    lang, "High", "Alto",
+                                                                ),
+                                                            ),
+                                                            (Some("max"), "Max"),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(ix, (val, lbl))| {
+                                                            pill_btn(
+                                                                ("proj-eff", ix).into(),
+                                                                lbl.to_string(),
+                                                                eff_now == val,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.update_modal_project_config(
+                                                                        cx,
+                                                                        |c| {
+                                                                            c.default_effort = val
+                                                                                .map(
+                                                                                    str::to_string,
+                                                                                );
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ))
+                                                        }),
+                                                    ),
+                                            ),
+                                    )
+                                    // Caveman + MCP ligero
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_3()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child("Caveman:"),
+                                                    )
+                                                    .children(
+                                                        [
+                                                            (
+                                                                None,
+                                                                crate::i18n::tr(
+                                                                    lang, "Inherit", "Heredar",
+                                                                ),
+                                                            ),
+                                                            (Some(true), "ON"),
+                                                            (Some(false), "OFF"),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(ix, (val, lbl))| {
+                                                            pill_btn(
+                                                                ("proj-cav", ix).into(),
+                                                                lbl.to_string(),
+                                                                cfg.caveman_mode == val,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.update_modal_project_config(
+                                                                        cx,
+                                                                        |c| {
+                                                                            c.caveman_mode = val;
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ))
+                                                        }),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(crate::i18n::tr(
+                                                                lang,
+                                                                "Lean MCP:",
+                                                                "MCP ligero:",
+                                                            )),
+                                                    )
+                                                    .children(
+                                                        [
+                                                            (
+                                                                None,
+                                                                crate::i18n::tr(
+                                                                    lang, "Inherit", "Heredar",
+                                                                ),
+                                                            ),
+                                                            (Some(true), "ON"),
+                                                            (Some(false), "OFF"),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(ix, (val, lbl))| {
+                                                            pill_btn(
+                                                                ("proj-lean", ix).into(),
+                                                                lbl.to_string(),
+                                                                cfg.lean_mcp == val,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.update_modal_project_config(
+                                                                        cx,
+                                                                        |c| {
+                                                                            c.lean_mcp = val;
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ))
+                                                        }),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                        },
+                    )
+                    // ── PESTAÑA 2: REGLAS E INSTRUCCIONES ───────────────────────
+                    .when(
+                        is_real_project
+                            && self.projects_modal_tab == ProjectsModalTab::RulesInstructions,
+                        |col| {
+                            col.child(
+                                section_card()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Project rules",
+                                                "Reglas del proyecto",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .whitespace_normal()
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Applies to every chat in this project. Use the pin in a chat to set rules just for it.",
+                                                "Se aplican a todos los chats del proyecto. Usa la chincheta del chat para fijar reglas solo allí.",
+                                            )),
+                                    )
+                                    .child(self.render_rule_editor(&proj_rules, true, cx)),
+                            )
+                            .child(
+                                section_card()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Instructions for all project chats",
+                                                "Instrucciones para todos los chats del proyecto",
+                                            )),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div().flex_1().min_w_0().child(
+                                                    Input::new(&self.project_instr_input).small(),
+                                                ),
+                                            )
+                                            .child(
+                                                Button::new("proj-save-instr")
+                                                    .small()
+                                                    .ghost()
+                                                    .label(crate::i18n::tr(
+                                                        lang, "Save", "Guardar",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.save_project_modal_text_fields(cx);
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                        },
+                    )
+                    // ── PESTAÑA 3: MCP Y VERIFICACIÓN ───────────────────────────
+                    .when(
+                        is_real_project
+                            && self.projects_modal_tab == ProjectsModalTab::McpVerification,
+                        |col| {
+                            col.child(
+                                section_card()
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .gap(ui_px(1.))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .child(crate::i18n::tr(
+                                                                lang,
+                                                                "Project MCP bridges",
+                                                                "Puentes MCP del proyecto",
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(ui_px(10.5))
+                                                            .text_color(muted)
+                                                            .child(crate::i18n::tr(
+                                                                lang,
+                                                                "Empty = inherit global bridges. Pick a subset to reduce noise and tokens.",
+                                                                "Vacío = hereda globales. Marca solo los que usa este repo para ahorrar tokens.",
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(menu_pill_badge(
+                                                        if cfg.enabled_bridges.is_empty() {
+                                                            crate::i18n::tr(
+                                                                lang,
+                                                                "Inherit global",
+                                                                "Heredando globales",
+                                                            )
+                                                            .into()
+                                                        } else {
+                                                            format!(
+                                                                "{} ON",
+                                                                cfg.enabled_bridges.len()
+                                                            )
+                                                        },
+                                                        !cfg.enabled_bridges.is_empty(),
+                                                        !cfg.enabled_bridges.is_empty(),
+                                                        is_dark,
+                                                        fg,
+                                                        muted,
+                                                    ))
+                                                    .when(!cfg.enabled_bridges.is_empty(), |r| {
+                                                        r.child(
+                                                            Button::new("proj-bridges-clear")
+                                                                .xsmall()
+                                                                .ghost()
+                                                                .label(crate::i18n::tr(
+                                                                    lang, "Inherit", "Heredar",
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.update_modal_project_config(
+                                                                            cx,
+                                                                            |c| {
+                                                                                c.enabled_bridges
+                                                                                    .clear();
+                                                                            },
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .flex_wrap()
+                                            .gap_1p5()
+                                            .children(bridge_ids.iter().enumerate().map(
+                                                |(ix, bid)| {
+                                                    let selected = cfg
+                                                        .enabled_bridges
+                                                        .iter()
+                                                        .any(|x| x.eq_ignore_ascii_case(bid));
+                                                    let display = bridges::CATALOG
+                                                        .iter()
+                                                        .find(|b| b.id == bid)
+                                                        .map(|b| b.name.to_string())
+                                                        .unwrap_or_else(|| bid.clone());
+                                                    let bid_click = bid.clone();
+                                                    pill_btn(
+                                                        ("proj-br", ix).into(),
+                                                        display,
+                                                        selected,
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            let id = bid_click.clone();
+                                                            this.update_modal_project_config(
+                                                                cx,
+                                                                |c| {
+                                                                    if let Some(pos) = c
+                                                                        .enabled_bridges
+                                                                        .iter()
+                                                                        .position(|x| {
+                                                                            x.eq_ignore_ascii_case(
+                                                                                &id,
+                                                                            )
+                                                                        })
+                                                                    {
+                                                                        c.enabled_bridges
+                                                                            .remove(pos);
+                                                                    } else {
+                                                                        c.enabled_bridges.push(id);
+                                                                    }
+                                                                },
+                                                            );
+                                                        },
+                                                    ))
+                                                },
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                section_card()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Verification & workspace hooks",
+                                                "Verificación y hooks del proyecto",
+                                            )),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .gap(ui_px(4.))
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(10.5))
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Verification command (Stop-Gate)",
+                                                        "Comando de verificación (Stop-Gate)",
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div().flex_1().min_w_0().child(
+                                                            Input::new(&self.project_verify_input)
+                                                                .small(),
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        Button::new("proj-save-verify")
+                                                            .small()
+                                                            .ghost()
+                                                            .label(crate::i18n::tr(
+                                                                lang, "Save", "Guardar",
+                                                            ))
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.save_project_modal_text_fields(
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .pt_1()
+                                            .border_t_1()
+                                            .border_color(pal.hairline)
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        Icon::new(LucideIconName::ShieldCheck)
+                                                            .size(ui_px(13.))
+                                                            .text_color(if is_trusted_hooks {
+                                                                ok_col
+                                                            } else {
+                                                                muted
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(fg)
+                                                            .child(if !has_hooks {
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Workspace hooks (.cockpit/hooks.json): none",
+                                                                    "Hooks del proyecto (.cockpit/hooks.json): ninguno",
+                                                                )
+                                                            } else if is_trusted_hooks {
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Workspace hooks (.cockpit/hooks.json): trusted",
+                                                                    "Hooks del proyecto (.cockpit/hooks.json): confiado",
+                                                                )
+                                                            } else {
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Workspace hooks (.cockpit/hooks.json): needs approval",
+                                                                    "Hooks del proyecto (.cockpit/hooks.json): requiere aprobación",
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
+                                            .when(has_hooks, |r| {
+                                                let is_trusted = is_trusted_hooks;
+                                                let dir_trust = selected_dir.clone();
+                                                r.child(
+                                                    Button::new("proj-hooks-trust-btn")
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .label(if is_trusted {
+                                                            crate::i18n::tr(
+                                                                lang, "Revoke", "Revocar",
+                                                            )
+                                                        } else {
+                                                            crate::i18n::tr(
+                                                                lang, "Trust", "Confiar",
+                                                            )
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |_, _, _, cx| {
+                                                                if is_trusted {
+                                                                    let _ = orchestrator_runtime::hooks::untrust_workspace(
+                                                                        &dir_trust,
+                                                                    );
+                                                                } else {
+                                                                    let _ = orchestrator_runtime::hooks::trust_workspace(
+                                                                        &dir_trust,
+                                                                    );
+                                                                }
+                                                                invalidate_workspace_hooks_cache(
+                                                                    &dir_trust,
+                                                                );
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                )
+                                            }),
+                                    ),
+                            )
+                        },
+                    ),
             )
     }
 }

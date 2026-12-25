@@ -7,6 +7,26 @@ struct ReplyChoices {
     let labels: [String]
     let prompts: [String]
 
+    private final class CacheBox: NSObject {
+        let value: ReplyChoices?
+        init(_ value: ReplyChoices?) { self.value = value }
+    }
+
+    private static let cache: NSCache<NSString, CacheBox> = {
+        let c = NSCache<NSString, CacheBox>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func cached(_ text: String) -> ReplyChoices? {
+        guard text.count >= 16 else { return nil }
+        let key = "\(MobileLanguage.current.rawValue)|\(text.count)|\(text.suffix(48))|\(text.hashValue)" as NSString
+        if let box = cache.object(forKey: key) { return box.value }
+        let parsed = ReplyChoices(text)
+        cache.setObject(CacheBox(parsed), forKey: key)
+        return parsed
+    }
+
     init?(_ text: String) {
         let lines = text.components(separatedBy: .newlines)
         var index = lines.count
@@ -46,13 +66,22 @@ struct ReplyChoices {
         guard options.count >= 2 else { return nil }
         let lead = lines[..<start].map { $0.trimmingCharacters(in: .whitespaces) }
         guard lead.filter({ $0.hasPrefix("```") || $0.hasPrefix("~~~") }).count % 2 == 0 else { return nil }
-        let context = ([lead.last(where: { !$0.isEmpty }) ?? ""] + closing).joined(separator: "\n").lowercased()
-        let spanish = ["elige", "escoge", "selecciona", "prefieres", "cuál", "cual quieres",
-                       "qué quieres", "qué te gustaría", "por dónde", "puedo ayudarte", "opciones:", "responde con"]
-            .contains(where: { context.contains($0) })
-        guard spanish || ["choose", "pick one", "pick a", "select one", "select an", "which ",
-                          "would you like", "do you prefer", "what do you want", "where should we",
-                          "i can help", "reply with", "options:"].contains(where: { context.contains($0) }) else { return nil }
+        let context = ComposerPredictor.foldDiacritics(([lead.last(where: { !$0.isEmpty }) ?? ""] + closing).joined(separator: "\n"))
+        let esCues = [
+            "elige", "escoge", "selecciona", "prefieres", "cual ", "cual quieres",
+            "que quieres", "que te gustaria", "por donde", "puedo ayudarte",
+            "opciones:", "responde con", "te gustaria", "siguiente paso", "quieres que", "como quieres",
+        ]
+        let enCues = [
+            "choose", "pick one", "pick a", "select one", "select an", "select a ", "which ",
+            "would you like", "do you prefer", "what do you want", "where should we",
+            "i can help", "reply with", "options:", "next step", "how would you like",
+            "want me to", "shall i", "should i", "let me know",
+        ]
+        let esHits = esCues.filter { context.contains($0) }.count
+        let enHits = enCues.filter { context.contains($0) }.count
+        guard esHits > 0 || enHits > 0 else { return nil }
+        let spanish = esHits != enHits ? (esHits > enHits) : (MobileLanguage.current == .es)
         before = lines[..<start].joined(separator: "\n")
         after = closing.joined(separator: "\n")
         labels = options

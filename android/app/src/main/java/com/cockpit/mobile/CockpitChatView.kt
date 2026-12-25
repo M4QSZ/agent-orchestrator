@@ -151,13 +151,101 @@ internal fun CockpitActivity.renderState() {
         }
     }
     if (!canUpdateLastInPlace) expandedSubagentTurns.retainAll(visibleSubagentTurns)
+    updateComposerSuggestions()
     if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
 
+private val remotePrefixRegex = Regex("^\\[(?:Android|iOS|Cockpit remoto) · [^\\]]+\\]\\s*")
+
 internal fun CockpitActivity.stripRemotePrefix(raw: String): String {
     val trimmed = raw.trim()
-    val match = Regex("^\\[(?:Android|Cockpit remoto) · [^\\]]+\\]\\s*").find(trimmed)
+    val match = remotePrefixRegex.find(trimmed)
     return if (match != null) trimmed.removePrefix(match.value) else trimmed
+}
+
+internal fun CockpitActivity.updateComposerSuggestions() {
+    if (!::suggestionScroll.isInitialized || !::input.isInitialized) return
+    val draft = input.text?.toString().orEmpty()
+    val lastAssistantText: String?
+    val lastTurnHasError: Boolean
+    val recentFiles: List<String>
+    val recentUsers: List<String>
+    if (localAiMode) {
+        lastAssistantText = localTurns.lastOrNull { !it.first }?.second
+        lastTurnHasError = false
+        recentFiles = emptyList()
+        recentUsers = localTurns.filter { it.first }.map { it.second }
+    } else {
+        val thread = threads().find { it.optString("id") == selected } ?: threads().firstOrNull()
+        val turns = thread?.optJSONArray("turns")
+        var lastAi: String? = null
+        var hasErr = false
+        val files = linkedSetOf<String>()
+        val users = mutableListOf<String>()
+        if (turns != null) {
+            for (i in 0 until turns.length()) {
+                val t = turns.optJSONObject(i) ?: continue
+                if (t.optBoolean("is_user")) {
+                    val clean = stripRemotePrefix(t.optString("text"))
+                    if (clean.isNotBlank()) users.add(clean)
+                } else {
+                    lastAi = t.optString("text")
+                    hasErr = !t.optString("error").isNullOrBlank()
+                    val mods = t.optJSONArray("modified_files")
+                    if (mods != null) {
+                        for (j in 0 until mods.length()) {
+                            val p = mods.optJSONObject(j)?.optString("path").orEmpty()
+                            if (p.isNotBlank()) files.add(p)
+                        }
+                    }
+                }
+            }
+        }
+        lastAssistantText = lastAi
+        lastTurnHasError = hasErr
+        recentFiles = files.toList()
+        recentUsers = users
+    }
+    val hasChoices = !isRunning && !lastTurnHasError && !lastAssistantText.isNullOrBlank() &&
+        ReplyChoices.parseCached(lastAssistantText) != null
+    val items = ComposerPredictor.suggest(
+        draft = draft,
+        lastAssistantText = lastAssistantText,
+        lastTurnHasError = lastTurnHasError,
+        recentFiles = recentFiles,
+        recentUserPrompts = recentUsers,
+        isRunning = isRunning,
+        hasReplyChoices = hasChoices,
+        uiEnglish = MobileLanguage.english,
+    )
+    val key = "${CockpitTheme.currentId}|${CockpitTheme.monochromeAccent}|${MobileLanguage.english}|" +
+        items.joinToString("\u001f") { "${it.kind}:${it.label}:${it.replacement}" }
+    if (key == lastSuggestionKey) return
+    lastSuggestionKey = key
+    suggestionRow.removeAllViews()
+    if (items.isEmpty()) {
+        suggestionScroll.visibility = View.GONE
+        return
+    }
+    for (item in items) {
+        val chip = text(item.label, 12, CockpitTheme.ink).apply {
+            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minimumHeight = dp(44)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            isFocusable = true
+            contentDescription = item.label
+            setOnClickListener {
+                input.setText(item.replacement)
+                input.setSelection(item.replacement.length)
+                input.requestFocus()
+            }
+        }
+        suggestionRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+    }
+    suggestionScroll.visibility = View.VISIBLE
 }
 
 private fun CockpitActivity.messageLayout() = LinearLayout.LayoutParams(-1, -2).apply {
@@ -250,10 +338,21 @@ internal fun CockpitActivity.addAssistantCard(
             cardView.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
             cardView.addView(details, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
+    } else if (proMode && !streaming && (stepsCount > 0 || tokensCount > 0L)) {
+        val summaryParts = listOfNotNull(
+            if (stepsCount > 0) (if (MobileLanguage.english) "$stepsCount steps" else "$stepsCount pasos") else null,
+            if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
+        ).joinToString(" · ")
+        if (summaryParts.isNotBlank()) {
+            cardView.addView(
+                text(summaryParts, 11, CockpitTheme.muted),
+                LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) },
+            )
+        }
     }
 
     if (rawText.isNotBlank()) {
-        val choices = if (streaming || !errorText.isNullOrBlank()) null else ReplyChoices.parse(rawText)
+        val choices = if (streaming || !errorText.isNullOrBlank()) null else ReplyChoices.parseCached(rawText)
         val blocks = LanDiscovery.parseMessageBlocks(choices?.before ?: rawText)
         for ((ix, block) in blocks.withIndex()) {
             when (block) {

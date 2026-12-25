@@ -535,13 +535,18 @@ impl AgentCockpitApp {
         );
 
         // set_value intentionally skips InputEvent::Change. Queue edits, slash commands
-        // and recovered prompts still need to update the same draft as typed input.
+        // and recovered prompts still need to update the same draft as typed input,
+        // without forcing a full root re-render on every normal keystroke.
         cx.observe(&prompt_input, |this, field, cx| {
             let value = field.read(cx).value();
             if this.composers.reload.is_none() && this.composers.text(&this.threads) != &*value {
-                this.draft_was_empty = value.trim().is_empty();
+                let was_empty = this.draft_was_empty;
+                let now_empty = value.trim().is_empty();
+                this.draft_was_empty = now_empty;
                 this.update_draft_text(value.to_string(), cx);
-                cx.notify();
+                if was_empty != now_empty {
+                    cx.notify();
+                }
             }
         }).detach();
 
@@ -659,15 +664,24 @@ impl AgentCockpitApp {
                 }
                 return;
             }
-            if mods.alt || mods.platform {
+            if mods.platform {
                 return;
             }
-            let is_ctrl_right = mods.control && !mods.shift && matches!(key_low.as_str(), "right" | "arrowright");
-            if mods.control && !is_ctrl_right {
+            let is_right_arrow = matches!(key_low.as_str(), "right" | "arrowright");
+            // Windows/Linux: Ctrl+Right; macOS: Option+Right (Ctrl+Right is Mission Control).
+            let is_word_accept = if cfg!(target_os = "macos") {
+                mods.alt && !mods.control && !mods.shift && is_right_arrow
+            } else {
+                mods.control && !mods.alt && !mods.shift && is_right_arrow
+            };
+            if mods.alt && !is_word_accept {
                 return;
             }
-            let is_plain_enter = !mods.control && !mods.shift && key_low == "enter";
-            if !is_ctrl_right
+            if mods.control && !is_word_accept {
+                return;
+            }
+            let is_plain_enter = !mods.control && !mods.alt && !mods.shift && key_low == "enter";
+            if !is_word_accept
                 && !is_plain_enter
                 && !matches!(
                     key_low.as_str(),
@@ -678,9 +692,23 @@ impl AgentCockpitApp {
             }
             let mut consumed = false;
             let _ = weak_for_keys.update(cx, |this, cx| {
-                let prompt_focused = this.active_modal.is_none()
-                    && this.renaming_thread.is_none()
-                    && this.prompt_input.read(cx).focus_handle(cx).is_focused(window);
+                let (prompt_focused, ghost_cursor_eligible) = {
+                    let st = this.prompt_input.read(cx);
+                    let focused = this.active_modal.is_none()
+                        && this.renaming_thread.is_none()
+                        && st.focus_handle(cx).is_focused(window);
+                    let val = st.value();
+                    let mut cur = st.cursor().min(val.len());
+                    while cur > 0 && !val.is_char_boundary(cur) {
+                        cur -= 1;
+                    }
+                    let tail = &val[cur..];
+                    let at_line_end = tail.is_empty() || tail.starts_with('\n');
+                    let eligible = st.selected_range().is_empty()
+                        && at_line_end
+                        && !val.trim().is_empty();
+                    (focused, eligible)
+                };
                 if !prompt_focused {
                     return;
                 }
@@ -703,13 +731,22 @@ impl AgentCockpitApp {
                     }
                 } else if is_plain_enter {
                     return;
-                } else if key_low == "tab" && !mods.shift && this.inline_ghost_suggestion.is_some() {
+                } else if key_low == "tab"
+                    && !mods.shift
+                    && ghost_cursor_eligible
+                    && this.inline_ghost_suggestion.is_some()
+                {
                     consumed = this.accept_inline_ghost_suggestion(window, cx);
-                } else if is_ctrl_right && this.inline_ghost_suggestion.is_some() {
+                } else if is_word_accept
+                    && ghost_cursor_eligible
+                    && this.inline_ghost_suggestion.is_some()
+                {
                     consumed = this.accept_inline_ghost_word(window, cx);
-                } else if key_low == "escape" && this.inline_ghost_suggestion.is_some() {
-                    this.inline_ghost_suggestion = None;
-                    cx.notify();
+                } else if key_low == "escape"
+                    && ghost_cursor_eligible
+                    && this.inline_ghost_suggestion.is_some()
+                {
+                    this.dismiss_inline_ghost_suggestion(cx);
                     consumed = true;
                 } else if key_low == "escape" && this.editing_queue_item().is_some() {
                     this.finish_queue_edit(true, window, cx);
@@ -1178,6 +1215,9 @@ impl AgentCockpitApp {
             workspace_entries,
             autocomplete: None,
             inline_ghost_suggestion: None,
+            inline_ghost_from_curated: false,
+            dismissed_ghost_prefix: None,
+            last_ghost_text: String::new(),
             prompt_input,
             chat_list_state: {
                 let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(280.));
@@ -1252,7 +1292,7 @@ impl AgentCockpitApp {
             modal_menu_scroll: ScrollHandle::new(),
             accessibility_scroll: ScrollHandle::new(),
             sidebar_menu_section: Some("system"),
-            sidebar_menu_collapsed_groups: HashSet::from(["inboxes", "about"]),
+            sidebar_menu_collapsed_groups: HashSet::from(["inboxes", "help"]),
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,
             composer_dock_anim_at: None,
@@ -1339,6 +1379,13 @@ impl AgentCockpitApp {
             usage_events: Vec::new(),
             usage_period: accounts::UsagePeriod::Day,
             usage_tab: UsageModalTab::Quotas,
+            bridges_category_filter: BridgesCategoryFilter::All,
+            models_modal_tab: ModelsModalTab::Discovered,
+            dive_in_modal_tab: DiveInModalTab::CursorVoice,
+            projects_modal_tab: ProjectsModalTab::GeneralModel,
+            benchmarks_modal_tab: BenchmarksModalTab::RankingRouter,
+            bugs_modal_tab: BugsModalTab::Incidents,
+            spaces_modal_tab: SpacesModalTab::Modes,
             session_started_utc: chrono::Utc::now().timestamp(),
             usage_breakdown_scope: BreakdownScope::CurrentSession,
             right_panel_breakdown_scope: BreakdownScope::ActiveChat,

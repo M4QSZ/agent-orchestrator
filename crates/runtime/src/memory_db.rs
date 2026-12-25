@@ -56,7 +56,7 @@ fn open_db(path: &Path) -> Result<Connection, String> {
         Connection::open(path).map_err(|e| format!("No se pudo abrir SQLite `{}`: {e}", path.display()))?;
     let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
     let _ = conn.execute_batch(
-        "PRAGMA synchronous = NORMAL;\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -16000;",
+        "PRAGMA synchronous = NORMAL;\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -4000;",
     );
     static INITIALIZED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
         std::sync::OnceLock::new();
@@ -524,6 +524,72 @@ pub fn sync_thread_turns_in(
     turns: &[(usize, String, String)],
 ) -> Result<(), String> {
     let mut conn = open_db(db_path)?;
+    // Fast incremental path: if all earlier turns already match indexed count and only new turns
+    // were appended at the tail (common case at end of every agent turn), append only new rows
+    // instead of deleting & re-indexing the whole thread in FTS5.
+    let existing_max: Option<i64> = conn
+        .query_row(
+            "SELECT MAX(CAST(turn_idx AS INTEGER)) FROM thread_turns_fts WHERE thread_id = ?1",
+            params![thread_id],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+    let existing_count: usize = conn
+        .query_row(
+            "SELECT COUNT(*) FROM thread_turns_fts WHERE thread_id = ?1",
+            params![thread_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        .max(0) as usize;
+    let non_empty_turns: Vec<(usize, &str, String)> = turns
+        .iter()
+        .filter_map(|(idx, role, body)| {
+            let trimmed: String = body.chars().take(8_000).collect();
+            (!trimmed.trim().is_empty()).then_some((*idx, role.as_str(), trimmed))
+        })
+        .collect();
+    let append_only_start = existing_max.and_then(|max_idx| {
+        if existing_count > 0 && non_empty_turns.len() >= existing_count {
+            let split = non_empty_turns
+                .iter()
+                .position(|(idx, _, _)| (*idx as i64) > max_idx)
+                .unwrap_or(non_empty_turns.len());
+            (split == existing_count).then_some(split)
+        } else {
+            None
+        }
+    });
+    if let Some(start) = append_only_start {
+        if start == non_empty_turns.len() {
+            return Ok(());
+        }
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO thread_turns_fts(thread_id, turn_idx, role, title, project, body)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(|e| e.to_string())?;
+            for (idx, role, trimmed) in &non_empty_turns[start..] {
+                stmt.execute(params![
+                    thread_id,
+                    *idx as i64,
+                    *role,
+                    title,
+                    project,
+                    trimmed
+                ])
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        return Ok(());
+    }
+
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM thread_turns_fts WHERE thread_id = ?1",
@@ -537,15 +603,11 @@ pub fn sync_thread_turns_in(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )
             .map_err(|e| e.to_string())?;
-        for (idx, role, body) in turns {
-            let trimmed: String = body.chars().take(8_000).collect();
-            if trimmed.trim().is_empty() {
-                continue;
-            }
+        for (idx, role, trimmed) in &non_empty_turns {
             stmt.execute(params![
                 thread_id,
                 *idx as i64,
-                role,
+                *role,
                 title,
                 project,
                 trimmed
@@ -553,7 +615,9 @@ pub fn sync_thread_turns_in(
             .map_err(|e| e.to_string())?;
         }
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    let _ = conn.execute_batch("PRAGMA shrink_memory;");
+    Ok(())
 }
 
 pub fn sync_thread_turns(

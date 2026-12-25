@@ -58,7 +58,6 @@ fn insert_git_diff_bounded(
 #[derive(Debug, Clone)]
 struct SkeletonEntry {
     mtime_ns: u128,
-    include_docstrings: bool,
     max_lines: Option<usize>,
     output: String,
     inserted_at: Instant,
@@ -72,7 +71,7 @@ struct GitDiffEntry {
 
 #[derive(Default)]
 struct SpeculativeStore {
-    skeletons: HashMap<String, SkeletonEntry>,
+    skeletons: HashMap<(String, bool), SkeletonEntry>,
     git_diffs: HashMap<String, GitDiffEntry>,
     hits: u64,
     misses: u64,
@@ -92,26 +91,57 @@ fn file_mtime_ns(path: &Path) -> Option<u128> {
 }
 
 fn canonical_key(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy().replace('\\', "/");
+    let stripped = raw
+        .strip_prefix("//?/")
+        .or_else(|| raw.strip_prefix("//./"))
+        .unwrap_or(&raw);
+    if cfg!(windows) {
+        stripped.to_ascii_lowercase()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn slice_skeleton_lines(output: &str, max_lines: usize) -> String {
+    let mut lines = output.lines();
+    let mut kept: Vec<&str> = Vec::with_capacity(max_lines);
+    for _ in 0..max_lines {
+        if let Some(l) = lines.next() {
+            kept.push(l);
+        } else {
+            break;
+        }
+    }
+    kept.join("\n")
 }
 
 /// Returns a mtime-validated cached skeleton if available, or `None` on miss/stale.
+/// A cached unbounded (`max_lines: None`) skeleton satisfies any `max_lines: Some(n)` query at 0ms.
 pub fn get_skeleton(
     path: &Path,
     include_docstrings: bool,
     max_lines: Option<usize>,
 ) -> Option<String> {
     let mtime_ns = file_mtime_ns(path)?;
-    let key = canonical_key(path);
+    let key = (canonical_key(path), include_docstrings);
     let mut guard = store().lock().ok()?;
     if let Some(entry) = guard.skeletons.get(&key)
         && entry.mtime_ns == mtime_ns
-        && entry.include_docstrings == include_docstrings
-        && entry.max_lines == max_lines
     {
-        let out = entry.output.clone();
-        guard.hits = guard.hits.saturating_add(1);
-        return Some(out);
+        if entry.max_lines == max_lines {
+            let out = entry.output.clone();
+            guard.hits = guard.hits.saturating_add(1);
+            return Some(out);
+        }
+        if let Some(req_max) = max_lines
+            && entry.max_lines.is_none_or(|cached_max| req_max <= cached_max)
+        {
+            let out = slice_skeleton_lines(&entry.output, req_max);
+            guard.hits = guard.hits.saturating_add(1);
+            return Some(out);
+        }
     }
     guard.misses = guard.misses.saturating_add(1);
     None
@@ -127,10 +157,17 @@ pub fn put_skeleton(
     let Some(mtime_ns) = file_mtime_ns(path) else {
         return;
     };
-    let key = canonical_key(path);
+    let key = (canonical_key(path), include_docstrings);
     if let Ok(mut guard) = store().lock() {
-        if guard.skeletons.len() >= MAX_CACHE_ENTRIES {
-            // Evict oldest entry.
+        // Never downgrade a cached full skeleton (`max_lines: None`) with a narrower slice.
+        if let Some(existing) = guard.skeletons.get(&key)
+            && existing.mtime_ns == mtime_ns
+            && existing.max_lines.is_none()
+            && max_lines.is_some()
+        {
+            return;
+        }
+        if guard.skeletons.len() >= MAX_CACHE_ENTRIES && !guard.skeletons.contains_key(&key) {
             if let Some(oldest_key) = guard
                 .skeletons
                 .iter()
@@ -144,7 +181,6 @@ pub fn put_skeleton(
             key,
             SkeletonEntry {
                 mtime_ns,
-                include_docstrings,
                 max_lines,
                 output: cap_cached_string(output),
                 inserted_at: Instant::now(),
@@ -157,8 +193,16 @@ pub fn put_skeleton(
 pub fn invalidate_path(path: &Path) {
     let key = canonical_key(path);
     if let Ok(mut guard) = store().lock() {
-        guard.skeletons.remove(&key);
+        guard.skeletons.remove(&(key.clone(), false));
+        guard.skeletons.remove(&(key, true));
         guard.git_diffs.clear();
+    }
+}
+
+struct InFlightGuard;
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -172,24 +216,29 @@ pub fn prefetch_skeletons(paths: Vec<PathBuf>) {
         IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
         return;
     }
-    std::thread::spawn(move || {
-        for path in paths.into_iter().take(6) {
-            if !path.is_file() || crate::hooks::is_sensitive_path(&path) {
-                continue;
-            }
-            if get_skeleton(&path, false, None).is_some() {
-                continue;
-            }
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if text.len() > 600_000 {
+    let spawn_res = std::thread::Builder::new()
+        .name("cockpit-spec-prefetch".into())
+        .spawn(move || {
+            let _guard = InFlightGuard;
+            for path in paths.into_iter().take(6) {
+                if !path.is_file() || crate::hooks::is_sensitive_path(&path) {
                     continue;
                 }
-                let skel = crate::code_intel::extract_skeleton(&path, &text, false, None);
-                put_skeleton(&path, false, None, skel);
+                if get_skeleton(&path, false, None).is_some() {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    if text.len() > 600_000 {
+                        continue;
+                    }
+                    let skel = crate::code_intel::extract_skeleton(&path, &text, false, None);
+                    put_skeleton(&path, false, None, skel);
+                }
             }
-        }
+        });
+    if spawn_res.is_err() {
         IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
-    });
+    }
 }
 
 /// Returns a short-TTL cached `git diff --stat` / diff summary for `root`, or computes it.
@@ -244,10 +293,15 @@ mod tests {
         std::fs::write(&file, "pub fn alpha() -> i32 { 1 }\n").expect("write");
 
         assert!(get_skeleton(&file, false, None).is_none());
-        put_skeleton(&file, false, None, "1: pub fn alpha() -> i32".into());
+        put_skeleton(&file, false, None, "1: pub fn alpha() -> i32\n2: pub fn beta() -> i32\n3: pub fn gamma() -> i32".into());
         assert_eq!(
             get_skeleton(&file, false, None).as_deref(),
-            Some("1: pub fn alpha() -> i32")
+            Some("1: pub fn alpha() -> i32\n2: pub fn beta() -> i32\n3: pub fn gamma() -> i32")
+        );
+        // Prefetched full skeleton satisfies narrowed `max_lines` query at 0ms.
+        assert_eq!(
+            get_skeleton(&file, false, Some(2)).as_deref(),
+            Some("1: pub fn alpha() -> i32\n2: pub fn beta() -> i32")
         );
 
         invalidate_path(&file);

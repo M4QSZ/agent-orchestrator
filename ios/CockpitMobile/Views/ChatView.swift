@@ -274,12 +274,22 @@ private struct AssistantTurnCard: View {
                             .padding(.vertical, 4)
                     }
                 }
+            } else if proMode && (turn.steps > 0 || turn.tokens > 0) {
+                let parts = [
+                    turn.steps > 0 ? (MobileLanguage.current == .en ? "\(turn.steps) steps" : "\(turn.steps) pasos") : nil,
+                    turn.tokens > 0 ? PairingHelpers.formatCompactTokens(turn.tokens) : nil,
+                ].compactMap { $0 }.joined(separator: " · ")
+                if !parts.isEmpty {
+                    Text(parts)
+                        .font(.caption2)
+                        .foregroundColor(CockpitTheme.muted)
+                }
             }
 
             if !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let streaming = !store.localAiMode && store.activeThread?.running == true
                     && store.activeThread?.turns.last?.id == turn.id
-                let choices = streaming || turn.error != nil ? nil : ReplyChoices(turn.text)
+                let choices = streaming || turn.error != nil ? nil : ReplyChoices.cached(turn.text)
                 ForEach(PairingHelpers.parseMessageBlocks(choices?.before ?? turn.text)) { block in
                     switch block {
                     case .text(_, let content):
@@ -429,17 +439,50 @@ private struct AssistantTurnCard: View {
     }
 }
 
+private final class CachedMarkdownBox {
+    let attributed: AttributedString?
+    let cleaned: String
+    init(attributed: AttributedString?, cleaned: String) {
+        self.attributed = attributed
+        self.cleaned = cleaned
+    }
+}
+
 private struct MarkdownProseText: View {
+    private static let cache: NSCache<NSString, CachedMarkdownBox> = {
+        let c = NSCache<NSString, CachedMarkdownBox>()
+        c.countLimit = 128
+        return c
+    }()
+
     let raw: String
-    var body: some View {
+
+    private func parsed() -> CachedMarkdownBox {
+        let key = raw as NSString
+        if raw.count <= 16_000, let hit = Self.cache.object(forKey: key) {
+            return hit
+        }
         let cleaned = PairingHelpers.cleanMarkdownLinks(raw)
-        if let attr = try? AttributedString(markdown: cleaned, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+        let attr = try? AttributedString(
+            markdown: cleaned,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        let box = CachedMarkdownBox(attributed: attr, cleaned: cleaned)
+        if raw.count <= 16_000 {
+            Self.cache.setObject(box, forKey: key)
+        }
+        return box
+    }
+
+    var body: some View {
+        let entry = parsed()
+        if let attr = entry.attributed {
             Text(attr)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)
         } else {
-            Text(cleaned)
+            Text(entry.cleaned)
                 .foregroundColor(CockpitTheme.ink)
                 .lineSpacing(3)
                 .textSelection(.enabled)

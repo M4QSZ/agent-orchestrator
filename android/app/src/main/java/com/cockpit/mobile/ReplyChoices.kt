@@ -19,11 +19,31 @@ internal class ReplyChoices(
 
     companion object {
         private val marker = Regex("""(?:[-*+•▪◦]|\**[1-9a-hA-H][.)]\**)\s+(.+)""")
-        private val spanish = listOf("elige", "escoge", "selecciona", "prefieres", "cuál", "cual quieres",
-            "qué quieres", "qué te gustaría", "por dónde", "puedo ayudarte", "opciones:", "responde con")
-        private val english = listOf("choose", "pick one", "pick a", "select one", "select an", "which ",
+        private val spanish = listOf(
+            "elige", "escoge", "selecciona", "prefieres", "cual ", "cual quieres",
+            "que quieres", "que te gustaria", "por donde", "puedo ayudarte",
+            "opciones:", "responde con", "te gustaria", "siguiente paso", "quieres que", "como quieres",
+        )
+        private val english = listOf(
+            "choose", "pick one", "pick a", "select one", "select an", "select a ", "which ",
             "would you like", "do you prefer", "what do you want", "where should we", "i can help",
-            "reply with", "options:")
+            "reply with", "options:", "next step", "how would you like", "want me to", "shall i",
+            "should i", "let me know",
+        )
+        private val cache = object : LinkedHashMap<String, ReplyChoices?>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReplyChoices?>?): Boolean = size > 64
+        }
+
+        fun parseCached(text: String): ReplyChoices? {
+            if (text.length < 16) return null
+            val key = "${MobileLanguage.english}:${text.length}:${text.hashCode()}:${text.takeLast(48)}"
+            synchronized(cache) {
+                if (cache.containsKey(key)) return cache[key]
+            }
+            val parsed = parse(text)
+            synchronized(cache) { cache[key] = parsed }
+            return parsed
+        }
 
         fun parse(text: String): ReplyChoices? {
             val lines = text.lines()
@@ -57,9 +77,11 @@ internal class ReplyChoices(
             val lead = lines.take(start)
             if (lead.count { it.trimStart().let { s -> s.startsWith("```") || s.startsWith("~~~") } } % 2 != 0) return null
             val after = closing.joinToString("\n")
-            val context = (lead.lastOrNull { it.isNotBlank() }.orEmpty() + "\n" + after).lowercase()
-            val es = spanish.any { it in context }
-            if (!es && english.none { it in context }) return null
+            val context = ComposerPredictor.foldDiacritics(lead.lastOrNull { it.isNotBlank() }.orEmpty() + "\n" + after)
+            val esHits = spanish.count { it in context }
+            val enHits = english.count { it in context }
+            if (esHits == 0 && enHits == 0) return null
+            val es = if (esHits != enHits) esHits > enHits else !MobileLanguage.english
             val prompts = labels.map { label ->
                 val icon = label.substringBefore(' ').none { it.isLetterOrDigit() }
                 val title = if (icon) label.substringAfter(' ').trimStart() else label

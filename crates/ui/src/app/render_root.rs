@@ -1445,9 +1445,7 @@ impl Render for AgentCockpitApp {
             }
         }
         if let Some((slow_frames, max_ms, redraws)) = flush_jank {
-            std::thread::spawn(move || {
-                orchestrator_runtime::telemetry::record_ui_jank(slow_frames, max_ms, redraws);
-            });
+            orchestrator_runtime::telemetry::record_ui_jank(slow_frames, max_ms, redraws);
         }
         root_el
     }

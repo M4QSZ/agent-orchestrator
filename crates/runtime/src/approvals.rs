@@ -150,11 +150,38 @@ fn with_store_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
 }
 
 fn load_store_in(dir: &Path) -> ApprovalStore {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::SystemTime;
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<(SystemTime, u64)>, ApprovalStore)>>> =
+        OnceLock::new();
     let path = store_path_in(dir);
-    std::fs::read(&path)
+    let stamp = std::fs::metadata(&path)
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((prev_stamp, store)) = guard.get(&path)
+        && *prev_stamp == stamp
+    {
+        return store.clone();
+    }
+    let loaded: ApprovalStore = if stamp.is_some() {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    } else {
+        ApprovalStore::default()
+    };
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 16 && !guard.contains_key(&path) {
+            guard.clear();
+        }
+        guard.insert(path, (stamp, loaded.clone()));
+    }
+    loaded
 }
 
 fn load_permanent_store_in(dir: &Path) -> PermanentApprovalStore {

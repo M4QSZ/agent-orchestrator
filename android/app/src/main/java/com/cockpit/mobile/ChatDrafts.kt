@@ -48,7 +48,7 @@ internal class ChatDrafts(private val host: CockpitActivity) {
         }
         dirty = true
         host.ui.removeCallbacks(write)
-        if (text.isBlank()) flush() else host.ui.postDelayed(write, 220)
+        if (text.isBlank()) flush() else host.ui.postDelayed(write, 600)
     }
 
     fun flush() {

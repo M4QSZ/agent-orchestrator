@@ -23,7 +23,9 @@ fn icon_image(id: &str, color: u32, pixels: u32) -> Arc<RenderImage> {
     static CACHE: LazyLock<Mutex<Glyphs>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap();
     if cache.len() >= 64 {
-        cache.clear();
+        for (_, old) in cache.drain() {
+            crate::thumb_cache::queue_gpu_drop(old);
+        }
     }
     cache
         .entry((id.into(), color, pixels))

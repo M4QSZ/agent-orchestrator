@@ -232,16 +232,21 @@ pub(super) fn handle_debug_probes(args: &Value) -> Value {
             ))
         }
         "clean" => match crate::debug_probes::clean_probes(&root) {
-            Ok(rep) => ok_text(format!(
-                "Cleaned {} probe(s) across {} file(s): {}",
-                rep.probes_removed,
-                rep.files_cleaned,
-                if rep.touched_files.is_empty() {
-                    "none".into()
-                } else {
-                    rep.touched_files.join(", ")
+            Ok(rep) => {
+                for f in &rep.touched_files {
+                    crate::speculative_cache::invalidate_path(&root.join(f));
                 }
-            )),
+                ok_text(format!(
+                    "Cleaned {} probe(s) across {} file(s): {}",
+                    rep.probes_removed,
+                    rep.files_cleaned,
+                    if rep.touched_files.is_empty() {
+                        "none".into()
+                    } else {
+                        rep.touched_files.join(", ")
+                    }
+                ))
+            }
             Err(e) => err_text(e),
         },
         other => err_text(format!("Unknown action `{other}` for `cockpit_debug_probes`.")),

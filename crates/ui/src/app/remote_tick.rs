@@ -507,7 +507,7 @@ impl AgentCockpitApp {
         if remote.should_publish_snapshot() {
             let now = std::time::Instant::now();
             let recently_published = self.remote_snapshot_fp.is_some_and(|(_, ts)| {
-                now.saturating_duration_since(ts) < std::time::Duration::from_secs(5)
+                now.saturating_duration_since(ts) < std::time::Duration::from_secs(10)
             });
             if !recently_published {
                 let pending = remote.pending_counts();
@@ -576,13 +576,13 @@ impl AgentCockpitApp {
                         .iter()
                         .filter(|t| !t.archived && !t.is_trashed())
                         .enumerate()
-                        .filter(|(i, t)| *i < 50 || t.is_assistant_bot || Some(t.id) == active)
+                        .filter(|(i, t)| *i < 30 || t.is_assistant_bot || Some(t.id) == active)
                         .map(|(_, thread)| {
                             let turns = thread
                                 .turns
                                 .iter()
                                 .rev()
-                                .take(if Some(thread.id) == active { 18 } else { 6 })
+                                .take(if Some(thread.id) == active { 16 } else { 3 })
                                 .collect::<Vec<_>>()
                                 .into_iter()
                                 .rev()

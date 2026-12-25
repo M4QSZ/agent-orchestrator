@@ -117,11 +117,15 @@ private fun CockpitActivity.callWithFailover(
 ): ConditionalResult {
     val hasRelay = target.remoteUrl.isNotBlank() && !target.remoteUrl.equals(target.url, ignoreCase = true)
     val now = System.currentTimeMillis()
-    val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (now - lastLanProbeMs) < 20_000L
+    val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (now - lastLanProbeMs) < 60_000L
 
     fun sendToEndpoint(endpoint: String, connectMs: Int): ConditionalResult {
         if (target.hasMeshE2ee) {
-            return callMeshConditional(endpoint, target, path, body, ifNoneMatch, connectMs)
+            return try {
+                callMeshConditional(endpoint, target, path, body, ifNoneMatch, connectMs)
+            } catch (_: MeshNotSupportedException) {
+                callConditional(endpoint, path, target.token, body, ifNoneMatch, connectMs = connectMs)
+            }
         }
         return callConditional(endpoint, path, target.token, body, ifNoneMatch, connectMs = connectMs)
     }

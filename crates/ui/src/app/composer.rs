@@ -639,8 +639,7 @@ impl AgentCockpitApp {
                         }),
                     )
                     .when_some(
-                        self.autocomplete
-                            .is_none()
+                        (!self.draft_was_empty && self.autocomplete.is_none())
                             .then(|| self.inline_ghost_suggestion.clone())
                             .flatten(),
                         |box_div, ghost| {
@@ -659,7 +658,7 @@ impl AgentCockpitApp {
                                     .child(
                                         gpui::canvas(
                                             |_, _, _| (),
-                                            move |_, _, window, cx| {
+                                            move |canvas_bounds, _, window, cx| {
                                                 let first_line = ghost.lines().next().unwrap_or("");
                                                 if first_line.is_empty() {
                                                     return;
@@ -667,10 +666,12 @@ impl AgentCockpitApp {
                                                 let (
                                                     focused,
                                                     sel_empty,
+                                                    at_eof,
                                                     at_line_end,
                                                     cursor_layout,
                                                     input_bounds,
-                                                    scroll_y,
+                                                    text_bounds,
+                                                    scroll_offset,
                                                 ) = {
                                                     let st = input_entity.read(cx);
                                                     let val = st.value();
@@ -679,14 +680,17 @@ impl AgentCockpitApp {
                                                         cur -= 1;
                                                     }
                                                     let tail = &val[cur..];
-                                                    let line_end = tail.is_empty() || tail.starts_with('\n');
+                                                    let eof = tail.is_empty();
+                                                    let line_end = eof || tail.starts_with('\n');
                                                     (
                                                         st.presentation().focus_handle().is_focused(window),
                                                         st.selected_range().is_empty(),
+                                                        eof,
                                                         line_end,
                                                         st.cursor_layout(),
                                                         st.input_bounds(),
-                                                        st.scroll_offset().y,
+                                                        st.text_bounds(),
+                                                        st.scroll_offset(),
                                                     )
                                                 };
                                                 if !focused || !sel_empty || !at_line_end {
@@ -695,15 +699,63 @@ impl AgentCockpitApp {
                                                 let Some((cursor_bounds, line_height)) = cursor_layout else {
                                                     return;
                                                 };
-                                                let cursor_height = line_height * 0.85;
-                                                let line_y = cursor_bounds.origin.y + scroll_y
+                                                let viewport = if input_bounds.size.width > px(0.)
+                                                    && input_bounds.size.height > px(0.)
+                                                {
+                                                    input_bounds
+                                                } else if let Some(tb) = text_bounds
+                                                    && tb.size.width > px(0.)
+                                                    && tb.size.height > px(0.)
+                                                {
+                                                    gpui::Bounds::new(canvas_bounds.origin, tb.size)
+                                                } else {
+                                                    canvas_bounds
+                                                };
+                                                let inner_left = viewport.left().max(canvas_bounds.left());
+                                                let inner_right =
+                                                    viewport.right().min(canvas_bounds.right()) - ui_px(4.);
+                                                let inner_top = viewport.top().max(canvas_bounds.top());
+                                                let inner_bottom =
+                                                    viewport.bottom().min(canvas_bounds.bottom());
+                                                if inner_right <= inner_left || inner_bottom <= inner_top {
+                                                    return;
+                                                }
+                                                let cursor_height = if cursor_bounds.size.height > px(0.) {
+                                                    cursor_bounds.size.height
+                                                } else {
+                                                    line_height * 0.85
+                                                };
+                                                // `cursor_bounds.origin.x` already includes horizontal scroll;
+                                                // `cursor_bounds.origin.y` is in content coordinates and needs `scroll_offset.y`.
+                                                let line_y = cursor_bounds.origin.y + scroll_offset.y
                                                     - (line_height - cursor_height) * 0.5;
                                                 let ghost_x = cursor_bounds.origin.x + cursor_bounds.size.width;
-                                                let available_w = input_bounds.right() - ghost_x - ui_px(4.);
-                                                if available_w <= ui_px(12.)
-                                                    || line_y + line_height <= input_bounds.top()
-                                                    || line_y >= input_bounds.bottom()
+                                                if line_y + line_height <= inner_top
+                                                    || line_y >= inner_bottom
+                                                    || ghost_x < inner_left - ui_px(2.)
                                                 {
+                                                    return;
+                                                }
+                                                let mut paint_x = ghost_x.max(inner_left);
+                                                let mut paint_y = line_y;
+                                                let mut available_w = (inner_right - paint_x).max(px(0.));
+                                                let mut display_text = first_line;
+                                                // On long wrapped lines near the right inner edge, drop to the
+                                                // next visual line when at EOF and vertical space allows so the
+                                                // ghost suggestion stays readable instead of clipping or vanishing.
+                                                if available_w < ui_px(24.)
+                                                    && at_eof
+                                                    && line_y + line_height * 1.85 <= inner_bottom
+                                                {
+                                                    paint_x = inner_left;
+                                                    paint_y = line_y + line_height;
+                                                    available_w = (inner_right - inner_left).max(px(0.));
+                                                    display_text = first_line.trim_start_matches([' ', '\t']);
+                                                    if display_text.is_empty() {
+                                                        return;
+                                                    }
+                                                }
+                                                if available_w <= ui_px(10.) {
                                                     return;
                                                 }
                                                 let text_style = window.text_style();
@@ -726,9 +778,9 @@ impl AgentCockpitApp {
                                                         &[run],
                                                     )
                                                 };
-                                                let mut shaped = shape_ghost(first_line, window);
+                                                let mut shaped = shape_ghost(display_text, window);
                                                 if shaped.width > available_w {
-                                                    let char_ends: Vec<usize> = first_line
+                                                    let char_ends: Vec<usize> = display_text
                                                         .char_indices()
                                                         .map(|(i, c)| i + c.len_utf8())
                                                         .collect();
@@ -737,8 +789,10 @@ impl AgentCockpitApp {
                                                     let mut best: Option<gpui::ShapedLine> = None;
                                                     while lo < hi {
                                                         let mid = (lo + hi + 1) / 2;
-                                                        let cand =
-                                                            format!("{}…", &first_line[..char_ends[mid - 1]]);
+                                                        let cand = format!(
+                                                            "{}…",
+                                                            &display_text[..char_ends[mid - 1]]
+                                                        );
                                                         let line = shape_ghost(&cand, window);
                                                         if line.width <= available_w {
                                                             best = Some(line);
@@ -749,15 +803,23 @@ impl AgentCockpitApp {
                                                     }
                                                     if let Some(fit) = best {
                                                         shaped = fit;
+                                                    } else if let Some(&first_end) = char_ends.first() {
+                                                        let single =
+                                                            shape_ghost(&display_text[..first_end], window);
+                                                        if single.width <= available_w {
+                                                            shaped = single;
+                                                        } else {
+                                                            return;
+                                                        }
                                                     } else {
                                                         return;
                                                     }
                                                 }
                                                 let clip = gpui::Bounds::new(
-                                                    gpui::point(ghost_x, input_bounds.top()),
+                                                    gpui::point(paint_x, inner_top),
                                                     gpui::size(
                                                         available_w.max(px(0.)),
-                                                        input_bounds.size.height,
+                                                        (inner_bottom - inner_top).max(px(0.)),
                                                     ),
                                                 );
                                                 window.with_content_mask(
@@ -767,7 +829,7 @@ impl AgentCockpitApp {
                                                     }),
                                                     |window| {
                                                         let _ = shaped.paint(
-                                                            gpui::point(ghost_x, line_y),
+                                                            gpui::point(paint_x, paint_y),
                                                             line_height,
                                                             gpui::TextAlign::Left,
                                                             None,

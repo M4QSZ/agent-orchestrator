@@ -185,7 +185,12 @@ impl AgentCockpitApp {
             th.cli_sessions = [None, None, None, None];
             th.compact_pending = !th.turns.is_empty();
         }
-        if !user_prompt.trim_start().starts_with("[Stop-Gate") {
+        let is_synthetic_prompt =
+            orchestrator_runtime::autocomplete_usage::is_synthetic_internal_prompt(&user_prompt)
+                || status_hint
+                    .as_deref()
+                    .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto") || h.starts_with("Persistent") || h.starts_with("Maratón"));
+        if !is_synthetic_prompt {
             self.turn_verify_auto_retries.remove(&thread_id);
             let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();
             self.autocomplete_usage.record_phrase(&user_prompt, &proj_str);
@@ -204,6 +209,8 @@ impl AgentCockpitApp {
                 }
             }
             self.autocomplete_usage.save_async();
+        } else if !user_prompt.trim_start().starts_with("[Stop-Gate") {
+            self.turn_verify_auto_retries.remove(&thread_id);
         }
 
         // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or context rot ("dumb zone").
@@ -224,23 +231,34 @@ impl AgentCockpitApp {
                     .filter(|t| !t.is_user && t.kind == kind)
                     .map(|t| t.tools.len())
                     .sum();
-                let peak_input_tok: u64 = epoch_slice
+                // Require 2 consecutive turns over `rot_threshold` (matching `context_rebase`
+                // hysteresis) and never rotate mid-error so hot 90%-discounted KV caches stay warm.
+                let prev_ai_turns: Vec<&ChatTurn> = epoch_slice
                     .iter()
                     .rev()
-                    .find(|t| !t.is_user && t.kind == kind && (t.usage.input > 0 || t.usage.cache > 0))
-                    .map(turn_context_tokens_per_step)
-                    .unwrap_or(0);
+                    .filter(|t| !t.is_user && t.kind == kind && (t.usage.input > 0 || t.usage.cache > 0))
+                    .take(2)
+                    .collect();
+                let has_unresolved_err = epoch_slice
+                    .iter()
+                    .rev()
+                    .find(|t| !t.is_user)
+                    .is_some_and(|t| t.error_text.is_some() || t.status == AgentStatus::Error);
                 let rot_threshold = compact_context::CompactionProfile::for_model(
                     kind,
                     &model.id,
                     &model.label,
                 )
                 .near_window_threshold(model.context_window);
-                let hit_context_rot = should_preventive_context_rot_rotate(
-                    peak_input_tok,
-                    rot_threshold,
-                    turns_in_epoch,
-                );
+                let hit_context_rot = !has_unresolved_err
+                    && prev_ai_turns.len() >= 2
+                    && prev_ai_turns.iter().all(|t| {
+                        should_preventive_context_rot_rotate(
+                            turn_context_tokens_per_step(t),
+                            rot_threshold,
+                            turns_in_epoch,
+                        )
+                    });
                 if hit_context_rot
                     || orchestrator_runtime::long_run::should_rotate_session(
                         kind,
@@ -255,15 +273,13 @@ impl AgentCockpitApp {
                     } else {
                         "preventive_session_rotate"
                     };
-                    std::thread::spawn(move || {
-                        orchestrator_runtime::telemetry::record_long_run(
-                            "rotate",
-                            turns_in_epoch as u32,
-                            steps_in_epoch as u32,
-                            true,
-                            rotate_reason,
-                        );
-                    });
+                    orchestrator_runtime::telemetry::record_long_run(
+                        "rotate",
+                        turns_in_epoch as u32,
+                        steps_in_epoch as u32,
+                        true,
+                        rotate_reason,
+                    );
                 }
             }
         }
@@ -791,7 +807,10 @@ impl AgentCockpitApp {
                             push_block(&mut cli_base, &plan_ctx);
                         }
                         let shared = if coordinating {
-                            orchestrator_runtime::coordination::context(&thread_id_str)
+                            orchestrator_runtime::coordination::context_for_workspace(
+                                &thread_id_str,
+                                &bg_cwd,
+                            )
                         } else {
                             String::new()
                         };

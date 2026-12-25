@@ -12,7 +12,7 @@ impl AgentCockpitApp {
         self.autocomplete_usage.record_slash(command);
         self.autocomplete_usage.save_async();
         self.prompt_input.update(cx, |input, cx| input.set_value("", window, cx));
-        self.autocomplete = None;
+        self.clear_composer_ephemeral_overlays();
         match command {
             "help" => self.command_result(orchestrator_runtime::slash::help(), cx),
             "clear" => {
@@ -131,7 +131,16 @@ impl AgentCockpitApp {
                     );
                 }
             }
-            "status" | "usage" => { self.active_modal = Some(ActiveModal::Usage); self.refresh_all_accounts_telemetry(cx); self.refresh_colab_status_async(cx); },
+            "quotas" | "cuotas" => {
+                self.modal_standalone = true;
+                self.active_modal = Some(ActiveModal::Quotas);
+                self.refresh_all_accounts_telemetry(cx);
+            }
+            "status" | "usage" => {
+                self.modal_standalone = false;
+                self.active_modal = Some(ActiveModal::Usage);
+                self.refresh_all_accounts_telemetry(cx);
+            }
             "dive-in" | "divein" | "dive" | "computer" | "cursor" => {
                 self.modal_standalone = false;
                 self.open_computer_control_modal(window, cx);

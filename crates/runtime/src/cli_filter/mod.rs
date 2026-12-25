@@ -48,6 +48,10 @@ pub(crate) fn job_status_text(mut status: serde_json::Value, tool: &str) -> Stri
     // Metadata can exceed the target for a full list. Keep every ID and state.
     let per_job = (BUDGET / jobs.len().max(1)).saturating_sub(260).max(320);
     for job in jobs {
+        let cmd_hint = job
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
         let mut remaining = per_job;
         for key in ["command", "output", "tail"] {
             let Some(serde_json::Value::String(text)) = job.get_mut(key) else {
@@ -59,6 +63,12 @@ pub(crate) fn job_status_text(mut status: serde_json::Value, tool: &str) -> Stri
                 // Leave room for the end of the log after the spill link.
                 remaining.max(320)
             };
+            if key != "command" && text.len() > limit {
+                let filtered = core::filter_cli_output(cmd_hint.as_deref(), text, Some(limit));
+                if filtered.text.len() < text.len() {
+                    *text = filtered.text;
+                }
+            }
             if text.len() > limit {
                 *text = spill::cap_text(text, limit);
             }

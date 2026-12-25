@@ -55,6 +55,7 @@ internal class RefreshSession {
 class CockpitActivity : Activity() {
     internal val ui = Handler(Looper.getMainLooper())
     internal val worker = Executors.newSingleThreadExecutor()
+    internal val mediaWorker = Executors.newFixedThreadPool(2)
     internal lateinit var store: PrivateStore
 
     // Barra superior
@@ -87,6 +88,9 @@ class CockpitActivity : Activity() {
 
     // Compositor flotante inferior
     internal lateinit var dockContainer: LinearLayout
+    internal lateinit var suggestionScroll: android.widget.HorizontalScrollView
+    internal lateinit var suggestionRow: LinearLayout
+    internal var lastSuggestionKey: String = ""
     internal lateinit var aiPill: LinearLayout
     internal lateinit var aiPillIcon: ImageView
     internal lateinit var aiPillLabel: TextView
@@ -105,7 +109,10 @@ class CockpitActivity : Activity() {
     internal var dictationLevel = 0f
     internal var dictationBaseDraft = ""
     private var adaptiveActionMode = ""
+    private var lastSendUiKey = ""
     private var consecutivePollFailures = 0
+    private var consecutiveNotModified = 0
+    private var lastKnownPendingCount: Int? = null
 
     internal lateinit var dictationStrip: LinearLayout
     internal lateinit var dictationDot: View
@@ -368,6 +375,7 @@ class CockpitActivity : Activity() {
         inlineDictation?.stop()
         liveVoiceManager?.stop(clearBanner = true)
         worker.shutdownNow()
+        mediaWorker.shutdownNow()
         super.onDestroy()
     }
 
@@ -512,6 +520,16 @@ class CockpitActivity : Activity() {
         val lvActive = lvSnap?.isActive == true
         val showStop = isRunning && !hasText && !localAiMode && !lvActive
         val showSteer = isRunning && hasText && !localAiMode
+        val uiKey = "$landscape|$hasText|$showStop|$showSteer|$dictationRecording|$lvActive|${lvSnap?.state}|${CockpitTheme.currentId}|${CockpitTheme.monochromeAccent}|$localAiMode|${node != null}|${MobileLanguage.english}"
+        if (uiKey == lastSendUiKey) {
+            if (dictationRecording && ::voiceBtn.isInitialized) {
+                val pulseScale = 1f + 0.08f * dictationLevel.coerceIn(0f, 1f)
+                voiceBtn.scaleX = pulseScale
+                voiceBtn.scaleY = pulseScale
+            }
+            return
+        }
+        lastSendUiKey = uiKey
 
         if (::voiceBtn.isInitialized) {
             voiceBtn.contentDescription = if (dictationRecording) uiText("Stop dictation", "Detener dictado") else uiText("Dictate", "Dictar por voz")
@@ -751,6 +769,10 @@ class CockpitActivity : Activity() {
 
     internal fun refresh() {
         val ticket = refreshSession.current ?: return
+        if (localAiMode) {
+            ui.removeCallbacks(refreshTick)
+            return
+        }
         val target = node ?: run {
             updateLayoutForConnection()
             return
@@ -765,6 +787,8 @@ class CockpitActivity : Activity() {
                 if (helloDoneForNodeUrl != target.url) {
                     stateEtag = null
                     lastPendingCheckMs = 0L
+                    lastKnownPendingCount = null
+                    consecutiveNotModified = 0
                 }
                 var trustedFromHello: Boolean? = null
                 if (helloDoneForNodeUrl != target.url) {
@@ -778,8 +802,10 @@ class CockpitActivity : Activity() {
                 val stateRes = callNodeConditional(target, "/v1/state", stateEtag)
                 refreshSession.checkActive(ticket)
                 val stateOpt: JSONObject? = if (stateRes.notModified) {
+                    consecutiveNotModified = (consecutiveNotModified + 1).coerceAtMost(30)
                     null
                 } else {
+                    consecutiveNotModified = 0
                     stateEtag = stateRes.etag
                     stateRes.json
                 }
@@ -790,7 +816,9 @@ class CockpitActivity : Activity() {
                     trustedFromHello
                 }
                 val pendingCount: Int? = if (stateOpt != null && stateOpt.has("pending_device_requests")) {
-                    stateOpt.optInt("pending_device_requests", 0)
+                    stateOpt.optInt("pending_device_requests", 0).also { lastKnownPendingCount = it }
+                } else if (stateRes.notModified) {
+                    lastKnownPendingCount
                 } else {
                     null
                 }
@@ -870,9 +898,12 @@ class CockpitActivity : Activity() {
                     }
                 }
                 ui.removeCallbacks(refreshTick)
+                if (localAiMode) return@post
                 val delayMs = when {
                     consecutivePollFailures > 0 -> (5_000L shl (consecutivePollFailures - 1).coerceAtMost(3)).coerceAtMost(30_000L)
                     isRunning -> 1_800L
+                    consecutiveNotModified >= 12 -> 12_000L
+                    consecutiveNotModified >= 6 -> 8_000L
                     else -> 5_000L
                 }
                 if (started && !isDestroyed) ui.postDelayed(refreshTick, delayMs)

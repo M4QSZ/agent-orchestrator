@@ -472,6 +472,9 @@ impl AgentCockpitApp {
                 notify_active
             }
             AgentEvent::ToolActivity { agent_id, tool_name, summary, .. } => {
+                self.first_delta_at
+                    .entry(agent_id)
+                    .or_insert_with(std::time::Instant::now);
                 self.handle_tool_activity_event(agent_id, tool_name, summary, cx)
             }
             AgentEvent::ThinkingDelta {

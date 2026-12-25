@@ -4,6 +4,77 @@ use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
+    /// Vista exclusiva de cuotas en vivo por proveedor (abierta desde el círculo de cuotas o menú).
+    pub(in crate::app) fn render_quotas_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let muted = cx.theme().muted_foreground;
+        let track_bg = cx.theme().background;
+        let lang = self.ui_language;
+        let engine_tips = self.collect_usage_tips();
+
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(crate::i18n::tr(
+                                lang,
+                                "Real-time 5h / 7d limits per connected provider",
+                                "Límites 5h / 7d en tiempo real por proveedor conectado",
+                            )),
+                    )
+                    .child(
+                        Button::new("quotas-modal-refresh")
+                            .xsmall()
+                            .primary()
+                            .icon(LucideIconName::RefreshCw)
+                            .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_all_accounts_telemetry_force(cx);
+                            })),
+                    ),
+            )
+            .child(self.render_live_quota_cards(&engine_tips, is_dark, track_bg, muted, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .pt_1()
+                    .child(
+                        Button::new("quotas-modal-open-usage")
+                            .xsmall()
+                            .ghost()
+                            .label(crate::i18n::tr(
+                                lang,
+                                "View usage & stats →",
+                                "Ver uso y estadísticas →",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.modal_standalone = false;
+                                this.active_modal = Some(ActiveModal::Usage);
+                                this.refresh_all_accounts_telemetry(cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
+    /// Vista dedicada solo a Google Colab GPU (abierta desde `+` en el chat, pill de cabecera o `/colab`).
+    pub(in crate::app) fn render_colab_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        v_flex()
+            .w_full()
+            .child(self.render_colab_usage_card(is_dark, cx))
+    }
+
     pub(in crate::app) fn render_usage_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
@@ -13,9 +84,7 @@ impl AgentCockpitApp {
         let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
         let card_bg = cx.theme().sidebar;
-        let track_bg = cx.theme().background;
         let border = cx.theme().border;
-        let engine_tips = self.collect_usage_tips();
         let lang = self.ui_language;
 
         let codex_prefix = format!("{} · ", kind_short(AgentKind::CodexCli));
@@ -135,7 +204,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .gap_3p5()
-            // --- BARRA DE SECCIONES (Cuotas y Sesión | Ahorro y Tendencias | Benchmarks y A/B) ---
+            // --- BARRA DE SECCIONES (Sesión | Ahorro y Tendencias) ---
             .child(
                 h_flex()
                     .w_full()
@@ -185,52 +254,41 @@ impl AgentCockpitApp {
                             })),
                     )
                     .child(
-                        Button::new("usage-modal-refresh")
-                            .xsmall()
-                            .primary()
-                            .icon(LucideIconName::RefreshCw)
-                            .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_all_accounts_telemetry_force(cx);
-                                this.refresh_colab_status_async(cx);
-                            })),
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("usage-modal-open-quotas")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Zap)
+                                    .label(crate::i18n::tr(lang, "Live quotas", "Cuotas en vivo"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_modal = Some(ActiveModal::Quotas);
+                                        this.refresh_all_accounts_telemetry(cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("usage-modal-refresh")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_all_accounts_telemetry_force(cx);
+                                    })),
+                            ),
                     ),
             )
-            // --- PESTAÑA 1: CUOTAS Y SESIÓN (LAYOUT 2 COLUMNAS RESPONSIVO) ---
+            // --- PESTAÑA 1: SESIÓN (DESGLOSE POR MODELO SIN MEZCLAR CUOTAS NI COLAB) ---
             .when(active_tab == UsageModalTab::Quotas, |col| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .flex_wrap()
-                        .gap_3()
-                        // Columna izquierda (~54%): Cuotas en vivo (4 motores en orden fijo) + Colab GPU
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(ui_px(300.))
-                                .gap_2p5()
-                                .child(modal_section_label(
-                                    crate::i18n::tr(lang, "LIVE QUOTAS", "CUOTAS EN VIVO"),
-                                    muted,
-                                ))
-                                .child(self.render_live_quota_cards(
-                                    &engine_tips,
-                                    is_dark,
-                                    track_bg,
-                                    muted,
-                                    cx,
-                                ))
-                                .child(self.render_colab_usage_card(is_dark, cx)),
-                        )
-                        // Columna derecha (~46%): Desglose de sesión por modelo
-                        .child(self.render_session_breakdown_panel(
-                            &period_summary,
-                            is_dark,
-                            muted,
-                            cx,
-                        )),
-                )
+                col.child(self.render_session_breakdown_panel(
+                    &period_summary,
+                    is_dark,
+                    muted,
+                    cx,
+                ))
             })
             // --- PESTAÑA 2: AHORRO Y TENDENCIAS (RESUMEN GLOBAL + TENDENCIAS POR PERÍODO) ---
             .when(active_tab == UsageModalTab::Savings, |col| {
@@ -583,73 +641,6 @@ impl AgentCockpitApp {
                     sky_col,
                     cx,
                 ))
-            })
-            // --- PESTAÑA 3: BENCHMARKS Y A/B (RANKING + COMPARATIVA REAL + A/B 1-CLIC) ---
-            .when(active_tab == UsageModalTab::Performance, |col| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(crate::theme::radius::control())
-                        .bg(surface)
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .items_center()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(ui_px(200.))
-                                .text_xs()
-                                .text_color(muted)
-                                .child(crate::i18n::tr(
-                                    lang,
-                                    "Value ranking by task, measured speed/accuracy, and side-by-side blind A/B tests.",
-                                    "Ranking de valor por tarea, velocidad/precisión real y pruebas A/B ciegas cara a cara.",
-                                )),
-                        )
-                        .child(
-                            Button::new("usage-tab-open-ab")
-                                .xsmall()
-                                .primary()
-                                .icon(LucideIconName::Sparkles)
-                                .label(crate::i18n::tr(
-                                    lang,
-                                    "Blind A/B comparison",
-                                    "Comparativa A/B ciega",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_modal = Some(ActiveModal::BlindCompare);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(self.render_model_value_ranking(cx))
-                .child(self.render_usage_bench_section(
-                    is_dark,
-                    card_bg,
-                    track_bg,
-                    border,
-                    muted,
-                    cx,
-                ))
-                .when_some(self.bench_notice.clone(), |inner, note| {
-                    inner.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded(crate::theme::radius::control())
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .text_xs()
-                            .text_color(fg)
-                            .child(note),
-                    )
-                })
             })
     }
 
@@ -1113,10 +1104,10 @@ impl AgentCockpitApp {
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let card_bg = cx.theme().sidebar;
-        let track_bg = cx.theme().background;
-        let border = cx.theme().border;
+        let surface = modal_surface_bg(is_dark);
+        let row_hover = pal.row_hover;
         let lang = self.ui_language;
+        let active_tab = self.benchmarks_modal_tab;
 
         v_flex()
             .gap_3p5()
@@ -1128,69 +1119,72 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        div().text_xs().text_color(muted).child(crate::i18n::tr(
-                            lang,
-                            "Value by task, subagent comparisons and measured speed and accuracy.",
-                            "Ranking de valor por tarea, matriz de subagentes y pruebas reales de velocidad y precisión.",
-                        )),
+                        h_flex()
+                            .p(ui_px(3.))
+                            .gap(ui_px(2.))
+                            .rounded_full()
+                            .bg(surface)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .children(BenchmarksModalTab::ALL.into_iter().enumerate().map(
+                                |(ix, tab)| {
+                                    let sel = active_tab == tab;
+                                    div()
+                                        .id(("bench-modal-tab", ix))
+                                        .px_3()
+                                        .py(ui_px(4.))
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .text_size(ui_px(11.5))
+                                        .font_weight(if sel {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::MEDIUM
+                                        })
+                                        .when(sel, |d| {
+                                            d.bg(pal.row_active)
+                                                .border_1()
+                                                .border_color(pal.row_active_border)
+                                                .text_color(fg)
+                                        })
+                                        .when(!sel, |d| {
+                                            d.border_1()
+                                                .border_color(rgba(0x00000000))
+                                                .text_color(muted)
+                                                .hover(move |s| s.bg(row_hover).text_color(fg))
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.benchmarks_modal_tab = tab;
+                                            cx.notify();
+                                        }))
+                                        .child(tab.label(lang))
+                                },
+                            )),
                     )
                     .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(
-                                Button::new("bench-modal-open-usage")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Zap)
-                                    .label(crate::i18n::tr(
-                                        lang,
-                                        "Usage and limits",
-                                        "Usos y límites",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::Usage);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("bench-modal-open-ab")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::Sparkles)
-                                    .label(crate::i18n::tr(
-                                        lang,
-                                        "Blind A/B comparison",
-                                        "Comparativa A/B ciega",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::BlindCompare);
-                                        cx.notify();
-                                    })),
-                            ),
+                        Button::new("bench-modal-open-usage")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::Zap)
+                            .label(crate::i18n::tr(
+                                lang,
+                                "Usage and limits",
+                                "Usos y límites",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_modal = Some(ActiveModal::Usage);
+                                cx.notify();
+                            })),
                     ),
             )
-            .child(self.render_model_value_ranking(cx))
-            .child(self.render_usage_bench_section(
-                is_dark,
-                card_bg,
-                track_bg,
-                border,
-                muted,
-                cx,
-            ))
-            .when_some(self.bench_notice.clone(), |col, note| {
-                col.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded(crate::theme::radius::control())
-                        .bg(pal.pill_bg)
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .text_xs()
-                        .text_color(fg)
-                        .child(note),
-                )
+            .when(active_tab == BenchmarksModalTab::RankingRouter, |col| {
+                col.child(self.render_model_value_ranking(cx))
+            })
+            .when(active_tab == BenchmarksModalTab::Subagents, |col| {
+                col.child(self.render_bench_subagents_tab(cx))
+            })
+            .when(active_tab == BenchmarksModalTab::LiveAndAb, |col| {
+                col.child(self.render_bench_live_and_ab_tab(cx))
             })
     }
 }

@@ -137,12 +137,15 @@ impl AgentCockpitApp {
             (Some(Category::Agent), crate::i18n::t("Agent", "Agente")),
         ];
 
+        let lang = self.ui_language;
+        let active_tab = self.bugs_modal_tab;
+
         let mut column = v_flex()
             .w_full()
             .min_w_0()
             .overflow_hidden()
             .gap_3()
-            .child(h_flex().flex_wrap().gap_2().child(self.inbox_button(cx)))
+            // Status banner always visible on top
             .child(
                 v_flex()
                     .id("diag-now")
@@ -151,222 +154,350 @@ impl AgentCockpitApp {
                     .overflow_hidden()
                     .gap_1()
                     .p_3()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
-                    .child(modal_section_label(crate::i18n::t("CURRENT STATUS (NO TOKENS)", "ESTADO ACTUAL (SIN TOKENS)"), muted))
+                    .child(modal_section_label(
+                        crate::i18n::t("CURRENT STATUS (NO TOKENS)", "ESTADO ACTUAL (SIN TOKENS)"),
+                        muted,
+                    ))
                     .child(status_row(crate::i18n::t("Mode", "Modo"), self.mode_label()))
-                    .child(status_row(crate::i18n::t("Project", "Proyecto"), self.current_project().display().to_string()))
+                    .child(status_row(
+                        crate::i18n::t("Project", "Proyecto"),
+                        self.current_project().display().to_string(),
+                    ))
                     .child(status_row(crate::i18n::t("Model", "Modelo"), model_now)),
             )
-            .when_some(crash_info, |col, (crash_preview, crash_full)| {
-                let err_icon = gpui::rgb_to_hsla(theme_pal.err);
-                col.child(
+            // Tab bar (Incidents | Diagnostics) + Inbox shortcut
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .p(ui_px(3.))
+                            .gap(ui_px(2.))
+                            .rounded_full()
+                            .bg(surface)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .children(BugsModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
+                                let sel = active_tab == tab;
+                                div()
+                                    .id(("bugs-modal-tab", ix))
+                                    .px_3()
+                                    .py(ui_px(4.))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .text_size(ui_px(11.5))
+                                    .font_weight(if sel {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .when(sel, |d| {
+                                        d.bg(pal.row_active)
+                                            .border_1()
+                                            .border_color(pal.row_active_border)
+                                            .text_color(fg)
+                                    })
+                                    .when(!sel, |d| {
+                                        d.border_1()
+                                            .border_color(rgba(0x00000000))
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(row_hover).text_color(fg))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.bugs_modal_tab = tab;
+                                        cx.notify();
+                                    }))
+                                    .child(tab.label(lang))
+                            })),
+                    )
+                    .child(self.inbox_button(cx)),
+            )
+            .when_some(self.bug_notice.clone(), |column, notice| {
+                let col = if self.bug_sent_ok {
+                    gpui::rgb_to_hsla(theme_pal.ok)
+                } else {
+                    cx.theme().danger
+                };
+                column.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_xs()
+                        .text_color(col)
+                        .child(notice),
+                )
+            });
+
+        if active_tab == BugsModalTab::Diagnostics {
+            let err_icon = gpui::rgb_to_hsla(theme_pal.err);
+            let crash_card = match crash_info {
+                Some((crash_preview, crash_full)) => v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .p_3()
+                    .gap_2()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .bg(surface)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Icon::new(LucideIconName::TriangleAlert)
+                                            .size(ui_px(13.))
+                                            .text_color(err_icon),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::t(
+                                                "Last recorded crash (crash.log)",
+                                                "Último cierre inesperado registrado (crash.log)",
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Clipboard::new("copy-crash-log")
+                                            .xsmall()
+                                            .tooltip(crate::i18n::t(
+                                                "Copy last backtrace from crash.log",
+                                                "Copiar último backtrace de crash.log",
+                                            ))
+                                            .value(crash_full),
+                                    )
+                                    .child(
+                                        Button::new("clear-crash-log")
+                                            .xsmall()
+                                            .ghost()
+                                            .label(crate::i18n::t(
+                                                "Clear crash.log",
+                                                "Limpiar crash.log",
+                                            ))
+                                            .on_click(cx.listener(|_, _, window, cx| {
+                                                let view = cx.entity().downgrade();
+                                                let desc = crate::i18n::t(
+                                                    "Delete the local crash.log file? This cannot be undone.",
+                                                    "¿Eliminar el archivo local crash.log? No se puede deshacer.",
+                                                )
+                                                .to_string();
+                                                super::confirm_removal::ask(
+                                                    desc,
+                                                    true,
+                                                    false,
+                                                    window,
+                                                    cx,
+                                                    move |_, _, cx| {
+                                                        let _ = view.update(cx, |this, cx| {
+                                                            let path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
+                                                            let _ = std::fs::remove_file(path);
+                                                            this.bug_notice = None;
+                                                            cx.notify();
+                                                        });
+                                                    },
+                                                );
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("crash-log-scroll")
+                            .w_full()
+                            .max_h(ui_px(120.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .rounded(crate::theme::radius::control())
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(ui_px(10.5))
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(crash_preview),
+                    ),
+                None => v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .p_3()
+                    .gap_1()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .bg(surface)
+                    .child(modal_section_label(
+                        crate::i18n::t("CRASH LOG (crash.log)", "REGISTRO DE CIERRES (crash.log)"),
+                        muted,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(crate::i18n::t(
+                                "No unexpected crashes recorded locally.",
+                                "No hay cierres inesperados registrados localmente.",
+                            )),
+                    ),
+            };
+
+            return column
+                .child(crash_card)
+                .child(
                     v_flex()
                         .w_full()
                         .min_w_0()
                         .p_3()
                         .gap_2()
-                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
                         .border_color(pal.hairline)
                         .bg(surface)
+                        .child(modal_section_label(
+                            crate::i18n::t(
+                                "SEND DIRECT REPORT (SECRETS REDACTED)",
+                                "ENVIAR REPORTE DIRECTO (SE REDACTAN SECRETOS)",
+                            ),
+                            muted,
+                        ))
                         .child(
                             h_flex()
                                 .w_full()
+                                .min_w_0()
                                 .items_center()
-                                .justify_between()
                                 .gap_2()
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            Icon::new(LucideIconName::TriangleAlert)
-                                                .size(ui_px(13.))
-                                                .text_color(err_icon),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(fg)
-                                                .child(crate::i18n::t(
-                                                    "Last recorded crash (crash.log)",
-                                                    "Último cierre inesperado registrado (crash.log)",
-                                                )),
-                                        ),
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(&self.bug_note_input).small()),
                                 )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(
-                                            Clipboard::new("copy-crash-log")
-                                                .xsmall()
-                                                .tooltip(crate::i18n::t(
-                                                    "Copy last backtrace from crash.log",
-                                                    "Copiar último backtrace de crash.log",
-                                                ))
-                                                .value(crash_full),
-                                        )
-                                        .child(
-                                            Button::new("clear-crash-log")
-                                                .xsmall()
-                                                .ghost()
-                                                .label(crate::i18n::t("Clear crash.log", "Limpiar crash.log"))
-                                                .on_click(cx.listener(|_, _, window, cx| {
-                                                    let view = cx.entity().downgrade();
-                                                    let desc = crate::i18n::t(
-                                                        "Delete the local crash.log file? This cannot be undone.",
-                                                        "¿Eliminar el archivo local crash.log? No se puede deshacer.",
+                                .child({
+                                    let rep = report_for_send.clone();
+                                    let crash_log = crash_full_for_send.clone();
+                                    let meta = first_entry_meta.clone();
+                                    let eng_fallback = engine_for_send.clone();
+                                    let mod_fallback = model_for_send.clone();
+                                    Button::new("bug-send-direct-btn")
+                                        .xsmall()
+                                        .primary()
+                                        .icon(if self.bug_sent_ok {
+                                            LucideIconName::Check
+                                        } else {
+                                            LucideIconName::Send
+                                        })
+                                        .loading(self.bug_sending)
+                                        .disabled(self.bug_sending)
+                                        .label(if self.bug_sending {
+                                            crate::i18n::t("Sending…", "Enviando…")
+                                        } else if self.bug_sent_ok {
+                                            crate::i18n::t("Sent", "Enviado")
+                                        } else {
+                                            crate::i18n::t("Send report", "Enviar reporte")
+                                        })
+                                        .tooltip(crate::i18n::t(
+                                            "Uploads this report (without keys or secrets) directly to Supabase bug_reports",
+                                            "Sube este reporte (sin claves ni secretos) directo a Supabase bug_reports",
+                                        ))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let note = this
+                                                .bug_note_input
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .to_string();
+                                            let (engine, model, category, summary) =
+                                                meta.clone().unwrap_or_else(|| {
+                                                    (
+                                                        eng_fallback.clone(),
+                                                        mod_fallback.clone(),
+                                                        "user".into(),
+                                                        String::new(),
                                                     )
-                                                    .to_string();
-                                                    super::confirm_removal::ask(
-                                                        desc,
-                                                        true,
-                                                        false,
-                                                        window,
-                                                        cx,
-                                                        move |_, _, cx| {
-                                                            let _ = view.update(cx, |this, cx| {
-                                                                let path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
-                                                                let _ = std::fs::remove_file(path);
-                                                                this.bug_notice = None;
-                                                                cx.notify();
+                                                });
+                                            let req = orchestrator_runtime::telemetry::sharing::UserBugReportRequest {
+                                                reporter_note: note,
+                                                summary,
+                                                report_text: rep.clone(),
+                                                crash_log: crash_log.clone(),
+                                                engine,
+                                                model,
+                                                category,
+                                            };
+                                            let features = this.collect_active_feature_tags();
+                                            let also_flush_tel =
+                                                this.privacy_config.share_crash_reports;
+                                            this.bug_sending = true;
+                                            this.bug_sent_ok = false;
+                                            this.bug_notice = None;
+                                            this.bug_note_input
+                                                .update(cx, |i, cx| i.set_value("", window, cx));
+                                            cx.notify();
+                                            cx.spawn(async move |weak, cx| {
+                                                let res = cx
+                                                    .background_executor()
+                                                    .spawn(async move {
+                                                        let sent = orchestrator_runtime::telemetry::sharing::submit_bug_report(&req)?;
+                                                        if also_flush_tel {
+                                                            let _ = orchestrator_runtime::telemetry::sharing::upload_if_due(&features, true);
+                                                        }
+                                                        Ok::<usize, String>(sent)
+                                                    })
+                                                    .await;
+                                                let _ = weak.update(cx, |this, cx| {
+                                                    this.bug_sending = false;
+                                                    match res {
+                                                        Ok(bytes) => {
+                                                            this.bug_sent_ok = true;
+                                                            this.bug_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                format!("Report sent directly to support ({bytes} B · secrets redacted).")
+                                                            } else {
+                                                                format!("Reporte enviado directo a soporte ({bytes} B · secretos redactados).")
                                                             });
-                                                        },
-                                                    );
-                                                })),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("crash-log-scroll")
-                                .w_full()
-                                .max_h(ui_px(120.))
-                                .overflow_y_scroll()
-                                .p_2()
-                                .rounded(crate::theme::radius::control())
-                                .bg(pal.pill_bg)
-                                .border_1()
-                                .border_color(pal.hairline)
-                                .font_family(crate::theme::MONO_FONT)
-                                .text_size(ui_px(10.5))
-                                .text_color(muted)
-                                .whitespace_normal()
-                                .child(crash_preview),
+                                                        }
+                                                        Err(err) => {
+                                                            this.bug_sent_ok = false;
+                                                            this.bug_notice = Some(err);
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .detach();
+                                        }))
+                                }),
                         ),
                 )
-            })
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .p_3()
-                    .gap_2()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(surface)
-                    .child(modal_section_label(
-                        crate::i18n::t(
-                            "SEND DIRECT REPORT (SECRETS REDACTED)",
-                            "ENVIAR REPORTE DIRECTO (SE REDACTAN SECRETOS)",
-                        ),
-                        muted,
-                    ))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(Input::new(&self.bug_note_input).small()))
-                            .child({
-                                let rep = report_for_send.clone();
-                                let crash_log = crash_full_for_send.clone();
-                                let meta = first_entry_meta.clone();
-                                let eng_fallback = engine_for_send.clone();
-                                let mod_fallback = model_for_send.clone();
-                                Button::new("bug-send-direct-btn")
-                                    .xsmall()
-                                    .primary()
-                                    .icon(if self.bug_sent_ok {
-                                        LucideIconName::Check
-                                    } else {
-                                        LucideIconName::Send
-                                    })
-                                    .loading(self.bug_sending)
-                                    .disabled(self.bug_sending)
-                                    .label(if self.bug_sending {
-                                        crate::i18n::t("Sending…", "Enviando…")
-                                    } else if self.bug_sent_ok {
-                                        crate::i18n::t("Sent", "Enviado")
-                                    } else {
-                                        crate::i18n::t("Send report", "Enviar reporte")
-                                    })
-                                    .tooltip(crate::i18n::t(
-                                        "Uploads this report (without keys or secrets) directly to Supabase bug_reports",
-                                        "Sube este reporte (sin claves ni secretos) directo a Supabase bug_reports",
-                                    ))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let note = this.bug_note_input.read(cx).value().trim().to_string();
-                                        let (engine, model, category, summary) = meta
-                                            .clone()
-                                            .unwrap_or_else(|| (eng_fallback.clone(), mod_fallback.clone(), "user".into(), String::new()));
-                                        let req = orchestrator_runtime::telemetry::sharing::UserBugReportRequest {
-                                            reporter_note: note,
-                                            summary,
-                                            report_text: rep.clone(),
-                                            crash_log: crash_log.clone(),
-                                            engine,
-                                            model,
-                                            category,
-                                        };
-                                        let features = this.collect_active_feature_tags();
-                                        let also_flush_tel = this.privacy_config.share_crash_reports;
-                                        this.bug_sending = true;
-                                        this.bug_sent_ok = false;
-                                        this.bug_notice = None;
-                                        this.bug_note_input.update(cx, |i, cx| i.set_value("", window, cx));
-                                        cx.notify();
-                                        cx.spawn(async move |weak, cx| {
-                                            let res = cx
-                                                .background_executor()
-                                                .spawn(async move {
-                                                    let sent = orchestrator_runtime::telemetry::sharing::submit_bug_report(&req)?;
-                                                    if also_flush_tel {
-                                                        let _ = orchestrator_runtime::telemetry::sharing::upload_if_due(&features, true);
-                                                    }
-                                                    Ok::<usize, String>(sent)
-                                                })
-                                                .await;
-                                            let _ = weak.update(cx, |this, cx| {
-                                                this.bug_sending = false;
-                                                match res {
-                                                    Ok(bytes) => {
-                                                        this.bug_sent_ok = true;
-                                                        this.bug_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                                            format!("Report sent directly to support ({bytes} B · secrets redacted).")
-                                                        } else {
-                                                            format!("Reporte enviado directo a soporte ({bytes} B · secretos redactados).")
-                                                        });
-                                                    }
-                                                    Err(err) => {
-                                                        this.bug_sent_ok = false;
-                                                        this.bug_notice = Some(err);
-                                                    }
-                                                }
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
-                                    }))
-                            }),
-                    ),
-            )
+                .into_any_element();
+        }
+
+        // ── Tab 1: Incidents ─────────────────────────────────────────────────
+        column = column
             .child(
                 h_flex()
                     .w_full()
@@ -603,23 +734,7 @@ impl AgentCockpitApp {
                             }))
                             .child(format!("{label} ({count})"))
                     })),
-            )
-            .when_some(self.bug_notice.clone(), |column, notice| {
-                let col = if self.bug_sent_ok {
-                    gpui::rgb_to_hsla(theme_pal.ok)
-                } else {
-                    cx.theme().danger
-                };
-                column.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_xs()
-                        .text_color(col)
-                        .child(notice),
-                )
-            });
+            );
 
         if grouped.is_empty() {
             return column.child(

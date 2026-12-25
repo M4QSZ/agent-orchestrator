@@ -24,6 +24,12 @@ final class CockpitTransport {
     private(set) var activeTransportTag: String = ""
     var forceRelayNodeUrls: Set<String> = []
     private var lastLanProbeDate: Date = .distantPast
+    private let attachmentCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 24
+        c.totalCostLimit = 24 * 1024 * 1024
+        return c
+    }()
 
     var isUsingRelay: Bool { activeEndpoint.hasPrefix("https://") }
 
@@ -163,7 +169,7 @@ final class CockpitTransport {
         let now = Date()
         let preferRelay = hasRelay
             && activeEndpoint == target.remoteUrl
-            && now.timeIntervalSince(lastLanProbeDate) < 20.0
+            && now.timeIntervalSince(lastLanProbeDate) < 60.0
 
         func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> ConditionalResult {
             try Task.checkCancellation()
@@ -304,8 +310,12 @@ final class CockpitTransport {
             }
             throw TransportError.httpError(code: code, message: detail)
         }
-        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if text.isEmpty || text == "null" {
+        if data.isEmpty {
+            return ConditionalResult(notModified: false, etag: respEtag, json: [:])
+        }
+        if data.count <= 16,
+           let tiny = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           tiny.isEmpty || tiny == "null" {
             return ConditionalResult(notModified: false, etag: respEtag, json: [:])
         }
         let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
@@ -405,18 +415,46 @@ final class CockpitTransport {
             }
             throw TransportError.httpError(code: res.status, message: serverMsg.isEmpty ? uiText("Internal HTTP error \(res.status)", "Error interno HTTP \(res.status)") : serverMsg)
         }
-        let txt = (res.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if txt.isEmpty || txt == "null" {
+        let rawBody = res.body ?? ""
+        if rawBody.isEmpty {
             return ConditionalResult(notModified: false, etag: res.etag, json: [:])
         }
-        guard let data = txt.data(using: .utf8),
+        if rawBody.count <= 16 {
+            let tiny = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
+            if tiny.isEmpty || tiny == "null" {
+                return ConditionalResult(notModified: false, etag: res.etag, json: [:])
+            }
+        }
+        guard let data = rawBody.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return ConditionalResult(notModified: false, etag: res.etag, json: [:])
         }
         return ConditionalResult(notModified: false, etag: res.etag, json: obj)
     }
 
+    private func decodeAndCacheAttachment(_ data: Data, cacheKey: NSString) -> UIImage? {
+        guard let decoded = UIImage(data: data) else { return nil }
+        let maxEdge: CGFloat = 1600
+        let w = decoded.size.width
+        let h = decoded.size.height
+        let finalImg: UIImage
+        if max(w, h) > maxEdge, w > 0, h > 0 {
+            let scale = maxEdge / max(w, h)
+            let targetSize = CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))
+            finalImg = decoded.preparingThumbnail(of: targetSize) ?? decoded
+        } else {
+            finalImg = decoded
+        }
+        let pxCost = max(1, Int(finalImg.size.width * finalImg.size.height * finalImg.scale * finalImg.scale * 4))
+        attachmentCache.setObject(finalImg, forKey: cacheKey, cost: pxCost)
+        return finalImg
+    }
+
     func fetchAttachmentImage(target: Node, rawPath: String) async -> UIImage? {
+        let cacheKey = "\(target.url)|\(rawPath)" as NSString
+        if let hit = attachmentCache.object(forKey: cacheKey) {
+            return hit
+        }
         guard let encoded = rawPath.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
             return nil
         }
@@ -427,7 +465,7 @@ final class CockpitTransport {
                res.status == 200,
                let b64 = res.bodyB64,
                let bytes = MeshCrypto.decodeB64Url(b64) {
-                return UIImage(data: bytes)
+                return decodeAndCacheAttachment(bytes, cacheKey: cacheKey)
             }
             return nil
         }
@@ -438,7 +476,7 @@ final class CockpitTransport {
               (resp as? HTTPURLResponse)?.statusCode == 200 else {
             return nil
         }
-        return UIImage(data: data)
+        return decodeAndCacheAttachment(data, cacheKey: cacheKey)
     }
 
     /// Empareja el iPhone/iPad intentando dirección directa, relay opcional o descubrimiento Wi-Fi.
