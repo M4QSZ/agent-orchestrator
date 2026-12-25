@@ -19,6 +19,7 @@ struct AiControlsSheetView: View {
         (uiText("Low", "Bajo"), uiText("Quick, lightweight answers", "Respuestas rápidas y ligeras"), "low"),
         ("Med", uiText("A balance of speed and depth", "Equilibrio velocidad y profundidad"), "medium"),
         (uiText("High", "Alto"), uiText("In-depth analysis and debugging", "Análisis profundo y depuración"), "high"),
+        ("XHigh", uiText("Extra-high reasoning effort", "Esfuerzo de razonamiento extra alto"), "xhigh"),
         (uiText("Max", "Máx"), uiText("Maximum reasoning effort", "Máximo esfuerzo de razonamiento"), "max"),
     ]
 
@@ -58,11 +59,13 @@ struct AiControlsSheetView: View {
             selectedIndex: Binding(
                 get: { store.simplePaceIndex },
                 set: { idx in
+                    let next: String
                     switch idx {
-                    case 0: store.selectedEffort = "low"
-                    case 2: store.selectedEffort = "high"
-                    default: store.selectedEffort = "auto"
+                    case 0: next = "low"
+                    case 2: next = "high"
+                    default: next = "auto"
                     }
+                    store.updateThreadConfig(effort: next)
                 }
             )
         )
@@ -77,7 +80,7 @@ struct AiControlsSheetView: View {
                 get: { idx },
                 set: { next in
                     if proStops.indices.contains(next) {
-                        store.selectedEffort = proStops[next].key
+                        store.updateThreadConfig(effort: proStops[next].key)
                     }
                 }
             )
@@ -106,7 +109,7 @@ struct AiControlsSheetView: View {
             ForEach(opts, id: \.value) { opt in
                 let isSel = store.selectedProfile == opt.value
                 Button {
-                    store.selectedProfile = opt.value
+                    store.updateThreadConfig(profile: opt.value)
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: opt.icon)
@@ -212,8 +215,7 @@ struct AiControlsSheetView: View {
 
             let isAuto = store.selectedModelId == nil
             Button {
-                store.selectedModelId = nil
-                store.selectedModelLabel = nil
+                store.updateThreadConfig(modelId: .some(nil), modelLabel: .some(nil))
                 dismiss()
             } label: {
                 HStack(spacing: 10) {
@@ -250,8 +252,7 @@ struct AiControlsSheetView: View {
                     ForEach(filtered.filter { $0.provider == prov }) { m in
                         let isCur = store.selectedModelId == m.id
                         Button {
-                            store.selectedModelId = m.id
-                            store.selectedModelLabel = m.label
+                            store.updateThreadConfig(modelId: .some(m.id), modelLabel: .some(m.label))
                             dismiss()
                         } label: {
                             HStack {

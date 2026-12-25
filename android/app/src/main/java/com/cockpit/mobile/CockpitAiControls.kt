@@ -204,6 +204,7 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
                 else -> "auto"
             }
             updateAiPillUi()
+            pushThreadConfigToDesktop()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         if (!localAiMode) {
@@ -233,6 +234,7 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
             selectedModelId = null
             selectedModelLabel = null
             updateAiPillUi()
+            pushThreadConfigToDesktop()
             dialog.dismiss()
         }
         body.addView(autoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
@@ -269,6 +271,7 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
                         selectedModelId = m.id
                         selectedModelLabel = m.label
                         updateAiPillUi()
+                        pushThreadConfigToDesktop()
                         dialog.dismiss()
                     }
                     listBox.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -302,9 +305,10 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
         uiText("Low", "Bajo") to uiText("Quick, lightweight answers", "Respuestas rápidas y ligeras"),
         "Med" to uiText("A balance of speed and depth", "Equilibrio velocidad y profundidad"),
         uiText("High", "Alto") to uiText("In-depth analysis and debugging", "Análisis profundo y depuración"),
+        "XHigh" to uiText("Extra-high reasoning effort", "Esfuerzo de razonamiento extra alto"),
         uiText("Max", "Máx") to uiText("Maximum reasoning effort", "Máximo esfuerzo de razonamiento"),
     )
-    val proEffortKeys = listOf("auto", "low", "medium", "high", "max")
+    val proEffortKeys = listOf("auto", "low", "medium", "high", "xhigh", "max")
     val initIx = proEffortKeys.indexOf(selectedEffort).coerceAtLeast(0)
 
     showSheet(uiText("Model and pro controls", "Modelo y control Pro")) { dialog, body ->
@@ -325,6 +329,7 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
         body.addView(buildPillSlider(proEffortStops, initIx) { idx ->
             selectedEffort = proEffortKeys[idx]
             updateAiPillUi()
+            pushThreadConfigToDesktop()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
         body.addView(sectionHeader(uiText("Quick controls", "Control rápido")), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -396,6 +401,7 @@ internal fun CockpitActivity.pickModel() {
                     selectedModelId = null
                     selectedModelLabel = null
                     updateAiPillUi()
+                    pushThreadConfigToDesktop()
                     dialog.dismiss()
                 }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
@@ -414,6 +420,7 @@ internal fun CockpitActivity.pickModel() {
                     selectedModelId = m.id
                     selectedModelLabel = m.label
                     updateAiPillUi()
+                    pushThreadConfigToDesktop()
                     dialog.dismiss()
                 }
                 listBox.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -450,6 +457,7 @@ internal fun CockpitActivity.pickProfile() {
             ) {
                 selectedProfile = opt.value
                 updateAiPillUi()
+                pushThreadConfigToDesktop()
                 dialog.dismiss()
             }
             body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })

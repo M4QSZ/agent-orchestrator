@@ -160,7 +160,8 @@ struct ChatView: View {
                 if turn.isUser {
                     userBubble(
                         text: PairingHelpers.stripRemotePrefix(turn.text),
-                        attachments: turn.attachments
+                        attachments: turn.attachments,
+                        attachmentFiles: turn.attachmentFiles
                     )
                 } else {
                     AssistantTurnCard(
@@ -174,8 +175,13 @@ struct ChatView: View {
         }
     }
 
-    private func userBubble(text: String, attachments: [String]) -> some View {
+    private func userBubble(
+        text: String,
+        attachments: [String],
+        attachmentFiles: [AttachmentFileInfo] = []
+    ) -> some View {
         let imgs = PairingHelpers.extractImagePaths(text: text, attachments: attachments)
+        let nonImageFiles = attachmentFiles.filter { !$0.isImage }
         return VStack(alignment: .trailing, spacing: 8) {
             HStack {
                 Spacer(minLength: 48)
@@ -187,6 +193,29 @@ struct ChatView: View {
                     .background(CockpitTheme.userPillBg)
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(CockpitTheme.userPillBorder, lineWidth: 1))
                     .cornerRadius(16)
+            }
+            if !nonImageFiles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(nonImageFiles.prefix(6)) { af in
+                            let sz = PairingHelpers.formatFileSize(af.sizeBytes)
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.text")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(CockpitTheme.muted)
+                                Text(sz.isEmpty ? af.name : "\(af.name) · \(sz)")
+                                    .font(.caption)
+                                    .foregroundColor(CockpitTheme.ink)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(CockpitTheme.card)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                            .cornerRadius(12)
+                        }
+                    }
+                }
             }
             if !imgs.isEmpty {
                 InlineAttachmentsRow(paths: imgs, onTap: { fullscreenImage = $0 })
@@ -202,10 +231,35 @@ private struct AssistantTurnCard: View {
     let answerPadding: CGFloat
     let onOpenImage: (UIImage) -> Void
 
-    @State private var showThinking = false
+    @State private var showDetails = false
     @State private var showSubagents = false
 
     private var thinkingOrStatus: String? { turn.thinking ?? turn.status }
+
+    private var hasDetailsDrawer: Bool {
+        (turn.thinking?.isEmpty == false)
+            || !turn.activity.isEmpty
+            || !turn.analyzedFiles.isEmpty
+    }
+
+    private var detailsSummaryLabel: String {
+        var parts: [String] = []
+        if turn.steps > 0 {
+            parts.append(uiText("\(turn.steps) steps", "\(turn.steps) pasos"))
+        } else if !turn.activity.isEmpty {
+            parts.append(uiText("\(turn.activity.count) steps", "\(turn.activity.count) pasos"))
+        }
+        if !turn.analyzedFiles.isEmpty {
+            parts.append(uiText("\(turn.analyzedFiles.count) files", "\(turn.analyzedFiles.count) arch."))
+        }
+        if turn.tokens > 0 {
+            parts.append(PairingHelpers.formatCompactTokens(turn.tokens))
+        }
+        if parts.isEmpty {
+            return uiText("Thinking & details", "Razonamiento y detalles")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -221,60 +275,97 @@ private struct AssistantTurnCard: View {
             if let warning = turn.activity.last(where: { $0.hasPrefix("⚠ ") }) {
                 Text(warning).font(.caption).foregroundColor(CockpitTheme.muted)
             }
-            if proMode && !turn.activity.isEmpty {
-                DisclosureGroup(uiText("Recent activity", "Actividad reciente")) {
-                    Text(turn.activity.joined(separator: "\n"))
-                        .font(.system(.caption, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .font(.caption)
-            }
 
-            let imgs = PairingHelpers.extractImagePaths(text: turn.text, attachments: turn.attachments)
+            let imgs = PairingHelpers.extractImagePaths(
+                text: turn.text,
+                attachments: turn.attachments,
+                modifiedFiles: turn.modifiedFiles
+            )
             if !imgs.isEmpty {
                 InlineAttachmentsRow(paths: imgs, onTap: onOpenImage)
             }
 
-            if let info = thinkingOrStatus, !info.isEmpty {
-                let bodyEmpty = turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && turn.error == nil
-                if bodyEmpty {
+            if let plan = turn.taskPlan, !plan.steps.isEmpty {
+                taskPlanSection(plan)
+            }
+
+            let bodyEmpty = turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && turn.error == nil
+            if let info = thinkingOrStatus, !info.isEmpty, bodyEmpty {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7).tint(CockpitTheme.muted)
+                    Text(info).font(.footnote).foregroundColor(CockpitTheme.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(CockpitTheme.card)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                .cornerRadius(12)
+            } else if hasDetailsDrawer {
+                Button {
+                    showDetails.toggle()
+                } label: {
                     HStack(spacing: 6) {
-                        ProgressView().scaleEffect(0.7).tint(CockpitTheme.muted)
-                        Text(info).font(.footnote).foregroundColor(CockpitTheme.muted)
+                        Image(systemName: showDetails ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(detailsSummaryLabel)
+                            .font(.caption)
                     }
+                    .foregroundColor(CockpitTheme.muted)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                     .background(CockpitTheme.card)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
                     .cornerRadius(12)
-                } else if proMode {
-                    Button {
-                        showThinking.toggle()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: showThinking ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(thinkingSummary)
-                                .font(.caption)
-                        }
-                        .foregroundColor(CockpitTheme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(CockpitTheme.card)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
-                        .cornerRadius(12)
-                    }
-                    if showThinking {
-                        Text(info)
-                            .font(.caption)
-                            .foregroundColor(CockpitTheme.muted)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                    }
                 }
-            } else if proMode && (turn.steps > 0 || turn.tokens > 0) {
+                if showDetails {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let think = turn.thinking, !think.isEmpty {
+                            Text(think)
+                                .font(.caption)
+                                .foregroundColor(CockpitTheme.muted)
+                                .textSelection(.enabled)
+                        }
+                        if !turn.activity.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(uiText("Activity", "Actividad"))
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(CockpitTheme.dim)
+                                ForEach(Array(turn.activity.enumerated()), id: \.offset) { _, step in
+                                    Text("• \(step)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundColor(CockpitTheme.muted)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                        if !turn.analyzedFiles.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(uiText("Files inspected · \(turn.analyzedFiles.count)", "Archivos analizados · \(turn.analyzedFiles.count)"))
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(CockpitTheme.dim)
+                                ForEach(turn.analyzedFiles.prefix(10)) { af in
+                                    HStack(spacing: 6) {
+                                        Text(af.name)
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .foregroundColor(CockpitTheme.ink)
+                                            .lineLimit(1)
+                                        Text(af.path)
+                                            .font(.caption2)
+                                            .foregroundColor(CockpitTheme.dim)
+                                            .lineLimit(1)
+                                            .truncationMode(.head)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(CockpitTheme.codeBg)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                    .cornerRadius(12)
+                }
+            } else if turn.steps > 0 || turn.tokens > 0 {
                 let parts = [
                     turn.steps > 0 ? (MobileLanguage.current == .en ? "\(turn.steps) steps" : "\(turn.steps) pasos") : nil,
                     turn.tokens > 0 ? PairingHelpers.formatCompactTokens(turn.tokens) : nil,
@@ -323,7 +414,7 @@ private struct AssistantTurnCard: View {
                 subagentsSection
             }
 
-            if proMode && !turn.modifiedFiles.isEmpty {
+            if !turn.modifiedFiles.isEmpty {
                 modifiedFilesSection
             }
 
@@ -340,12 +431,6 @@ private struct AssistantTurnCard: View {
             }
         }
         .padding(.vertical, answerPadding)
-    }
-
-    private var thinkingSummary: String {
-        var parts: [String] = [turn.steps > 0 ? uiText("\(turn.steps) steps", "\(turn.steps) pasos") : uiText("Thinking", "Pensamiento")]
-        if turn.tokens > 0 { parts.append(PairingHelpers.formatCompactTokens(turn.tokens)) }
-        return parts.joined(separator: " · ")
     }
 
     private func statusLabel(_ status: String) -> String {
@@ -409,26 +494,101 @@ private struct AssistantTurnCard: View {
         }
     }
 
+    private func taskPlanSection(_ plan: TaskPlanInfo) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 12))
+                    .foregroundColor(CockpitTheme.muted)
+                Text(plan.title ?? uiText("Tasks", "Tareas"))
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(CockpitTheme.ink)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(plan.done)/\(plan.total)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(CockpitTheme.muted)
+            }
+            ForEach(plan.steps.prefix(8)) { step in
+                HStack(alignment: .top, spacing: 6) {
+                    let icon: String = {
+                        switch step.status {
+                        case "completed": return "checkmark.circle.fill"
+                        case "in_progress": return "circle.inset.filled"
+                        case "blocked": return "exclamationmark.circle"
+                        default: return "circle"
+                        }
+                    }()
+                    let col: Color = {
+                        switch step.status {
+                        case "completed": return CockpitTheme.connectedGreen
+                        case "in_progress": return CockpitTheme.accent
+                        case "blocked": return CockpitTheme.dangerRed
+                        default: return CockpitTheme.dim
+                        }
+                    }()
+                    Image(systemName: icon)
+                        .font(.system(size: 11))
+                        .foregroundColor(col)
+                        .padding(.top, 2)
+                    Text(step.title)
+                        .font(.caption)
+                        .foregroundColor(step.status == "completed" ? CockpitTheme.muted : CockpitTheme.ink)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CockpitTheme.card)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+        .cornerRadius(12)
+    }
+
     private var modifiedFilesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
-                Text(uiText("Modified files · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
+                Text(uiText("Files changed · \(turn.modifiedFiles.count)", "Archivos modificados · \(turn.modifiedFiles.count)"))
                     .font(.caption.weight(.bold))
                     .foregroundColor(CockpitTheme.ink)
-            }
-            ForEach(turn.modifiedFiles.prefix(6)) { mf in
-                HStack(spacing: 8) {
-                    Text(mf.name)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(CockpitTheme.ink)
-                        .lineLimit(1)
-                    Text(mf.path)
-                        .font(.caption2)
-                        .foregroundColor(CockpitTheme.dim)
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                Spacer()
+                if !store.localAiMode {
+                    Button {
+                        store.showModifiedFilesSheet = true
+                    } label: {
+                        Text(uiText("View diff ›", "Ver diff ›"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(CockpitTheme.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
+            }
+            ForEach(turn.modifiedFiles.prefix(8)) { mf in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(mf.name)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Text(mf.path)
+                            .font(.caption2)
+                            .foregroundColor(CockpitTheme.dim)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                    if let summary = mf.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.caption2)
+                            .foregroundColor(CockpitTheme.muted)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            if turn.modifiedFiles.count > 8 {
+                Text(uiText("+\(turn.modifiedFiles.count - 8) more files…", "+\(turn.modifiedFiles.count - 8) archivos más…"))
+                    .font(.caption2)
+                    .foregroundColor(CockpitTheme.dim)
             }
         }
         .padding(11)

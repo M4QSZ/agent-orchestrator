@@ -593,3 +593,38 @@ fn security_hardening_regression_suite() {
     );
     SESSION_TAINTED.store(prev_taint, std::sync::atomic::Ordering::Relaxed);
 }
+
+#[test]
+fn fs_graph_is_discoverable_readonly_remote_safe_and_executes_in_codemode() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("src")).unwrap();
+    std::fs::write(tmp.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(tmp.path().join("src/b.ts"), "import { a } from './a';\nexport const b = a + 1;\n").unwrap();
+
+    // 1. Discoverable via Code Mode `cockpit_search` with zero extra `tools/list` schema tax.
+    let found = handle_codemode_search(&json!({ "query": "graph" }), false, 0);
+    let found_txt = found["content"][0]["text"].as_str().unwrap();
+    assert!(found_txt.contains("fs_graph"), "found={found_txt}");
+
+    // 2. Allowed in SafeReadOnly and Remote sessions, and executable via `cockpit_execute`.
+    with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+        with_remote_run_for_test(true, || {
+            let res = handle_codemode_execute(
+                &json!({
+                    "tool": "fs_graph",
+                    "args": {
+                        "action": "path",
+                        "path": tmp.path().to_string_lossy(),
+                        "from": "b.ts",
+                        "to": "a.ts"
+                    }
+                }),
+                false,
+                0,
+            );
+            assert_ne!(res.get("isError").and_then(Value::as_bool), Some(true), "res={res}");
+            let txt = res["content"][0]["text"].as_str().unwrap();
+            assert!(txt.contains("src/b.ts -> src/a.ts"), "txt={txt}");
+        });
+    });
+}

@@ -261,6 +261,10 @@ pub(super) fn handle_request(id: Value, method: &str, params: &Value, allow_pc_c
 /// Consumes any mid-run user steering notes sent to `COCKPIT_THREAD_ID` and appends them directly
 /// to the next MCP tool response so Claude, Codex, Antigravity, and OpenCode all steer mid-turn.
 pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
+    // Never let delegated subagents consume live user steering intended for the parent thread.
+    if current_delegate_depth() > 0 {
+        return;
+    }
     let Ok(tid) = std::env::var("COCKPIT_THREAD_ID") else {
         return;
     };

@@ -1400,6 +1400,7 @@ impl AgentCockpitApp {
             vpn_banner_task: None,
             _event_bridge_task,
             _auto_resume_task,
+            _remote_action_task: None,
             draft_save_task: None,
             draft_was_empty: restored_input_text.trim().is_empty(),
             copy_parts_cache: std::cell::RefCell::new(HashMap::new()),
@@ -1800,6 +1801,10 @@ impl AgentCockpitApp {
             }
         })
         .detach();
+        if app.remote.is_some() {
+            app.ensure_remote_action_wakeup(cx);
+            app.publish_remote_snapshot_if_due(cx);
+        }
         app
     }
 

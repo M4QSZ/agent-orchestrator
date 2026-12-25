@@ -93,6 +93,16 @@ fn is_fatal_account_or_billing_error(output: &str) -> bool {
     low.contains("ai credits") && (low.contains("too low") || low.contains("exhausted"))
 }
 
+fn is_invalid_model_selection_error(output: &str) -> bool {
+    let low = output.to_ascii_lowercase();
+    low.contains("invalid model selection")
+        || low.contains("not recognized as a known model")
+        || low.contains("model unavailable")
+        || low.contains("model not found")
+        || low.contains("unsupported model")
+        || low.contains("unknown model")
+}
+
 fn pick_fallback_delegate_target(
     excluded_kinds: &[orchestrator_core::AgentKind],
     task: &str,
@@ -287,11 +297,17 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
             // to low AI credits, rejected subscription/plan, billing/past-due, or expired OAuth
             // (with 0 edits). Records each broken engine in a short billing cooldown so subsequent
             // `engine:"auto"` calls skip it immediately.
+            let fatal_billing = is_fatal_account_or_billing_error(&res.output);
+            let invalid_model = is_invalid_model_selection_error(&res.output);
             if !ok
                 && res.modified_files.is_empty()
-                && is_fatal_account_or_billing_error(&res.output)
+                && (fatal_billing || invalid_model)
             {
-                mark_engine_billing_cooldown(p.kind);
+                if fatal_billing {
+                    mark_engine_billing_cooldown(p.kind);
+                } else if p.kind == orchestrator_core::AgentKind::Antigravity {
+                    crate::accounts::invalidate_agy_models_cache();
+                }
                 let mut excluded_kinds = vec![p.kind];
                 let mut total_fb_elapsed = 0u64;
                 for _attempt in 0..3 {

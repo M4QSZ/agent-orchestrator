@@ -56,7 +56,7 @@ fn open_db(path: &Path) -> Result<Connection, String> {
         Connection::open(path).map_err(|e| format!("No se pudo abrir SQLite `{}`: {e}", path.display()))?;
     let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
     let _ = conn.execute_batch(
-        "PRAGMA synchronous = NORMAL;\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -4000;",
+        "PRAGMA synchronous = NORMAL;\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -4000;\nPRAGMA journal_size_limit = 8388608;",
     );
     static INITIALIZED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
         std::sync::OnceLock::new();
@@ -78,6 +78,7 @@ fn open_db(path: &Path) -> Result<Connection, String> {
 fn init_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         r#"
+        PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA journal_mode = WAL;
 
         CREATE TABLE IF NOT EXISTS memories (
@@ -680,6 +681,38 @@ fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryEntry> {
         tags: row.get(5)?,
         updated_at_utc: row.get(6)?,
     })
+}
+
+/// Compacta `cockpit_brain.db` fuera del hilo UI: purga filas huérfanas de `thread_turns_fts`
+/// (hilos eliminados) y `code_chunks` inexistentes, trunca WAL y devuelve páginas libres al SO.
+pub fn compact_brain_db_in(
+    app_dir: &Path,
+    active_thread_ids: Option<&std::collections::HashSet<String>>,
+) {
+    let path = app_dir.join("cockpit_brain.db");
+    if !path.is_file() {
+        return;
+    }
+    let Ok(conn) = open_db(&path) else {
+        return;
+    };
+    if let Some(active) = active_thread_ids
+        && !active.is_empty()
+        && let Ok(mut stmt) = conn.prepare("SELECT DISTINCT thread_id FROM thread_turns_fts")
+        && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
+    {
+        let orphans: Vec<String> = rows
+            .flatten()
+            .filter(|tid| !active.contains(tid))
+            .collect();
+        for tid in orphans {
+            let _ = conn.execute("DELETE FROM thread_turns_fts WHERE thread_id = ?1", params![tid]);
+        }
+    }
+    let _ = crate::memory_semantic::prune_missing_code_chunks(&conn);
+    let _ = conn.execute_batch(
+        "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(200); PRAGMA optimize;",
+    );
 }
 
 #[cfg(test)]

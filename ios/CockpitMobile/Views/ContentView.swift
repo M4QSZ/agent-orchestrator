@@ -38,7 +38,12 @@ struct ContentView: View {
                         PairingWelcomeView()
                     } else {
                         ChatView(playingThread: playingThread)
-                        ComposerDockView(voice: voice, liveVoice: liveVoice, isLandscape: isLandscape)
+                        ComposerDockView(
+                            draft: store.composerDraft,
+                            voice: voice,
+                            liveVoice: liveVoice,
+                            isLandscape: isLandscape
+                        )
                     }
                 }
                 .disabled(store.showDrawer)
@@ -224,7 +229,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
-            if store.proMode && !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
+            if !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
                 Button {
                     store.showModifiedFilesSheet = true
                 } label: {

@@ -20,10 +20,11 @@ final class CockpitTransport {
         }
     }
 
-    private(set) var activeEndpoint: String = ""
-    private(set) var activeTransportTag: String = ""
+    private let stateLock = NSLock()
+    private var _activeEndpoint: String = ""
+    private var _activeTransportTag: String = ""
     var forceRelayNodeUrls: Set<String> = []
-    private var lastLanProbeDate: Date = .distantPast
+    private var _lastLanProbeDate: Date = .distantPast
     private let attachmentCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 24
@@ -31,13 +32,37 @@ final class CockpitTransport {
         return c
     }()
 
+    var activeEndpoint: String {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _activeEndpoint
+    }
+    var activeTransportTag: String {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _activeTransportTag
+    }
     var isUsingRelay: Bool { activeEndpoint.hasPrefix("https://") }
+
+    private func setActiveEndpoint(_ endpoint: String, tag: String) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _activeEndpoint = endpoint
+        _activeTransportTag = tag
+    }
+
+    private func getLastLanProbeDate() -> Date {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _lastLanProbeDate
+    }
+
+    private func setLastLanProbeDate(_ date: Date) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _lastLanProbeDate = date
+    }
 
     func resetForNode(_ node: Node) {
         let useRelay = forceRelayNodeUrls.contains(node.url) && !node.remoteUrl.isEmpty
-        activeEndpoint = useRelay ? node.remoteUrl : node.url
-        activeTransportTag = Self.transportLabel(endpoint: activeEndpoint, target: node)
-        lastLanProbeDate = .distantPast
+        let ep = useRelay ? node.remoteUrl : node.url
+        setActiveEndpoint(ep, tag: Self.transportLabel(endpoint: ep, target: node))
+        setLastLanProbeDate(.distantPast)
     }
 
     static func isPrivateLanIpv4(_ host: String) -> Bool {
@@ -167,18 +192,23 @@ final class CockpitTransport {
     ) async throws -> ConditionalResult {
         let hasRelay = !target.remoteUrl.isEmpty && target.remoteUrl.lowercased() != target.url.lowercased()
         let now = Date()
+        let currentEndpoint = activeEndpoint
+        let isLongPoll = body == nil && path.contains("wait=")
+        let probePath = isLongPoll ? (path.split(separator: "?").first.map(String.init) ?? path) : path
+        // Never stall interactive POST actions (/v1/prompt, /v1/stop, /v1/thread/config) on a 1.8s LAN re-probe while on 4G.
         let preferRelay = hasRelay
-            && activeEndpoint == target.remoteUrl
-            && now.timeIntervalSince(lastLanProbeDate) < 60.0
+            && currentEndpoint == target.remoteUrl
+            && (body != nil || now.timeIntervalSince(getLastLanProbeDate()) < 60.0)
+        let relayTimeout: TimeInterval = isLongPoll ? 15.0 : 5.5
 
-        func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> ConditionalResult {
+        func send(to endpoint: String, reqPath: String, timeoutSec: TimeInterval) async throws -> ConditionalResult {
             try Task.checkCancellation()
             if target.hasMeshE2ee {
                 do {
                     return try await callMeshConditional(
                         endpoint: endpoint,
                         target: target,
-                        path: path,
+                        path: reqPath,
                         body: body,
                         ifNoneMatch: ifNoneMatch,
                         timeout: timeoutSec
@@ -187,7 +217,7 @@ final class CockpitTransport {
                     try Task.checkCancellation()
                     return try await callPlainConditional(
                         url: endpoint,
-                        path: path,
+                        path: reqPath,
                         token: target.token,
                         body: body,
                         ifNoneMatch: ifNoneMatch,
@@ -197,7 +227,7 @@ final class CockpitTransport {
             }
             return try await callPlainConditional(
                 url: endpoint,
-                path: path,
+                path: reqPath,
                 token: target.token,
                 body: body,
                 ifNoneMatch: ifNoneMatch,
@@ -206,42 +236,47 @@ final class CockpitTransport {
         }
 
         if forceRelayNodeUrls.contains(target.url) && hasRelay {
-            let res = try await send(to: target.remoteUrl, timeoutSec: 6.5)
-            activeEndpoint = target.remoteUrl
-            activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
+            let res = try await send(to: target.remoteUrl, reqPath: path, timeoutSec: isLongPoll ? 15.0 : 6.5)
+            setActiveEndpoint(target.remoteUrl, tag: Self.transportLabel(endpoint: target.remoteUrl, target: target))
             return res
         }
 
         if preferRelay {
             do {
-                let res = try await send(to: target.remoteUrl, timeoutSec: 5.0)
-                activeEndpoint = target.remoteUrl
-                activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
+                let res = try await send(to: target.remoteUrl, reqPath: path, timeoutSec: relayTimeout)
+                setActiveEndpoint(target.remoteUrl, tag: Self.transportLabel(endpoint: target.remoteUrl, target: target))
                 return res
             } catch {
-                lastLanProbeDate = now
-                let res = try await send(to: target.url, timeoutSec: 2.0)
-                activeEndpoint = target.url
-                activeTransportTag = Self.transportLabel(endpoint: target.url, target: target)
+                setLastLanProbeDate(now)
+                let res = try await send(to: target.url, reqPath: probePath, timeoutSec: 2.0)
+                setActiveEndpoint(target.url, tag: Self.transportLabel(endpoint: target.url, target: target))
                 return res
             }
         }
 
-        if hasRelay && activeEndpoint == target.remoteUrl {
-            lastLanProbeDate = now
+        let probingFromRelay = hasRelay && currentEndpoint == target.remoteUrl
+        if probingFromRelay {
+            setLastLanProbeDate(now)
         }
         do {
-            let lanTimeout: TimeInterval = (hasRelay && target.url.hasPrefix("http://")) ? 1.8 : 4.5
-            let res = try await send(to: target.url, timeoutSec: lanTimeout)
-            activeEndpoint = target.url
-            activeTransportTag = Self.transportLabel(endpoint: target.url, target: target)
+            // URLRequest.timeoutInterval bounds total read time on iOS: never apply 1.8s to a live ?wait=8 long-poll.
+            let lanReqPath = probingFromRelay ? probePath : path
+            let lanTimeout: TimeInterval
+            if probingFromRelay {
+                lanTimeout = 1.8
+            } else if isLongPoll {
+                lanTimeout = 15.0
+            } else {
+                lanTimeout = (hasRelay && target.url.hasPrefix("http://")) ? 1.8 : 4.5
+            }
+            let res = try await send(to: target.url, reqPath: lanReqPath, timeoutSec: lanTimeout)
+            setActiveEndpoint(target.url, tag: Self.transportLabel(endpoint: target.url, target: target))
             return res
         } catch {
             if Self.isNetworkUnreachable(error) && hasRelay {
-                let res = try await send(to: target.remoteUrl, timeoutSec: 5.0)
-                activeEndpoint = target.remoteUrl
-                activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
-                lastLanProbeDate = now
+                let res = try await send(to: target.remoteUrl, reqPath: path, timeoutSec: relayTimeout)
+                setActiveEndpoint(target.remoteUrl, tag: Self.transportLabel(endpoint: target.remoteUrl, target: target))
+                setLastLanProbeDate(now)
                 return res
             }
             throw error
@@ -450,33 +485,43 @@ final class CockpitTransport {
         return finalImg
     }
 
+    private static let queryValueAllowed: CharacterSet = {
+        var cs = CharacterSet.urlQueryAllowed
+        cs.remove(charactersIn: "&=+#")
+        return cs
+    }()
+
     func fetchAttachmentImage(target: Node, rawPath: String) async -> UIImage? {
         let cacheKey = "\(target.url)|\(rawPath)" as NSString
         if let hit = attachmentCache.object(forKey: cacheKey) {
             return hit
         }
-        guard let encoded = rawPath.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard let encoded = rawPath.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
             return nil
         }
         let attPath = "/v1/attachment?path=\(encoded)"
-        let base = (activeEndpoint.isEmpty ? target.url : activeEndpoint).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if target.hasMeshE2ee {
-            if let res = try? await callMeshRaw(endpoint: base, target: target, method: "GET", path: attPath, timeout: 7.0),
-               res.status == 200,
-               let b64 = res.bodyB64,
-               let bytes = MeshCrypto.decodeB64Url(b64) {
-                return decodeAndCacheAttachment(bytes, cacheKey: cacheKey)
+        var seen = Set<String>()
+        let bases = [activeEndpoint, target.url, target.remoteUrl]
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " /")) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        for base in bases {
+            if target.hasMeshE2ee {
+                if let res = try? await callMeshRaw(endpoint: base, target: target, method: "GET", path: attPath, timeout: 7.0),
+                   res.status == 200,
+                   let b64 = res.bodyB64,
+                   let bytes = MeshCrypto.decodeB64Url(b64) {
+                    return decodeAndCacheAttachment(bytes, cacheKey: cacheKey)
+                }
+            } else if let url = URL(string: "\(base)\(attPath)") {
+                var req = URLRequest(url: url, timeoutInterval: 7.5)
+                req.setValue("Bearer \(target.token)", forHTTPHeaderField: "Authorization")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    return decodeAndCacheAttachment(data, cacheKey: cacheKey)
+                }
             }
-            return nil
         }
-        guard let url = URL(string: "\(base)\(attPath)") else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 7.5)
-        req.setValue("Bearer \(target.token)", forHTTPHeaderField: "Authorization")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200 else {
-            return nil
-        }
-        return decodeAndCacheAttachment(data, cacheKey: cacheKey)
+        return nil
     }
 
     /// Empareja el iPhone/iPad intentando dirección directa, relay opcional o descubrimiento Wi-Fi.

@@ -185,6 +185,8 @@ fn stop_repo_orchestrator_ui(repo_root: &Path, mac_app_bundle: Option<&Path>, lo
         let name = proc_.name().to_string_lossy().to_ascii_lowercase();
         let is_gui_name = name.starts_with("orchestrator-ui") || name.starts_with("cockpit");
         let is_mcp_shim = name.contains("cockpit-mcp")
+            || name.contains("cockpit-exec")
+            || name.contains("cockpit-shim")
             || proc_
                 .cmd()
                 .iter()
@@ -316,6 +318,7 @@ fn cleanup_old_release_binaries(release_dir: &Path) {
             || name.starts_with("cockpit.old")
             || name.starts_with("cockpit.exe.old")
             || name.starts_with("cockpit-mcp.old")
+            || name.starts_with("cockpit-exec.old")
             || name.starts_with("cockpit-shim.old"))
             && (name.ends_with(".exe") || !cfg!(windows))
         {
@@ -519,6 +522,10 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         "orchestrator-runtime".into(),
         "--bin".into(),
         "cockpit-mcp".into(),
+        "-p".into(),
+        "cockpit-cli-shims".into(),
+        "--bin".into(),
+        "cockpit-exec".into(),
     ];
     #[cfg(windows)]
     {
@@ -604,6 +611,14 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         };
         #[cfg(windows)]
         {
+            let exec_src = release_dir.join("cockpit-exec.exe");
+            if exec_src.is_file() {
+                let stable_exec = crate::bridges::stable_cockpit_exec_target();
+                if let Err(e) = atomic_swap_binary(&exec_src, &stable_exec, "cockpit-exec", &log_path)
+                {
+                    append_log(&log_path, &format!("Stable cockpit-exec deploy failed ({e})"));
+                }
+            }
             let shim_src = release_dir.join("cockpit-shim.exe");
             let stable_shim = crate::bridges::stable_cockpit_shim_target();
             let active_shim = if shim_src.is_file() {

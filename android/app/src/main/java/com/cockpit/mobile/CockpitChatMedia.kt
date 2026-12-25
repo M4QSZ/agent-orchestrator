@@ -88,11 +88,21 @@ private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int = 1600): androi
     return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
 
-internal fun extractImagePaths(text: String, attachments: JSONArray?): List<String> {
+internal fun extractImagePaths(
+    text: String,
+    attachments: JSONArray?,
+    modifiedFiles: JSONArray? = null,
+): List<String> {
     val out = linkedSetOf<String>()
     if (attachments != null) {
         for (i in 0 until attachments.length()) {
             val p = attachments.optString(i).trim()
+            if (p.matches(imgExtRegex)) out.add(p)
+        }
+    }
+    if (modifiedFiles != null) {
+        for (i in 0 until modifiedFiles.length()) {
+            val p = modifiedFiles.optJSONObject(i)?.optString("path").orEmpty().trim()
             if (p.matches(imgExtRegex)) out.add(p)
         }
     }
@@ -101,6 +111,13 @@ internal fun extractImagePaths(text: String, attachments: JSONArray?): List<Stri
         if (url.matches(imgUrlExtRegex)) out.add(url)
     }
     return out.toList()
+}
+
+internal fun formatFileSizeBytes(bytes: Long): String = when {
+    bytes <= 0L -> ""
+    bytes >= 1_048_576L -> String.format("%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1024L -> "${maxOf(1L, bytes / 1024L)} KB"
+    else -> "$bytes B"
 }
 
 internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: List<String>) {
@@ -217,14 +234,15 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
     val thread = threads().find { it.optString("id") == selected }
     val projectPath = thread?.optString("project_path").orEmpty()
     val turns = thread?.optJSONArray("turns")
-    val fallbackFiles = LinkedHashMap<String, String>()
+    val fallbackFiles = LinkedHashMap<String, Pair<String, String?>>()
     if (turns != null) {
         for (i in 0 until turns.length()) {
             val arr = turns.optJSONObject(i)?.optJSONArray("modified_files") ?: continue
             for (j in 0 until arr.length()) {
                 val f = arr.optJSONObject(j) ?: continue
                 val p = f.optString("path")
-                if (p.isNotBlank()) fallbackFiles[p] = f.optString("name").ifBlank { p }
+                val sum = f.optString("summary").takeUnless { it.isBlank() || it == "null" }
+                if (p.isNotBlank()) fallbackFiles[p] = f.optString("name").ifBlank { p } to sum
             }
         }
     }
@@ -245,8 +263,10 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                 })
                 return
             }
-            for ((path, name) in fallbackFiles) {
-                val rowCard = sheetOptionCard(title = name, subtitle = path, leadingIcon = CockpitIcon.FILE_DIFF) {
+            for ((path, meta) in fallbackFiles) {
+                val (name, summary) = meta
+                val sub = if (summary != null) "$path\n$summary" else path
+                val rowCard = sheetOptionCard(title = name, subtitle = sub, leadingIcon = CockpitIcon.FILE_DIFF) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("path", path))
                     this@showActiveModifiedFilesSheet.showNotice(uiText("Path copied", "Ruta copiada"))

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/core",
+    "crates/cli-shims",
     "crates/runtime",
     "crates/ui",
 ]
@@ -57,3 +58,6 @@ codegen-units = 16
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package.cockpit-cli-shims]
+opt-level = "s"

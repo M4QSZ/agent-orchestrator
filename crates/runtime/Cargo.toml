@@ -12,10 +12,6 @@ description.workspace = true
 name = "cockpit-mcp"
 path = "src/bin/cockpit_mcp.rs"
 
-[[bin]]
-name = "cockpit-shim"
-path = "src/bin/cockpit_shim.rs"
-
 [features]
 default = []
 p2p-iroh = ["dep:iroh"]

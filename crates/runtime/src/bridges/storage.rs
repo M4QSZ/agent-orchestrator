@@ -22,6 +22,74 @@ fn mcp_path() -> PathBuf {
     app_data_dir().join("bridges-mcp.json")
 }
 
+fn ai_activated_bridges_path() -> PathBuf {
+    app_data_dir().join("ai-activated-bridges.json")
+}
+
+/// Records an MCP bridge enabled/added by the AI (`cockpit_toggle_bridge` / `cockpit_add_connection`)
+/// so the very next turn on that thread automatically merges it into `cli_epoch_bridges` even when
+/// the session started in `lean_mcp` mode.
+pub fn record_ai_activated_bridge(thread_id: &str, bridge_id: &str) {
+    let norm = super::servers::normalize_bridge_id(bridge_id);
+    if norm.is_empty() || norm == "cockpit" {
+        return;
+    }
+    let key = if thread_id.trim().is_empty() {
+        "*".to_string()
+    } else {
+        thread_id.trim().to_string()
+    };
+    let path = ai_activated_bridges_path();
+    let mut map: BTreeMap<String, Vec<String>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let list = map.entry(key).or_default();
+    if !list.iter().any(|b| b.eq_ignore_ascii_case(&norm)) {
+        list.push(norm);
+    }
+    while map.len() > 32 {
+        if let Some(first_k) = map.keys().next().cloned() {
+            map.remove(&first_k);
+        } else {
+            break;
+        }
+    }
+    if let Ok(bytes) = serde_json::to_vec(&map) {
+        let _ = crate::workspace_state::atomic_write_bytes(&path, &bytes);
+    }
+}
+
+/// Returns and clears any MCP bridges recently activated by the AI for `thread_id` (plus global `"*"`).
+pub fn take_ai_activated_bridges(thread_id: &str) -> Vec<String> {
+    let path = ai_activated_bridges_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(mut map) = serde_json::from_str::<BTreeMap<String, Vec<String>>>(&raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(list) = map.remove(thread_id.trim()) {
+        out.extend(list);
+    }
+    if let Some(global) = map.remove("*") {
+        for id in global {
+            if !out.iter().any(|b| b.eq_ignore_ascii_case(&id)) {
+                out.push(id);
+            }
+        }
+    }
+    if !out.is_empty() {
+        if map.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else if let Ok(bytes) = serde_json::to_vec(&map) {
+            let _ = crate::workspace_state::atomic_write_bytes(&path, &bytes);
+        }
+    }
+    out
+}
+
 /// Devuelve la ruta al archivo `bridges-mcp.json` si ya existe en disco.
 pub fn mcp_config_path() -> Option<PathBuf> {
     let p = mcp_path();

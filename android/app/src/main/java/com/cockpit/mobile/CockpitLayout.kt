@@ -249,8 +249,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
     }
-    composerCard.addView(input, LinearLayout.LayoutParams(-1, -2))
-    composerCard.addView(View(this).apply { setBackgroundColor(CockpitTheme.border) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(8) })
+    composerCard.addView(input, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
     val actionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
     val leftControls = row().apply { gravity = Gravity.CENTER_VERTICAL }

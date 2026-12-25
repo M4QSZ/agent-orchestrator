@@ -24,7 +24,21 @@ use gpui::{
 
 use super::tooltip::remaining_color;
 
-const SHARED_TICK_INTERVAL_MS: u64 = 33;
+const SHARED_TICK_INTERVAL_MS: u64 = 90;
+
+/// Returns the shared aligned animation tick interval (in ms) so ancillary animations
+/// (e.g. timeline pulse bars) stay phase-aligned with spinners instead of running a
+/// separate unaligned 30 FPS timer that triggers redundant root GPUI redraws.
+pub(crate) fn shared_tick_delay_ms() -> u64 {
+    next_aligned_tick_delay_ms(
+        anim_epoch().elapsed().as_millis() as u64,
+        SHARED_TICK_INTERVAL_MS,
+    )
+}
+
+pub(crate) fn shared_anim_elapsed_secs() -> f64 {
+    anim_epoch().elapsed().as_secs_f64()
+}
 
 static NEXT_ANIM_VIEW_ID: AtomicU64 = AtomicU64::new(1);
 

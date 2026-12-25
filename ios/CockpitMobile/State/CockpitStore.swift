@@ -28,6 +28,19 @@ struct MobileDiffSnapshot {
     let hunks: [MobileDiffHunk]
 }
 
+/// Estado reactivo aislado del borrador del compositor para que escribir en `TextField`
+/// no emita `CockpitStore.objectWillChange` ni re-evalúe todo `ChatView` / `ContentView`.
+@MainActor
+final class ComposerDraftState: ObservableObject {
+    @Published var text: String = "" {
+        didSet {
+            guard oldValue != text else { return }
+            onTextChanged?(oldValue, text)
+        }
+    }
+    var onTextChanged: ((String, String) -> Void)?
+}
+
 /// Estado central `@MainActor` de Cockpit Mobile iOS: coordina emparejamiento, polling 2.5 s,
 /// cola offline en Keychain, conmutación Wi-Fi ↔ 4G, 23 temas, Sesión Cockpit, Modo Sencillo/Pro
 /// e IA local multi-conversación en el teléfono, en paridad 1:1 con Android.
@@ -65,7 +78,16 @@ final class CockpitStore: ObservableObject {
     @Published var statusBanner: String?
 
     @Published var proMode = false
-    @Published var localAiMode = false { didSet { bindDraft() } }
+    @Published var localAiMode = false {
+        didSet {
+            bindDraft()
+            if localAiMode {
+                stopPolling()
+            } else if node != nil {
+                startPolling()
+            }
+        }
+    }
     @Published var localChats: [LocalAiChat] = []
     @Published var activeLocalChatId: String? { didSet { bindDraft() } }
     @Published var localTurns: [LocalAiTurn] = []
@@ -91,6 +113,8 @@ final class CockpitStore: ObservableObject {
     @Published var selectedModelLabel: String?
     @Published var selectedEffort = "auto"
     @Published var selectedProfile = "SafeReadOnly"
+    private var lastSyncedThreadConfigKey: String = ""
+    private var suppressRemoteConfigUntil: Date = .distantPast
 
     struct Draft: Codable, Identifiable {
         let server: String?
@@ -107,15 +131,19 @@ final class CockpitStore: ObservableObject {
     private var consecutivePollFailures = 0
     private var consecutiveNotModified = 0
     private var lastKnownPendingCount: Int?
-    @Published var composerText = "" {
-        didSet {
-            guard !restoringDraft, oldValue != composerText, let owner = draftOwner else { return }
-            drafts.removeAll { $0.id == owner.id }
-            if !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                drafts.insert(owner, at: 0)
-            }
-            persistDrafts(immediate: composerText.isEmpty)
+    let composerDraft = ComposerDraftState()
+    var composerText: String {
+        get { composerDraft.text }
+        set { composerDraft.text = newValue }
+    }
+
+    private func handleComposerTextChanged(oldValue: String, newValue: String) {
+        guard !restoringDraft, oldValue != newValue, let owner = draftOwner else { return }
+        drafts.removeAll { $0.id == owner.id }
+        if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            drafts.insert(owner, at: 0)
         }
+        persistDrafts(immediate: newValue.isEmpty)
     }
 
     private var draftOwner: Draft? {
@@ -219,12 +247,20 @@ final class CockpitStore: ObservableObject {
     private var pushRegisteredFor: String?
     private var pollingTask: Task<Void, Never>?
     private var isRefreshing = false
+    private var isFlushingOutbox = false
+    private var pendingOutboxFlush = false
+    private var lastSentAt: Date = .distantPast
+    private var lastPollStateChanged = false
+    private var lastPollUsedLongPoll = false
     private var stateEtag: String?
     private var helloDoneForNodeUrl: String?
     private var lastPendingCheckAt: Date = .distantPast
 
     init() {
         proMode = store.get("mobile_pro_mode") == "1"
+        composerDraft.onTextChanged = { [weak self] oldValue, newValue in
+            self?.handleComposerTextChanged(oldValue: oldValue, newValue: newValue)
+        }
         themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
         let savedTheme = store.get("mobile_theme_id") ?? "suite-cockpit"
         let savedMono = store.get("mobile_theme_mono") == "1"
@@ -383,10 +419,14 @@ final class CockpitStore: ObservableObject {
                 paceTag = alreadyAuto ? "" : "Auto"
             }
         } else {
-            switch simplePaceIndex {
-            case 0: paceTag = uiText("Fast", "Rápido")
-            case 2: paceTag = uiText("Deep", "Profundo")
-            default: paceTag = landscape ? uiText("Balanced", "Equilibrado") : uiText("Bal.", "Equil.")
+            if selectedEffort == "xhigh" {
+                paceTag = "XHigh"
+            } else {
+                switch simplePaceIndex {
+                case 0: paceTag = uiText("Fast", "Rápido")
+                case 2: paceTag = uiText("Deep", "Profundo")
+                default: paceTag = landscape ? uiText("Balanced", "Equilibrado") : uiText("Bal.", "Equil.")
+                }
             }
         }
         let permTag: String
@@ -548,7 +588,7 @@ final class CockpitStore: ObservableObject {
     }
 
     func startPolling() {
-        guard pollingTask == nil else { return }
+        guard pollingTask == nil, !localAiMode else { return }
         #if COCKPIT_MOBILE_QA && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-fixture-chat") {
             loadChatFixture()
@@ -561,6 +601,7 @@ final class CockpitStore: ObservableObject {
                     await self.refreshNow()
                 }
                 let hasRunning = self.snapshot.threads.contains(where: { $0.running })
+                let recentlySent = Date().timeIntervalSince(self.lastSentAt) < 15.0
                 let delayNs: UInt64
                 if self.localAiMode {
                     delayNs = 10_000_000_000
@@ -568,14 +609,22 @@ final class CockpitStore: ObservableObject {
                     let shift = min(self.consecutivePollFailures - 1, 3)
                     let secs = min(UInt64(5) << shift, 30)
                     delayNs = secs * 1_000_000_000
-                } else if hasRunning {
-                    delayNs = 1_800_000_000
-                } else if self.consecutiveNotModified >= 12 {
-                    delayNs = 12_000_000_000
-                } else if self.consecutiveNotModified >= 6 {
-                    delayNs = 8_000_000_000
+                } else if !self.lastPollStateChanged && !self.lastPollUsedLongPoll {
+                    if hasRunning || recentlySent {
+                        delayNs = 1_800_000_000
+                    } else if self.consecutiveNotModified >= 12 {
+                        delayNs = 12_000_000_000
+                    } else if self.consecutiveNotModified >= 6 {
+                        delayNs = 8_000_000_000
+                    } else {
+                        delayNs = 5_000_000_000
+                    }
+                } else if self.lastPollStateChanged {
+                    delayNs = (hasRunning || recentlySent) ? 120_000_000 : 250_000_000
+                } else if hasRunning || recentlySent || self.consecutiveNotModified < 6 {
+                    delayNs = 150_000_000
                 } else {
-                    delayNs = 5_000_000_000
+                    delayNs = 2_000_000_000
                 }
                 try? await Task.sleep(nanoseconds: delayNs)
             }
@@ -616,6 +665,67 @@ final class CockpitStore: ObservableObject {
         localAiMode = false
         showDrawer = false
         if let n = node { store.put("last_thread:\(n.url)", value: id) }
+        syncSelectedConfigFromActiveThread(force: true)
+    }
+
+    /// Adopta en el teléfono el modelo, esfuerzo y permisos activos del chat en la PC
+    /// para que al cambiar de chat (o cambiar en la PC) ambos estén siempre sincronizados.
+    func syncSelectedConfigFromActiveThread(force: Bool = false) {
+        guard !localAiMode, let thread = activeThread else { return }
+        let hasRemoteMeta = thread.modelId != nil || thread.modelAuto != nil
+            || thread.effort != nil || thread.profile != nil
+        guard hasRemoteMeta else { return }
+        let configKey = "\(thread.id)|\(thread.modelAuto == true)|\(thread.modelId ?? "")|\(thread.modelLabel ?? "")|\(thread.effort ?? "")|\(thread.profile ?? "")"
+        if !force {
+            if configKey == lastSyncedThreadConfigKey { return }
+            if Date() < suppressRemoteConfigUntil { return }
+        }
+        lastSyncedThreadConfigKey = configKey
+        if thread.modelAuto == true {
+            selectedModelId = nil
+            selectedModelLabel = nil
+        } else if let mid = thread.modelId, !mid.isEmpty {
+            selectedModelId = mid
+            selectedModelLabel = thread.modelLabel
+                ?? snapshot.models.first(where: { $0.id == mid })?.label
+                ?? (thread.model.isEmpty ? mid : thread.model)
+        }
+        if let eff = thread.effort, !eff.isEmpty {
+            selectedEffort = eff
+        }
+        if let prof = thread.profile, !prof.isEmpty {
+            selectedProfile = prof
+        }
+    }
+
+    /// Actualiza localmente modelo/esfuerzo/permisos y los sincroniza de inmediato con el chat en la PC.
+    func updateThreadConfig(
+        modelId: String?? = nil,
+        modelLabel: String?? = nil,
+        effort: String? = nil,
+        profile: String? = nil
+    ) {
+        if let modelId { selectedModelId = modelId }
+        if let modelLabel { selectedModelLabel = modelLabel }
+        if let effort { selectedEffort = effort }
+        if let profile { selectedProfile = profile }
+        suppressRemoteConfigUntil = Date().addingTimeInterval(2.5)
+        guard !localAiMode, let target = node,
+              let tid = activeThread?.id ?? selectedThreadId else { return }
+        let effModel = selectedModelId ?? "auto"
+        let effEffort = selectedEffort
+        let effProfile = selectedProfile
+        lastSyncedThreadConfigKey = "\(tid)|\(selectedModelId == nil)|\(selectedModelId ?? "")|\(selectedModelLabel ?? "")|\(effEffort)|\(effProfile)"
+        stateEtag = nil
+        Task {
+            let body: [String: Any] = [
+                "thread": tid,
+                "model": effModel,
+                "effort": effEffort,
+                "profile": effProfile,
+            ]
+            _ = try? await transport.callNode(target: target, path: "/v1/thread/config", body: body)
+        }
     }
 
     func switchNode(_ next: Node) {
@@ -720,8 +830,10 @@ final class CockpitStore: ObservableObject {
         guard !Task.isCancelled, !localAiMode, let target = node, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
+        if !store.loadOutbox(for: target.url).isEmpty && !isFlushingOutbox {
+            Task { await self.flushOutboxNow() }
+        }
         do {
-            try await flushOutbox(target: target)
             guard !Task.isCancelled, node == target else { return }
             if helloDoneForNodeUrl != target.url {
                 if let hello = try? await transport.callNode(target: target, path: "/v1/hello") {
@@ -730,12 +842,18 @@ final class CockpitStore: ObservableObject {
                 }
                 guard !Task.isCancelled, node == target else { return }
             }
+            let useLongPoll = stateEtag != nil && isConnected
+            let statePath = useLongPoll ? "/v1/state?wait=8" : "/v1/state"
+            let pollStart = Date()
             let stateRes = try await transport.callNodeConditional(
                 target: target,
-                path: "/v1/state",
+                path: statePath,
                 ifNoneMatch: stateEtag
             )
+            let pollElapsed = Date().timeIntervalSince(pollStart)
             guard !Task.isCancelled, node == target else { return }
+            lastPollStateChanged = !stateRes.notModified
+            lastPollUsedLongPoll = useLongPoll && (!stateRes.notModified || pollElapsed >= 1.5)
 
             var pendingReqs: Int? = nil
             if stateRes.notModified {
@@ -769,8 +887,10 @@ final class CockpitStore: ObservableObject {
                     }
                 }
                 if !isPendingNewThread, let resolved = activeThread?.id {
+                    let changedThread = selectedThreadId != resolved
                     selectedThreadId = resolved
                     store.put("last_thread:\(target.url)", value: resolved)
+                    syncSelectedConfigFromActiveThread(force: changedThread)
                 }
                 updateChatProgress(for: target)
             }
@@ -822,16 +942,44 @@ final class CockpitStore: ObservableObject {
         }
     }
 
-    private func flushOutbox(target: Node) async throws {
-        var queue = store.loadOutbox(for: target.url)
-        var sent = 0
-        while !queue.isEmpty && sent < 4 {
-            guard !Task.isCancelled, node == target else { return }
-            let next = queue[0]
-            _ = try await transport.callNode(target: target, path: "/v1/prompt", body: next.toJSONObject())
-            queue.removeFirst()
-            store.saveOutbox(queue, for: target.url)
-            sent += 1
+    /// Sends queued prompts immediately without blocking behind an active `/v1/state?wait=8` long-poll.
+    func flushOutboxNow() async {
+        if isFlushingOutbox {
+            pendingOutboxFlush = true
+            return
+        }
+        guard !localAiMode, let target = node else { return }
+        isFlushingOutbox = true
+        defer { isFlushingOutbox = false }
+        var sentAny = false
+        repeat {
+            pendingOutboxFlush = false
+            var sent = 0
+            while sent < 8 {
+                guard !Task.isCancelled, node == target else { return }
+                let queue = store.loadOutbox(for: target.url)
+                guard let next = queue.first else { break }
+                do {
+                    _ = try await transport.callNode(target: target, path: "/v1/prompt", body: next.toJSONObject())
+                    var latest = store.loadOutbox(for: target.url)
+                    latest.removeAll { $0.id == next.id }
+                    store.saveOutbox(latest, for: target.url)
+                    sent += 1
+                    sentAny = true
+                } catch {
+                    guard node == target, !Task.isCancelled, !(error is CancellationError),
+                          (error as? URLError)?.code != .cancelled else { return }
+                    statusBanner = CockpitTransport.shortNetError(error)
+                    return
+                }
+            }
+        } while pendingOutboxFlush && node == target && !Task.isCancelled
+        if sentAny && node == target {
+            consecutivePollFailures = 0
+            statusBanner = nil
+            if !isRefreshing {
+                await refreshNow()
+            }
         }
     }
 
@@ -867,8 +1015,9 @@ final class CockpitStore: ObservableObject {
         }
         finishDraft(submitted)
         selectedThreadId = thread
+        lastSentAt = Date()
         statusBanner = uiText("Sending message…", "Enviando mensaje…")
-        Task { await refreshNow() }
+        Task { await self.flushOutboxNow() }
     }
 
     /// Envía un prompt invocado por Voz en Vivo (`dispatch_to_cockpit`), respetando el modelo/esfuerzo/perfil
@@ -907,8 +1056,9 @@ final class CockpitStore: ObservableObject {
         var queue = store.loadOutbox(for: target.url)
         queue.append(item)
         store.saveOutbox(queue, for: target.url)
+        lastSentAt = Date()
         statusBanner = uiText("Sending from Live Voice…", "Enviando desde Voz en Vivo…")
-        Task { await refreshNow() }
+        Task { await self.flushOutboxNow() }
         return [
             "ok": true,
             "thread_id": thread,

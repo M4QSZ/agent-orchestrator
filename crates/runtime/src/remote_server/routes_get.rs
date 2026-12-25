@@ -213,47 +213,31 @@ impl Remote {
         client_etag: Option<&str>,
     ) -> Option<Response<Full<Bytes>>> {
         if path == "/v1/state" {
-            let state = self.lock_state();
-            let Some(dev) = device(&state, token) else {
-                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
-            };
-            let trusted = dev.trusted;
-            let pending_reqs = state.device_requests.len();
-            let etag = format!(
-                "\"rev-{}-t{}-p{}\"",
-                state.rev,
-                u8::from(trusted),
-                pending_reqs
-            );
-            if etag_matches(client_etag, &etag, state.rev) {
-                return Some(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header("etag", &etag)
-                        .header("cache-control", "no-cache")
-                        .header("x-content-type-options", "nosniff")
-                        .body(Full::new(Bytes::new()))
-                        .expect("static headers"),
-                );
-            }
-            let raw = state.snapshot.as_ref();
-            let trimmed = raw.strip_suffix(b"\n").unwrap_or(raw);
-            let body_bytes = if trimmed == b"{}" {
-                Bytes::from(format!(
-                    "{{\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}"
-                ))
-            } else if trimmed.ends_with(b"}") && trimmed.len() >= 2 {
-                let mut out = Vec::with_capacity(trimmed.len() + 48);
-                out.extend_from_slice(&trimmed[..trimmed.len() - 1]);
-                out.extend_from_slice(
-                    format!(",\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}")
-                        .as_bytes(),
-                );
-                Bytes::from(out)
-            } else {
-                (*state.snapshot).clone()
-            };
-            return Some(
+            let wait_secs = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("wait="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+                .min(10);
+            let build_state_reply = |snapshot: &Bytes, rev: u64, trusted: bool, pending_reqs: usize| {
+                let etag = format!("\"rev-{rev}-t{}-p{pending_reqs}\"", u8::from(trusted));
+                let raw = snapshot.as_ref();
+                let trimmed = raw.strip_suffix(b"\n").unwrap_or(raw);
+                let body_bytes = if trimmed == b"{}" {
+                    Bytes::from(format!(
+                        "{{\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}"
+                    ))
+                } else if trimmed.ends_with(b"}") && trimmed.len() >= 2 {
+                    let mut out = Vec::with_capacity(trimmed.len() + 48);
+                    out.extend_from_slice(&trimmed[..trimmed.len() - 1]);
+                    out.extend_from_slice(
+                        format!(",\"trusted\":{trusted},\"pending_device_requests\":{pending_reqs}}}")
+                            .as_bytes(),
+                    );
+                    Bytes::from(out)
+                } else {
+                    snapshot.clone()
+                };
                 Response::builder()
                     .status(StatusCode::OK)
                     .header("content-type", "application/json; charset=utf-8")
@@ -261,8 +245,111 @@ impl Remote {
                     .header("cache-control", "no-cache")
                     .header("x-content-type-options", "nosniff")
                     .body(Full::new(body_bytes))
-                    .expect("static headers"),
+                    .expect("static headers")
+            };
+            let notify = {
+                let state = self.lock_state();
+                let Some(dev) = device(&state, token) else {
+                    return Some(reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    ));
+                };
+                let trusted = dev.trusted;
+                let pending_reqs = state.device_requests.len();
+                let etag = format!(
+                    "\"rev-{}-t{}-p{}\"",
+                    state.rev,
+                    u8::from(trusted),
+                    pending_reqs
+                );
+                if !etag_matches(client_etag, &etag, state.rev) {
+                    return Some(build_state_reply(
+                        state.snapshot.as_ref(),
+                        state.rev,
+                        trusted,
+                        pending_reqs,
+                    ));
+                }
+                if wait_secs == 0 {
+                    return Some(
+                        Response::builder()
+                            .status(StatusCode::NOT_MODIFIED)
+                            .header("etag", &etag)
+                            .header("cache-control", "no-cache")
+                            .header("x-content-type-options", "nosniff")
+                            .body(Full::new(Bytes::new()))
+                            .expect("static headers"),
+                    );
+                }
+                std::sync::Arc::clone(&state.event_notify)
+            };
+            // Long-poll race-free wakeup: arm waiter before re-checking ETag under lock.
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self.lock_state();
+                let Some(dev) = device(&state, token) else {
+                    return Some(reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    ));
+                };
+                let trusted = dev.trusted;
+                let pending_reqs = state.device_requests.len();
+                let current_etag = format!(
+                    "\"rev-{}-t{}-p{}\"",
+                    state.rev,
+                    u8::from(trusted),
+                    pending_reqs
+                );
+                if !etag_matches(client_etag, &current_etag, state.rev) {
+                    return Some(build_state_reply(
+                        state.snapshot.as_ref(),
+                        state.rev,
+                        trusted,
+                        pending_reqs,
+                    ));
+                }
+            }
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(wait_secs),
+                notified,
+            )
+            .await;
+            let state = self.lock_state();
+            let Some(dev) = device(&state, token) else {
+                return Some(reply(
+                    StatusCode::UNAUTHORIZED,
+                    json!({"error":"emparejamiento requerido"}),
+                ));
+            };
+            let trusted = dev.trusted;
+            let pending_reqs = state.device_requests.len();
+            let final_etag = format!(
+                "\"rev-{}-t{}-p{}\"",
+                state.rev,
+                u8::from(trusted),
+                pending_reqs
             );
+            if etag_matches(client_etag, &final_etag, state.rev) {
+                return Some(
+                    Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .header("etag", &final_etag)
+                        .header("cache-control", "no-cache")
+                        .header("x-content-type-options", "nosniff")
+                        .body(Full::new(Bytes::new()))
+                        .expect("static headers"),
+                );
+            }
+            return Some(build_state_reply(
+                state.snapshot.as_ref(),
+                state.rev,
+                trusted,
+                pending_reqs,
+            ));
         }
         if path == "/v1/events" {
             let notify = {
@@ -449,30 +536,35 @@ impl Remote {
             let download_mode = query
                 .split('&')
                 .any(|kv| kv == "download=1" || kv == "download=true");
-            let cached_roots =
-                super::lifecycle::lookup_cached_attachment_roots(&snapshot_bytes, rev, snapshot_hash);
+            let cached_allowlist =
+                super::lifecycle::lookup_cached_attachment_allowlist(&snapshot_bytes, rev, snapshot_hash);
             let data_dir = app_data_dir();
             let read_result = tokio::task::spawn_blocking(move || {
                 let Ok(canon) = std::fs::canonicalize(&pb) else {
                     return Err((StatusCode::NOT_FOUND, "archivo no encontrado"));
                 };
-                let dynamic_roots = cached_roots.unwrap_or_else(|| {
-                    let parsed = serde_json::from_slice::<Value>(&snapshot_bytes)
+                let (dynamic_roots, dynamic_files) = cached_allowlist.unwrap_or_else(|| {
+                    let (roots, files) = serde_json::from_slice::<Value>(&snapshot_bytes)
                         .ok()
-                        .map(|v| super::lifecycle::extract_attachment_roots_from_value(&v))
+                        .map(|v| super::lifecycle::extract_attachment_allowlist_from_value(&v))
                         .unwrap_or_default();
-                    super::lifecycle::cache_attachment_roots(
+                    super::lifecycle::cache_attachment_allowlist(
                         &snapshot_bytes,
                         rev,
                         snapshot_hash,
-                        parsed,
+                        roots,
+                        files,
                     )
                 });
                 let in_allowed_root = [data_dir.join("attachments"), data_dir.join("previews")]
                     .into_iter()
                     .chain(dynamic_roots.iter().cloned())
                     .filter_map(|root| std::fs::canonicalize(root).ok())
-                    .any(|root| canon.starts_with(&root));
+                    .any(|root| canon.starts_with(&root))
+                    || dynamic_files
+                        .iter()
+                        .filter_map(|f| std::fs::canonicalize(f).ok())
+                        .any(|f| f == canon);
                 if !in_allowed_root {
                     return Err((
                         StatusCode::FORBIDDEN,

@@ -189,11 +189,12 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    fn ensure_remote_and_auto_otp(&mut self) -> (Option<String>, Option<String>, Option<String>) {
+    fn ensure_remote_and_auto_otp(&mut self, cx: &mut Context<Self>) -> (Option<String>, Option<String>, Option<String>) {
         if self.remote.is_none()
             && let Ok(remote) = orchestrator_runtime::remote_server::Remote::start()
         {
             self.remote = Some(remote);
+            self.ensure_remote_action_wakeup(cx);
             let _ = workspace_state::atomic_write_bytes(
                 &skills::app_data_dir().join("remote_enabled"),
                 b"1",
@@ -217,7 +218,7 @@ impl AgentCockpitApp {
         if self.cloud_session.is_none() || self.cloud_busy {
             return;
         }
-        let (lan, relay, otp) = self.ensure_remote_and_auto_otp();
+        let (lan, relay, otp) = self.ensure_remote_and_auto_otp(cx);
         self.cloud_busy = true;
         self.last_cloud_announce = Some(std::time::Instant::now());
         cx.notify();
@@ -695,6 +696,7 @@ impl AgentCockpitApp {
                 && let Ok(remote) = orchestrator_runtime::remote_server::Remote::start()
             {
                 self.remote = Some(remote);
+                self.ensure_remote_action_wakeup(cx);
                 std::thread::spawn(|| {
                     let _ = workspace_state::atomic_write_bytes(
                         &skills::app_data_dir().join("remote_enabled"),

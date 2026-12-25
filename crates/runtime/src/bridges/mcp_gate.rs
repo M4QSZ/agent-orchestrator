@@ -47,7 +47,8 @@ pub fn wrap_stdio_bridge_gated(
         return None;
     }
     let low = trimmed.to_ascii_lowercase();
-    if low.contains("cockpit-mcp")
+    if low.contains("cockpit-exec")
+        || low.contains("cockpit-mcp")
         || low.contains("orchestrator-ui")
         || args.first().map(String::as_str) == Some("--exec-hidden")
     {
@@ -88,6 +89,7 @@ pub fn infer_mcp_bridge_id(program: &str, args: &[String]) -> Option<&'static st
             | "codex"
             | "opencode"
             | "cockpit"
+            | "cockpit-exec"
             | "cockpit-mcp"
             | "orchestrator-ui"
             | "cargo"

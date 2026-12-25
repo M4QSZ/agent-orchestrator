@@ -516,8 +516,16 @@ fn json_to_compact(val: &Value, format: &str) -> String {
             }
             for (k, v) in map {
                 let rendered = match v {
-                    Value::Array(a) if a.len() > 6 => format!("[{} items]", a.len()),
-                    other => sanitize_tsv_cell(&value_to_inline_str(other), 140),
+                    Value::Array(a) => {
+                        let inline = value_to_inline_str(v);
+                        if inline.chars().count() <= 600 {
+                            sanitize_tsv_cell(&inline, 600)
+                        } else {
+                            let head = sanitize_tsv_cell(&inline, 560);
+                            format!("{head}… ({} items)", a.len())
+                        }
+                    }
+                    other => sanitize_tsv_cell(&value_to_inline_str(other), 320),
                 };
                 if is_md {
                     lines.push(format!("- **{k}**: {rendered}"));
@@ -531,8 +539,43 @@ fn json_to_compact(val: &Value, format: &str) -> String {
     }
 }
 
+/// Returns `true` ONLY for terminal / build / test runner tools whose verbose logs benefit from
+/// `cli_filter`. Code/search/report tools (`fs_read_range`, `fs_skeleton`, `cockpit_delegate_agent`,
+/// etc.) MUST bypass `cli_filter` so stacktrace/cargo filters never strip `std::`/`core::`/`tokio::`
+/// lines out of source code or structured reports.
+fn is_cli_filterable_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "pc_run_command_queued"
+            | "cockpit_terminal_status"
+            | "cockpit_self_rebuild"
+            | "cockpit_rts"
+            | "cockpit_run_checks"
+    )
+}
+
+fn default_max_chars_for_tool(tool: &str) -> usize {
+    if is_cli_filterable_tool(tool) {
+        3_200
+    } else {
+        8_000
+    }
+}
+
 /// Compresión tipo "Cloudflare Markdown for Agents" para respuestas extensas (JSON/HTML/logs).
+#[cfg(test)]
 pub(super) fn compress_agent_response(
+    raw: &str,
+    format: &str,
+    max_chars: usize,
+    limit: Option<usize>,
+    offset: usize,
+) -> String {
+    compress_agent_response_for_tool("", raw, format, max_chars, limit, offset)
+}
+
+fn compress_agent_response_for_tool(
+    tool: &str,
     raw: &str,
     format: &str,
     max_chars: usize,
@@ -546,7 +589,7 @@ pub(super) fn compress_agent_response(
         json_to_compact(&parsed, format)
     } else if looks_like_html(trimmed) {
         strip_html_to_compact_text(trimmed)
-    } else if trimmed.len() > 1_200 {
+    } else if is_cli_filterable_tool(tool) && trimmed.len() > 1_200 {
         crate::cli_filter::filter_cli_output(None, trimmed, Some(max_chars)).text
     } else {
         trimmed.to_string()
@@ -999,11 +1042,12 @@ fn parse_execute_op(
         }
         Some(other) => other.clone(),
     };
+    let default_cap = default_max_chars_for_tool(&tool) as u64;
     let max_chars = op
         .get("max_chars")
         .and_then(Value::as_u64)
-        .unwrap_or(2_400)
-        .clamp(80, 6_000) as usize;
+        .unwrap_or(default_cap)
+        .clamp(80, 8_000) as usize;
 
     Ok(NormalizedExecuteOp {
         tool,
@@ -1067,17 +1111,20 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
 
     let mut media = Vec::new();
     let mut history: Vec<StepMemory> = Vec::with_capacity(normalized.len());
+    let mut op_meta: Vec<(String, usize, Option<String>)> = Vec::with_capacity(normalized.len());
     let mut summary_rows: Vec<(usize, String, String, bool, usize, String)> =
         Vec::with_capacity(normalized.len());
     let mut aborted = false;
-    let mut last_max_chars = 2_400usize;
 
     for (idx, op) in normalized.into_iter().enumerate() {
         let tool = op.tool;
         let step_id = op.step_id;
         let resolved_args = resolve_args_refs(&op.raw_args, &history);
         let max_chars = op.max_chars;
-        last_max_chars = max_chars;
+        let target_path = resolved_args
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|p| p.replace('\\', "/").to_ascii_lowercase());
 
         let res = call_tool_with_depth(&tool, &resolved_args, allow_pc_control, depth);
         let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
@@ -1086,7 +1133,8 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
         let parsed = serde_json::from_str::<Value>(&text).ok();
         let preview = sanitize_tsv_cell(&text, 72);
 
-        summary_rows.push((idx, step_id.clone(), tool, is_err, text.len(), preview));
+        summary_rows.push((idx, step_id.clone(), tool.clone(), is_err, text.len(), preview));
+        op_meta.push((tool, max_chars, target_path));
         history.push(StepMemory {
             id: step_id,
             text,
@@ -1101,34 +1149,99 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
     }
 
     let mut out = String::new();
-    if format == "md" {
-        out.push_str("| # | id | tool | status | chars | preview |\n");
-        out.push_str("| --- | --- | --- | --- | --- | --- |\n");
-        for (idx, id, tool, is_err, chars, preview) in &summary_rows {
-            let id_disp = if id.is_empty() { "-" } else { id.as_str() };
-            let st = if *is_err { "err" } else { "ok" };
-            let esc = preview.replace('|', "\\|");
-            out.push_str(&format!("| {idx} | {id_disp} | {tool} | {st} | {chars} | {esc} |\n"));
-        }
-    } else {
-        out.push_str("idx\tid\ttool\tstatus\tchars\tpreview\n");
-        for (idx, id, tool, is_err, chars, preview) in &summary_rows {
-            let id_disp = if id.is_empty() { "-" } else { id.as_str() };
-            let st = if *is_err { "err" } else { "ok" };
-            out.push_str(&format!("{idx}\t{id_disp}\t{tool}\t{st}\t{chars}\t{preview}\n"));
-        }
-    }
+    let single_compact = summary_rows.len() == 1
+        && !summary_only
+        && summary_rows[0].1.is_empty();
 
-    if !summary_only && let Some(last) = history.last() {
-        let projected = apply_result_projection(&last.text, args);
-        let compressed =
-            compress_agent_response(&projected, format, last_max_chars, page_limit, page_offset);
-        if format == "md" {
-            out.push_str("\n### Result\n");
-        } else {
-            out.push_str("\n# result\n");
-        }
+    if single_compact {
+        let (_, _, tool, is_err, chars, _) = &summary_rows[0];
+        let st = if *is_err { "err" } else { "ok" };
+        let projected = apply_result_projection(&history[0].text, args);
+        let compressed = compress_agent_response_for_tool(
+            tool,
+            &projected,
+            format,
+            op_meta[0].1,
+            page_limit,
+            page_offset,
+        );
+        out.push_str(&format!("# {tool} ({st} · {chars}c)\n"));
         out.push_str(&compressed);
+    } else {
+        if format == "md" {
+            out.push_str("| # | id | tool | status | chars | preview |\n");
+            out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+            for (idx, id, tool, is_err, chars, preview) in &summary_rows {
+                let id_disp = if id.is_empty() { "-" } else { id.as_str() };
+                let st = if *is_err { "err" } else { "ok" };
+                let esc = preview.replace('|', "\\|");
+                out.push_str(&format!("| {idx} | {id_disp} | {tool} | {st} | {chars} | {esc} |\n"));
+            }
+        } else {
+            out.push_str("idx\tid\ttool\tstatus\tchars\tpreview\n");
+            for (idx, id, tool, is_err, chars, preview) in &summary_rows {
+                let id_disp = if id.is_empty() { "-" } else { id.as_str() };
+                let st = if *is_err { "err" } else { "ok" };
+                out.push_str(&format!("{idx}\t{id_disp}\t{tool}\t{st}\t{chars}\t{preview}\n"));
+            }
+        }
+
+        if !summary_only && !history.is_empty() {
+            if history.len() == 1 {
+                let projected = apply_result_projection(&history[0].text, args);
+                let compressed = compress_agent_response_for_tool(
+                    &op_meta[0].0,
+                    &projected,
+                    format,
+                    op_meta[0].1,
+                    page_limit,
+                    page_offset,
+                );
+                if format == "md" {
+                    out.push_str("\n### Result\n");
+                } else {
+                    out.push_str("\n# result\n");
+                }
+                out.push_str(&compressed);
+            } else {
+                // Multi-op batch: emit bodies for ALL ops (instead of discarding ops[0..n-1]),
+                // skipping earlier `fs_read_range` bodies superseded by a later `fs_patch` on the same file.
+                let last_idx = history.len() - 1;
+                let per_non_final_cap = (MAX_EXECUTE_OUTPUT_CHARS / history.len()).clamp(800, 3_600);
+                for (i, step) in history.iter().enumerate() {
+                    let (ref tool, max_chars, ref target_path) = op_meta[i];
+                    let superseded_read = i < last_idx
+                        && tool == "fs_read_range"
+                        && target_path.as_ref().is_some_and(|p| {
+                            op_meta[i + 1..].iter().any(|(later_tool, _, later_path)| {
+                                later_tool == "fs_patch" && later_path.as_ref() == Some(p)
+                            })
+                        });
+                    if superseded_read {
+                        continue;
+                    }
+                    let is_last = i == last_idx;
+                    let projected = if is_last {
+                        apply_result_projection(&step.text, args)
+                    } else {
+                        step.text.clone()
+                    };
+                    let cap = if is_last {
+                        max_chars
+                    } else {
+                        max_chars.min(per_non_final_cap)
+                    };
+                    let (lim, off) = if is_last { (page_limit, page_offset) } else { (None, 0) };
+                    let compressed = compress_agent_response_for_tool(tool, &projected, format, cap, lim, off);
+                    if format == "md" {
+                        out.push_str(&format!("\n### [{i}] {tool}\n"));
+                    } else {
+                        out.push_str(&format!("\n# [{i}] {tool}\n"));
+                    }
+                    out.push_str(&compressed);
+                }
+            }
+        }
     }
 
     if out.len() > MAX_EXECUTE_OUTPUT_CHARS {
@@ -1560,5 +1673,68 @@ mod codemode_tests {
         assert!(err_msg.contains("Missing `tool` or `ops`"));
         assert!(err_msg.contains("Received keys: [path, replacement, target]"));
         assert!(std::fs::read_to_string(&sample).unwrap().contains("fn alpha()"));
+    }
+
+    #[test]
+    fn codemode_execute_preserves_rust_code_json_arrays_multi_op_bodies_and_compact_single_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let rust_file = dir.path().join("sample_mod.rs");
+        let mut src = String::from("use std::collections::HashMap;\nuse tokio::sync::Mutex;\n");
+        for i in 0..45 {
+            src.push_str(&format!(
+                "pub fn helper_{i}(x: usize) -> usize {{ std::hint::black_box(core::cmp::max(x, {i})) }}\n"
+            ));
+        }
+        assert!(src.len() > 2_600);
+        std::fs::write(&rust_file, &src).unwrap();
+        let file_a = dir.path().join("a.txt");
+        let file_b = dir.path().join("b.txt");
+        std::fs::write(&file_a, "ALPHA_UNIQUE_BODY_111\n").unwrap();
+        std::fs::write(&file_b, "BETA_UNIQUE_BODY_222\n").unwrap();
+
+        // 1) Single flat `fs_read_range` must NOT run `cli_filter` (never strips `std::`/`core::`/`tokio::`)
+        //    and must use the compact single-op header instead of repeating the 6-column TSV table.
+        let read_res = call_tool(
+            "cockpit_execute",
+            &json!({
+                "tool": "fs_read_range",
+                "args": { "path": rust_file.to_string_lossy(), "start_line": 1, "end_line": 50, "force": true }
+            }),
+            false,
+        );
+        assert!(read_res["isError"].is_null(), "read failed: {read_res}");
+        let read_txt = read_res["content"][0]["text"].as_str().unwrap();
+        assert!(read_txt.starts_with("# fs_read_range (ok"), "expected compact header: {read_txt}");
+        assert!(!read_txt.contains("idx\tid\ttool\tstatus"), "single flat op should omit TSV header");
+        assert!(read_txt.contains("std::collections::HashMap"), "std:: line stripped!");
+        assert!(read_txt.contains("tokio::sync::Mutex"), "tokio:: line stripped!");
+        assert!(read_txt.contains("helper_40"), "default 8000 cap should cover 45-line file!");
+        assert!(!read_txt.contains("frames internos omitidos"), "stacktrace folder corrupted Rust code!");
+
+        // 2) `json_to_compact` must NOT wipe arrays > 6 items into `[N items]`.
+        let obj = json!({
+            "items": ["i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9"],
+            "ok": true
+        })
+        .to_string();
+        let compact = compress_agent_response(&obj, "tsv", 4_000, None, 0);
+        assert!(compact.contains("i1") && compact.contains("i9"), "array items wiped: {compact}");
+        assert!(!compact.contains("[9 items]"), "array collapsed destructively: {compact}");
+
+        // 3) Multi-op batch must preserve bodies of non-final ops (not drop ops[0..n-1]).
+        let batch_res = call_tool(
+            "cockpit_execute",
+            &json!({
+                "ops": [
+                    { "tool": "fs_read_range", "args": { "path": file_a.to_string_lossy(), "start_line": 1, "end_line": 5, "force": true } },
+                    { "tool": "fs_read_range", "args": { "path": file_b.to_string_lossy(), "start_line": 1, "end_line": 5, "force": true } }
+                ]
+            }),
+            false,
+        );
+        assert!(batch_res["isError"].is_null(), "batch failed: {batch_res}");
+        let batch_txt = batch_res["content"][0]["text"].as_str().unwrap();
+        assert!(batch_txt.contains("ALPHA_UNIQUE_BODY_111"), "op #0 body was dropped: {batch_txt}");
+        assert!(batch_txt.contains("BETA_UNIQUE_BODY_222"), "op #1 body was dropped: {batch_txt}");
     }
 }

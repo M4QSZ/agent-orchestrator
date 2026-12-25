@@ -124,11 +124,7 @@ impl AgentCockpitApp {
                 continue;
             }
 
-            starred_count += t
-                .turns
-                .iter()
-                .filter(|tu| !tu.is_user && tu.starred)
-                .count();
+            starred_count += t.starred_count;
 
             if t.archived {
                 if !t.is_assistant_bot {

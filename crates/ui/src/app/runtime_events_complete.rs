@@ -19,6 +19,17 @@ pub(in crate::app) fn is_agy_stale_session_error(message: &str) -> bool {
         || low.contains("status 400")
 }
 
+pub(in crate::app) fn is_invalid_model_selection_error(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    low.contains("model unavailable")
+        || low.contains("model not found")
+        || low.contains("invalid model")
+        || low.contains("not recognized as a known model")
+        || low.contains("unsupported model")
+        || low.contains("unknown model")
+        || low.contains("not available")
+}
+
 pub(in crate::app) fn is_agy_interrupted_error(message: &str) -> bool {
     let trimmed = message.trim().to_ascii_lowercase();
     trimmed == "interrupted"
@@ -431,6 +442,29 @@ impl AgentCockpitApp {
                 )) = meta
                 {
                     self.finish_usage(agent_id, turn_ok);
+                    // Feed agent-touched & analyzed files into `autocomplete_usage.files` so `@file`
+                    // and ghost-text file frecency work automatically even without manual `@` prompts.
+                    if let Some(th) = self.threads.iter().find(|t| t.id == t_id)
+                        && let Some(tu) = th.turns.get(turn_ix)
+                    {
+                        let mut recorded_any = false;
+                        for f in tu
+                            .modified_files
+                            .iter()
+                            .map(|m| m.path.as_str())
+                            .take(8)
+                            .chain(tu.analyzed_files.iter().map(String::as_str).take(6))
+                        {
+                            let trimmed = f.trim();
+                            if !trimmed.is_empty() {
+                                self.autocomplete_usage.record_file(trimmed);
+                                recorded_any = true;
+                            }
+                        }
+                        if recorded_any {
+                            self.autocomplete_usage.save_async();
+                        }
+                    }
                     self.sync_thread_plan_from_tasks_jsonl_async(t_id, cx);
                     let is_active = self.active_thread == Some(t_id);
                     let started_opt = self.turn_started_at.remove(&agent_id);
@@ -535,9 +569,6 @@ impl AgentCockpitApp {
                             orchestrator_runtime::telemetry::append_trajectory_trace(&trace);
                         }
                     }
-                    if let Some((k, m_label, msg, tail)) = pending_bug {
-                        self.record_bug_entry(agent_id, k, m_label, exit_code, msg, tail);
-                    }
                     // Fallback: a CLI may print the blocked-delegation error only on stderr.
                     if !self.delegation_logged.remove(&agent_id) {
                         let blocked = self.find_turn_mut(agent_id).and_then(|(thread, ix)| {
@@ -552,15 +583,10 @@ impl AgentCockpitApp {
                     }
                     self.quota_dirty = true;
                     self.refresh_account_telemetry_after_turn(turn_kind, cx);
-                    if err_hint.as_deref().is_some_and(|e| {
-                        let low = e.to_ascii_lowercase();
-                        low.contains("model unavailable")
-                            || low.contains("model not found")
-                            || low.contains("invalid model")
-                            || low.contains("unsupported model")
-                            || low.contains("unknown model")
-                            || low.contains("not available")
-                    }) {
+                    if err_hint.as_deref().is_some_and(is_invalid_model_selection_error) {
+                        if turn_kind == AgentKind::Antigravity {
+                            orchestrator_runtime::accounts::invalidate_agy_models_cache();
+                        }
                         self.sync_discovered_models_async(cx);
                     }
                     if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
@@ -608,6 +634,11 @@ impl AgentCockpitApp {
                         && err_hint.as_deref().is_some_and(|hint| {
                             self.try_retry_stale_session(t_id, turn_ix, turn_kind, hint, cx)
                         });
+                    if !retried_oc
+                        && let Some((k, m_label, msg, tail)) = pending_bug
+                    {
+                        self.record_bug_entry(agent_id, k, m_label, exit_code, msg, tail);
+                    }
                     let failed_over = !manually_stopped
                         && !retried_oc
                         && err_hint.as_deref().is_some_and(|hint| {
@@ -1003,8 +1034,11 @@ impl AgentCockpitApp {
                             let _ = router::save_benchmarks(&snap);
                         });
                     }
-                    if let Some((k, m_label, tail)) = pending_bug {
-                        self.record_bug_entry(agent_id, k, m_label, None, msg_for_limit.clone(), tail);
+                    if is_invalid_model_selection_error(&msg_for_limit) {
+                        if turn_kind == AgentKind::Antigravity {
+                            orchestrator_runtime::accounts::invalidate_agy_models_cache();
+                        }
+                        self.sync_discovered_models_async(cx);
                     }
                     if !is_active
                         && let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id)
@@ -1049,6 +1083,11 @@ impl AgentCockpitApp {
                         &msg_for_limit,
                         cx,
                     );
+                    if !retried_oc
+                        && let Some((k, m_label, tail)) = pending_bug
+                    {
+                        self.record_bug_entry(agent_id, k, m_label, None, msg_for_limit.clone(), tail);
+                    }
                     let failed_over = !retried_oc
                         && self.try_hot_failover(t_id, turn_ix, turn_kind, &msg_for_limit, cx);
                     let scheduled_resume = !retried_oc
@@ -1308,6 +1347,10 @@ mod opencode_recovery_tests {
         assert!(is_agy_stale_session_error("HTTP status 400 invalid argument"));
         assert!(!is_agy_stale_session_error("rate limit exceeded (429)"));
         assert!(!is_agy_stale_session_error("timeout after 4000ms"));
+        assert!(is_invalid_model_selection_error(
+            "invalid model selection (--model \"gemini-4-neon-xhigh\" --effort \"\"): model gemini-4-neon-xhigh is not recognized as a known model"
+        ));
+        assert!(!is_invalid_model_selection_error("connection reset by peer"));
     }
 
     #[test]

@@ -74,7 +74,6 @@ struct TimelineBarsSpec {
 
 struct TimelineAudioBarsView {
     spec: Rc<RefCell<TimelineBarsSpec>>,
-    pulse_epoch: std::time::Instant,
     pulse_task: Option<Task<()>>,
 }
 
@@ -84,7 +83,6 @@ impl TimelineAudioBarsView {
             .detach();
         Self {
             spec,
-            pulse_epoch: std::time::Instant::now(),
             pulse_task: None,
         }
     }
@@ -100,9 +98,10 @@ impl Render for TimelineAudioBarsView {
         let any_running = window_active && spec.bars.iter().any(|b| b.is_running);
         let pulse_op = if any_running {
             if self.pulse_task.is_none() {
+                let delay_ms = crate::usage_ring::shared_tick_delay_ms();
                 self.pulse_task = Some(cx.spawn(async move |weak, cx| {
                     cx.background_executor()
-                        .timer(Duration::from_millis(33))
+                        .timer(Duration::from_millis(delay_ms))
                         .await;
                     let _ = weak.update(cx, |this, cx| {
                         this.pulse_task = None;
@@ -110,7 +109,7 @@ impl Render for TimelineAudioBarsView {
                     });
                 }));
             }
-            let phase = (self.pulse_epoch.elapsed().as_secs_f32() / 1.6).fract();
+            let phase = ((crate::usage_ring::shared_anim_elapsed_secs() as f32) / 1.6).fract();
             let wave = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
             0.48 + (1.0 - 0.48) * wave
         } else {

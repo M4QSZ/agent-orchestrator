@@ -83,6 +83,7 @@ pub(super) fn codex_bridge_args(
                     "fs_fast_context",
                     "fs_skeleton",
                     "fs_blast_radius",
+                    "fs_graph",
                     "fs_read_range",
                 ];
                 if spec.permission_profile != PermissionProfile::SafeReadOnly {
@@ -146,6 +147,7 @@ pub(super) fn codex_bridge_args(
                 "fs_fast_context",
                 "fs_skeleton",
                 "fs_blast_radius",
+                "fs_graph",
                 "fs_read_range",
             ];
             if coordinator {
@@ -244,6 +246,7 @@ pub(super) fn claude_readonly_allowed_tools(has_cockpit: bool, coordinator: bool
             "mcp__cockpit__fs_read_range".to_string(),
             "mcp__cockpit__fs_skeleton".to_string(),
             "mcp__cockpit__fs_blast_radius".to_string(),
+            "mcp__cockpit__fs_graph".to_string(),
             "mcp__cockpit__cockpit_app_status".to_string(),
             "mcp__cockpit__cockpit_tasks".to_string(),
             "mcp__cockpit__cluster".to_string(),
@@ -265,7 +268,7 @@ pub(super) fn claude_readonly_allowed_tools(has_cockpit: bool, coordinator: bool
     ro_allowed
 }
 
-/// Construye los argumentos headless para `Claude Code`.
+/// Construye los argumentos headless para `Claude Code` y devuelve el número de servidores MCP activos.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_claude_args(
     args: &mut Vec<String>,
@@ -277,7 +280,7 @@ pub(super) fn push_claude_args(
     is_subagent: bool,
     is_remote: bool,
     strip_offline_roblox: bool,
-) {
+) -> usize {
     if spec.cloud_no_mcp {
         args.push("--cloud".into());
     }
@@ -404,6 +407,7 @@ pub(super) fn push_claude_args(
             args.push("--dangerously-skip-permissions".into());
         }
     }
+    servers.len()
 }
 
 /// Construye los argumentos headless para `Codex CLI`.

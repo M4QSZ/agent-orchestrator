@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Renderizado de la conversación en vivo: burbujas del usuario, prosa del asistente,
@@ -67,19 +68,26 @@ internal fun CockpitActivity.renderState() {
         val mf = turns.optJSONObject(i)?.optJSONArray("modified_files")
         if (mf != null && mf.length() > 0) { hasAnyDiffs = true; break }
     }
-    headerDiffBtn.visibility = if (proMode && hasAnyDiffs) View.VISIBLE else View.GONE
+    headerDiffBtn.visibility = if (hasAnyDiffs) View.VISIBLE else View.GONE
 
+    val switched = visibleThread != selected
+    syncSelectedConfigFromThread(thread, force = switched)
     updateAiPillUi()
 
     val lastTurn = if (turns.length() > 0) turns.optJSONObject(turns.length() - 1) else null
     val lastTurnId = lastTurn?.optString("id").orEmpty()
     val lastTurnStatus = lastTurn?.optString("status").orEmpty()
     val lastTurnTextLen = lastTurn?.optString("text")?.length ?: 0
+    val lastTurnThinkLen = lastTurn?.optString("thinking")?.length ?: 0
+    val lastTurnPlan = lastTurn?.optJSONObject("task_plan")
+    val lastTurnPlanKey = if (lastTurnPlan != null) "${lastTurnPlan.optInt("done")}/${lastTurnPlan.optInt("total")}" else ""
     val lastTurnToolsLen = (lastTurn?.optJSONArray("modified_files")?.length() ?: 0) +
-        (lastTurn?.optJSONArray("subagents")?.length() ?: 0)
+        (lastTurn?.optJSONArray("subagents")?.length() ?: 0) +
+        (lastTurn?.optJSONArray("attachments")?.length() ?: 0) +
+        (lastTurn?.optJSONArray("analyzed_files")?.length() ?: 0) +
+        (lastTurn?.optJSONArray("activity")?.length() ?: 0)
     val prefix = "$selected|$proMode|${CockpitTheme.currentId}|${CockpitTheme.monochromeAccent}|${turns.length()}|$lastTurnId"
-    val content = "$prefix|$isRunning:$lastTurnStatus:$lastTurnTextLen:$lastTurnToolsLen"
-    val switched = visibleThread != selected
+    val content = "$prefix|$isRunning:$lastTurnStatus:$lastTurnTextLen:$lastTurnThinkLen:$lastTurnToolsLen:$lastTurnPlanKey"
     visibleThread = selected
     if (!switched && content == visibleTranscript) return
     val canUpdateLastInPlace = !switched &&
@@ -126,6 +134,10 @@ internal fun CockpitActivity.renderState() {
         val stepsCount = turn.optInt("steps", 0)
         val tokensCount = turn.optLong("tokens", 0L)
         val modFiles = turn.optJSONArray("modified_files")
+        val analyzedFiles = turn.optJSONArray("analyzed_files")
+        val activityArr = turn.optJSONArray("activity")
+        val attachmentFiles = turn.optJSONArray("attachment_files")
+        val taskPlan = turn.optJSONObject("task_plan")
         val subagents = turn.optJSONArray("subagents")
         val turnId = turn.optString("id").takeIf { it.isNotBlank() && it != "null" }
         if (!mine && turnId != null && subagents != null && subagents.length() > 0) {
@@ -133,7 +145,7 @@ internal fun CockpitActivity.renderState() {
         }
 
         if (mine) {
-            addUserBubble(stripRemotePrefix(rawText), turn.optJSONArray("attachments"))
+            addUserBubble(stripRemotePrefix(rawText), turn.optJSONArray("attachments"), attachmentFiles)
         } else {
             addAssistantCard(
                 rawText = rawText,
@@ -147,10 +159,15 @@ internal fun CockpitActivity.renderState() {
                 subagents = subagents,
                 turnId = turnId,
                 streaming = isRunning && i == turns.length() - 1,
+                thinkingText = thinkingText,
+                activity = activityArr,
+                analyzedFiles = analyzedFiles,
+                taskPlan = taskPlan,
             )
         }
     }
     if (!canUpdateLastInPlace) expandedSubagentTurns.retainAll(visibleSubagentTurns)
+    cachedSuggestKey = ""
     updateComposerSuggestions()
     if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
 }
@@ -170,44 +187,59 @@ internal fun CockpitActivity.updateComposerSuggestions() {
     val lastTurnHasError: Boolean
     val recentFiles: List<String>
     val recentUsers: List<String>
+    val hasChoices: Boolean
     if (localAiMode) {
         lastAssistantText = localTurns.lastOrNull { !it.first }?.second
         lastTurnHasError = false
         recentFiles = emptyList()
         recentUsers = localTurns.filter { it.first }.map { it.second }
+        hasChoices = !isRunning && !lastAssistantText.isNullOrBlank() &&
+            ReplyChoices.parseCached(lastAssistantText) != null
     } else {
         val thread = threads().find { it.optString("id") == selected } ?: threads().firstOrNull()
         val turns = thread?.optJSONArray("turns")
-        var lastAi: String? = null
-        var hasErr = false
-        val files = linkedSetOf<String>()
-        val users = mutableListOf<String>()
-        if (turns != null) {
-            for (i in 0 until turns.length()) {
-                val t = turns.optJSONObject(i) ?: continue
-                if (t.optBoolean("is_user")) {
-                    val clean = stripRemotePrefix(t.optString("text"))
-                    if (clean.isNotBlank()) users.add(clean)
-                } else {
-                    lastAi = t.optString("text")
-                    hasErr = !t.optString("error").isNullOrBlank()
-                    val mods = t.optJSONArray("modified_files")
-                    if (mods != null) {
-                        for (j in 0 until mods.length()) {
-                            val p = mods.optJSONObject(j)?.optString("path").orEmpty()
-                            if (p.isNotBlank()) files.add(p)
+        val lastTurnObj = turns?.takeIf { it.length() > 0 }?.optJSONObject(it.length() - 1)
+        val snapKey = "${thread?.optString("id")}|${turns?.length() ?: 0}|$isRunning|" +
+            "${lastTurnObj?.optString("id")}|${lastTurnObj?.optString("text")?.length ?: 0}|" +
+            "${lastTurnObj?.optString("error")}"
+        if (snapKey != cachedSuggestKey) {
+            var lastAi: String? = null
+            var hasErr = false
+            val files = linkedSetOf<String>()
+            val users = mutableListOf<String>()
+            if (turns != null) {
+                for (i in 0 until turns.length()) {
+                    val t = turns.optJSONObject(i) ?: continue
+                    if (t.optBoolean("user")) {
+                        val clean = stripRemotePrefix(t.optString("text"))
+                        if (clean.isNotBlank()) users.add(clean)
+                    } else {
+                        lastAi = t.optString("text")
+                        hasErr = t.optString("error").takeUnless { it.isBlank() || it == "null" } != null
+                        val mods = t.optJSONArray("modified_files")
+                        if (mods != null) {
+                            for (j in 0 until mods.length()) {
+                                val p = mods.optJSONObject(j)?.optString("path").orEmpty()
+                                if (p.isNotBlank()) files.add(p)
+                            }
                         }
                     }
                 }
             }
+            cachedSuggestKey = snapKey
+            cachedSuggestLastAi = lastAi
+            cachedSuggestHasErr = hasErr
+            cachedSuggestFiles = files.toList()
+            cachedSuggestUsers = users
+            cachedSuggestHasChoices = !isRunning && !hasErr && !lastAi.isNullOrBlank() &&
+                ReplyChoices.parseCached(lastAi) != null
         }
-        lastAssistantText = lastAi
-        lastTurnHasError = hasErr
-        recentFiles = files.toList()
-        recentUsers = users
+        lastAssistantText = cachedSuggestLastAi
+        lastTurnHasError = cachedSuggestHasErr
+        recentFiles = cachedSuggestFiles
+        recentUsers = cachedSuggestUsers
+        hasChoices = cachedSuggestHasChoices
     }
-    val hasChoices = !isRunning && !lastTurnHasError && !lastAssistantText.isNullOrBlank() &&
-        ReplyChoices.parseCached(lastAssistantText) != null
     val items = ComposerPredictor.suggest(
         draft = draft,
         lastAssistantText = lastAssistantText,
@@ -254,7 +286,11 @@ private fun CockpitActivity.messageLayout() = LinearLayout.LayoutParams(-1, -2).
     bottomMargin = space - topMargin
 }
 
-internal fun CockpitActivity.addUserBubble(message: String, attachments: JSONArray? = null) {
+internal fun CockpitActivity.addUserBubble(
+    message: String,
+    attachments: JSONArray? = null,
+    attachmentFiles: JSONArray? = null,
+) {
     val wrap = column().apply { gravity = Gravity.END }
     val bubble = text(message, chatReading.size, CockpitTheme.ink).apply {
         background = cardDrawable(CockpitTheme.userPillBg, CockpitTheme.userPillBorder, 16)
@@ -263,6 +299,34 @@ internal fun CockpitActivity.addUserBubble(message: String, attachments: JSONArr
         setTextIsSelectable(true)
     }
     wrap.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(48); gravity = Gravity.END })
+    if (attachmentFiles != null && attachmentFiles.length() > 0) {
+        val chipRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        var added = 0
+        for (i in 0 until minOf(attachmentFiles.length(), 6)) {
+            val af = attachmentFiles.optJSONObject(i) ?: continue
+            if (af.optBoolean("is_image", false)) continue
+            val name = af.optString("name").ifBlank { af.optString("path").substringAfterLast('/').substringAfterLast('\\') }
+            if (name.isBlank()) continue
+            val sz = formatFileSizeBytes(af.optLong("size_bytes", 0L))
+            val lbl = if (sz.isNotBlank()) "$name · $sz" else name
+            val chip = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                addView(iconView(CockpitIcon.FILE_DIFF, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(5) })
+                addView(text(lbl, 11, CockpitTheme.ink).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            }
+            chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+            added++
+        }
+        if (added > 0) {
+            val scroll = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow, LinearLayout.LayoutParams(-2, -2))
+            }
+            wrap.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+    }
     val imgs = extractImagePaths(message, attachments)
     if (imgs.isNotEmpty()) appendInlineImages(wrap, imgs)
     messages.addView(wrap, messageLayout())
@@ -286,6 +350,10 @@ internal fun CockpitActivity.addAssistantCard(
     subagents: JSONArray? = null,
     streaming: Boolean = false,
     turnId: String? = null,
+    thinkingText: String? = null,
+    activity: JSONArray? = null,
+    analyzedFiles: JSONArray? = null,
+    taskPlan: JSONObject? = null,
 ) {
     val cardView = column().apply { setPadding(dp(2), dp(chatReading.answerTop), dp(2), dp(chatReading.answerBottom)) }
 
@@ -296,49 +364,99 @@ internal fun CockpitActivity.addAssistantCard(
         cardView.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
 
-    val imgs = extractImagePaths(rawText, attachments)
+    val imgs = extractImagePaths(rawText, attachments, modifiedFiles)
     if (imgs.isNotEmpty()) appendInlineImages(cardView, imgs)
 
-    if (!thinkingOrStatus.isNullOrBlank()) {
-        val isBodyEmpty = rawText.isBlank() && errorText.isNullOrBlank()
-        if (isBodyEmpty) {
-            val pill = row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
-                addView(iconView(CockpitIcon.REFRESH, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
-                addView(text(thinkingOrStatus, 13, CockpitTheme.muted))
-            }
-            cardView.addView(pill, LinearLayout.LayoutParams(-2, -2))
-        } else if (proMode) {
-            var expanded = false
-            val chevron = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
-            val summaryParts = listOfNotNull(
-                if (stepsCount > 0) (if (MobileLanguage.english) "$stepsCount steps" else "$stepsCount pasos") else uiText("Thinking", "Pensamiento"),
-                if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
-            ).joinToString(" · ")
-            val toggle = row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
-                addView(chevron, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) })
-                addView(text(summaryParts, 12, CockpitTheme.muted))
-            }
-            val details = text(thinkingOrStatus, 12, CockpitTheme.muted).apply {
-                setPadding(dp(10), dp(8), dp(10), dp(4))
-                setLineSpacing(dp(2).toFloat(), 1.15f)
-                visibility = View.GONE
-                setTextIsSelectable(true)
-            }
-            toggle.setOnClickListener {
-                expanded = !expanded
-                chevron.setImageDrawable(CockpitIcons.drawable(if (expanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, dp(12), CockpitTheme.muted))
-                details.visibility = if (expanded) View.VISIBLE else View.GONE
-            }
-            cardView.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
-            cardView.addView(details, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    if (taskPlan != null) {
+        appendTaskPlanBox(cardView, taskPlan)
+    }
+
+    val actLen = activity?.length() ?: 0
+    val anaLen = analyzedFiles?.length() ?: 0
+    val hasDetails = !thinkingText.isNullOrBlank() || actLen > 0 || anaLen > 0
+    val isBodyEmpty = rawText.isBlank() && errorText.isNullOrBlank()
+    if (!thinkingOrStatus.isNullOrBlank() && isBodyEmpty) {
+        val pill = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+            addView(iconView(CockpitIcon.REFRESH, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
+            addView(text(thinkingOrStatus, 13, CockpitTheme.muted))
         }
-    } else if (proMode && !streaming && (stepsCount > 0 || tokensCount > 0L)) {
+        cardView.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) })
+    } else if (hasDetails) {
+        var expanded = false
+        val chevron = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
+        val effSteps = if (stepsCount > 0) stepsCount else actLen
+        val summaryParts = listOfNotNull(
+            if (effSteps > 0) (if (MobileLanguage.english) "$effSteps steps" else "$effSteps pasos") else null,
+            if (anaLen > 0) (if (MobileLanguage.english) "$anaLen files" else "$anaLen arch.") else null,
+            if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
+        ).joinToString(" · ").ifBlank { uiText("Thinking & details", "Razonamiento y detalles") }
+        val toggle = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+            addView(chevron, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) })
+            addView(text(summaryParts, 12, CockpitTheme.muted))
+        }
+        val detailsBox = column().apply {
+            background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 12)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            visibility = View.GONE
+        }
+        if (!thinkingText.isNullOrBlank()) {
+            detailsBox.addView(text(thinkingText, 12, CockpitTheme.muted).apply {
+                setLineSpacing(dp(2).toFloat(), 1.15f)
+                setTextIsSelectable(true)
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = if (actLen > 0 || anaLen > 0) dp(8) else 0 })
+        }
+        if (activity != null && actLen > 0) {
+            detailsBox.addView(text(uiText("Activity", "Actividad"), 11, CockpitTheme.dim).apply {
+                typeface = Typeface.DEFAULT_BOLD
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            for (aIx in 0 until minOf(actLen, 12)) {
+                val step = activity.optString(aIx).trim()
+                if (step.isBlank()) continue
+                detailsBox.addView(text("• $step", 11, CockpitTheme.muted).apply {
+                    typeface = Typeface.MONOSPACE
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            }
+        }
+        if (analyzedFiles != null && anaLen > 0) {
+            detailsBox.addView(text(
+                if (MobileLanguage.english) "Files inspected · $anaLen" else "Archivos analizados · $anaLen",
+                11,
+                CockpitTheme.dim,
+            ).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = if (actLen > 0) dp(6) else 0
+                bottomMargin = dp(4)
+            })
+            for (fIx in 0 until minOf(anaLen, 10)) {
+                val af = analyzedFiles.optJSONObject(fIx) ?: continue
+                val fName = af.optString("name").ifBlank { af.optString("path") }
+                val fPath = af.optString("path")
+                val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                fRow.addView(text(fName, 11, CockpitTheme.ink).apply {
+                    typeface = Typeface.MONOSPACE
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+                fRow.addView(text(fPath, 10, CockpitTheme.dim).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.START
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                detailsBox.addView(fRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            }
+        }
+        toggle.setOnClickListener {
+            expanded = !expanded
+            chevron.setImageDrawable(CockpitIcons.drawable(if (expanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, dp(12), CockpitTheme.muted))
+            detailsBox.visibility = if (expanded) View.VISIBLE else View.GONE
+        }
+        cardView.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
+        cardView.addView(detailsBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    } else if (!streaming && (stepsCount > 0 || tokensCount > 0L)) {
         val summaryParts = listOfNotNull(
             if (stepsCount > 0) (if (MobileLanguage.english) "$stepsCount steps" else "$stepsCount pasos") else null,
             if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
@@ -404,7 +522,7 @@ internal fun CockpitActivity.addAssistantCard(
     if (subagents != null && subagents.length() > 0) {
         appendSubagentsBar(cardView, subagents, turnId)
     }
-    if (proMode && modifiedFiles != null && modifiedFiles.length() > 0) {
+    if (modifiedFiles != null && modifiedFiles.length() > 0) {
         appendModifiedFilesBox(cardView, modifiedFiles)
     }
     if (!errorText.isNullOrBlank()) {
@@ -483,6 +601,47 @@ private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents
     cardView.addView(subList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 }
 
+private fun CockpitActivity.appendTaskPlanBox(cardView: LinearLayout, plan: JSONObject) {
+    val steps = plan.optJSONArray("steps") ?: return
+    if (steps.length() == 0) return
+    val done = plan.optInt("done", 0)
+    val total = maxOf(plan.optInt("total", steps.length()), steps.length())
+    val title = plan.optString("title").takeUnless { it.isBlank() || it == "null" } ?: uiText("Tasks", "Tareas")
+    val box = column().apply {
+        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+        setPadding(dp(12), dp(9), dp(12), dp(9))
+    }
+    val hdr = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    hdr.addView(text(title, 12, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    hdr.addView(text("$done/$total", 11, CockpitTheme.muted).apply { typeface = Typeface.DEFAULT_BOLD })
+    box.addView(hdr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    val shown = minOf(steps.length(), 8)
+    for (i in 0 until shown) {
+        val s = steps.optJSONObject(i) ?: continue
+        val stTitle = s.optString("title").trim()
+        if (stTitle.isBlank()) continue
+        val stStatus = s.optString("status")
+        val (glyph, glyphColor) = when (stStatus) {
+            "completed" -> "✓" to CockpitTheme.connectedGreen
+            "in_progress" -> "●" to CockpitTheme.accent
+            "blocked" -> "!" to CockpitTheme.dangerRed
+            else -> "○" to CockpitTheme.dim
+        }
+        val line = row().apply { gravity = Gravity.TOP; setPadding(0, dp(2), 0, dp(2)) }
+        line.addView(text(glyph, 12, glyphColor).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(dp(16), -2))
+        line.addView(text(stTitle, 12, if (stStatus == "completed") CockpitTheme.muted else CockpitTheme.ink).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(line, LinearLayout.LayoutParams(-1, -2))
+    }
+    cardView.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+}
+
 private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modifiedFiles: JSONArray) {
     val modBox = column().apply {
         background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
@@ -490,16 +649,26 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
     }
     val modHdr = row().apply { gravity = Gravity.CENTER_VERTICAL }
     modHdr.addView(iconView(CockpitIcon.FILE_DIFF, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
-    modHdr.addView(text((if (MobileLanguage.english) "Modified files · ${modifiedFiles.length()}" else "Archivos modificados · ${modifiedFiles.length()}"), 12, CockpitTheme.ink).apply {
+    modHdr.addView(text((if (MobileLanguage.english) "Files changed · ${modifiedFiles.length()}" else "Archivos modificados · ${modifiedFiles.length()}"), 12, CockpitTheme.ink).apply {
         typeface = Typeface.DEFAULT_BOLD
     }, LinearLayout.LayoutParams(0, -2, 1f))
+    if (!localAiMode) {
+        val diffLink = text(uiText("View diff ›", "Ver diff ›"), 11, CockpitTheme.accent).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(2), 0, dp(2))
+            setOnClickListener { showActiveModifiedFilesSheet() }
+        }
+        modHdr.addView(diffLink, LinearLayout.LayoutParams(-2, -2))
+    }
     modBox.addView(modHdr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-    val shown = minOf(modifiedFiles.length(), 6)
+    val shown = minOf(modifiedFiles.length(), 8)
     for (mIx in 0 until shown) {
         val mf = modifiedFiles.optJSONObject(mIx) ?: continue
         val fName = mf.optString("name").ifBlank { mf.optString("path") }
         val fPath = mf.optString("path")
-        val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+        val fSummary = mf.optString("summary").takeUnless { it.isBlank() || it == "null" }
+        val fCol = column().apply { setPadding(0, dp(3), 0, dp(3)) }
+        val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
         fRow.addView(text(fName, 12, CockpitTheme.ink).apply {
             typeface = Typeface.MONOSPACE
             maxLines = 1
@@ -509,7 +678,22 @@ private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modif
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        modBox.addView(fRow, LinearLayout.LayoutParams(-1, -2))
+        fCol.addView(fRow, LinearLayout.LayoutParams(-1, -2))
+        if (fSummary != null) {
+            fCol.addView(text(fSummary, 11, CockpitTheme.muted).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        modBox.addView(fCol, LinearLayout.LayoutParams(-1, -2))
+    }
+    if (modifiedFiles.length() > shown) {
+        val more = modifiedFiles.length() - shown
+        modBox.addView(
+            text(if (MobileLanguage.english) "+$more more files…" else "+$more archivos más…", 11, CockpitTheme.dim),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) },
+        )
     }
     cardView.addView(modBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 }

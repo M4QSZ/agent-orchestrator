@@ -970,6 +970,7 @@ impl AgentCockpitApp {
                     cli_epoch_start: st.cli_epoch_start,
                     cli_epoch_lean: st.cli_epoch_lean,
                     cli_epoch_bridges: Default::default(),
+                    cli_epoch_effort: [None; 4],
                     compact_pending: false,
                     draft_text: String::new(),
                     draft_attachments: Vec::new(),
@@ -1008,7 +1009,9 @@ impl AgentCockpitApp {
                     compaction_anchor: st.compaction_anchor.clone(),
                     epoch_base_sha: st.epoch_base_sha.clone(),
                     anchor_refresh_in_flight: false,
+                    starred_count: 0,
                 };
+                restored.recompute_starred_count();
                 restored.refresh_cached_images();
                 self.threads.insert(0, restored);
             } else if let Some(existing_ix) = self.threads.iter().position(|t| t.id == tid) {
@@ -1075,6 +1078,7 @@ impl AgentCockpitApp {
                 }
                 let thread = &mut self.threads[existing_ix];
                 thread.turns.extend(appended);
+                thread.recompute_starred_count();
                 for i in 0..4 {
                     if thread.assistant_context == st.assistant_context
                         && thread.cli_sessions[i].is_none() && st.cli_sessions[i].is_some() {

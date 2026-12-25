@@ -276,6 +276,34 @@ fn index_project_files(
     tx.commit().map_err(|e| e.to_string())
 }
 
+/// Prunes stale `code_chunks` entries whose source files or project roots no longer exist on disk.
+pub(crate) fn prune_missing_code_chunks(conn: &Connection) -> usize {
+    let mut stale: Vec<(String, String)> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT DISTINCT project_scope, file_path FROM code_chunks")
+        && let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+    {
+        for (scope, rel) in rows.flatten() {
+            let root = scope.strip_prefix("project:").unwrap_or(&scope);
+            let root_path = Path::new(root);
+            if !root_path.is_dir() || !root_path.join(&rel).is_file() {
+                stale.push((scope, rel));
+            }
+        }
+    }
+    let mut removed = 0usize;
+    for (scope, rel) in stale {
+        if let Ok(n) = conn.execute(
+            "DELETE FROM code_chunks WHERE project_scope = ?1 AND file_path = ?2",
+            params![scope, rel],
+        ) {
+            removed += n;
+        }
+    }
+    removed
+}
+
 fn collect_source_files(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>, cap: usize) {
     if out.len() >= cap {
         return;

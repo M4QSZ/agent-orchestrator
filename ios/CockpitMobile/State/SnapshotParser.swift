@@ -99,12 +99,40 @@ enum SnapshotParser {
                     let steps = (turn["steps"] as? NSNumber)?.intValue ?? 0
                     let tokens = (turn["tokens"] as? NSNumber)?.int64Value ?? 0
                     let attachments = (turn["attachments"] as? [Any])?.compactMap { $0 as? String } ?? []
+                    let attFiles = ((turn["attachment_files"] as? [[String: Any]]) ?? []).compactMap { af -> AttachmentFileInfo? in
+                        let path = (af["path"] as? String) ?? ""
+                        guard !path.isEmpty else { return nil }
+                        let name = ((af["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? path
+                        let isImage = (af["is_image"] as? Bool) ?? false
+                        let sizeBytes = (af["size_bytes"] as? NSNumber)?.int64Value ?? 0
+                        return AttachmentFileInfo(name: name, path: path, isImage: isImage, sizeBytes: sizeBytes)
+                    }
+                    let analyzedFiles = ((turn["analyzed_files"] as? [[String: Any]]) ?? []).compactMap { af -> AnalyzedFileInfo? in
+                        let path = (af["path"] as? String) ?? ""
+                        guard !path.isEmpty else { return nil }
+                        let name = ((af["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? path
+                        return AnalyzedFileInfo(name: name, path: path)
+                    }
                     let modFiles = ((turn["modified_files"] as? [[String: Any]]) ?? []).compactMap { mf -> ModifiedFileInfo? in
                         let path = (mf["path"] as? String) ?? ""
                         guard !path.isEmpty else { return nil }
                         let name = ((mf["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? path
-                        return ModifiedFileInfo(name: name, path: path)
+                        let summary = nonNullString(mf["summary"])
+                        return ModifiedFileInfo(name: name, path: path, summary: summary)
                     }
+                    let taskPlan: TaskPlanInfo? = {
+                        guard let tp = turn["task_plan"] as? [String: Any] else { return nil }
+                        let steps = ((tp["steps"] as? [[String: Any]]) ?? []).enumerated().compactMap { offset, s -> TaskStepInfo? in
+                            let title = ((s["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !title.isEmpty else { return nil }
+                            let status = (s["status"] as? String) ?? "pending"
+                            return TaskStepInfo(id: offset, title: title, status: status)
+                        }
+                        let total = (tp["total"] as? NSNumber)?.intValue ?? steps.count
+                        let done = (tp["done"] as? NSNumber)?.intValue ?? steps.filter { $0.status == "completed" }.count
+                        guard total > 0 || !steps.isEmpty else { return nil }
+                        return TaskPlanInfo(title: nonNullString(tp["title"]), done: done, total: max(total, steps.count), steps: steps)
+                    }()
                     let subagents = ((turn["subagents"] as? [[String: Any]]) ?? []).enumerated().map { offset, s in
                         SubagentInfo(
                             id: offset,
@@ -128,7 +156,10 @@ enum SnapshotParser {
                         attachments: attachments,
                         modifiedFiles: modFiles,
                         subagents: subagents,
-                        activity: turn["activity"] as? [String] ?? []
+                        activity: turn["activity"] as? [String] ?? [],
+                        attachmentFiles: attFiles,
+                        analyzedFiles: analyzedFiles,
+                        taskPlan: taskPlan
                     )
                 }
                 return ChatThread(
@@ -141,6 +172,11 @@ enum SnapshotParser {
                     queued: queued,
                     model: model,
                     turns: turns,
+                    modelId: nonNullString(t["model_id"]),
+                    modelLabel: nonNullString(t["model_label"]),
+                    modelAuto: t["model_auto"] as? Bool,
+                    effort: nonNullString(t["effort"]),
+                    profile: nonNullString(t["profile"]),
                     assistant: nonNullString(t["assistant"]),
                     assistantOrder: t["assistant_order"] as? Int ?? 0,
                     assistantStride: nonNullString(t["assistant_stride"]),

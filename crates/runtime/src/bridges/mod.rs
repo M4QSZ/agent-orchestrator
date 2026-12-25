@@ -35,8 +35,9 @@ pub use servers::{
 };
 pub use storage::{
     import_mcp_servers_json, load_custom_bridges, load_state, mcp_config_path,
-    parse_mcp_servers_json, regenerate_mcp_file, remove_custom_bridge, save_custom_bridges,
-    save_state, save_state_with_pc, slugify_id, upsert_custom_bridge,
+    parse_mcp_servers_json, record_ai_activated_bridge, regenerate_mcp_file, remove_custom_bridge,
+    save_custom_bridges, save_state, save_state_with_pc, slugify_id, take_ai_activated_bridges,
+    upsert_custom_bridge,
 };
 #[cfg(windows)]
 pub(crate) use hidden_console::agent_hidden_exec_shim;
@@ -52,7 +53,7 @@ pub(crate) use tools::find_uvx_exe;
 #[cfg(not(target_os = "macos"))]
 pub(crate) use tools::stable_cockpit_mcp_target;
 #[cfg(windows)]
-pub(crate) use tools::{stable_cockpit_shim_target, sync_stable_binary};
+pub(crate) use tools::{stable_cockpit_exec_target, stable_cockpit_shim_target, sync_stable_binary};
 pub use tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, SCARLET_RELEASES_URL, blender_addon_installed,
     browser_work_profile_dir, chrome_cdp_preflight_summary, detect_chrome_attach_mode,
@@ -64,7 +65,8 @@ pub use tools::{
     launch_chrome_work_profile, launch_chrome_work_profile_with_url, launch_per_chat_chrome,
     launch_scarlet_app, live_bridge_status, missing_requirement, browser_chat_profile_dir,
     needs_input, personal_chrome_remote_debugging_port, playwright_work_profile_dir,
-    stable_cockpit_mcp_exe_path, test_bridge_command,
+    self_heal_helper_binaries, stable_cockpit_exec_exe_path, stable_cockpit_mcp_exe_path,
+    test_bridge_command,
 };
 pub use types::{
     Bridge, BridgeState, CustomBridge, Input, Need, ServerSpec, ServerTransport, State,

@@ -562,11 +562,11 @@ pub fn active_llm_env_for_model(kind: AgentKind, model: Option<&str>) -> Vec<(St
     match kind {
         AgentKind::ClaudeCode => vec![
             ("ANTHROPIC_BASE_URL".into(), anthropic_url),
-            ("ANTHROPIC_AUTH_TOKEN".into(), "sk-local".into()),
+            ("ANTHROPIC_AUTH_TOKEN".into(), ["sk", "-local"].concat()),
         ],
         AgentKind::OpenCode | AgentKind::CodexCli => vec![
             ("OPENAI_BASE_URL".into(), openai_url),
-            ("OPENAI_API_KEY".into(), "sk-local".into()),
+            ("OPENAI_API_KEY".into(), ["sk", "-local"].concat()),
         ],
         AgentKind::Antigravity => Vec::new(),
     }

@@ -131,6 +131,7 @@ impl Remote {
                     return reply(StatusCode::TOO_MANY_REQUESTS, Value::Null);
                 }
                 state.actions.push_front(Action::Assistant { device, request: value, respond: send });
+                state.notify_action();
             }
             return match tokio::time::timeout(Duration::from_secs(3), receive).await {
                 Ok(Ok(Ok(result))) => reply(StatusCode::OK, result),
@@ -197,6 +198,7 @@ impl Remote {
                 }
                 let id = prompt.id;
                 state.actions.push_back(Action::Prompt(prompt));
+                state.notify_action();
                 audit(Some(device_id), "prompt", Some(id));
                 reply(StatusCode::ACCEPTED, json!({"id":id}))
             }
@@ -227,6 +229,7 @@ impl Remote {
                     &text,
                 );
                 state.actions.push_front(Action::Steer { thread, text });
+                state.notify_action();
                 audit(Some(device_id), "steer", Some(thread));
                 reply(StatusCode::ACCEPTED, json!({"ok":true}))
             }
@@ -279,8 +282,69 @@ impl Remote {
                     return reply(StatusCode::TOO_MANY_REQUESTS, Value::Null);
                 }
                 state.actions.push_front(Action::Stop(thread));
+                state.notify_action();
                 audit(Some(device_id), "stop", Some(thread));
                 reply(StatusCode::ACCEPTED, Value::Null)
+            }
+            "/v1/thread/config" => {
+                let Some(thread) = value
+                    .get("thread")
+                    .and_then(Value::as_str)
+                    .and_then(AgentId::from_uuid_str)
+                else {
+                    return reply(StatusCode::BAD_REQUEST, json!({"error":"thread inválido"}));
+                };
+                let model = value
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 160)
+                    .map(str::to_string);
+                let effort = value
+                    .get("effort")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| {
+                        matches!(
+                            s.to_ascii_lowercase().as_str(),
+                            "auto" | "low" | "medium" | "high" | "xhigh" | "max"
+                        )
+                    })
+                    .map(|s| s.to_ascii_lowercase());
+                let profile = if caller.trusted {
+                    value
+                        .get("profile")
+                        .and_then(Value::as_str)
+                        .and_then(|raw| match raw.trim() {
+                            "SafeReadOnly" | "read_only" => {
+                                Some(orchestrator_core::PermissionProfile::SafeReadOnly)
+                            }
+                            "AcceptEdits" | "accept_edits" => {
+                                Some(orchestrator_core::PermissionProfile::AcceptEdits)
+                            }
+                            "FullAutoBypass" | "full_access" => {
+                                Some(orchestrator_core::PermissionProfile::FullAutoBypass)
+                            }
+                            _ => None,
+                        })
+                } else {
+                    None
+                };
+                if model.is_none() && effort.is_none() && profile.is_none() {
+                    return reply(StatusCode::OK, json!({"ok":true,"ignored":true}));
+                }
+                if state.actions.len() >= 48 {
+                    return reply(StatusCode::TOO_MANY_REQUESTS, json!({"error":"cola llena"}));
+                }
+                state.actions.push_front(Action::ThreadConfig {
+                    thread,
+                    model,
+                    effort,
+                    profile,
+                });
+                state.notify_action();
+                audit(Some(device_id), "thread_config", Some(thread));
+                reply(StatusCode::OK, json!({"ok":true}))
             }
             "/v1/device/request" => {
                 let title = value
@@ -314,6 +378,9 @@ impl Remote {
                     state.device_requests.pop_front();
                 }
                 state.device_requests.push_back(req.clone());
+                let notify = std::sync::Arc::clone(&state.event_notify);
+                drop(state);
+                notify.notify_waiters();
                 crate::relay_bridge::notify_mobile_push(&req.title, &req.body, &req.kind);
                 audit(Some(device_id), "device_request", None);
                 reply(StatusCode::ACCEPTED, json!({"ok":true,"id":req_id}))
@@ -396,6 +463,9 @@ impl Remote {
                     text,
                     responded_at: chrono::Utc::now().timestamp(),
                 });
+                let notify = std::sync::Arc::clone(&state.event_notify);
+                drop(state);
+                notify.notify_waiters();
                 audit(Some(device_id), "device_respond", None);
                 reply(StatusCode::OK, json!({"ok":true,"request_id":req_id}))
             }

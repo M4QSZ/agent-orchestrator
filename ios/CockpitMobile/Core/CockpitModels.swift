@@ -85,6 +85,34 @@ struct ModifiedFileInfo: Identifiable, Equatable {
     var id: String { path }
     let name: String
     let path: String
+    var summary: String? = nil
+}
+
+struct AttachmentFileInfo: Identifiable, Equatable {
+    var id: String { path }
+    let name: String
+    let path: String
+    let isImage: Bool
+    let sizeBytes: Int64
+}
+
+struct AnalyzedFileInfo: Identifiable, Equatable {
+    var id: String { path }
+    let name: String
+    let path: String
+}
+
+struct TaskStepInfo: Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let status: String
+}
+
+struct TaskPlanInfo: Equatable {
+    let title: String?
+    let done: Int
+    let total: Int
+    let steps: [TaskStepInfo]
 }
 
 struct SubagentInfo: Identifiable, Equatable {
@@ -108,6 +136,9 @@ struct ChatTurn: Identifiable, Equatable {
     let modifiedFiles: [ModifiedFileInfo]
     let subagents: [SubagentInfo]
     var activity: [String] = []
+    var attachmentFiles: [AttachmentFileInfo] = []
+    var analyzedFiles: [AnalyzedFileInfo] = []
+    var taskPlan: TaskPlanInfo? = nil
 }
 
 struct ChatThread: Identifiable, Equatable {
@@ -120,6 +151,11 @@ struct ChatThread: Identifiable, Equatable {
     let queued: Int
     let model: String
     let turns: [ChatTurn]
+    var modelId: String? = nil
+    var modelLabel: String? = nil
+    var modelAuto: Bool? = nil
+    var effort: String? = nil
+    var profile: String? = nil
     var assistant: String? = nil
     var assistantOrder: Int = 0
     var assistantStride: String? = nil
@@ -336,7 +372,11 @@ enum PairingHelpers {
         return blocks
     }
 
-    static func extractImagePaths(text: String, attachments: [String]) -> [String] {
+    static func extractImagePaths(
+        text: String,
+        attachments: [String],
+        modifiedFiles: [ModifiedFileInfo] = []
+    ) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
 
@@ -350,6 +390,7 @@ enum PairingHelpers {
         }
 
         attachments.forEach(appendIfImage)
+        modifiedFiles.forEach { appendIfImage($0.path) }
         if let regex = markdownImageRegex {
             let nsText = text as NSString
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
@@ -358,6 +399,17 @@ enum PairingHelpers {
             }
         }
         return result
+    }
+
+    static func formatFileSize(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "" }
+        if bytes >= 1_048_576 {
+            return String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
+        }
+        if bytes >= 1024 {
+            return "\(max(1, bytes / 1024)) KB"
+        }
+        return "\(bytes) B"
     }
 
     /// Acorta nombres largos de modelos IA para mostrarlos limpios en retrato (1:1 con Android).

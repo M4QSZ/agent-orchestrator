@@ -260,7 +260,15 @@ fn claude_pre_tool_hook_rewrites_safe_commands_and_preserves_input_fields() {
     assert!(rewrite_bash_command_for_filter("git status", exe).is_some());
     assert!(rewrite_bash_command_for_filter("git status --porcelain", exe).is_none());
     assert!(rewrite_bash_command_for_filter("cargo test | head -n 20", exe).is_none());
-    assert!(rewrite_bash_command_for_filter("cd sub && cargo test", exe).is_none());
+    assert_eq!(
+        rewrite_bash_command_for_filter("cd sub && cargo test", exe).as_deref(),
+        Some("cd sub && \"C:/cockpit/orchestrator-ui.exe\" --filter-exec cargo test")
+    );
+    assert_eq!(
+        rewrite_bash_command_for_filter("cargo test 2>&1", exe).as_deref(),
+        Some("\"C:/cockpit/orchestrator-ui.exe\" --filter-exec cargo test 2>&1")
+    );
+    assert!(rewrite_bash_command_for_filter("echo hi && cargo test", exe).is_none());
     assert!(rewrite_bash_command_for_filter("cargo test > out.log", exe).is_none());
     assert!(rewrite_bash_command_for_filter("cargo test $(echo foo)", exe).is_none());
     assert!(rewrite_bash_command_for_filter("RUST_LOG=debug cargo test", exe).is_none());
@@ -334,7 +342,8 @@ fn shimmed_cli_tools_lists_all_supported_tools() {
     assert_eq!(
         SHIMMED_CLI_TOOLS,
         &[
-            "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc"
+            "cargo", "git", "npm", "pnpm", "yarn", "pytest", "vitest", "jest", "tsc", "go",
+            "eslint", "ruff", "mypy", "pyright", "biome"
         ]
     );
 }

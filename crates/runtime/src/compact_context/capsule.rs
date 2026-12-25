@@ -44,7 +44,9 @@ pub fn build_with_cwd(
         let first = (synced == 0)
             .then(|| pending.iter().position(|turn| turn.user && !turn.text.trim().is_empty()))
             .flatten();
+        let mut seen_recent = std::collections::HashSet::<String>::new();
         if let Some(index) = first {
+            seen_recent.insert(pending[index].text.trim().to_ascii_lowercase());
             append(&mut out, "Objetivo inicial", pending[index].text, 560);
         }
         let recent: Vec<_> = pending
@@ -52,14 +54,29 @@ pub fn build_with_cwd(
             .enumerate()
             .rev()
             .filter(|(index, turn)| {
-                Some(*index) != first && turn.user && !turn.text.trim().is_empty()
+                Some(*index) != first
+                    && turn.user
+                    && !turn.text.trim().is_empty()
+                    && seen_recent.insert(turn.text.trim().to_ascii_lowercase())
             })
             .take(2)
             .collect();
         for (_, turn) in recent.iter().rev() {
             append(&mut out, "Pedido reciente", turn.text, 520);
         }
-        for error in pending.iter().rev().filter_map(|turn| turn.error).take(2) {
+        let mut seen_errors = std::collections::HashSet::<String>::new();
+        for error in pending
+            .iter()
+            .rev()
+            .filter_map(|turn| turn.error)
+            .filter(|err| {
+                let norm = err.trim();
+                !norm.is_empty()
+                    && !super::text::is_transient_provider_error(norm)
+                    && seen_errors.insert(norm.to_ascii_lowercase())
+            })
+            .take(2)
+        {
             append(&mut out, "Error reciente", error, 250);
         }
         if let Some(turn) = pending

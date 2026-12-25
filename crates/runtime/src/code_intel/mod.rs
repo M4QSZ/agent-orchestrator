@@ -5,6 +5,7 @@
 //! Cero dependencias C/C++ para compilaciones rápidas en Windows, Linux y macOS.
 
 mod blast;
+mod graph;
 mod highlight;
 mod repomap;
 mod session_snapshot;
@@ -18,6 +19,7 @@ mod symbols;
 mod tests;
 
 pub use blast::{blast_radius, cochange_neighbors, impacted_tests_hint};
+pub use graph::graph_query;
 pub use highlight::{HighlightSpan, HighlightState, TokenKind, highlight_code_line, highlight_code_line_stateful};
 pub use repomap::build_or_load_repomap;
 pub use session_snapshot::{

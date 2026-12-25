@@ -663,6 +663,16 @@ pub(super) fn stage_mac_rebuild(installed: &Path, exe: &Path, log: &Path) -> Res
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&dest_mcp, fs::Permissions::from_mode(0o755));
     }
+    if let Some(sibling_exec) = exe
+        .parent()
+        .map(|p| p.join("cockpit-exec"))
+        .filter(|p| p.is_file())
+    {
+        let dest_exec = dest.with_file_name("cockpit-exec");
+        fs::copy(&sibling_exec, &dest_exec).map_err(|e| format!("copy cockpit-exec: {e}"))?;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dest_exec, fs::Permissions::from_mode(0o755));
+    }
     prepare_mac_identity(&candidate, installed, log, true)?;
     swap_mac_app_bundle(&candidate, installed, log)
 }
@@ -1691,7 +1701,36 @@ fn swap_binary_dir_with_targets(
         }
     }
 
-    // Actualizar el binario console-subsystem `cockpit-shim.exe` (Windows) cuando venga en el paquete.
+    // Actualizar el binario console-subsystem `cockpit-shim.exe` (Windows) y el lanzador ligero `cockpit-exec` cuando vengan en el paquete.
+    let exec_name = if cfg!(windows) {
+        "cockpit-exec.exe"
+    } else {
+        "cockpit-exec"
+    };
+    let src_exec = src_dir.join(exec_name);
+    let dst_exec = dst_dir.join(exec_name);
+    if src_exec.is_file() {
+        if let Err(e) = replace_binary_atomic(&src_exec, &dst_exec, "cockpit-exec", log_path) {
+            append_log(
+                log_path,
+                &format!("WARN: could not replace sibling `{exec_name}`: {e}"),
+            );
+        }
+        #[cfg(windows)]
+        if let Some(stable_mcp) = stable_mcp_target
+            && let Some(bin_dir) = stable_mcp.parent()
+        {
+            let stable_exec = bin_dir.join("cockpit-exec.exe");
+            let exec_src = if dst_exec.is_file() { &dst_exec } else { &src_exec };
+            if let Err(e) = replace_binary_atomic(exec_src, &stable_exec, "cockpit-exec", log_path) {
+                append_log(
+                    log_path,
+                    &format!("WARN: could not sync stable cockpit-exec: {e}"),
+                );
+            }
+        }
+    }
+
     let shim_name = if cfg!(windows) {
         "cockpit-shim.exe"
     } else {

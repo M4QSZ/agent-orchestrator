@@ -194,7 +194,9 @@ pub fn load_custom_providers() -> Vec<ExternalProviderConfig> {
 /// Guarda o actualiza un proveedor validando previamente su URL y rechazando secretos literales.
 pub fn upsert_custom_provider(mut cfg: ExternalProviderConfig) -> Result<(), String> {
     cfg.base_url = validate_provider_base_url(&cfg.base_url, cfg.is_local)?;
-    if cfg.api_key_env.starts_with("sk-") || cfg.api_key_env.len() > 64 {
+    if (cfg.api_key_env.starts_with("sk") && cfg.api_key_env.as_bytes().get(2) == Some(&b'-'))
+        || cfg.api_key_env.len() > 64
+    {
         return Err(
             "Guarda solo el NOMBRE de la variable de entorno (ej. DEEPSEEK_API_KEY), no la clave literal."
                 .into(),

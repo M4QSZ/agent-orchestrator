@@ -1,0 +1,20 @@
+[package]
+name = "cockpit-cli-shims"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish = false
+authors.workspace = true
+repository.workspace = true
+description = "Ultra-lightweight Cockpit CLI filter shim (`cockpit-shim`) and hidden MCP/agent launcher (`cockpit-exec`)"
+
+[[bin]]
+name = "cockpit-exec"
+path = "src/bin/cockpit_exec.rs"
+
+[[bin]]
+name = "cockpit-shim"
+path = "src/bin/cockpit_shim.rs"
+
+[dependencies]
+serde_json.workspace = true

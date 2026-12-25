@@ -117,7 +117,8 @@ private fun CockpitActivity.callWithFailover(
 ): ConditionalResult {
     val hasRelay = target.remoteUrl.isNotBlank() && !target.remoteUrl.equals(target.url, ignoreCase = true)
     val now = System.currentTimeMillis()
-    val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (now - lastLanProbeMs) < 60_000L
+    // Never stall interactive POST actions (/v1/prompt, /v1/stop, /v1/thread/config) on a 1.8s LAN re-probe while on 4G.
+    val preferRelay = hasRelay && activeEndpoint == target.remoteUrl && (body != null || (now - lastLanProbeMs) < 60_000L)
 
     fun sendToEndpoint(endpoint: String, connectMs: Int): ConditionalResult {
         if (target.hasMeshE2ee) {

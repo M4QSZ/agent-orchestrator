@@ -575,11 +575,9 @@ impl AgentCockpitApp {
             read_once,
             native_resume.is_none(),
         );
-        // Adaptive thinking-effort routing: when the user left effort on Auto (`None`) on a model
-        // that advertises effort variants, pick a prompt-calibrated effort (`low`/`medium`/`high`)
-        // BEFORE resolving engine-specific model IDs so engines that bake effort into `--model`
-        // (e.g. Antigravity `gemini-4-neon-high`) update the concrete model slug instead of
-        // emitting a conflicting `--effort` flag alongside a suffixed model.
+        // Adaptive thinking-effort routing: pin resolved effort per CLI session epoch so resumed
+        // turns never mutate `--model` / `--effort` mid-session (preventing KV-cache invalidation).
+        // Re-evaluate only on fresh turns or after >= 2 consecutive failures.
         let effective_effort: Option<&'static str> =
             if effort_override.is_none() && !model.efforts.is_empty() {
                 let recent_failures: u8 = self.threads[t_ix]
@@ -590,17 +588,30 @@ impl AgentCockpitApp {
                     .take_while(|t| matches!(t.status, AgentStatus::Error))
                     .count()
                     .min(u8::MAX as usize) as u8;
-                let budget = router::recommend_dynamic_effort(
-                    &user_prompt,
-                    !attach_paths.is_empty(),
-                    recent_failures,
-                );
-                model
-                    .efforts
-                    .iter()
-                    .any(|e| e == budget.effort)
-                    .then_some(budget.effort)
+                let pinned = if native_resume.is_some() && recent_failures < 2 {
+                    self.threads[t_ix].cli_epoch_effort[slot]
+                        .filter(|e| model.efforts.iter().any(|m| m == e))
+                } else {
+                    None
+                };
+                if let Some(eff) = pinned {
+                    Some(eff)
+                } else {
+                    let budget = router::recommend_dynamic_effort(
+                        &user_prompt,
+                        !attach_paths.is_empty(),
+                        recent_failures,
+                    );
+                    let chosen = model
+                        .efforts
+                        .iter()
+                        .any(|e| e == budget.effort)
+                        .then_some(budget.effort);
+                    self.threads[t_ix].cli_epoch_effort[slot] = chosen;
+                    chosen
+                }
             } else {
+                self.threads[t_ix].cli_epoch_effort[slot] = effort_override;
                 effort_override
             };
         let (resolved_model, resolved_effort) = resolve_active_model(&model, effective_effort);
@@ -688,12 +699,21 @@ impl AgentCockpitApp {
         let cached_pinned_rules = self.threads[t_ix].pinned_rules.clone();
         let mut pinned_skills = self.threads[t_ix].pinned_skills.clone();
         let muted_skills = self.threads[t_ix].muted_skills.clone();
+        let recent_mod_files: Vec<String> = self.threads[t_ix]
+            .turns
+            .iter()
+            .rev()
+            .take(6)
+            .flat_map(|tu| tu.modified_files.iter().map(|m| m.path.clone()))
+            .take(10)
+            .collect();
         let bg_cwd = cwd.clone();
         let bg_cloud_no_mcp = self.cloud_no_mcp;
         cx.spawn(async move |weak, cx| {
             let (
                 cli_base,
                 requested_bridges,
+                ai_activated_bridges,
                 resumed_goal_plan,
                 activated_skills,
                 proj_lean_override,
@@ -762,11 +782,20 @@ impl AgentCockpitApp {
                     );
                     let request = skill_outcome.prompt;
                     let activated_skills = skill_outcome.activated;
-                    let requested_bridges =
+                    let mut requested_bridges =
                         orchestrator_runtime::agent_runner::requested_optional_bridges_for_turn(
                             &effective_user_prompt,
                             &bg_cwd,
                         );
+                    // Preserve dynamic AI MCP activation: any bridge enabled via `cockpit_toggle_bridge`
+                    // or `cockpit_add_connection` is automatically merged for the next turn even on lean threads.
+                    let ai_activated_bridges =
+                        orchestrator_runtime::bridges::take_ai_activated_bridges(&thread_id_str);
+                    for b in &ai_activated_bridges {
+                        if !requested_bridges.iter().any(|x| x.eq_ignore_ascii_case(b)) {
+                            requested_bridges.push(b.clone());
+                        }
+                    }
                     let mut cli_base = String::new();
                     let push_block = |buf: &mut String, block: &str| {
                         let trimmed = block.trim();
@@ -800,6 +829,20 @@ impl AgentCockpitApp {
                                 "[Concise] Be direct and economical. Lead with the result, avoid repetitive narration or multi-option padding, and keep code, paths, and errors exact.",
                             );
                         }
+                        if !space_context.trim().is_empty() {
+                            push_block(&mut cli_base, &space_context);
+                        }
+                        if !bg_cloud_no_mcp
+                            && let Some(skills_hint) = skills::skills_tier1_prompt_hint(
+                                kind,
+                                &bg_cwd,
+                                &muted_skills,
+                                orchestrator_runtime::mcp_server::is_codemode_active(),
+                            )
+                        {
+                            push_block(&mut cli_base, &skills_hint);
+                        }
+                        // Dynamic per-turn/session blocks placed strictly AFTER static harness instructions.
                         if !capsule.text.is_empty() {
                             push_block(&mut cli_base, &capsule.text);
                         }
@@ -817,8 +860,12 @@ impl AgentCockpitApp {
                         if !shared.is_empty() {
                             push_block(&mut cli_base, &shared);
                         }
-                        let merit =
-                            orchestrator_runtime::cli_filter::merit_handoff_notes(&bg_cwd, &[]);
+                        let merit_refs: Vec<&str> =
+                            recent_mod_files.iter().map(String::as_str).collect();
+                        let merit = orchestrator_runtime::cli_filter::merit_handoff_notes(
+                            &bg_cwd,
+                            &merit_refs,
+                        );
                         if !merit.is_empty() {
                             push_block(&mut cli_base, &merit);
                         }
@@ -830,21 +877,8 @@ impl AgentCockpitApp {
                         if !mem_ctx.is_empty() {
                             push_block(&mut cli_base, &mem_ctx);
                         }
-                        if !space_context.trim().is_empty() {
-                            push_block(&mut cli_base, &space_context);
-                        }
                         if !smart_mention_blocks.is_empty() {
                             push_block(&mut cli_base, &smart_mention_blocks.join("\n\n"));
-                        }
-                        if !bg_cloud_no_mcp
-                            && let Some(skills_hint) = skills::skills_tier1_prompt_hint(
-                                kind,
-                                &bg_cwd,
-                                &muted_skills,
-                                orchestrator_runtime::mcp_server::is_codemode_active(),
-                            )
-                        {
-                            push_block(&mut cli_base, &skills_hint);
                         }
                     } else {
                         // Resumed native session: static persona/coordinator/style already live in Turn 1.
@@ -870,6 +904,7 @@ impl AgentCockpitApp {
                     (
                         cli_base,
                         requested_bridges,
+                        ai_activated_bridges,
                         resumed_goal_plan,
                         activated_skills,
                         proj_lean_override,
@@ -913,6 +948,7 @@ impl AgentCockpitApp {
                         }
                     }
                 };
+                let has_ai_activated = !untrusted_remote && !ai_activated_bridges.is_empty();
                 let epoch_lean = if is_fresh_turn {
                     let preserve_bridges = did_preventive_rotate
                         && prev_epoch_needed_bridges
@@ -922,39 +958,72 @@ impl AgentCockpitApp {
                     } else {
                         Vec::new()
                     };
-                    merge_bridges(&mut next_bridges, &requested_bridges);
-                    let lean = effective_lean_setting
-                        || untrusted_remote
-                        || (next_bridges.is_empty() && !preserve_bridges && !has_proj_bridges);
+                    if effective_lean_setting {
+                        if !untrusted_remote {
+                            merge_bridges(&mut next_bridges, &ai_activated_bridges);
+                        }
+                    } else {
+                        merge_bridges(&mut next_bridges, &requested_bridges);
+                    }
+                    let lean = untrusted_remote
+                        || (effective_lean_setting && !has_ai_activated)
+                        || (!effective_lean_setting
+                            && next_bridges.is_empty()
+                            && !preserve_bridges
+                            && !has_proj_bridges);
                     this.threads[t_ix].cli_epoch_lean[slot] = lean;
-                    if lean || has_proj_bridges {
+                    if lean {
                         this.threads[t_ix].cli_epoch_bridges[slot].clear();
+                    } else if has_proj_bridges {
+                        this.threads[t_ix].cli_epoch_bridges[slot].clear();
+                        if !untrusted_remote {
+                            merge_bridges(
+                                &mut this.threads[t_ix].cli_epoch_bridges[slot],
+                                &ai_activated_bridges,
+                            );
+                        }
                     } else {
                         this.threads[t_ix].cli_epoch_bridges[slot] = next_bridges;
                     }
                     lean
                 } else {
-                    if !effective_lean_setting && !untrusted_remote && !has_proj_bridges {
-                        merge_bridges(&mut this.threads[t_ix].cli_epoch_bridges[slot], &requested_bridges);
-                        if !this.threads[t_ix].cli_epoch_bridges[slot].is_empty() {
+                    if !untrusted_remote {
+                        if has_ai_activated {
+                            merge_bridges(
+                                &mut this.threads[t_ix].cli_epoch_bridges[slot],
+                                &ai_activated_bridges,
+                            );
                             this.threads[t_ix].cli_epoch_lean[slot] = false;
                         }
-                    } else if this.threads[t_ix].cli_epoch_lean[slot]
-                        && !effective_lean_setting
-                        && !untrusted_remote
-                        && has_proj_bridges
-                    {
-                        this.threads[t_ix].cli_epoch_lean[slot] = false;
+                        if !effective_lean_setting && !has_proj_bridges {
+                            merge_bridges(
+                                &mut this.threads[t_ix].cli_epoch_bridges[slot],
+                                &requested_bridges,
+                            );
+                            if !this.threads[t_ix].cli_epoch_bridges[slot].is_empty() {
+                                this.threads[t_ix].cli_epoch_lean[slot] = false;
+                            }
+                        } else if this.threads[t_ix].cli_epoch_lean[slot]
+                            && !effective_lean_setting
+                            && has_proj_bridges
+                        {
+                            this.threads[t_ix].cli_epoch_lean[slot] = false;
+                        }
                     }
-                    effective_lean_setting || untrusted_remote || this.threads[t_ix].cli_epoch_lean[slot]
+                    untrusted_remote
+                        || (effective_lean_setting
+                            && this.threads[t_ix].cli_epoch_bridges[slot].is_empty())
+                        || this.threads[t_ix].cli_epoch_lean[slot]
                 };
 
                 let selective_allowed = if epoch_lean || untrusted_remote {
                     None
-                } else if let Some(proj) = proj_allowed_bridges.clone() {
+                } else if let Some(mut proj) = proj_allowed_bridges.clone() {
+                    merge_bridges(&mut proj, &this.threads[t_ix].cli_epoch_bridges[slot]);
                     Some(proj)
                 } else if !this.threads[t_ix].cli_epoch_bridges[slot].is_empty() {
-                    let mut list = Vec::with_capacity(1 + this.threads[t_ix].cli_epoch_bridges[slot].len());
+                    let mut list =
+                        Vec::with_capacity(1 + this.threads[t_ix].cli_epoch_bridges[slot].len());
                     list.push("cockpit".into());
                     list.extend(this.threads[t_ix].cli_epoch_bridges[slot].iter().cloned());
                     Some(list)

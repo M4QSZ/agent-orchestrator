@@ -222,6 +222,7 @@ impl AgentCockpitApp {
             && let Some(tu) = t.turns.iter_mut().find(|tu| tu.id == turn_id)
         {
             tu.starred = !tu.starred;
+            t.recompute_starred_count();
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -1034,32 +1035,73 @@ impl AgentCockpitApp {
 
             let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let in_general = is_general_chat_dir(&self.working_dir);
-            let virtuals: &[&str] = if in_general {
-                &["errors", "last"]
-            } else {
-                &["diff", "errors", "last"]
-            };
             let mut scored: Vec<(i32, WorkspaceEntry)> = Vec::new();
-            for &virt in virtuals {
-                if let Some(sc) = fuzzy_match_score(&query, virt) {
-                    let bonus = self.autocomplete_usage.file_bonus(virt, now_secs);
-                    scored.push((
-                        sc + bonus + if query.is_empty() { 10 } else { 45 },
-                        WorkspaceEntry {
-                            rel_path: virt.to_string(),
-                            is_dir: false,
-                        },
-                    ));
+            // `@path/file.rs#symbol` precision symbol completion powered by `code_intel::symbol_ranges_for_file`.
+            if let Some((file_part, sym_query)) = query.split_once('#')
+                && !file_part.trim().is_empty()
+                && !in_general
+            {
+                let rel_norm = file_part.trim().trim_start_matches(['/', '\\']);
+                let full_path = self.working_dir.join(rel_norm);
+                if full_path.is_file()
+                    && orchestrator_runtime::code_intel::is_skeleton_supported(&full_path)
+                    && let Ok(src) = std::fs::read_to_string(&full_path)
+                {
+                    let spans = orchestrator_runtime::code_intel::symbol_ranges_for_file(&full_path, &src);
+                    let mut seen_syms = std::collections::HashSet::<String>::new();
+                    for sp in spans {
+                        // Extract primary identifier from signature (e.g. `pub fn foo(...)` -> `foo`).
+                        let ident = sp
+                            .signature
+                            .split(['(', '<', '{', ':', '='])
+                            .next()
+                            .unwrap_or(&sp.signature)
+                            .split_whitespace()
+                            .last()
+                            .unwrap_or("")
+                            .trim();
+                        if ident.len() < 2 || !seen_syms.insert(ident.to_string()) {
+                            continue;
+                        }
+                        if let Some(sc) = fuzzy_match_score(sym_query, ident) {
+                            scored.push((
+                                sc + 120,
+                                WorkspaceEntry {
+                                    rel_path: format!("{rel_norm}#{ident}"),
+                                    is_dir: false,
+                                },
+                            ));
+                        }
+                    }
                 }
             }
-            for e in &self.workspace_entries {
-                if let Some(mut sc) = fuzzy_match_score(&query, &e.rel_path) {
-                    let norm = e.rel_path.replace('\\', "/").to_ascii_lowercase();
-                    if recent_files.contains(&norm) {
-                        sc += 65;
+            if scored.is_empty() && !query.contains('#') {
+                let virtuals: &[&str] = if in_general {
+                    &["errors", "last"]
+                } else {
+                    &["diff", "errors", "last"]
+                };
+                for &virt in virtuals {
+                    if let Some(sc) = fuzzy_match_score(&query, virt) {
+                        let bonus = self.autocomplete_usage.file_bonus(virt, now_secs);
+                        scored.push((
+                            sc + bonus + if query.is_empty() { 10 } else { 45 },
+                            WorkspaceEntry {
+                                rel_path: virt.to_string(),
+                                is_dir: false,
+                            },
+                        ));
                     }
-                    sc += self.autocomplete_usage.file_bonus(&norm, now_secs);
-                    scored.push((sc, e.clone()));
+                }
+                for e in &self.workspace_entries {
+                    if let Some(mut sc) = fuzzy_match_score(&query, &e.rel_path) {
+                        let norm = e.rel_path.replace('\\', "/").to_ascii_lowercase();
+                        if recent_files.contains(&norm) {
+                            sc += 65;
+                        }
+                        sc += self.autocomplete_usage.file_bonus(&norm, now_secs);
+                        scored.push((sc, e.clone()));
+                    }
                 }
             }
             scored.sort_by(|a, b| {
@@ -1138,13 +1180,17 @@ impl AgentCockpitApp {
                 .collect();
             scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
             let items: Vec<SkillInfo> = scored.into_iter().take(12).map(|(_, s)| s).collect();
-            self.autocomplete = Some(AutocompleteKind::SlashSkills {
-                start,
-                end,
-                selected_ix: 0,
-                items,
-            });
-            self.inline_ghost_suggestion = None;
+            if items.is_empty() && !query.is_empty() {
+                self.autocomplete = None;
+            } else {
+                self.autocomplete = Some(AutocompleteKind::SlashSkills {
+                    start,
+                    end,
+                    selected_ix: 0,
+                    items,
+                });
+                self.inline_ghost_suggestion = None;
+            }
         } else {
             self.autocomplete = None;
         }
@@ -1210,10 +1256,14 @@ impl AgentCockpitApp {
             return;
         };
         let draft = self.prompt_input.read(cx).value().to_string();
-        let trimmed = draft.trim_start().to_string();
-        self.autocomplete_usage.record_dismiss(&trimmed, &dismissed);
+        let current_line = draft.rsplit('\n').next().unwrap_or(&draft);
+        let trimmed_line = current_line.trim_start().to_string();
+        let trimmed_draft = draft.trim_start().to_string();
+        self.autocomplete_usage
+            .record_dismiss(&trimmed_line, &dismissed);
+        self.autocomplete_usage.save_async();
         self.inline_ghost_from_curated = false;
-        self.dismissed_ghost_prefix = Some(trimmed);
+        self.dismissed_ghost_prefix = Some(trimmed_draft);
         cx.notify();
     }
 
@@ -1358,11 +1408,13 @@ impl AgentCockpitApp {
             String::new()
         };
         let is_file_cue = !prev_word_folded.is_empty() && is_file_action_cue_word(&prev_word_folded);
-        let wants_ws_files = (is_file_cue && last_tok_low.len() >= 2)
-            || last_tok_low.len() >= 3
-            || last_tok_low.contains('/')
+        let looks_like_file_tok = last_tok_low.contains('/')
             || last_tok_low.contains('.')
-            || last_tok_low.contains('_');
+            || last_tok_low.contains('_')
+            || last_tok.starts_with('@');
+        // Gate workspace scan strictly on real file cues or path-like tokens (matches
+        // `predict_ghost_suggestion_with_tier` so normal prose words don't allocate ~2,400 Strings).
+        let wants_ws_files = (is_file_cue && last_tok_low.len() >= 2) || looks_like_file_tok;
         let workspace_files: Vec<String> = if wants_ws_files {
             let mut prefix_hits: Vec<String> = Vec::new();
             let mut sub_hits: Vec<String> = Vec::new();
@@ -1434,7 +1486,13 @@ impl AgentCockpitApp {
             workspace_files: &workspace_files,
             contextual: &ctx,
         };
-        predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat)
+        let (cand, from_curated) = predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat);
+        match cand {
+            Some(suffix) if self.autocomplete_usage.is_suggestion_suppressed(trimmed, &suffix) => {
+                (None, false)
+            }
+            other => (other, from_curated),
+        }
     }
 
     fn set_composer_text_and_cursor(
@@ -1733,6 +1791,7 @@ impl AgentCockpitApp {
                 cli_epoch_start: [0, 0, 0, 0],
                 cli_epoch_lean: [false; 4],
                 cli_epoch_bridges: Default::default(),
+                cli_epoch_effort: [None; 4],
                 compact_pending: false,
                 draft_text: String::new(),
                 draft_attachments: Vec::new(),
@@ -1763,6 +1822,7 @@ impl AgentCockpitApp {
                 compaction_anchor: None,
                 epoch_base_sha: None,
                 anchor_refresh_in_flight: false,
+                starred_count: 0,
             },
         );
         self.working_dir = cwd;
@@ -2105,7 +2165,6 @@ fn is_file_action_cue_word(folded_word: &str) -> bool {
         "revisa"
             | "edita"
             | "abre"
-            | "en"
             | "modifica"
             | "mira"
             | "checa"
@@ -2117,7 +2176,6 @@ fn is_file_action_cue_word(folded_word: &str) -> bool {
             | "check"
             | "edit"
             | "open"
-            | "in"
             | "fix"
             | "update"
             | "review"
@@ -2145,7 +2203,7 @@ fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<Str
     let last_word = input.trimmed.split_whitespace().last()?;
     let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
     let is_file_prep = is_file_action_cue_word(&folded_last)
-        || matches!(folded_last.as_str(), "de" | "del" | "of" | "for" | "on" | "into");
+        || matches!(folded_last.as_str(), "en" | "in" | "de" | "del" | "of" | "for" | "on" | "into");
     if !is_file_prep {
         return None;
     }
@@ -2162,9 +2220,12 @@ fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<Str
     if draft_low.contains(&fname.to_ascii_lowercase()) {
         return None;
     }
-    // Only inject after generic prepositions ("de", "of", "for", "on", "into") when the draft
+    // Only inject after generic prepositions ("en", "in", "de", "of", "for", "on", "into") when the draft
     // mentions an edit/review/bug/code intent so normal prose isn't hijacked by filenames.
-    let generic_prep = matches!(folded_last.as_str(), "de" | "del" | "of" | "for" | "on" | "into");
+    let generic_prep = matches!(
+        folded_last.as_str(),
+        "en" | "in" | "de" | "del" | "of" | "for" | "on" | "into"
+    );
     if generic_prep {
         let draft_folded = orchestrator_runtime::autocomplete_usage::fold_spanish(input.trimmed);
         let has_code_intent = [
@@ -2419,7 +2480,11 @@ fn predict_ghost_suggestion_with_tier(
     }
 
     // (9) Diccionario curado compacto ES/EN (cold start).
-    if !is_slash && (ends_with_space || last_word_chars >= 2) {
+    // Silence > generic slop: once the user has rich personal history (>= 12 phrases), suppress
+    // mid-sentence cold-start curated guesses unless the user is at the start of a prompt.
+    let suppress_canned_mid_sentence =
+        has_space && input.usage.phrases.len() >= 12 && !input.contextual.has_error;
+    if !is_slash && !suppress_canned_mid_sentence && (ends_with_space || last_word_chars >= 2) {
         let curated = if is_non_dev_chat {
             orchestrator_runtime::autocomplete_usage::curated_general_fallback_suggestion(
                 trimmed,

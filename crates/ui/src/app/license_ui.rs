@@ -57,6 +57,7 @@ impl AgentCockpitApp {
                                 && let Ok(remote) = orchestrator_runtime::remote_server::Remote::start()
                             {
                                 this.remote = Some(remote);
+                                this.ensure_remote_action_wakeup(cx);
                                 let _ = workspace_state::atomic_write_bytes(
                                     &skills::app_data_dir().join("remote_enabled"),
                                     b"1",

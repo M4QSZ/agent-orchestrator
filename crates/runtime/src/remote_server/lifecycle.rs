@@ -27,15 +27,18 @@ struct CachedAttachmentRoots {
     rev: u64,
     snapshot_hash: u64,
     roots: Arc<Vec<PathBuf>>,
+    files: Arc<Vec<PathBuf>>,
 }
 
 static ATTACHMENT_ROOTS_CACHE: OnceLock<Mutex<Vec<CachedAttachmentRoots>>> = OnceLock::new();
 
-/// Extracts deduplicated project/thread root directories allowed for `/v1/attachment`
-/// directly from an already-parsed snapshot JSON value.
-pub(super) fn extract_attachment_roots_from_value(snap_val: &Value) -> Vec<PathBuf> {
-    let mut seen = HashSet::new();
+/// Extracts deduplicated project/thread root directories AND exact snapshot-referenced
+/// attachment file paths allowed for `/v1/attachment` directly from a snapshot JSON value.
+pub(super) fn extract_attachment_allowlist_from_value(snap_val: &Value) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut seen_roots = HashSet::new();
     let mut roots = Vec::new();
+    let mut seen_files = HashSet::new();
+    let mut files = Vec::new();
     for key in ["projects", "threads"] {
         if let Some(arr) = snap_val.get(key).and_then(Value::as_array) {
             for item in arr {
@@ -45,23 +48,41 @@ pub(super) fn extract_attachment_roots_from_value(snap_val: &Value) -> Vec<PathB
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    && seen.insert(pp.to_string())
+                    && seen_roots.insert(pp.to_string())
                 {
                     roots.push(PathBuf::from(pp));
+                }
+                if key == "threads"
+                    && let Some(turns) = item.get("turns").and_then(Value::as_array)
+                {
+                    for turn in turns {
+                        if let Some(atts) = turn.get("attachments").and_then(Value::as_array) {
+                            for att in atts {
+                                if let Some(raw) = att.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                    let clean = crate::attachments::strip_file_uri(raw);
+                                    if !clean.is_empty() && seen_files.insert(clean.clone()) {
+                                        files.push(PathBuf::from(clean));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    roots
+    (roots, files)
 }
 
-pub(super) fn cache_attachment_roots(
+pub(super) fn cache_attachment_allowlist(
     snapshot: &Arc<Bytes>,
     rev: u64,
     snapshot_hash: u64,
     roots: Vec<PathBuf>,
-) -> Arc<Vec<PathBuf>> {
+    files: Vec<PathBuf>,
+) -> (Arc<Vec<PathBuf>>, Arc<Vec<PathBuf>>) {
     let arc_roots = Arc::new(roots);
+    let arc_files = Arc::new(files);
     let cache = ATTACHMENT_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     let weak = Arc::downgrade(snapshot);
@@ -74,15 +95,16 @@ pub(super) fn cache_attachment_roots(
         rev,
         snapshot_hash,
         roots: Arc::clone(&arc_roots),
+        files: Arc::clone(&arc_files),
     });
-    arc_roots
+    (arc_roots, arc_files)
 }
 
-pub(super) fn lookup_cached_attachment_roots(
+pub(super) fn lookup_cached_attachment_allowlist(
     snapshot: &Arc<Bytes>,
     rev: u64,
     snapshot_hash: u64,
-) -> Option<Arc<Vec<PathBuf>>> {
+) -> Option<(Arc<Vec<PathBuf>>, Arc<Vec<PathBuf>>)> {
     let cache = ATTACHMENT_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     let weak = Arc::downgrade(snapshot);
@@ -94,7 +116,7 @@ pub(super) fn lookup_cached_attachment_roots(
                 && entry.snapshot_hash == snapshot_hash
                 && Weak::ptr_eq(&entry.snapshot, &weak)
         })
-        .map(|entry| Arc::clone(&entry.roots))
+        .map(|entry| (Arc::clone(&entry.roots), Arc::clone(&entry.files)))
 }
 
 /// Configures HTTP/1.1 connection policy per peer:
@@ -113,7 +135,7 @@ pub(super) fn http1_builder_for_peer(
         (builder, Duration::from_secs(30))
     } else {
         builder.keep_alive(false);
-        (builder, Duration::from_secs(12))
+        (builder, Duration::from_secs(18))
     }
 }
 
@@ -142,6 +164,15 @@ impl Remote {
                 key
             }
         };
+        let (action_wake_tx, action_wake_rx) = flume::bounded(1);
+        let initial_actions: VecDeque<Action> = load::<VecDeque<Prompt>>("remote_inbox.json")
+            .unwrap_or_default()
+            .into_iter()
+            .map(Action::Prompt)
+            .collect();
+        if !initial_actions.is_empty() {
+            let _ = action_wake_tx.try_send(());
+        }
         let remote = Self(Arc::new(Mutex::new(State {
             secret,
             pairing: None,
@@ -149,11 +180,7 @@ impl Remote {
             failed_pairs_by_ip: HashMap::new(),
             devices: load("remote_devices.json").unwrap_or_default(),
             peer_links: Vec::new(),
-            actions: load::<VecDeque<Prompt>>("remote_inbox.json")
-                .unwrap_or_default()
-                .into_iter()
-                .map(Action::Prompt)
-                .collect(),
+            actions: initial_actions,
             device_requests: VecDeque::new(),
             device_responses: VecDeque::new(),
             snapshot: Arc::new(Bytes::from_static(b"{\"rev\":0}")),
@@ -162,6 +189,8 @@ impl Remote {
             event_seq: 0,
             event_log: VecDeque::new(),
             event_notify: Arc::new(tokio::sync::Notify::new()),
+            action_wake_tx,
+            action_wake_rx,
             recent: load("remote_receipts.json").unwrap_or_default(),
             mesh_replay: crate::mesh_crypto::ReplayCache::default(),
         })));
@@ -484,10 +513,10 @@ impl Remote {
         let notify = Arc::clone(&state.event_notify);
         drop(state);
         notify.notify_waiters();
-        // Pre-index allowed attachment roots from the already-parsed JSON Value
-        // so `/v1/attachment` never re-parses the full snapshot on every request.
-        let roots = extract_attachment_roots_from_value(&data);
-        let _ = cache_attachment_roots(&snapshot, rev, hash, roots);
+        // Pre-index allowed attachment roots and exact snapshot image paths from the
+        // already-parsed JSON Value so `/v1/attachment` never re-parses on every request.
+        let (roots, files) = extract_attachment_allowlist_from_value(&data);
+        let _ = cache_attachment_allowlist(&snapshot, rev, hash, roots, files);
     }
 
     /// Registra un evento incremental con `seq` monotónico en el bus remoto.
@@ -535,6 +564,11 @@ impl Remote {
             .cloned()
             .collect();
         (latest_seq, rev, resync_required, events)
+    }
+
+    /// Devuelve un receptor clonable que despierta al hilo UI al llegar cualquier acción remota.
+    pub fn action_wakeup_rx(&self) -> flume::Receiver<()> {
+        self.lock_state().action_wake_rx.clone()
     }
 
     /// Devuelve el número de revisión actual del snapshot publicado.
@@ -595,7 +629,15 @@ impl Remote {
 }
 
 pub(super) fn next_action(actions: &mut VecDeque<Action>, deferred: &HashSet<AgentId>) -> Option<Action> {
-    if matches!(actions.front(), Some(Action::Stop(_) | Action::Steer { .. } | Action::Assistant { .. })) {
+    if matches!(
+        actions.front(),
+        Some(
+            Action::Stop(_)
+                | Action::Steer { .. }
+                | Action::Assistant { .. }
+                | Action::ThreadConfig { .. }
+        )
+    ) {
         return actions.pop_front();
     }
     actions

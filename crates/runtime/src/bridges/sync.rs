@@ -54,9 +54,17 @@ pub(super) fn sync_antigravity_config_mcp(state: &State, servers: &[ServerSpec])
         let val = match &s.transport {
             ServerTransport::Stdio { command, args, env } => {
                 #[cfg(windows)]
-                let shim_opt = Some(stable_cockpit_mcp_target());
+                let shim_opt = {
+                    let exec_target = super::tools::stable_cockpit_exec_target();
+                    if exec_target.is_file() {
+                        Some(exec_target)
+                    } else {
+                        super::tools::stable_cockpit_exec_exe_path()
+                            .or_else(|| Some(stable_cockpit_mcp_target()))
+                    }
+                };
                 #[cfg(not(windows))]
-                let shim_opt = super::tools::stable_cockpit_mcp_exe_path();
+                let shim_opt = super::tools::stable_cockpit_exec_exe_path();
                 let (eff_cmd, eff_args) = if !s.id.eq_ignore_ascii_case("cockpit")
                     && let Some(shim) = shim_opt.as_deref()
                     && let Some((wrapped_cmd, wrapped_args)) =
@@ -856,31 +864,42 @@ pub fn sanitize_antigravity_mcp_config() {
                     changed = true;
                 }
             } else {
-                let stable = stable_cockpit_mcp_target();
+                let exec_target = super::tools::stable_cockpit_exec_target();
+                let stable = if exec_target.is_file() {
+                    exec_target.clone()
+                } else {
+                    stable_cockpit_mcp_target()
+                };
                 let cur_cmd = obj
                     .get("command")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                let cur_low = cur_cmd.to_ascii_lowercase();
                 if let Some((wrapped_cmd, wrapped_args)) =
                     super::mcp_gate::wrap_stdio_bridge_gated(name, &cur_cmd, &args, &stable)
                 {
                     obj.insert("command".into(), serde_json::json!(wrapped_cmd));
                     obj.insert("args".into(), serde_json::json!(&wrapped_args));
                     changed = true;
-                } else if cur_cmd.to_ascii_lowercase().contains("cockpit-mcp")
+                } else if (cur_low.contains("cockpit-mcp") || cur_low.contains("cockpit-exec"))
                     && args.first().map(String::as_str) == Some("--exec-hidden")
-                    && args.get(1).map(String::as_str) != Some("--bridge-id")
-                    && args.len() >= 2
                 {
-                    // Upgrade legacy `--exec-hidden <cmd> ...` to include `--bridge-id <name>`.
-                    let mut upgraded = Vec::with_capacity(args.len() + 2);
-                    upgraded.push("--exec-hidden".to_string());
-                    upgraded.push("--bridge-id".to_string());
-                    upgraded.push(name.to_string());
-                    upgraded.extend(args[1..].iter().cloned());
-                    obj.insert("args".into(), serde_json::json!(&upgraded));
-                    changed = true;
+                    // Migrate heavy `cockpit-mcp.exe --exec-hidden` wrappers to lightweight `cockpit-exec.exe`
+                    // whenever available, and upgrade legacy `--exec-hidden <cmd>` to include `--bridge-id`.
+                    if cur_low.contains("cockpit-mcp") && exec_target.is_file() {
+                        obj.insert("command".into(), serde_json::json!(exec_target.to_string_lossy()));
+                        changed = true;
+                    }
+                    if args.get(1).map(String::as_str) != Some("--bridge-id") && args.len() >= 2 {
+                        let mut upgraded = Vec::with_capacity(args.len() + 2);
+                        upgraded.push("--exec-hidden".to_string());
+                        upgraded.push("--bridge-id".to_string());
+                        upgraded.push(name.to_string());
+                        upgraded.extend(args[1..].iter().cloned());
+                        obj.insert("args".into(), serde_json::json!(&upgraded));
+                        changed = true;
+                    }
                 }
             }
             #[cfg(not(windows))]
@@ -898,17 +917,24 @@ pub fn sanitize_antigravity_mcp_config() {
                     obj.insert("timeoutSeconds".into(), serde_json::json!(600));
                     changed = true;
                 }
-            } else if let Some(direct_exe) = super::tools::stable_cockpit_mcp_exe_path() {
+            } else if let Some(direct_exe) = super::tools::stable_cockpit_exec_exe_path() {
                 let cur_cmd = obj
                     .get("command")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                let cur_low = cur_cmd.to_ascii_lowercase();
                 if let Some((wrapped_cmd, wrapped_args)) =
                     super::mcp_gate::wrap_stdio_bridge_gated(name, &cur_cmd, &args, &direct_exe)
                 {
                     obj.insert("command".into(), serde_json::json!(wrapped_cmd));
                     obj.insert("args".into(), serde_json::json!(&wrapped_args));
+                    changed = true;
+                } else if cur_low.contains("cockpit-mcp")
+                    && direct_exe.to_string_lossy().to_ascii_lowercase().contains("cockpit-exec")
+                    && args.first().map(String::as_str) == Some("--exec-hidden")
+                {
+                    obj.insert("command".into(), serde_json::json!(direct_exe.to_string_lossy()));
                     changed = true;
                 }
             }
@@ -934,7 +960,8 @@ pub fn wrap_windows_stdio_hidden(
         return None;
     }
     let low = trimmed.to_ascii_lowercase();
-    if low.contains("cockpit-mcp")
+    if low.contains("cockpit-exec")
+        || low.contains("cockpit-mcp")
         || low.contains("orchestrator-ui")
         || args.first().map(String::as_str) == Some("--exec-hidden")
     {
