@@ -191,10 +191,9 @@ struct ContentView: View {
             .accessibilityFocused($menuFocused)
 
             let assistant = store.localAiMode ? nil : store.activeThread.flatMap { $0.assistant == nil ? nil : $0 }
-            let heading = isLandscape ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 0))
-            heading {
+            HStack(spacing: 6) {
                 if let assistant, let name = assistant.assistant {
-                    PetHeading(name: name, thread: assistant, compact: isLandscape,
+                    PetHeading(name: name, thread: assistant, compact: true,
                                pointer: petPointer, playingThread: $playingThread)
                         .id(assistant.id)
                 }
@@ -222,7 +221,7 @@ struct ContentView: View {
                                         .font(.caption)
                                         .foregroundColor(store.isRunning && !store.localAiMode ? CockpitTheme.ink : CockpitTheme.muted)
                                         .multilineTextAlignment(.center)
-                                        .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
+                                        .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }

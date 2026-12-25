@@ -38,6 +38,7 @@ export function renderHome(template, lang) {
         : attribute(tag, "aria-pressed", String(value === lang)))
     .replace(/<a [^>]*data-guide="(\w+)"[^>]*>/g, (tag, id) => attribute(tag, "href", pageInfo(lang, id).path))
     .replace('href="/observatory"', `href="/observatory?lang=${lang}"`)
+    .replace('href="/performance"', `href="/performance?lang=${lang}"`)
     .replace(I18N.en.iosAppleUrl, copy.iosAppleUrl)
     .replace('alt="Cockpit · Code review"', `alt="Cockpit · ${escape(copy.cockpitView0)}"`)
     .replace('alt="Cluster · Task board"', `alt="Cluster · ${escape(copy.clusterView0)}"`)
@@ -162,6 +163,8 @@ export function buildSite() {
     mkdirSync(join(output, path), { recursive: true });
     writeFileSync(join(output, path, "index.html"), html);
   }
+  mkdirSync(join(output, "performance"), { recursive: true });
+  writeFileSync(join(output, "performance", "index.html"), readFileSync(join(source, "performance.html"), "utf8"));
   writeFileSync(join(output, "sitemap.xml"), sitemap(pages));
   return pages.size;
 }

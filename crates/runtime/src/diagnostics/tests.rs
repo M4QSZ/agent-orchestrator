@@ -766,4 +766,19 @@ fn codemode_recursion_and_windows_missing_window_recover_and_classify_cleanly() 
         ),
         Some(Category::Agent)
     );
+
+    // Inverted/out-of-range fs_read_range bounds are caller argument typos, not Cockpit bugs.
+    let mut bad_range = sample_entry();
+    bad_range.category = Category::Agent;
+    bad_range.tool = Some("cockpit/cockpit_execute".into());
+    bad_range.message = "# fs_read_range (err · 29c) end_line 125 < start_line 700".into();
+    assert_eq!(reclassify(&bad_range), None);
+    assert_eq!(
+        classify(
+            "cockpit",
+            "fs_read_range",
+            "start_line 999 > total lines 120"
+        ),
+        None
+    );
 }

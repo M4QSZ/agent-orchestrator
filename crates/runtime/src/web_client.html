@@ -66,6 +66,45 @@
     max-width:100%;font-size:11px;line-height:1.25;color:var(--mut);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   }
+  .status-row{display:inline-flex;align-items:center;justify-content:center;gap:5px;max-width:100%}
+  .cockpit-eq{display:inline-flex;align-items:center;gap:2px;height:11px;flex-shrink:0}
+  .cockpit-eq i{display:block;width:2.5px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.45);transform-origin:center}
+  .cockpit-orbital{
+    width:13px;height:13px;border-radius:50%;flex-shrink:0;
+    border:2px solid rgba(128,128,140,.28);border-top-color:currentColor;
+  }
+  .cockpit-ripple{
+    position:relative;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+  }
+  .cockpit-ripple::before{
+    content:"";position:absolute;inset:1px;border-radius:50%;border:1.5px solid currentColor;opacity:.5;
+  }
+  .cockpit-ripple::after{
+    content:"";width:5px;height:5px;border-radius:50%;background:currentColor;
+  }
+  .live-pill{
+    display:inline-flex;align-items:center;gap:7px;align-self:flex-start;
+    padding:6px 11px;margin-top:6px;border-radius:14px;
+    background:var(--card);border:1px solid var(--bd-strong);color:var(--mut);font-size:12px;
+  }
+  .turn-actions{display:flex;align-items:center;gap:10px;margin-top:6px}
+  .turn-act-btn{
+    display:inline-flex;align-items:center;gap:5px;min-height:32px;min-width:0;
+    border:0;background:transparent;color:var(--mut);font-size:11.5px;font-weight:600;
+    padding:4px 8px 4px 2px;border-radius:8px;cursor:pointer;
+  }
+  .turn-act-btn svg{width:12px;height:12px}
+  .mod-stat-add{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--grn);flex-shrink:0}
+  .mod-stat-del{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--red);flex-shrink:0}
+  .mod-item{display:flex;flex-direction:column;gap:3px}
+  .mod-row.expandable{cursor:pointer;border:0;background:transparent;width:100%;min-height:30px;min-width:0;text-align:left;padding:2px 0;color:inherit}
+  .mod-diff-preview{
+    padding:5px 7px;border-radius:8px;background:var(--code);border:1px solid var(--bd);
+    font-family:var(--mono);font-size:11px;line-height:1.4;overflow-x:auto;
+  }
+  .mod-diff-preview .dl{padding:1px 4px;white-space:pre}
+  .mod-diff-preview .dl.add{background:var(--add-bg);color:var(--grn)}
+  .mod-diff-preview .dl.del{background:var(--del-bg);color:var(--red)}
 
   /* Attention bar */
   .attn-bar{
@@ -334,6 +373,14 @@
     .Drawer[open] .Drawer-sheet{transform-origin:left center;animation:sheet-in 180ms var(--ease-out)}
     .diff-dlg[open]{transform-origin:80% top;animation:surface-in 180ms var(--ease-out)}
     .toast{transform-origin:center bottom;animation:surface-in 150ms var(--ease-out)}
+    .cockpit-orbital{animation:cockpit-spin 1.1s linear infinite}
+    .cockpit-ripple::before{animation:cockpit-pulse 1.5s ease-out infinite}
+    .cockpit-eq i:nth-child(1){animation:cockpit-eq-bar 1.05s ease-in-out infinite}
+    .cockpit-eq i:nth-child(2){animation:cockpit-eq-bar 1.05s ease-in-out .22s infinite}
+    .cockpit-eq i:nth-child(3){animation:cockpit-eq-bar 1.05s ease-in-out .44s infinite}
+    @keyframes cockpit-spin{to{transform:rotate(360deg)}}
+    @keyframes cockpit-pulse{0%{transform:scale(.45);opacity:.85}100%{transform:scale(1.25);opacity:0}}
+    @keyframes cockpit-eq-bar{0%,100%{transform:scaleY(.35);opacity:.5}50%{transform:scaleY(1);opacity:1}}
     @keyframes sheet-in{
       from{opacity:0;transform:translateX(-12px) scale(.95)}
       to{opacity:1;transform:none}
@@ -362,6 +409,27 @@
   <symbol id="ic-compass" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><polygon points="15.5,8.5 13.5,13.5 8.5,15.5 10.5,10.5" fill="currentColor" stroke="none"/></g></symbol>
   <symbol id="ic-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="ic-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g></symbol>
+  <defs>
+    <linearGradient id="cockpit-gemini-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EA4335"/><stop offset="34%" stop-color="#FBBC04"/><stop offset="66%" stop-color="#34A853"/><stop offset="100%" stop-color="#4285F4"/>
+    </linearGradient>
+    <linearGradient id="cockpit-agy-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4285F4"/><stop offset="35%" stop-color="#34A853"/><stop offset="70%" stop-color="#FBBC04"/><stop offset="100%" stop-color="#EA4335"/>
+    </linearGradient>
+  </defs>
+  <symbol id="ic-brand-claude" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 2.2v19.6M2.8 12h18.4M5.4 5.4l13.2 13.2M18.6 5.4 5.4 18.6M8.2 3.4l7.6 17.2M20.6 8.2 3.4 15.8"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="ic-brand-openai" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.5a4.5 4.5 0 0 1 4.2 6.1M19.4 7.8a4.5 4.5 0 0 1-3.2 6.6M19.4 16.2a4.5 4.5 0 0 1-7.4.5M12 20.5a4.5 4.5 0 0 1-4.2-6.1M4.6 16.2a4.5 4.5 0 0 1 3.2-6.6M4.6 7.8a4.5 4.5 0 0 1 7.4-.5"/></g></symbol>
+  <symbol id="ic-brand-gemini" viewBox="0 0 24 24"><path fill="url(#cockpit-gemini-grad)" d="M12 1.8C12.6 8.2 15.8 11.4 22.2 12 15.8 12.6 12.6 15.8 12 22.2 11.4 15.8 8.2 12.6 1.8 12 8.2 11.4 11.4 8.2 12 1.8Z"/></symbol>
+  <symbol id="ic-brand-antigravity" viewBox="0 0 24 24"><path fill="url(#cockpit-agy-grad)" d="M4.2 19.6C7.4 11 9.6 4.2 12 4.2s4.6 6.8 7.8 15.4C16.6 17 14.3 15.6 12 15.6S7.4 17 4.2 19.6Z"/></symbol>
+  <symbol id="ic-brand-copilot" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.2" width="17" height="10.6" rx="4.2"/><path d="M9.2 11v3.2M14.8 11v3.2M6.5 7.2a5.5 5.5 0 0 1 11 0"/></g></symbol>
+  <symbol id="ic-brand-opencode" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="4.2"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.8" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="ic-brand-deepseek" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 13.5C6.5 6 14.5 5.5 19.5 11.5 17.5 17.5 9 19.2 4.8 15.6Z"/><circle cx="14.5" cy="11.2" r="1.5" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="ic-brand-qwen" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"><polygon points="12,3.5 19.4,7.8 19.4,16.2 12,20.5 4.6,16.2 4.6,7.8"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="ic-brand-nvidia" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4.6 10a7.6 7.6 0 0 1 14.8 0M16.7 13.2a4.8 4.8 0 0 1-9.5-.8"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="ic-brand-meta" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M12 12C9 7.2 3.8 7.6 3.8 12.2c0 4.4 5 4.6 8.2-.2 3.2-4.8 8.2-4.6 8.2.2 0 4.4-5.2 4.6-8.2-.2"/></symbol>
+  <symbol id="ic-brand-mistral" viewBox="0 0 24 24"><g fill="currentColor"><rect x="3.5" y="5" width="4" height="14"/><rect x="16.5" y="5" width="4" height="14"/><rect x="7.5" y="8.5" width="3.7" height="4"/><rect x="12.8" y="8.5" width="3.7" height="4"/><rect x="10" y="12.5" width="4" height="3.7"/></g></symbol>
+  <symbol id="ic-brand-xai" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" d="M5.5 18.5 18.5 5.5M6 6l5.2 5.2M13.2 13.2l5 5"/></symbol>
+  <symbol id="ic-brand-openrouter" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 12h7l7.5-5M11 12l7.5 5"/><circle cx="4.5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="7" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="17" r="1.7" fill="currentColor" stroke="none"/></g></symbol>
 </svg>
 
 <dialog id="drawer" class="Drawer" aria-label="Conversaciones y ajustes" data-en-label="Conversations and settings">
@@ -392,7 +460,10 @@
     </button>
     <button id="titleBtn" type="button" class="title-col">
       <span id="host" class="host-title">Cockpit</span>
-      <span id="sub" class="status-line" data-en="Connected">Conectado</span>
+      <span class="status-row">
+        <span id="headerEq" class="cockpit-eq hide" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="sub" class="status-line" data-en="Connected">Conectado</span>
+      </span>
     </button>
     <button id="diffBtn" type="button" class="icon-btn sm" title="Ver cambios Git (Diff)" data-en-title="View Git changes (diff)" aria-haspopup="dialog" aria-controls="diffDialog" aria-label="Cambios Git" data-en-label="Git changes">
       <svg class="ic" style="width:17px;height:17px"><use href="#ic-diff"/></svg>
@@ -769,6 +840,41 @@ function currentThread(){
   return threads.find(t=>t.id===tid)||threads[0]||null;
 }
 
+const REMOTE_PREFIX_RE=/^\[(?:Android|iOS|iPhone|M[óo]vil|Mobile|Cockpit\s+remoto)(?:\s*[·•-]\s*[^\]]+)?\]\s*/i;
+function stripRemotePrefix(raw){
+  return String(raw||"").trim().replace(REMOTE_PREFIX_RE,"").trim();
+}
+function cleanThreadTitle(raw, turns){
+  const cleaned=stripRemotePrefix(raw);
+  if(cleaned) return cleaned;
+  if(Array.isArray(turns)){
+    for(const t of turns){
+      if(!(t.user??t.is_user)) continue;
+      const first=stripRemotePrefix(t.text).split(/\r?\n/).map(s=>s.trim()).find(Boolean);
+      if(first) return first.length>48?first.slice(0,48)+"…":first;
+    }
+  }
+  return "";
+}
+function resolveBrand(provider, model){
+  const raw=(String(provider||"")+" "+String(model||"")).trim().toLowerCase();
+  if(!raw || raw==="auto" || raw==="automático" || raw==="automatic") return {icon:"ic-sparkles",color:"var(--pri)"};
+  if(raw.includes("antigravity")) return {icon:"ic-brand-antigravity",color:"#5B95FF"};
+  if(/gemini|gemma|google|neon|hydrogen|argon|carbon|helium|3\.8[\s-]flash/.test(raw)) return {icon:"ic-brand-gemini",color:"#5B95FF"};
+  if(/claude|anthropic|opus|sonnet|haiku|fable/.test(raw)) return {icon:"ic-brand-claude",color:"#D97757"};
+  if(/copilot|github-copilot/.test(raw)) return {icon:"ic-brand-copilot",color:"var(--fg)"};
+  if(raw.includes("deepseek")) return {icon:"ic-brand-deepseek",color:"#4D6BFE"};
+  if(/qwen|qwq/.test(raw)) return {icon:"ic-brand-qwen",color:"#615CED"};
+  if(/nvidia|nemotron/.test(raw)) return {icon:"ic-brand-nvidia",color:"#76B900"};
+  if(/\bmeta\b|llama/.test(raw)) return {icon:"ic-brand-meta",color:"#1877F2"};
+  if(/mistral|codestral|devstral|mixtral/.test(raw)) return {icon:"ic-brand-mistral",color:"#FA520F"};
+  if(/grok|\bxai\b|x-ai/.test(raw)) return {icon:"ic-brand-xai",color:"var(--fg)"};
+  if(raw.includes("openrouter")) return {icon:"ic-brand-openrouter",color:"var(--mut)"};
+  if(/openai|chatgpt|codex|\bgpt\b|\bsol\b|\bluna\b|\bastra\b|\bterra\b|^o[134]\b/.test(raw)) return {icon:"ic-brand-openai",color:"var(--fg)"};
+  if(/opencode|zen|big-pickle|beam|tidepool/.test(raw)) return {icon:"ic-brand-opencode",color:"var(--fg)"};
+  return {icon:"ic-sparkles",color:"var(--pri)"};
+}
+
 function shortModel(raw){
   if(!raw) return "";
   return String(raw).replace(/^Auto\s*·\s*/i,"").replace(/^Claude\s+/i,"").replace(/^GPT-/i,"").trim();
@@ -1137,7 +1243,7 @@ function renderThreads(threads){
       btn.onclick=selectThread;
     }
     available.delete(id);
-    const title=thread.title||"Chat";
+    const title=cleanThreadTitle(thread.title,thread.turns)||"Chat";
     if(btn.firstChild.textContent!==title) btn.firstChild.textContent=title;
     if(btn.classList.toggle("active",id===tid)){
       if(!btn.hasAttribute("aria-current")) btn.setAttribute("aria-current","true");
@@ -1163,7 +1269,7 @@ function selectThread(e){
 
 // Compare only fields rendered by this client. Keep a reference to the latest
 // immutable response instead of retaining another serialized copy of each turn.
-const turnFields=["id","user","is_user","text","error","model","thinking","steps","tokens","status"];
+const turnFields=["id","user","is_user","text","error","model","provider","thinking","steps","tokens","status"];
 function sameTurnContent(a,b){
   if(a===b) return true;
   if(!a || !b || turnFields.some(k=>a[k]!==b[k])) return false;
@@ -1173,7 +1279,7 @@ function sameTurnContent(a,b){
   if(af.length!==bf.length) return false;
   for(let i=0;i<Math.min(af.length,6);i++){
     const x=af[i], y=bf[i];
-    if(x.name!==y.name||x.dir!==y.dir||x.path!==y.path||x.stat!==y.stat) return false;
+    if(x.name!==y.name||x.dir!==y.dir||x.path!==y.path||x.stat!==y.stat||x.added!==y.added||x.removed!==y.removed||(x.diff_lines?.length||0)!==(y.diff_lines?.length||0)) return false;
   }
   return true;
 }
@@ -1191,7 +1297,7 @@ function render(){
   announceChatChanges(cur);
 
   /* Header — 1:1 with Android/iOS */
-  updateText("host",(cur&&cur.title)||state.host||"Cockpit");
+  updateText("host",(cur&&cleanThreadTitle(cur.title,cur.turns))||state.host||"Cockpit");
   const subParts=[];
   if(cur&&cur.project) subParts.push(cur.project);
   else if(state.host) subParts.push(state.host);
@@ -1199,6 +1305,9 @@ function render(){
   if(cur&&cur.queued) subParts.push(cur.queued+tr(" en fila"," queued"));
   updateText("sub",subParts.join(" · "));
   $("sub").classList.toggle("hide", subParts.length===0);
+  const activeBrand=resolveBrand(cur&&cur.provider, state.active_model||(cur&&cur.model));
+  const hdrEq=$("headerEq");
+  if(hdrEq){ hdrEq.classList.toggle("hide", !busy); hdrEq.style.color=activeBrand.color; }
   const is4g=/4g|relay/i.test(state.host||"");
   const signal=$("transportSvg").firstElementChild, icon=is4g?"#ic-signal":"#ic-wifi";
   if(signal.getAttribute("href")!==icon) signal.setAttribute("href",icon);
@@ -1208,6 +1317,12 @@ function render(){
   /* Composer pill */
   const modelPill=(state.active_model||(cur&&cur.model))||"Auto";
   updateText("aiPillLabel",modelPill);
+  const pillSvg=$("aiPill").querySelector("svg:first-child");
+  if(pillSvg){
+    pillSvg.style.color=activeBrand.color;
+    const useEl=pillSvg.firstElementChild;
+    if(useEl && useEl.getAttribute("href")!=="#"+activeBrand.icon) useEl.setAttribute("href","#"+activeBrand.icon);
+  }
   if(state.pace){ updateText("aiPillPace",state.pace); $("aiPillPace").classList.remove("hide"); }
   else { $("aiPillPace").classList.add("hide"); }
   updateComposerButtons();
@@ -1287,17 +1402,25 @@ function render(){
       }
       if(isUser){
         const w=document.createElement("div"); w.className="u-wrap";
-        const b=document.createElement("div"); b.className="u-bubble"; b.textContent=m.text||"";
+        const b=document.createElement("div"); b.className="u-bubble"; b.textContent=stripRemotePrefix(m.text||"");
         w.setAttribute("role","group"); w.setAttribute("aria-label",tr("Tú","You"));
         w.appendChild(b); insertTurn(w);
       } else {
         const card=document.createElement("article"); card.className="a-turn";
         card.setAttribute("aria-label",tr("Respuesta del agente","Agent reply"));
+        const brand=resolveBrand(m.provider, m.model);
         if(m.model){
           const meta=document.createElement("div"); meta.className="a-meta";
-          meta.appendChild(makeSvg("ic-sparkles"));
-          const lbl=document.createElement("span"); lbl.textContent=shortModel(m.model);
-          meta.appendChild(lbl); card.appendChild(meta);
+          const bSvg=makeSvg(brand.icon);
+          bSvg.style.width="15px"; bSvg.style.height="15px"; bSvg.style.color=brand.color;
+          meta.appendChild(bSvg);
+          const lbl=document.createElement("span"); lbl.style.color="var(--fg)"; lbl.textContent=shortModel(m.model);
+          meta.appendChild(lbl);
+          if(running){
+            const orb=document.createElement("span"); orb.className="cockpit-orbital"; orb.style.color=brand.color; orb.setAttribute("aria-hidden","true");
+            meta.appendChild(orb);
+          }
+          card.appendChild(meta);
         }
         const detail=m.thinking || (Array.isArray(m.activity)?m.activity.join("\n"):"");
         if(m.steps>0 || detail){
@@ -1328,27 +1451,70 @@ function render(){
         }
         if(m.text){
           renderMarkdownBlocks(card, m.text);
+          if(running){
+            const liveStep=(m.status&&String(m.status).trim())||(Array.isArray(m.activity)&&m.activity.length?m.activity[m.activity.length-1]:"")||tr("Trabajando…","Working…");
+            const lp=document.createElement("div"); lp.className="live-pill";
+            const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=brand.color; rp.setAttribute("aria-hidden","true");
+            const lt=document.createElement("span"); lt.textContent=liveStep;
+            lp.append(rp,lt); card.appendChild(lp);
+          } else {
+            const act=document.createElement("div"); act.className="turn-actions";
+            const cp=document.createElement("button"); cp.type="button"; cp.className="turn-act-btn";
+            cp.append(makeSvg("ic-copy"), document.createTextNode(tr("Copiar","Copy")));
+            cp.onclick=()=>{
+              navigator.clipboard?.writeText(m.text).then(()=>showToast(tr("Copiado","Copied"))).catch(()=>{});
+            };
+            act.appendChild(cp); card.appendChild(act);
+          }
         } else if(!m.error){
-          const stText=(m.status&&String(m.status).trim())||((isLast&&cur&&cur.running)?tr("Pensando…","Thinking…"):"");
+          const stText=(m.status&&String(m.status).trim())||(running?tr("Pensando…","Thinking…"):"");
           if(stText){
-            const st=document.createElement("div"); st.className="a-meta";
-            st.style.opacity=(isLast&&cur&&cur.running)?"0.9":"0.65";
-            st.textContent=stText; card.appendChild(st);
+            const lp=document.createElement("div"); lp.className="live-pill";
+            const ind=document.createElement("span"); ind.className=running?"cockpit-orbital":"cockpit-ripple"; ind.style.color=brand.color; ind.setAttribute("aria-hidden","true");
+            const lt=document.createElement("span"); lt.style.color="var(--fg)"; lt.textContent=stText;
+            lp.append(ind,lt); card.appendChild(lp);
           }
         }
         if(Array.isArray(m.modified_files) && m.modified_files.length){
           const mb=document.createElement("div"); mb.className="mod-box";
+          const totAdd=m.modified_files.reduce((s,x)=>s+(Number(x.added)||0),0);
+          const totDel=m.modified_files.reduce((s,x)=>s+(Number(x.removed)||0),0);
           const mh=document.createElement("div"); mh.className="mod-hdr";
           mh.appendChild(makeSvg("ic-diff"));
           const mt=document.createElement("span"); mt.textContent=tr("Archivos modificados · ","Modified files · ")+m.modified_files.length;
-          mh.appendChild(mt); mb.appendChild(mh);
-          m.modified_files.slice(0,6).forEach(mf=>{
-            const row=document.createElement("div"); row.className="mod-row";
+          mh.appendChild(mt);
+          if(totAdd>0){ const sa=document.createElement("span"); sa.className="mod-stat-add"; sa.textContent="+"+totAdd; mh.appendChild(sa); }
+          if(totDel>0){ const sd=document.createElement("span"); sd.className="mod-stat-del"; sd.textContent="-"+totDel; mh.appendChild(sd); }
+          mb.appendChild(mh);
+          m.modified_files.slice(0,8).forEach(mf=>{
+            const wrap=document.createElement("div"); wrap.className="mod-item";
+            const dlines=Array.isArray(mf.diff_lines)?mf.diff_lines.filter(Boolean):[];
+            const row=document.createElement(dlines.length?"button":"div");
+            if(dlines.length) row.type="button";
+            row.className="mod-row"+(dlines.length?" expandable":"");
             const nm=document.createElement("span"); nm.className="mod-name"; nm.textContent=mf.name||mf.path||"";
             const pt=document.createElement("span"); pt.className="mod-path"; pt.textContent=mf.dir||mf.path||"";
             row.append(nm,pt);
-            if(mf.stat){ const st=document.createElement("span"); st.className="mod-stat"; st.textContent=mf.stat; row.appendChild(st); }
-            mb.appendChild(row);
+            const addN=Number(mf.added)||0, delN=Number(mf.removed)||0;
+            if(addN>0){ const sa=document.createElement("span"); sa.className="mod-stat-add"; sa.textContent="+"+addN; row.appendChild(sa); }
+            if(delN>0){ const sd=document.createElement("span"); sd.className="mod-stat-del"; sd.textContent="-"+delN; row.appendChild(sd); }
+            else if(addN===0 && mf.stat){ const st=document.createElement("span"); st.className="mod-stat"; st.textContent=mf.stat; row.appendChild(st); }
+            wrap.appendChild(row);
+            if(dlines.length){
+              const pre=document.createElement("div"); pre.className="mod-diff-preview hide";
+              dlines.slice(0,6).forEach(line=>{
+                const dl=document.createElement("div");
+                dl.className="dl "+(line.startsWith("+")?"add":line.startsWith("-")?"del":"");
+                dl.textContent=line; pre.appendChild(dl);
+              });
+              row.setAttribute("aria-expanded","false");
+              row.onclick=()=>{
+                const open=pre.classList.toggle("hide")===false;
+                row.setAttribute("aria-expanded",String(open));
+              };
+              wrap.appendChild(pre);
+            }
+            mb.appendChild(wrap);
           });
           card.appendChild(mb);
         }

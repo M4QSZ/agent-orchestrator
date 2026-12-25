@@ -426,6 +426,7 @@ pub(super) fn remote_tool_allowed(name: &str) -> bool {
     matches!(
         name,
         "cockpit_app_status"
+            | "cockpit_tasks"
             | "fs_tree"
             | "fs_search"
             | "fs_fast_context"

@@ -8,14 +8,122 @@
 
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { buildSite, output } from "./build-site.mjs";
+import {
+  summarizeStallsJsonl,
+  summarizeTelemetryJsonl,
+  summarizeUsageJsonl,
+} from "../web/performance_logic.mjs";
 
 buildSite();
 const REAL_WEB_DIR = fs.realpathSync(output);
 const OBSERVATORY_HTML = path.join(REAL_WEB_DIR, "observatory.html");
+const PERFORMANCE_HTML = path.join(REAL_WEB_DIR, "performance.html");
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "127.0.0.1";
+
+function cockpitDataDir() {
+  if (process.platform === "win32") {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "agent-orchestrator");
+  }
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "agent-orchestrator");
+  }
+  return path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "agent-orchestrator");
+}
+
+function readTailText(filePath, maxBytes = 12 * 1024 * 1024) {
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size === 0) return { text: "", bytes: 0 };
+    if (st.size <= maxBytes) {
+      return { text: fs.readFileSync(filePath, "utf8"), bytes: st.size };
+    }
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(maxBytes);
+      fs.readSync(fd, buf, 0, maxBytes, st.size - maxBytes);
+      const raw = buf.toString("utf8");
+      const firstNl = raw.indexOf("\n");
+      return { text: firstNl >= 0 ? raw.slice(firstNl + 1) : raw, bytes: st.size };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return { text: "", bytes: 0 };
+  }
+}
+
+function dirFootprint(dirPath, maxDepth = 2) {
+  let bytes = 0;
+  let files = 0;
+  function walk(cur, depth) {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(cur, ent.name);
+      if (ent.isFile()) {
+        files += 1;
+        try {
+          bytes += fs.statSync(full).size;
+        } catch {
+          // Ignore transient files.
+        }
+      } else if (ent.isDirectory()) {
+        walk(full, depth + 1);
+      }
+    }
+  }
+  walk(dirPath, 0);
+  return { bytes, files };
+}
+
+function collectLocalMetrics() {
+  const dir = cockpitDataDir();
+  if (!fs.existsSync(dir)) return { ok: false, error: "Cockpit data directory not found" };
+
+  let resources = null;
+  try {
+    const resRaw = fs.readFileSync(path.join(dir, "resources.json"), "utf8");
+    resources = JSON.parse(resRaw);
+  } catch {
+    // Optional file.
+  }
+
+  const usageFile = readTailText(path.join(dir, "usage_events.jsonl"));
+  const telemetryFile = readTailText(path.join(dir, "telemetry.jsonl"));
+  const stallsFile = readTailText(path.join(dir, "ui_stalls.jsonl"));
+
+  const disk = {};
+  for (const name of ["workspace.db", "workspace.db-wal", "usage_events.jsonl", "telemetry.jsonl", "ui_stalls.jsonl"]) {
+    try {
+      const st = fs.statSync(path.join(dir, name));
+      if (st.isFile()) disk[name] = { bytes: st.size };
+    } catch {
+      // Optional file.
+    }
+  }
+  disk["updates/"] = dirFootprint(path.join(dir, "updates"));
+  disk["bg_delegates/"] = dirFootprint(path.join(dir, "bg_delegates"));
+
+  return {
+    ok: true,
+    generatedAt: Date.now(),
+    dataDir: path.basename(dir),
+    resources,
+    usage: usageFile.text ? summarizeUsageJsonl(usageFile.text) : null,
+    telemetry: telemetryFile.text ? summarizeTelemetryJsonl(telemetryFile.text) : null,
+    stalls: stallsFile.text ? summarizeStallsJsonl(stallsFile.text) : { total: 0, last24h: 0, maxStallMs: 0, recent: [] },
+    disk,
+  };
+}
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -125,9 +233,26 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (urlPath === "/api/local-metrics") {
+    const payload = collectLocalMetrics();
+    res.writeHead(payload.ok ? 200 : 404, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(payload));
+    return;
+  }
+
   if (urlPath === "/observatory" || urlPath === "/observatory/") {
     if (fs.existsSync(OBSERVATORY_HTML)) {
       serveFile(req, res, OBSERVATORY_HTML);
+      return;
+    }
+  }
+
+  if (urlPath === "/performance" || urlPath === "/performance/") {
+    if (fs.existsSync(PERFORMANCE_HTML)) {
+      serveFile(req, res, PERFORMANCE_HTML);
       return;
     }
   }

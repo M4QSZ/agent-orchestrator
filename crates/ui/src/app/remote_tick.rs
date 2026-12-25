@@ -611,6 +611,15 @@ impl AgentCockpitApp {
                         total: usize,
                         steps: Vec<TaskStepSnap>,
                     }
+                    struct ModFileSnap {
+                        name: String,
+                        path: String,
+                        dir: String,
+                        summary: Option<String>,
+                        added: usize,
+                        removed: usize,
+                        diff_lines: Vec<String>,
+                    }
                     struct TurnSnap {
                         id: usize,
                         user: bool,
@@ -629,7 +638,7 @@ impl AgentCockpitApp {
                         attachments: Vec<String>,
                         attachment_files: Vec<AttachmentFileSnap>,
                         analyzed_files: Vec<(String, String)>,
-                        modified_files: Vec<(String, String, Option<String>)>,
+                        modified_files: Vec<ModFileSnap>,
                         task_plan: Option<TaskPlanSnap>,
                         subagents: Vec<(String, String, String)>,
                     }
@@ -721,20 +730,50 @@ impl AgentCockpitApp {
                                         .iter()
                                         .take(16)
                                         .map(|mf| {
+                                            let mut added = 0usize;
+                                            let mut removed = 0usize;
+                                            let mut diff_lines: Vec<String> = Vec::new();
                                             let summary = mf
                                                 .snippet
                                                 .as_deref()
                                                 .map(str::trim)
                                                 .filter(|s| !s.is_empty())
                                                 .map(|s| {
+                                                    for l in s.lines() {
+                                                        let is_add = l.starts_with('+') && !l.starts_with("+++");
+                                                        let is_del = l.starts_with('-') && !l.starts_with("---");
+                                                        if is_add {
+                                                            added += 1;
+                                                            if diff_lines.len() < 6 {
+                                                                diff_lines.push(clip_chars(l, 110));
+                                                            }
+                                                        } else if is_del {
+                                                            removed += 1;
+                                                            if diff_lines.len() < 6 {
+                                                                diff_lines.push(clip_chars(l, 110));
+                                                            }
+                                                        }
+                                                    }
                                                     let first = s
                                                         .lines()
                                                         .map(str::trim)
-                                                        .find(|l| !l.is_empty())
+                                                        .find(|l| !l.is_empty() && !l.starts_with("@@") && !l.starts_with("+++") && !l.starts_with("---"))
                                                         .unwrap_or(s);
                                                     clip_chars(first, 150)
                                                 });
-                                            (short_file_label(&mf.path), mf.path.clone(), summary)
+                                            let parent_dir = std::path::Path::new(&mf.path)
+                                                .parent()
+                                                .map(|p| compact_display_dir(&p.to_string_lossy()))
+                                                .unwrap_or_default();
+                                            ModFileSnap {
+                                                name: short_file_label(&mf.path),
+                                                path: mf.path.clone(),
+                                                dir: parent_dir,
+                                                summary,
+                                                added,
+                                                removed,
+                                                diff_lines,
+                                            }
                                         })
                                         .collect();
                                     let analyzed_files = turn
@@ -1041,13 +1080,32 @@ impl AgentCockpitApp {
                                             let mods: Vec<_> = turn
                                                 .modified_files
                                                 .into_iter()
-                                                .map(|(name, path, summary)| {
+                                                .map(|mf| {
                                                     let mut obj = serde_json::json!({
-                                                        "name": name,
-                                                        "path": path,
+                                                        "name": mf.name,
+                                                        "path": mf.path,
                                                     });
-                                                    if let Some(s) = summary {
+                                                    if !mf.dir.is_empty() {
+                                                        obj["dir"] = serde_json::json!(mf.dir);
+                                                    }
+                                                    if let Some(s) = mf.summary {
                                                         obj["summary"] = serde_json::json!(s);
+                                                    }
+                                                    if mf.added > 0 || mf.removed > 0 {
+                                                        obj["added"] = serde_json::json!(mf.added);
+                                                        obj["removed"] = serde_json::json!(mf.removed);
+                                                        let stat = match (mf.added > 0, mf.removed > 0) {
+                                                            (true, true) => format!("+{} -{}", mf.added, mf.removed),
+                                                            (true, false) => format!("+{}", mf.added),
+                                                            (false, true) => format!("-{}", mf.removed),
+                                                            (false, false) => String::new(),
+                                                        };
+                                                        if !stat.is_empty() {
+                                                            obj["stat"] = serde_json::json!(stat);
+                                                        }
+                                                    }
+                                                    if !mf.diff_lines.is_empty() {
+                                                        obj["diff_lines"] = serde_json::json!(mf.diff_lines);
                                                     }
                                                     obj
                                                 })

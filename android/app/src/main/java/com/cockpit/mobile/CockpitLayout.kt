@@ -60,9 +60,17 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         addView(statusLine, LinearLayout.LayoutParams(-2, -2))
     }
     companion = ChatCompanion(this)
-    titleCol.addView(companion, LinearLayout.LayoutParams(dp(48), dp(48)))
-    titleCol.addView(hostTitle, LinearLayout.LayoutParams(-1, -2))
-    titleCol.addView(headerStatusRow, LinearLayout.LayoutParams(-1, -2))
+    val titleStack = column().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        addView(hostTitle, LinearLayout.LayoutParams(-2, -2))
+        addView(headerStatusRow, LinearLayout.LayoutParams(-2, -2))
+    }
+    val titleRow = row().apply {
+        gravity = Gravity.CENTER
+        addView(companion, LinearLayout.LayoutParams(dp(26), dp(26)).apply { rightMargin = dp(7) })
+        addView(titleStack, LinearLayout.LayoutParams(-2, -2))
+    }
+    titleCol.addView(titleRow, LinearLayout.LayoutParams(-1, -2))
     topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
 
     headerDiffBtn = row().apply {

@@ -63,7 +63,7 @@ test("both home pages link to their own guides and all local navigation targets 
   for (const [path, html] of pages) {
     for (const [, href] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g)) {
       const url = new URL(href, origin);
-      if (url.pathname === "/observatory") continue;
+      if (url.pathname === "/observatory" || url.pathname === "/performance") continue;
       const dest = pages.get(url.pathname);
       assert.ok(dest, path + " links to " + href);
       if (url.hash) assert.ok(dest.includes(`id="${url.hash.slice(1)}"`), href);
