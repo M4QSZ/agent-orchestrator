@@ -11,7 +11,7 @@ use orchestrator_runtime::colab_runner::{
     ColabGpu, ColabLlmSize, Glm53Tier,
 };
 
-fn colab_brand_icon(size: f32, is_dark: bool) -> gpui::AnyElement {
+pub(super) fn colab_brand_icon(size: f32, is_dark: bool) -> gpui::AnyElement {
     render_bridge_icon(bridge_visual_meta("colab"), size, is_dark)
 }
 
@@ -336,6 +336,13 @@ impl AgentCockpitApp {
     /// Intérprete del comando de chat `/colab ...`.
     pub(in crate::app) fn execute_colab_slash(&mut self, args: &str, cx: &mut Context<Self>) {
         let trimmed = args.trim();
+        if trimmed.is_empty() {
+            self.modal_standalone = true;
+            self.active_modal = Some(ActiveModal::Colab);
+            self.refresh_colab_status_async(cx);
+            cx.notify();
+            return;
+        }
         let Some(parts) = colab_words(trimmed) else {
             self.command_result(crate::i18n::t("Close the quote in the file path.", "Cierra las comillas de la ruta.").into(), cx);
             return;
@@ -594,8 +601,8 @@ impl AgentCockpitApp {
                 .hover(move |s| s.bg(row_hover))
                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.usage_tab = UsageModalTab::Quotas;
-                    this.active_modal = Some(ActiveModal::Usage);
+                    this.modal_standalone = true;
+                    this.active_modal = Some(ActiveModal::Colab);
                     this.refresh_colab_status_async(cx);
                     cx.notify();
                 }))

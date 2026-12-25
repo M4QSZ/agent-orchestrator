@@ -14,14 +14,19 @@ import org.json.JSONObject
 internal fun JSONObject.assistantName() =
     optString("assistant").takeIf { it.isNotBlank() && it != "null" }
 
+private val petBitmapCache = object : android.util.LruCache<String, Bitmap>(16) {}
+
 // Paired devices supply thumbnails. Check the dimensions before allocating bitmaps.
 internal fun JSONObject.petBitmap(key: String): Bitmap? = runCatching {
     val raw = optString(key).takeIf { it.length in 16..220_000 } ?: return null
+    val cacheKey = "${raw.length}:${raw.hashCode()}:${raw.take(24)}"
+    val cached = petBitmapCache.get(cacheKey)
+    if (cached != null && !cached.isRecycled) return cached
     val bytes = Base64.decode(raw, Base64.DEFAULT)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth !in 1..1024 || bounds.outHeight !in 1..512) return null
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { petBitmapCache.put(cacheKey, it) }
 }.getOrNull()
 
 /** A tap starts the walk. The overlay never consumes chat gestures. */

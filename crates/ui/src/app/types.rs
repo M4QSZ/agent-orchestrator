@@ -10,7 +10,9 @@ pub(in crate::app) enum ActiveModal {
     #[allow(dead_code)]
     Changes,
     Accounts,
+    Quotas,
     Usage,
+    Colab,
     Benchmarks,
     ImportHistory,
     BugReport,
@@ -72,23 +74,174 @@ pub(in crate::app) enum PairCheck {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::app) enum UsageModalTab {
-    /// Tab 1: Live quotas (left) + Session breakdown by model (right).
+    /// Tab 1: Session breakdown by model.
     #[default]
     Quotas,
     /// Tab 2: Global multi-device savings + period trends & efficiency.
     Savings,
-    /// Tab 3: Value ranking, real benchmarks & 1-click Blind A/B comparison.
-    Performance,
 }
 
 impl UsageModalTab {
-    pub(in crate::app) const ALL: [Self; 3] = [Self::Quotas, Self::Savings, Self::Performance];
+    pub(in crate::app) const ALL: [Self; 2] = [Self::Quotas, Self::Savings];
 
     pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
         match self {
-            Self::Quotas => crate::i18n::tr(lang, "Quotas & Session", "Cuotas y Sesión"),
+            Self::Quotas => crate::i18n::tr(lang, "Session", "Sesión"),
             Self::Savings => crate::i18n::tr(lang, "Savings & Trends", "Ahorro y Tendencias"),
-            Self::Performance => crate::i18n::tr(lang, "Benchmarks & A/B", "Benchmarks y A/B"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum BridgesCategoryFilter {
+    #[default]
+    All,
+    Code3d,
+    OfficeWeb,
+    Custom,
+}
+
+impl BridgesCategoryFilter {
+    pub(in crate::app) const ALL: [Self; 4] = [Self::All, Self::Code3d, Self::OfficeWeb, Self::Custom];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::All => crate::i18n::tr(lang, "All", "Todos"),
+            Self::Code3d => crate::i18n::tr(lang, "Code & 3D", "Código y 3D"),
+            Self::OfficeWeb => crate::i18n::tr(lang, "Office & Web", "Ofimática y Web"),
+            Self::Custom => crate::i18n::tr(lang, "Custom", "Personalizados"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum ModelsModalTab {
+    #[default]
+    Discovered,
+    MyModels,
+}
+
+impl ModelsModalTab {
+    pub(in crate::app) const ALL: [Self; 2] = [Self::Discovered, Self::MyModels];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::Discovered => crate::i18n::tr(lang, "Discovered catalog", "Catálogo descubierto"),
+            Self::MyModels => crate::i18n::tr(lang, "My models", "Mis modelos"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum DiveInModalTab {
+    #[default]
+    CursorVoice,
+    BrowserDom,
+    SecurityPermissions,
+}
+
+impl DiveInModalTab {
+    pub(in crate::app) const ALL: [Self; 3] = [
+        Self::CursorVoice,
+        Self::BrowserDom,
+        Self::SecurityPermissions,
+    ];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::CursorVoice => crate::i18n::tr(lang, "Cursor & Voice", "Cursor y Voz"),
+            Self::BrowserDom => crate::i18n::tr(lang, "Browser DOM", "Navegador DOM"),
+            Self::SecurityPermissions => {
+                crate::i18n::tr(lang, "Security & Permissions", "Seguridad y Permisos")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum ProjectsModalTab {
+    #[default]
+    GeneralModel,
+    RulesInstructions,
+    McpVerification,
+}
+
+impl ProjectsModalTab {
+    pub(in crate::app) const ALL: [Self; 3] = [
+        Self::GeneralModel,
+        Self::RulesInstructions,
+        Self::McpVerification,
+    ];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::GeneralModel => crate::i18n::tr(lang, "General & Model", "General y Modelo"),
+            Self::RulesInstructions => {
+                crate::i18n::tr(lang, "Rules & Instructions", "Reglas e Instrucciones")
+            }
+            Self::McpVerification => {
+                crate::i18n::tr(lang, "MCP & Verification", "MCP y Verificación")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum BenchmarksModalTab {
+    #[default]
+    RankingRouter,
+    Subagents,
+    LiveAndAb,
+}
+
+impl BenchmarksModalTab {
+    pub(in crate::app) const ALL: [Self; 3] = [
+        Self::RankingRouter,
+        Self::Subagents,
+        Self::LiveAndAb,
+    ];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::RankingRouter => crate::i18n::tr(lang, "Ranking & Router", "Ranking y Router"),
+            Self::Subagents => crate::i18n::tr(lang, "Subagents by task", "Subagentes por tarea"),
+            Self::LiveAndAb => crate::i18n::tr(lang, "Live & A/B", "Pruebas en vivo y A/B"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum BugsModalTab {
+    #[default]
+    Incidents,
+    Diagnostics,
+}
+
+impl BugsModalTab {
+    pub(in crate::app) const ALL: [Self; 2] = [Self::Incidents, Self::Diagnostics];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::Incidents => crate::i18n::tr(lang, "Incidents", "Incidentes"),
+            Self::Diagnostics => crate::i18n::tr(lang, "Diagnostics", "Diagnóstico"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum SpacesModalTab {
+    #[default]
+    Modes,
+    Edit,
+}
+
+impl SpacesModalTab {
+    pub(in crate::app) const ALL: [Self; 2] = [Self::Modes, Self::Edit];
+
+    pub(in crate::app) const fn label(self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self {
+            Self::Modes => crate::i18n::tr(lang, "Modes & Spaces", "Modos y Espacios"),
+            Self::Edit => crate::i18n::tr(lang, "Edit space", "Editar espacio"),
         }
     }
 }

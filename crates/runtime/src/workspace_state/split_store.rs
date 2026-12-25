@@ -64,7 +64,7 @@ pub(super) fn save_split_precompacted(
     turn_hashes: &[u64],
     durable: bool,
     thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
-    persistent_db: Option<&mut PersistentWorkspaceDb>,
+    mut persistent_db: Option<&mut PersistentWorkspaceDb>,
     mut index_cache: Option<&mut IndexBackupCache>,
     edited: Option<&str>,
 ) -> Result<(), String> {
@@ -74,22 +74,23 @@ pub(super) fn save_split_precompacted(
     {
         return Err("Invalid history edit target".into());
     }
-    // Persistencia incremental rápida en SQLite WAL (`workspace.db`).
-    // En snapshots no durables (streaming cada 12s) evita reescribir JSON si ya existe índice.
-    let sqlite_ok = match persistent_db {
-        Some(db) => db
-            .save_precompacted(base_dir, state, turn_hashes, edited)
+    // En snapshots no durables (streaming cada 12s), escribir únicamente en SQLite WAL si ya existe índice.
+    if !durable && edited.is_none() && base_dir.join("workspace_index.json").is_file() {
+        let sqlite_ok = match persistent_db.as_deref_mut() {
+            Some(db) => db
+                .save_precompacted(base_dir, state, turn_hashes, edited)
+                .is_ok(),
+            None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
+                base_dir,
+                state,
+                turn_hashes,
+                edited,
+            )
             .is_ok(),
-        None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
-            base_dir,
-            state,
-            turn_hashes,
-            edited,
-        )
-        .is_ok(),
-    };
-    if sqlite_ok && !durable && edited.is_none() && base_dir.join("workspace_index.json").is_file() {
-        return Ok(());
+        };
+        if sqlite_ok {
+            return Ok(());
+        }
     }
 
     let sdir = sessions_dir_in(base_dir);
@@ -211,6 +212,17 @@ pub(super) fn save_split_precompacted(
             }
         }
     }
+    // Persistir en SQLite WAL DESPUÉS de `workspace_index.json` para que `max(db_mtime, wal_mtime) >= idx_mtime`
+    // habilite la carga rápida Level-0 en el arranque real sin enmascarar corrupciones posteriores en disco.
+    let _ = match persistent_db {
+        Some(db) => db.save_precompacted(base_dir, state, turn_hashes, edited),
+        None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
+            base_dir,
+            state,
+            turn_hashes,
+            edited,
+        ),
+    };
     Ok(())
 }
 
@@ -223,16 +235,61 @@ pub(super) fn save_split_precompacted(
 pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
     let index_path = base_dir.join("workspace_index.json");
     let db_path = super::sqlite_store::workspace_db_path_in(base_dir);
-    // Nivel 0 (SQLite WAL): si `workspace.db` existe y es al menos tan reciente como
-    // `workspace_index.json` (o no existe el índice JSON), cargar directamente desde SQLite WAL.
+    // Nivel 0 (SQLite WAL): si `workspace.db` (o su `-wal`) existe y es al menos tan reciente
+    // como `workspace_index.json` (y no hay corrupción NTFS ni staging `.jsonl.restore`),
+    // cargar directamente desde SQLite WAL.
     if db_path.is_file() {
         let db_newer_or_sole = if index_path.is_file() {
+            let index_looks_valid = std::fs::File::open(&index_path)
+                .ok()
+                .and_then(|mut f| {
+                    use std::io::Read as _;
+                    let mut b = [0u8; 1];
+                    f.read_exact(&mut b).ok().map(|_| b[0] == b'{')
+                })
+                .unwrap_or(false);
             let db_mtime = std::fs::metadata(&db_path).and_then(|m| m.modified()).ok();
+            let wal_path = base_dir.join(format!("{}-wal", super::sqlite_store::WORKSPACE_DB_FILE));
+            let wal_mtime = std::fs::metadata(&wal_path).and_then(|m| m.modified()).ok();
+            let effective_db_mtime = match (db_mtime, wal_mtime) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
             let idx_mtime = std::fs::metadata(&index_path).and_then(|m| m.modified()).ok();
-            match (db_mtime, idx_mtime) {
-                (Some(d), Some(i)) => d >= i,
-                _ => false,
-            }
+            let sessions_ok = effective_db_mtime.is_some_and(|db_t| {
+                let sdir = sessions_dir_in(base_dir);
+                let Ok(rd) = std::fs::read_dir(&sdir) else {
+                    return true;
+                };
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.ends_with(".jsonl.restore") {
+                        return false;
+                    }
+                    if name.ends_with(".jsonl")
+                        && entry
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .is_some_and(|st| st > db_t)
+                    {
+                        return false;
+                    }
+                }
+                true
+            });
+            index_looks_valid
+                && sessions_ok
+                && match (effective_db_mtime, idx_mtime) {
+                    (Some(d), Some(i)) => d >= i,
+                    _ => false,
+                }
         } else {
             true
         };

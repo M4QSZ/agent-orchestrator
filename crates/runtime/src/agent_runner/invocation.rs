@@ -242,19 +242,22 @@ pub(super) fn build_headless_invocation_with_gate(
 
 fn request_mentions_suite(request: &str) -> bool {
     let low = request.to_ascii_lowercase();
-    [
-        "suite",
-        "release",
-        "version",
-        "versión",
-        "actualiz",
-        "update",
+    if [
+        "cockpit suite",
         "agenda-equipo",
         "agent-orchestrator",
         "cockpit_suite_releases",
     ]
     .iter()
     .any(|k| low.contains(k))
+    {
+        return true;
+    }
+    let mentions_cockpit = low.contains("cockpit") || low.contains("suite");
+    mentions_cockpit
+        && ["release", "version", "versión", "actualiz", "update"]
+            .iter()
+            .any(|k| low.contains(k))
 }
 
 fn host_state_tier(res: &crate::resource_guard::Resources, fresh_sample: bool) -> &'static str {
@@ -413,7 +416,10 @@ fn prepare_expanded_prompt(
                 );
             }
         }
-        if spec.pc_control && spec.env.iter().any(|(k, v)| k == "COCKPIT_BROWSER_READER" && v == "1") {
+        if is_fresh
+            && spec.pc_control
+            && spec.env.iter().any(|(k, v)| k == "COCKPIT_BROWSER_READER" && v == "1")
+        {
             append_once(
                 &mut expanded_prompt,
                 "[Browser]",
@@ -470,12 +476,22 @@ fn prepare_expanded_prompt(
         }
     }
 
-    if is_fresh
-        && !is_subagent
-        && let Some(hint) = crate::bridges::token_saving_bridge_hint(bridge_state, spec.pc_control)
-    {
-        expanded_prompt.push_str("\n\n");
-        expanded_prompt.push_str(&hint);
+    if is_fresh && !is_subagent {
+        let filtered_bridge_state: crate::bridges::State = if has_bridge_filter {
+            bridge_state
+                .iter()
+                .filter(|(id, _)| bridge_allows(id))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        } else {
+            bridge_state.clone()
+        };
+        if let Some(hint) =
+            crate::bridges::token_saving_bridge_hint(&filtered_bridge_state, spec.pc_control)
+        {
+            expanded_prompt.push_str("\n\n");
+            expanded_prompt.push_str(&hint);
+        }
     }
     if is_fresh
         && !is_subagent
@@ -532,7 +548,7 @@ fn prepare_expanded_prompt(
     if is_fresh
         && bridge_allows("cockpit")
         && let Some(mm_hint) =
-            crate::evolve_lab::math_music_context_hint(&spec.working_dir, &spec.prompt)
+            crate::evolve_lab::math_music_context_hint(&spec.working_dir, request)
     {
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&mm_hint);
@@ -569,7 +585,7 @@ fn prepare_expanded_prompt(
                 expanded_prompt.push_str(&guard_hint);
             }
         }
-        let scoped_rules = crate::skills::collect_scoped_rules(&spec.working_dir, &spec.prompt, &[]);
+        let scoped_rules = crate::skills::collect_scoped_rules(&spec.working_dir, request, &[]);
         if !scoped_rules.is_empty() {
             expanded_prompt.push_str("\n\n");
             expanded_prompt.push_str(&scoped_rules);
@@ -736,15 +752,17 @@ fn prepare_expanded_prompt(
                 expanded_prompt.push_str("\n\n");
                 expanded_prompt.push_str(crate::router::coordinator_context());
             }
-            let (is_multi, workstreams) = crate::router::detect_multi_task_signals(request);
-            if is_multi {
-                append_once(
-                    &mut expanded_prompt,
-                    "[Parallel Plan]",
-                    &format!(
-                        "\n[Parallel Plan] Detected ~{workstreams} independent tasks: split into disjoint file scopes and dispatch up to {workstreams} parallel `cockpit_delegate_agent(background:true)` workers simultaneously, then poll with `cockpit_tasks(action:'delegate_status', ids:[...], wait_secs:30)`."
-                    ),
-                );
+            if is_fresh {
+                let (is_multi, workstreams) = crate::router::detect_multi_task_signals(request);
+                if is_multi {
+                    append_once(
+                        &mut expanded_prompt,
+                        "[Parallel Plan]",
+                        &format!(
+                            "\n[Parallel Plan] Detected ~{workstreams} independent tasks: split into disjoint file scopes and dispatch up to {workstreams} parallel `cockpit_delegate_agent(background:true)` workers simultaneously, then poll with `cockpit_tasks(action:'delegate_status', ids:[...], wait_secs:30)`."
+                        ),
+                    );
+                }
             }
         }
     }

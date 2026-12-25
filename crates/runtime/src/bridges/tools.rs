@@ -763,6 +763,7 @@ pub fn is_roblox_studio_running() -> bool {
     use std::time::{Duration, Instant};
 
     static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+    static SYS: OnceLock<Mutex<sysinfo::System>> = OnceLock::new();
     const TTL: Duration = Duration::from_secs(8);
     let cell = CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cell.lock()
@@ -771,12 +772,20 @@ pub fn is_roblox_studio_running() -> bool {
     {
         return val;
     }
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let running = sys.processes().values().any(|proc_| {
-        let name = proc_.name().to_string_lossy().to_ascii_lowercase();
-        name.starts_with("robloxstudiobeta") || name == "robloxstudio"
-    });
+    let running = if let Ok(mut sys) = SYS.get_or_init(|| Mutex::new(sysinfo::System::new())).lock()
+    {
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        sys.processes().values().any(|proc_| {
+            let name = proc_.name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("robloxstudiobeta") || name == "robloxstudio"
+        })
+    } else {
+        false
+    };
     if let Ok(mut guard) = cell.lock() {
         *guard = Some((Instant::now(), running));
     }

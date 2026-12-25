@@ -47,6 +47,8 @@ final class CockpitStore: ObservableObject {
                 stateEtag = nil
                 helloDoneForNodeUrl = nil
                 lastPendingCheckAt = .distantPast
+                lastKnownPendingCount = nil
+                consecutiveNotModified = 0
                 consecutivePollFailures = 0
             }
             bindDraft()
@@ -99,10 +101,12 @@ final class CockpitStore: ObservableObject {
     }
 
     private static let draftsKey = "unsent_chat_drafts_v1"
-    @Published private(set) var drafts: [Draft] = []
+    private(set) var drafts: [Draft] = []
     private var restoringDraft = false
     private var draftWrite: Task<Void, Never>?
     private var consecutivePollFailures = 0
+    private var consecutiveNotModified = 0
+    private var lastKnownPendingCount: Int?
     @Published var composerText = "" {
         didSet {
             guard !restoringDraft, oldValue != composerText, let owner = draftOwner else { return }
@@ -138,7 +142,7 @@ final class CockpitStore: ObservableObject {
         draftWrite?.cancel()
         if immediate { flushDrafts(); return }
         draftWrite = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
             self?.flushDrafts()
         }
     }
@@ -172,6 +176,7 @@ final class CockpitStore: ObservableObject {
         guard let submitted, drafts.contains(where: { $0.id == submitted.id && $0.text == submitted.text }) else { return }
         if draftOwner?.id == submitted.id && composerText == submitted.text { composerText = "" }
         else {
+            objectWillChange.send()
             drafts.removeAll { $0.id == submitted.id }
             flushDrafts()
         }
@@ -552,15 +557,25 @@ final class CockpitStore: ObservableObject {
         #endif
         pollingTask = Task { [weak self] in
             while !Task.isCancelled, let self {
-                await self.refreshNow()
+                if !self.localAiMode {
+                    await self.refreshNow()
+                }
                 let hasRunning = self.snapshot.threads.contains(where: { $0.running })
                 let delayNs: UInt64
-                if self.consecutivePollFailures > 0 {
+                if self.localAiMode {
+                    delayNs = 10_000_000_000
+                } else if self.consecutivePollFailures > 0 {
                     let shift = min(self.consecutivePollFailures - 1, 3)
                     let secs = min(UInt64(5) << shift, 30)
                     delayNs = secs * 1_000_000_000
+                } else if hasRunning {
+                    delayNs = 1_800_000_000
+                } else if self.consecutiveNotModified >= 12 {
+                    delayNs = 12_000_000_000
+                } else if self.consecutiveNotModified >= 6 {
+                    delayNs = 8_000_000_000
                 } else {
-                    delayNs = hasRunning ? 1_800_000_000 : 5_000_000_000
+                    delayNs = 5_000_000_000
                 }
                 try? await Task.sleep(nanoseconds: delayNs)
             }
@@ -702,7 +717,7 @@ final class CockpitStore: ObservableObject {
     }
 
     func refreshNow() async {
-        guard !Task.isCancelled, let target = node, !isRefreshing else { return }
+        guard !Task.isCancelled, !localAiMode, let target = node, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         do {
@@ -723,14 +738,21 @@ final class CockpitStore: ObservableObject {
             guard !Task.isCancelled, node == target else { return }
 
             var pendingReqs: Int? = nil
-            if !stateRes.notModified {
+            if stateRes.notModified {
+                consecutiveNotModified = min(consecutiveNotModified + 1, 30)
+                pendingReqs = lastKnownPendingCount
+            } else {
+                consecutiveNotModified = 0
                 stateEtag = stateRes.etag
                 let rawState = stateRes.json
                 if let trusted = rawState["trusted"] as? Bool {
                     isTrustedDevice = trusted
                     helloDoneForNodeUrl = target.url
                 }
-                pendingReqs = rawState["pending_device_requests"] as? Int
+                if let count = rawState["pending_device_requests"] as? Int {
+                    pendingReqs = count
+                    lastKnownPendingCount = count
+                }
                 let parsed = await Task.detached(priority: .userInitiated) {
                     SnapshotParser.parse(rawState)
                 }.value
@@ -1042,6 +1064,10 @@ final class CockpitStore: ObservableObject {
         localAiMode = false
         statusBanner = nil
         showDrawer = false
+        if node != nil {
+            consecutiveNotModified = 0
+            Task { [weak self] in await self?.refreshNow() }
+        }
     }
 
     func startNewLocalChat() {

@@ -351,12 +351,14 @@ pub fn start() {
                     last_blocked = Some(blocked_now);
                 }
                 last_active = active_now;
-                // Adaptive idle backoff: 3s while heavy/active work runs, 8s when idle to cut
-                // background CPU wakeups & battery draw on Windows/macOS/Linux laptops.
+                // Adaptive idle backoff: 3s while heavy/active work runs, 10s normal, 25s deep idle
+                // to cut background CPU wakeups & battery draw on Windows/macOS/Linux laptops.
                 let sleep_secs = if active_now || blocked_now || cpu_pct >= 55.0 {
                     3
+                } else if cpu_pct >= 25.0 {
+                    10
                 } else {
-                    8
+                    25
                 };
                 std::thread::sleep(Duration::from_secs(sleep_secs));
             }
@@ -367,12 +369,19 @@ pub fn start() {
             std::thread::spawn(|| {
                 let mut wakeup_seq = super::queue::queue_wakeup_seq();
                 loop {
-                    let busy = if super::queue::parallel_chats() {
+                    let parallel_on = super::queue::parallel_chats();
+                    let busy = if parallel_on {
                         run_next().unwrap_or(false)
                     } else {
                         false
                     };
-                    let wait_dur = Duration::from_millis(if busy { 500 } else { 2500 });
+                    let wait_dur = if !parallel_on {
+                        Duration::from_secs(30)
+                    } else if busy {
+                        Duration::from_millis(500)
+                    } else {
+                        Duration::from_secs(5)
+                    };
                     let (next_seq, _) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
                     wakeup_seq = next_seq;
                 }
@@ -392,8 +401,12 @@ pub fn start() {
                     had_pending = run_next().unwrap_or(false);
                 }
                 super::queue::set_queue_busy(had_pending);
-                // Idle queue backs off to 2500ms; local enqueue wakes immediately via Condvar.
-                let wait_dur = Duration::from_millis(if had_pending { 500 } else { 2500 });
+                // Idle queue backs off to 8s; local enqueue wakes immediately via Condvar.
+                let wait_dur = if had_pending {
+                    Duration::from_millis(500)
+                } else {
+                    Duration::from_secs(8)
+                };
                 let (next_seq, woken) = super::queue::wait_queue_wakeup(wakeup_seq, wait_dur);
                 wakeup_seq = next_seq;
                 if woken {

@@ -318,6 +318,7 @@ impl AgentCockpitApp {
                 .extend(taken_atts);
         }
         self.prompt_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.clear_composer_ephemeral_overlays();
         self.draft_was_empty = true;
         let bubble_txt = if draft.is_empty() && att_count > 0 {
             format!("{att_count} adj.")

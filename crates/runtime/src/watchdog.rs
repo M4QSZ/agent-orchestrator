@@ -12,6 +12,9 @@ static ACTIVE_GUARDS: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(target_os = "windows")]
 mod win {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{self, Sender};
+
     const ES_CONTINUOUS: u32 = 0x8000_0000;
     const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
 
@@ -20,24 +23,99 @@ mod win {
         fn SetThreadExecutionState(es_flags: u32) -> u32;
     }
 
+    // `SetThreadExecutionState` is thread-local on Windows. Running acquire/release on a single
+    // dedicated OS thread prevents Tokio worker migration from permanently latching wake-locks.
+    fn sleep_guard_tx() -> &'static Sender<bool> {
+        static TX: OnceLock<Sender<bool>> = OnceLock::new();
+        TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<bool>();
+            let _ = std::thread::Builder::new()
+                .name("cockpit-sleep-guard".into())
+                .spawn(move || {
+                    while let Ok(keep_awake) = rx.recv() {
+                        let flags = if keep_awake {
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+                        } else {
+                            ES_CONTINUOUS
+                        };
+                        unsafe {
+                            let _ = SetThreadExecutionState(flags);
+                        }
+                    }
+                });
+            tx
+        })
+    }
+
     pub fn acquire() {
-        unsafe {
-            let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        }
+        let _ = sleep_guard_tx().send(true);
     }
 
     pub fn release() {
-        unsafe {
-            let _ = SetThreadExecutionState(ES_CONTINUOUS);
+        let _ = sleep_guard_tx().send(false);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix_inhibit {
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
+
+    fn shared_child() -> &'static Mutex<Option<Child>> {
+        static CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+        CHILD.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn acquire(reason: &str) {
+        let Ok(mut slot) = shared_child().lock() else {
+            return;
+        };
+        if let Some(child) = slot.as_mut()
+            && child.try_wait().ok().flatten().is_none()
+        {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        let spawned = Command::new("systemd-inhibit")
+            .args([
+                "--what=idle:sleep",
+                "--who=Cockpit",
+                &format!("--why={}", reason.chars().take(80).collect::<String>()),
+                "sleep",
+                "86400",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok();
+        #[cfg(target_os = "macos")]
+        let spawned = {
+            let _ = reason;
+            Command::new("caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()
+        };
+        *slot = spawned;
+    }
+
+    pub fn release() {
+        if let Ok(mut slot) = shared_child().lock()
+            && let Some(mut child) = slot.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
 
-/// Guardia RAII anti-suspensión multiplataforma (Windows `SetThreadExecutionState`,
-/// macOS `caffeinate -i` y Linux `systemd-inhibit`). Seguro ante hilos concurrentes.
+/// Guardia RAII anti-suspensión multiplataforma (Windows `SetThreadExecutionState` en hilo dedicado,
+/// macOS `caffeinate -i` y Linux `systemd-inhibit` con conteo compartido). Seguro ante hilos concurrentes.
 pub struct SleepGuard {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    inhibit_child: Option<std::process::Child>,
     _private: (),
 }
 
@@ -50,49 +128,18 @@ impl SleepGuard {
             if prev == 0 {
                 win::acquire();
             }
-            Self { _private: () }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let _ = prev;
-            let child = std::process::Command::new("systemd-inhibit")
-                .args([
-                    "--what=idle:sleep",
-                    "--who=Cockpit",
-                    &format!("--why={}", reason.chars().take(80).collect::<String>()),
-                    "sleep",
-                    "86400",
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .ok();
-            Self {
-                inhibit_child: child,
-                _private: (),
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = (prev, reason);
-            let child = std::process::Command::new("caffeinate")
-                .args(["-i", "-w", &std::process::id().to_string()])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .ok();
-            Self {
-                inhibit_child: child,
-                _private: (),
+            if prev == 0 {
+                unix_inhibit::acquire(reason);
             }
         }
         #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
         {
             let _ = (prev, reason);
-            Self { _private: () }
         }
+        Self { _private: () }
     }
 }
 
@@ -107,10 +154,8 @@ impl Drop for SleepGuard {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let _ = prev;
-            if let Some(mut child) = self.inhibit_child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+            if prev == 1 {
+                unix_inhibit::release();
             }
         }
         #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]

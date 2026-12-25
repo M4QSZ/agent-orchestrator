@@ -324,7 +324,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         view_cmp.update(cx, |this, cx| {
                                             this.model_picker_browse = false;
                                             this.modal_standalone = true;
-                                            this.active_modal = Some(ActiveModal::Usage);
+                                            this.active_modal = Some(ActiveModal::Quotas);
                                             this.refresh_all_accounts_telemetry(cx);
                                             cx.notify();
                                         });

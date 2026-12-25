@@ -122,11 +122,28 @@ pub fn build_claude_pre_tool_deny_response(reason: &str) -> serde_json::Value {
 pub fn ensure_claude_settings_hook() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
-    if !(stem.contains("orchestrator-ui") || stem == "cockpit") || !exe.is_file() {
+    if !(stem.contains("orchestrator-ui") || stem == "cockpit" || stem == "cockpit-mcp")
+        || !exe.is_file()
+    {
         return None;
     }
+    // Prefer lightweight headless `cockpit-mcp` over the full GPUI binary on every Bash PreToolUse call.
+    let mcp_name = if cfg!(windows) {
+        "cockpit-mcp.exe"
+    } else {
+        "cockpit-mcp"
+    };
+    let hook_exe = exe
+        .parent()
+        .map(|p| p.join(mcp_name))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            let stable = crate::skills::app_data_dir().join("bin").join(mcp_name);
+            stable.is_file().then_some(stable)
+        })
+        .unwrap_or(exe);
     let path = crate::skills::app_data_dir().join("claude-hooks.json");
-    let exe_str = exe.to_string_lossy().replace('\\', "/");
+    let exe_str = hook_exe.to_string_lossy().replace('\\', "/");
     let cmd_str = format!("\"{exe_str}\" --claude-hook");
     let payload = serde_json::json!({
         "hooks": {

@@ -631,42 +631,84 @@ pub fn conflict(file: &Path, own_thread: &str) -> Option<ActiveSession> {
     })
 }
 
-/// Formatea un bloque compacto de contexto con otras sesiones paralelas activas.
+/// Formatea un bloque compacto de contexto con otras sesiones paralelas activas,
+/// agrupado por `thread_id` (sin filas duplicadas por subagentes del mismo hilo).
 pub fn context(own_thread: &str) -> String {
-    let others = active_sessions()
-        .into_iter()
-        .filter(|s| s.thread_id != own_thread)
-        .map(|s| {
-            let mut seen = std::collections::HashSet::new();
-            let mut unique_files: Vec<String> = Vec::new();
-            for f in &s.modified_files {
-                let slash = f.replace('\\', "/");
-                let clean = slash.strip_prefix("//?/").unwrap_or(&slash).to_string();
-                let key = if cfg!(windows) {
-                    clean.to_lowercase()
-                } else {
-                    clean.clone()
-                };
-                if seen.insert(key) {
-                    unique_files.push(clean);
-                }
+    format_sessions_context(active_sessions(), own_thread, None)
+}
+
+/// Variante de [`context`] filtrada al mismo workspace/repo para evitar fugas entre proyectos.
+pub fn context_for_workspace(own_thread: &str, own_working_dir: &Path) -> String {
+    let own_norm = normalize_lexical(own_working_dir);
+    format_sessions_context(active_sessions(), own_thread, Some(own_norm.as_str()))
+}
+
+fn format_sessions_context(
+    sessions: Vec<ActiveSession>,
+    own_thread: &str,
+    scope_dir_norm: Option<&str>,
+) -> String {
+    let mut grouped: Vec<(String, String, String, String, Vec<String>, std::collections::HashSet<String>)> =
+        Vec::new();
+    for s in sessions {
+        let tid = s.thread_id.trim();
+        if tid.is_empty() || tid == own_thread {
+            continue;
+        }
+        if let Some(scope) = scope_dir_norm
+            && !scope.is_empty()
+        {
+            let other_norm = normalize_lexical(&s.working_dir);
+            let same_or_nested = other_norm == scope
+                || other_norm.starts_with(&format!("{scope}/"))
+                || scope.starts_with(&format!("{other_norm}/"));
+            if !same_or_nested {
+                continue;
             }
-            let files_str = if unique_files.len() > 8 {
+        }
+        let entry = if let Some(existing) = grouped.iter_mut().find(|g| g.0 == tid) {
+            existing
+        } else {
+            grouped.push((
+                tid.to_string(),
+                s.engine.clone(),
+                s.model.clone(),
+                s.working_dir.display().to_string(),
+                Vec::new(),
+                std::collections::HashSet::new(),
+            ));
+            grouped.last_mut().expect("just pushed")
+        };
+        for f in &s.modified_files {
+            let slash = f.replace('\\', "/");
+            let clean = slash.strip_prefix("//?/").unwrap_or(&slash).to_string();
+            if clean.is_empty() {
+                continue;
+            }
+            let key = if cfg!(windows) {
+                clean.to_lowercase()
+            } else {
+                clean.clone()
+            };
+            if entry.5.insert(key) {
+                entry.4.push(clean);
+            }
+        }
+    }
+    let others: Vec<String> = grouped
+        .into_iter()
+        .map(|(tid, engine, model, cwd, unique_files, _)| {
+            let files_str = if unique_files.is_empty() {
+                "none".to_string()
+            } else if unique_files.len() > 8 {
                 let extra = unique_files.len() - 8;
                 format!("{} (+{extra} more)", unique_files[..8].join(", "))
             } else {
                 unique_files.join(", ")
             };
-            format!(
-                "{} | {}/{} | {} | files: {}",
-                s.thread_id,
-                s.engine,
-                s.model,
-                s.working_dir.display(),
-                files_str
-            )
+            format!("{tid} | {engine}/{model} | {cwd} | files: {files_str}")
         })
-        .collect::<Vec<_>>();
+        .collect();
     if others.is_empty() {
         String::new()
     } else {
@@ -754,5 +796,58 @@ mod in_memory_flush_tests {
         assert_eq!(finished.status, "Listo");
         assert_eq!(finished.result_preview.as_deref(), Some("all green"));
         let _ = std::fs::remove_file(disk_path);
+    }
+
+    #[test]
+    fn context_deduplicates_shared_thread_and_filters_unrelated_workspaces() {
+        let dir_a = std::env::temp_dir().join("cockpit-coord-ws-a");
+        let dir_b = std::env::temp_dir().join("cockpit-coord-ws-b");
+        let nonce = std::process::id();
+        let tid_shared = format!("test-shared-{nonce}");
+        let tid_other = format!("test-other-{nonce}");
+
+        let mut s1 = AgentLaunchSpec::new(orchestrator_core::AgentKind::ClaudeCode, "sub1", dir_a.clone());
+        s1.env.push(("COCKPIT_THREAD_ID".into(), tid_shared.clone()));
+        let mut s2 = AgentLaunchSpec::new(orchestrator_core::AgentKind::ClaudeCode, "sub2", dir_a.clone());
+        s2.env.push(("COCKPIT_THREAD_ID".into(), tid_shared.clone()));
+        let mut s3 = AgentLaunchSpec::new(orchestrator_core::AgentKind::CodexCli, "other-ws", dir_b.clone());
+        s3.env.push(("COCKPIT_THREAD_ID".into(), tid_other.clone()));
+
+        let id1 = s1.id.to_string();
+        let id2 = s2.id.to_string();
+        let id3 = s3.id.to_string();
+        begin(&s1);
+        begin(&s2);
+        begin(&s3);
+
+        let f1 = dir_a.join("src/a.rs");
+        let f2 = dir_a.join("src/b.rs");
+        let f3 = dir_b.join("src/c.rs");
+        for (aid, p) in [(s1.id, &f1), (s2.id, &f2), (s3.id, &f3)] {
+            observe(&AgentEvent::FileTouched {
+                agent_id: aid,
+                path: p.to_string_lossy().into(),
+                modified: true,
+                snippet: None,
+                timestamp: chrono::Utc::now(),
+            });
+        }
+
+        let ctx_a = context_for_workspace("own-thread", &dir_a);
+        assert_eq!(
+            ctx_a.matches(&tid_shared).count(),
+            1,
+            "shared thread_id subagents must collapse to 1 row: {ctx_a}"
+        );
+        assert!(ctx_a.contains("src/a.rs") && ctx_a.contains("src/b.rs"));
+        assert!(
+            !ctx_a.contains(&tid_other),
+            "unrelated workspace session must be filtered out: {ctx_a}"
+        );
+
+        for id in [id1, id2, id3] {
+            finish_with_preview(&id, true, None);
+            let _ = std::fs::remove_file(session_path(&id));
+        }
     }
 }

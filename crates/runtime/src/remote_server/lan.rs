@@ -156,35 +156,63 @@ pub fn open_lan_firewall_elevated() -> Result<(), String> {
     }
 }
 
-/// Intenta crear silenciosamente las reglas de firewall en Windows (no-op si ya existen o sin permisos).
+/// Intenta crear silenciosamente las reglas de firewall en Windows en segundo plano (una vez por proceso)
+/// para no bloquear el hilo UI al arrancar (`Remote::start`) ni repetir fallos `netsh` sin permisos admin.
 pub(super) fn ensure_lan_firewall_best_effort() {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        let run_hidden = |args: &[&str]| {
-            std::process::Command::new("netsh")
-                .args(args)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(0x0800_0000)
-                .status()
-                .ok()
-                .is_some_and(|s| s.success())
-        };
-        if !run_hidden(&["advfirewall", "firewall", "show", "rule", "name=Cockpit Remote LAN"]) {
-            let tcp_port = format!("localport={PORT}");
-            let udp_port = format!("localport={DISCOVERY_PORT}");
-            let _ = run_hidden(&[
-                "advfirewall", "firewall", "add", "rule",
-                "name=Cockpit Remote LAN", "dir=in", "action=allow",
-                "protocol=TCP", &tcp_port, "profile=private",
-            ]);
-            let _ = run_hidden(&[
-                "advfirewall", "firewall", "add", "rule",
-                "name=Cockpit Remote Discovery", "dir=in", "action=allow",
-                "protocol=UDP", &udp_port, "profile=private",
-            ]);
-        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = std::thread::Builder::new()
+                .name("cockpit-lan-fw".into())
+                .spawn(|| {
+                    use std::os::windows::process::CommandExt;
+                    let run_hidden = |args: &[&str]| {
+                        std::process::Command::new("netsh")
+                            .args(args)
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .creation_flags(0x0800_0000)
+                            .status()
+                            .ok()
+                            .is_some_and(|s| s.success())
+                    };
+                    if !run_hidden(&[
+                        "advfirewall",
+                        "firewall",
+                        "show",
+                        "rule",
+                        "name=Cockpit Remote LAN",
+                    ]) {
+                        let tcp_port = format!("localport={PORT}");
+                        let udp_port = format!("localport={DISCOVERY_PORT}");
+                        let _ = run_hidden(&[
+                            "advfirewall",
+                            "firewall",
+                            "add",
+                            "rule",
+                            "name=Cockpit Remote LAN",
+                            "dir=in",
+                            "action=allow",
+                            "protocol=TCP",
+                            &tcp_port,
+                            "profile=private",
+                        ]);
+                        let _ = run_hidden(&[
+                            "advfirewall",
+                            "firewall",
+                            "add",
+                            "rule",
+                            "name=Cockpit Remote Discovery",
+                            "dir=in",
+                            "action=allow",
+                            "protocol=UDP",
+                            &udp_port,
+                            "profile=private",
+                        ]);
+                    }
+                });
+        });
     }
 }
 

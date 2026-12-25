@@ -492,10 +492,23 @@ impl ProtonVpnManager {
                 };
 
             loop {
-                let next_interval = last_snapshot
-                    .as_ref()
-                    .map(adaptive_poll_interval)
-                    .unwrap_or(VPN_POLL_IDLE_INTERVAL);
+                let is_dormant = last_snapshot.as_ref().is_some_and(|info| {
+                    matches!(
+                        info.state,
+                        VpnConnectionState::NotInstalled
+                            | VpnConnectionState::Disconnected
+                            | VpnConnectionState::Unknown
+                    ) && !info.service_status.proton_app_installed
+                        && info.service_status.available_profiles.is_empty()
+                });
+                let next_interval = if is_dormant {
+                    Duration::from_secs(900)
+                } else {
+                    last_snapshot
+                        .as_ref()
+                        .map(adaptive_poll_interval)
+                        .unwrap_or(VPN_POLL_IDLE_INTERVAL)
+                };
 
                 let woken = tokio::select! {
                     _ = tokio::time::sleep(next_interval) => false,

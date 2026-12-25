@@ -43,7 +43,10 @@ internal fun CockpitActivity.exitLocalAiMode() {
     localAiMode = false
     visibleTranscript = ""
     updateLayoutForConnection()
-    if (node != null) renderState()
+    if (node != null) {
+        renderState()
+        refresh()
+    }
 }
 
 internal fun CockpitActivity.startNewLocalChat() {
@@ -231,7 +234,25 @@ internal fun CockpitActivity.renderLocalAiMessages(scrollToEnd: Boolean = true) 
             if (mine) addUserBubble(txt, null) else addAssistantCard(txt, null, null, null)
         }
     }
+    updateComposerSuggestions()
     if (scrollToEnd) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
+}
+
+private fun compactLocalHistory(turns: List<Pair<Boolean, String>>): List<Pair<Boolean, String>> {
+    val window = turns.takeLast(12)
+    val recentThreshold = (window.size - 2).coerceAtLeast(0)
+    val clipped = window.mapIndexed { ix, (mine, txt) ->
+        if (ix < recentThreshold && txt.length > 1_600) mine to (txt.take(1_600) + "…") else mine to txt
+    }
+    var budget = 16_000
+    val kept = mutableListOf<Pair<Boolean, String>>()
+    for (pair in clipped.asReversed()) {
+        val cost = pair.second.length
+        if (kept.isNotEmpty() && cost > budget) break
+        budget = (budget - cost).coerceAtLeast(0)
+        kept.add(0, pair)
+    }
+    return kept
 }
 
 internal fun CockpitActivity.sendLocalAi(text: String) {
@@ -246,7 +267,7 @@ internal fun CockpitActivity.sendLocalAi(text: String) {
     val targetChatId = activeLocalChatId!!
     localTurns.add(true to text)
     persistActiveLocalTurns(firstPromptHint = text)
-    val historySnapshot = localTurns.takeLast(12).toList()
+    val historySnapshot = compactLocalHistory(localTurns)
     renderLocalAiMessages()
     input.setText("")
     statusLine.text = uiText("Thinking on your phone…", "Pensando en teléfono…")

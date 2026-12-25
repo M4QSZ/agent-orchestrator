@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.170 (2026-12-25)
+
+- Cut desktop CPU, RAM, and disk usage across Windows, macOS, and Linux: SQLite WAL-only autosaves, 15-min dormant VPN monitor, refcounted wake-lock thread, adaptive idle sysinfo/queue polling, 1-per-line `StyledText` diff rendering, zero-clone model lookups, and automatic pruning of stale updates/history/logs.
+- Close token optimizer leaks and restore lossless compression: eliminate turn-1 `[Math-Music-Lab]` false positives, deduplicate `[Parallel sessions]` per workspace, restore `cli_filter` shims + Claude hook via `cockpit-mcp`, replace hard 8 KB Code Mode truncation with `@spill:<id>`, fix `speculative_cache` keys/prefetch, and wire `StreamLoopGuards` into live headless turns.
+- Upgrade Predictive Mode to bilingual English + Spanish across Desktop, Android, and iOS: auto-detect language from the user's draft, filter synthetic/secret prompt contamination, preserve accents in Markov completions, add `Esc` dismissal + `Option+Right` macOS word-accept, and add interactive zero-cost predictive chips (`/` commands, `@files`, phrase completions, and contextual follow-ups) on Android and iOS.
+- Improve Android and iOS battery, scroll smoothness, and memory: stop remote polling in offline local AI mode, add idle 304 polling backoff and 60s LAN re-probes, cache and downsample inline/pet images, compact local AI history to a 16k-char budget, and show Pro Mode step/token telemetry on completed turns.
+
 ## 0.2.157 (2026-12-23)
 
 - Stop premature turn-3 session rotations, fix Code Mode task/file tracking and silent persistent steps, and eliminate repeated prompt/read-dedup token leaks.

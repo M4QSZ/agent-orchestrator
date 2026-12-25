@@ -347,6 +347,39 @@ pub(super) fn emit_normalized_line(
     emit_normalized_line_with_cleaned(agent_id, kind, channel, raw_line, &cleaned, parse_state, tx);
 }
 
+pub(super) struct StreamLoopGuards {
+    md: crate::loop_guard::MidStreamGuard,
+    think_rep: crate::loop_guard::StreamRepetitionGuard,
+    think: crate::loop_guard::ThinkingLoopGuard,
+}
+
+impl StreamLoopGuards {
+    pub(super) fn new() -> Self {
+        Self {
+            md: crate::loop_guard::MidStreamGuard::new(),
+            think_rep: crate::loop_guard::StreamRepetitionGuard::new(),
+            think: crate::loop_guard::ThinkingLoopGuard::new(),
+        }
+    }
+
+    pub(super) fn check_event(&mut self, ev: &AgentEvent) -> Option<String> {
+        match ev {
+            AgentEvent::MarkdownDelta { markdown, .. } => self
+                .md
+                .push_and_check(markdown)
+                .then(|| "Stream degeneration detected in output (repeated loop)".to_string()),
+            AgentEvent::ThinkingDelta { thought, .. } => {
+                if self.think_rep.push_and_check(thought) {
+                    Some("Thinking loop detected (repeated reasoning without progress)".to_string())
+                } else {
+                    self.think.push_and_check(thought).map(str::to_owned)
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn emit_normalized_line_with_cleaned(
     agent_id: AgentId,
     kind: AgentKind,
@@ -356,6 +389,29 @@ pub(super) fn emit_normalized_line_with_cleaned(
     parse_state: &mut StreamParseState,
     tx: &Sender<RuntimeEvent>,
 ) {
+    let _ = emit_normalized_line_with_guards(
+        agent_id,
+        kind,
+        channel,
+        raw_line,
+        cleaned,
+        parse_state,
+        tx,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_normalized_line_with_guards(
+    agent_id: AgentId,
+    kind: AgentKind,
+    channel: StreamChannel,
+    raw_line: &str,
+    cleaned: &str,
+    parse_state: &mut StreamParseState,
+    tx: &Sender<RuntimeEvent>,
+    mut guards: Option<&mut StreamLoopGuards>,
+) -> Option<String> {
     let now = Utc::now();
 
     if let Some(parsed_events) =
@@ -371,9 +427,13 @@ pub(super) fn emit_normalized_line_with_cleaned(
         }
         for ev in parsed_events {
             crate::coordination::observe(&ev);
+            let tripped = guards.as_deref_mut().and_then(|g| g.check_event(&ev));
             let _ = tx.send(RuntimeEvent::Agent(ev));
+            if let Some(reason) = tripped {
+                return Some(reason);
+            }
         }
-        return;
+        return None;
     }
 
     let trimmed = cleaned.trim();
@@ -382,7 +442,7 @@ pub(super) fn emit_normalized_line_with_cleaned(
     if channel == StreamChannel::Stdout && is_json_obj {
         // Valid stdout NDJSON frame that produced no UI events (metadata/keepalive):
         // omit AnsiOutput so GPUI never parses 50KB NDJSON blobs via AnsiParser.
-        return;
+        return None;
     }
 
     let _ = tx.send(RuntimeEvent::Agent(AgentEvent::AnsiOutput {
@@ -395,7 +455,7 @@ pub(super) fn emit_normalized_line_with_cleaned(
     if !trimmed.is_empty() {
         if trimmed.starts_with('{') {
             if is_json_obj {
-                return;
+                return None;
             }
             if channel == StreamChannel::Stdout {
                 static LAST_NDJSON_LOG_SEC: std::sync::atomic::AtomicU64 =
@@ -414,13 +474,11 @@ pub(super) fn emit_normalized_line_with_cleaned(
                 {
                     let eng = format!("{kind:?}");
                     let len = trimmed.len();
-                    std::thread::spawn(move || {
-                        crate::telemetry::record_silent_failure(
-                            "ndjson_parse_fail",
-                            &eng,
-                            &format!("malformed json line ({len}B)"),
-                        );
-                    });
+                    crate::telemetry::record_silent_failure(
+                        "ndjson_parse_fail",
+                        &eng,
+                        &format!("malformed json line ({len}B)"),
+                    );
                 }
             }
         }
@@ -437,14 +495,18 @@ pub(super) fn emit_normalized_line_with_cleaned(
             // Keep raw CLI stderr (MCP startup warnings, tracing logs, etc.) out of the
             // assistant's Markdown output; it is already delivered via AnsiOutput(Stderr)
             // for the collapsible process/logs dropdown.
-            return;
+            return None;
         }
-        let _ = tx.send(RuntimeEvent::Agent(AgentEvent::MarkdownDelta {
+        let md_ev = AgentEvent::MarkdownDelta {
             agent_id,
             markdown: format!("{cleaned}\n"),
             timestamp: now,
-        }));
+        };
+        let tripped = guards.as_deref_mut().and_then(|g| g.check_event(&md_ev));
+        let _ = tx.send(RuntimeEvent::Agent(md_ev));
+        return tripped;
     }
+    None
 }
 
 pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {

@@ -36,6 +36,8 @@ pub struct PhraseEntry {
     pub last_used_secs: u64,
     #[serde(default)]
     pub project_dir: String,
+    #[serde(default)]
+    pub dismiss_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +59,9 @@ pub struct AutocompleteUsage {
     pub next_word_bigrams: HashMap<String, Vec<NextWordEntry>>,
     #[serde(default)]
     pub next_word_trigrams: HashMap<String, Vec<NextWordEntry>>,
+    /// Display spelling (preserving Spanish accents / capitalization) for folded bigram keys.
+    #[serde(default)]
+    pub bigram_display: HashMap<String, String>,
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -80,8 +85,173 @@ pub fn fold_spanish(s: &str) -> String {
         .collect()
 }
 
+/// Detecta prompts sintéticos/automáticos de Cockpit que nunca deben contaminar la memoria predictiva.
+pub fn is_synthetic_internal_prompt(raw: &str) -> bool {
+    let trimmed = raw.trim_start();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let prefixes = [
+        "[Stop-Gate",
+        "[Cockpit",
+        "[Corrección en vivo",
+        "[Correccion en vivo",
+        "[Maratón",
+        "[Maraton",
+        "[Android",
+        "[iOS",
+        "[Remote",
+        "[Timer",
+        "[Auto-resume",
+        "### Cockpit · Bugs",
+        "Continúa exactamente la tarea pendiente",
+        "Continua exactamente la tarea pendiente",
+        "Recuperación automática tras hang silencioso",
+        "Recuperacion automatica tras hang silencioso",
+        "Continúa el turno interrumpido",
+        "Continua el turno interrumpido",
+        "Continue silently from the last verified step",
+        "Continue from the last verified step",
+        "Analiza las imágenes o archivos adjuntos.",
+        "Analiza las imagenes o archivos adjuntos.",
+        "Analyze the attached images",
+    ];
+    prefixes.iter().any(|p| {
+        trimmed.len() >= p.len()
+            && trimmed.is_char_boundary(p.len())
+            && trimmed[..p.len()].eq_ignore_ascii_case(p)
+    })
+}
+
+/// Evita persistir secretos, claves API o hashes largos en `autocomplete_usage.json`.
+pub fn contains_secret_or_pii(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    if [
+        "-----begin ",
+        "bearer ",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "xoxb-",
+        "xoxp-",
+        "aiza",
+        "sk-ant-",
+        "sk-proj-",
+        "sb_secret_",
+        "akia",
+    ]
+    .iter()
+    .any(|needle| low.contains(needle))
+    {
+        return true;
+    }
+    for tok in text.split_whitespace() {
+        let clean = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
+        if clean.starts_with("sk-") && clean.len() >= 20 {
+            return true;
+        }
+        if clean.starts_with("eyJ") && clean.matches('.').count() >= 2 && clean.len() >= 30 {
+            return true;
+        }
+        if clean.len() >= 32 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detecta automáticamente si el borrador actual está en español o inglés (priorizando siempre
+/// las palabras que el usuario está escribiendo sobre el idioma de la interfaz).
+pub fn detect_draft_prefer_spanish(
+    draft: &str,
+    last_ai_text: &str,
+    ui_prefer_spanish: bool,
+) -> bool {
+    let trimmed = draft.trim();
+    if !trimmed.is_empty() {
+        if trimmed.chars().any(|c| {
+            matches!(
+                c,
+                '¿' | '¡' | 'ñ' | 'Ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú'
+            )
+        }) {
+            return true;
+        }
+        let mut es_hits = 0i32;
+        let mut en_hits = 0i32;
+        const ES_CUES: &[&str] = &[
+            "revisa", "explica", "corrige", "arregla", "agrega", "anade", "actualiza",
+            "elimina", "quita", "busca", "muestra", "crea", "haz", "corre", "ejecuta",
+            "compila", "verifica", "comprueba", "optimiza", "refactoriza", "resume",
+            "continua", "aplica", "revierte", "analiza", "mejora", "cambia", "ayudame",
+            "puedes", "quiero", "dame", "dime", "por", "para", "con", "sin", "como",
+            "donde", "cuando", "cual", "esto", "esta", "estos", "los", "las", "del",
+            "una", "uno", "que", "archivo", "archivos", "cambios", "pruebas", "fallo",
+            "problema", "codigo", "paso", "si",
+        ];
+        const EN_CUES: &[&str] = &[
+            "fix", "review", "explain", "add", "update", "remove", "delete", "check",
+            "run", "build", "test", "tests", "refactor", "optimize", "debug", "search",
+            "find", "show", "create", "make", "please", "can", "could", "would", "should",
+            "what", "why", "how", "where", "when", "which", "the", "this", "that", "these",
+            "those", "with", "without", "for", "from", "into", "about", "help", "write",
+            "summarize", "continue", "apply", "revert", "commit", "push", "branch", "file",
+            "files", "issue", "changes", "code", "step", "yes", "don't", "doesn't",
+            "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
+        ];
+        for raw_tok in trimmed.split_whitespace().take(12) {
+            let tok = fold_spanish(clean_word_token(raw_tok));
+            if tok.len() < 2 {
+                continue;
+            }
+            if ES_CUES.contains(&tok.as_str()) {
+                es_hits += 2;
+            }
+            if EN_CUES.contains(&tok.as_str()) {
+                en_hits += 2;
+            }
+        }
+        if es_hits == en_hits
+            && let Some(last) = trimmed.split_whitespace().last()
+        {
+            let folded_last = fold_spanish(clean_word_token(last));
+            if folded_last.chars().count() >= 3 {
+                let es_p = ES_CUES.iter().any(|w| w.starts_with(&folded_last));
+                let en_p = EN_CUES.iter().any(|w| w.starts_with(&folded_last));
+                if es_p && !en_p {
+                    es_hits += 1;
+                } else if en_p && !es_p {
+                    en_hits += 1;
+                }
+            }
+        }
+        if es_hits != en_hits {
+            return es_hits > en_hits;
+        }
+    }
+    if !last_ai_text.is_empty() {
+        let ai_sample: String = last_ai_text.chars().take(1_200).collect();
+        let ai_low = ai_sample.to_lowercase();
+        let ai_es = ai_low.contains('¿')
+            || ai_low.contains(" los ")
+            || ai_low.contains(" para ")
+            || ai_low.contains(" cambios");
+        let ai_en = ai_low.contains(" the ")
+            || ai_low.contains(" changes ")
+            || ai_low.contains(" would you ");
+        if ai_es != ai_en {
+            return ai_es;
+        }
+    }
+    ui_prefer_spanish
+}
+
 /// Extrae la primera línea limpia de un prompt de usuario apta para sugerencia ghost-text.
 pub fn extract_clean_phrase(raw: &str) -> Option<String> {
+    if is_synthetic_internal_prompt(raw) {
+        return None;
+    }
     let first_line = raw
         .split("\n\n[Adjuntos:")
         .next()
@@ -92,8 +262,8 @@ pub fn extract_clean_phrase(raw: &str) -> Option<String> {
         .trim();
     if first_line.is_empty()
         || first_line.starts_with('/')
-        || first_line.starts_with("[Stop-Gate")
-        || first_line.starts_with("[Cockpit")
+        || is_synthetic_internal_prompt(first_line)
+        || contains_secret_or_pii(first_line)
     {
         return None;
     }
@@ -139,7 +309,12 @@ impl AutocompleteUsage {
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        serde_json::from_str(&raw).unwrap_or_default()
+        let mut usage: Self = serde_json::from_str(&raw).unwrap_or_default();
+        // Self-heal legacy poisoned caches by purging internal Cockpit synthetic prompts & secrets.
+        usage.phrases.retain(|_, entry| {
+            !is_synthetic_internal_prompt(&entry.text) && !contains_secret_or_pii(&entry.text)
+        });
+        usage
     }
 
     pub fn save(&self) {
@@ -169,7 +344,7 @@ impl AutocompleteUsage {
 
     pub fn save_in(&self, base_dir: &Path) {
         let path = usage_path_in(base_dir);
-        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
+        if let Ok(bytes) = serde_json::to_vec(self) {
             let _ = atomic_write_bytes(&path, &bytes);
         }
     }
@@ -219,50 +394,87 @@ impl AutocompleteUsage {
     }
 
     pub fn record_phrase_at(&mut self, raw_prompt: &str, project_dir: &str, now_secs: u64) {
-        let Some(clean) = extract_clean_phrase(raw_prompt) else {
+        if is_synthetic_internal_prompt(raw_prompt) || contains_secret_or_pii(raw_prompt) {
             return;
-        };
-        let key = fold_spanish(&clean);
-        let entry = self.phrases.entry(key).or_insert(PhraseEntry {
-            text: clean.clone(),
-            count: 0,
-            last_used_secs: now_secs,
-            project_dir: project_dir.to_string(),
-        });
-        entry.text = clean.clone();
-        entry.count = entry.count.saturating_add(1);
-        entry.last_used_secs = now_secs;
-        if !project_dir.is_empty() {
-            entry.project_dir = project_dir.to_string();
         }
-        prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
-        self.learn_ngrams(&clean, now_secs);
+        if let Some(clean) = extract_clean_phrase(raw_prompt) {
+            let key = fold_spanish(&clean);
+            let entry = self.phrases.entry(key).or_insert(PhraseEntry {
+                text: clean.clone(),
+                count: 0,
+                last_used_secs: now_secs,
+                project_dir: project_dir.to_string(),
+                dismiss_count: 0,
+            });
+            entry.text = clean;
+            entry.count = entry.count.saturating_add(1);
+            entry.last_used_secs = now_secs;
+            entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
+            if !project_dir.is_empty() {
+                entry.project_dir = project_dir.to_string();
+            }
+            prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+        }
+        // Learn n-grams even from multi-line or >160-char prompts (capped at 600 chars, split on sentences).
+        let body = raw_prompt.split("\n\n[Adjuntos:").next().unwrap_or(raw_prompt);
+        let sample: String = body.chars().take(600).collect();
+        if !sample.trim_start().starts_with('/') {
+            self.learn_ngrams(&sample, now_secs);
+        }
     }
 
-    /// Aprende transiciones de palabras (bigramas y trigramas) desde una frase del usuario
-    /// manteniendo límites estrictos de memoria (`MAX_BIGRAM_KEYS` / `MAX_TRIGRAM_KEYS` × `MAX_NEXT_WORDS_PER_KEY`).
-    fn learn_ngrams(&mut self, clean_phrase: &str, now_secs: u64) {
-        let words: Vec<WordSpan<'_>> = extract_word_spans(clean_phrase)
-            .into_iter()
-            .filter(|w| is_valid_ngram_word(w.raw))
-            .collect();
-        if words.len() < 2 {
-            return;
+    /// Penaliza una sugerencia rechazada explícitamente con `Esc` para que deje de insistir.
+    pub fn record_dismiss(&mut self, draft: &str, dismissed_suffix: &str) {
+        let full = format!("{}{}", draft.trim_start(), dismissed_suffix);
+        let key = fold_spanish(full.trim());
+        if let Some(entry) = self.phrases.get_mut(&key) {
+            entry.dismiss_count = entry.dismiss_count.saturating_add(1).min(12);
         }
-        for pair in words.windows(2) {
-            upsert_next_word(
-                &mut self.next_word_bigrams,
-                pair[0].folded.clone(),
-                pair[1].raw,
-                now_secs,
-            );
-        }
-        for triple in words.windows(3) {
-            let key = format!("{} {}", triple[0].folded, triple[1].folded);
-            upsert_next_word(&mut self.next_word_trigrams, key, triple[2].raw, now_secs);
+    }
+
+    /// Aprende transiciones de palabras (bigramas y trigramas) respetando límites de oración
+    /// y manteniendo límites estrictos de memoria (`MAX_BIGRAM_KEYS` / `MAX_TRIGRAM_KEYS` × `MAX_NEXT_WORDS_PER_KEY`).
+    fn learn_ngrams(&mut self, clean_text: &str, now_secs: u64) {
+        for segment in clean_text.split(['\n', '.', '!', '?', ';']) {
+            let seg = segment.trim();
+            if seg.is_empty() || seg.starts_with('/') || is_synthetic_internal_prompt(seg) {
+                continue;
+            }
+            let words: Vec<WordSpan<'_>> = extract_word_spans(seg)
+                .into_iter()
+                .filter(|w| is_valid_ngram_word(w.raw))
+                .collect();
+            if words.len() < 2 {
+                continue;
+            }
+            for w in &words {
+                let entry = self
+                    .bigram_display
+                    .entry(w.folded.clone())
+                    .or_insert_with(|| w.raw.to_string());
+                if !w.raw.chars().all(|c| !c.is_lowercase() && c.is_alphabetic()) {
+                    *entry = w.raw.to_string();
+                }
+            }
+            for pair in words.windows(2) {
+                upsert_next_word(
+                    &mut self.next_word_bigrams,
+                    pair[0].folded.clone(),
+                    pair[1].raw,
+                    now_secs,
+                );
+            }
+            for triple in words.windows(3) {
+                let key = format!("{} {}", triple[0].folded, triple[1].folded);
+                upsert_next_word(&mut self.next_word_trigrams, key, triple[2].raw, now_secs);
+            }
         }
         prune_ngram_map(&mut self.next_word_bigrams, MAX_BIGRAM_KEYS, now_secs);
         prune_ngram_map(&mut self.next_word_trigrams, MAX_TRIGRAM_KEYS, now_secs);
+        if self.bigram_display.len() > MAX_BIGRAM_KEYS * 2 {
+            self.bigram_display
+                .retain(|k, _| self.next_word_bigrams.contains_key(k));
+        }
     }
 
     pub fn slash_bonus(&self, name: &str, now_secs: u64) -> i32 {
@@ -308,7 +520,13 @@ impl AutocompleteUsage {
             } else {
                 0
             };
-            let score = frecency_score(entry.count, entry.last_used_secs, now_secs) + same_proj_bonus;
+            let dismiss_penalty = (entry.dismiss_count as i32).saturating_mul(45);
+            let score = frecency_score(entry.count, entry.last_used_secs, now_secs)
+                + same_proj_bonus
+                - dismiss_penalty;
+            if score <= 0 {
+                continue;
+            }
             if best.as_ref().is_none_or(|(b, _)| score > *b) {
                 best = Some((score, suffix));
             }
@@ -415,14 +633,66 @@ impl AutocompleteUsage {
             }
             (!chain.is_empty()).then(|| chain.join(" "))
         } else {
-            // Palabra parcial tras al menos 1 palabra previa conocida.
-            if spans.len() < 2 {
-                return None;
-            }
             let partial = spans.last()?;
             let partial_chars = partial.raw.chars().count();
             if partial_chars == 0 {
                 return None;
+            }
+            if spans.len() < 2 {
+                // Single partial word >= 2 chars: match a learned bigram key prefix and chain next words.
+                if partial_chars < 2 {
+                    return None;
+                }
+                let mut best_key: Option<(i32, &str)> = None;
+                for (key, entries) in &self.next_word_bigrams {
+                    if key.chars().count() <= partial_chars || !key.starts_with(&partial.folded) {
+                        continue;
+                    }
+                    let top_sc = entries
+                        .iter()
+                        .map(|e| frecency_score(e.count, e.last_used_secs, now_secs))
+                        .max()
+                        .unwrap_or(0);
+                    if best_key.as_ref().is_none_or(|(b, _)| top_sc > *b) {
+                        best_key = Some((top_sc, key.as_str()));
+                    }
+                }
+                let (_, matched_key) = best_key?;
+                let display_word = self
+                    .bigram_display
+                    .get(matched_key)
+                    .map(String::as_str)
+                    .unwrap_or(matched_key);
+                let word_suffix: String = display_word.chars().skip(partial_chars).collect();
+                if word_suffix.is_empty() {
+                    return None;
+                }
+                used_folded.insert(matched_key.to_string());
+                let mut cur_prev2: Option<String> = None;
+                let mut cur_prev1 = matched_key.to_string();
+                let mut rest: Vec<String> = Vec::with_capacity(3);
+                for step in 0..3 {
+                    let Some((word, from_trigram, strong_bigram)) =
+                        self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
+                    else {
+                        break;
+                    };
+                    if step > 0 && !from_trigram && !strong_bigram {
+                        break;
+                    }
+                    let folded_w = fold_spanish(&word);
+                    if !used_folded.insert(folded_w.clone()) {
+                        break;
+                    }
+                    rest.push(word);
+                    cur_prev2 = Some(cur_prev1);
+                    cur_prev1 = folded_w;
+                }
+                return if rest.is_empty() {
+                    Some(word_suffix)
+                } else {
+                    Some(format!("{word_suffix} {}", rest.join(" ")))
+                };
             }
             let prev1 = spans[spans.len() - 2].folded.clone();
             let prev2 = if spans.len() >= 3 {
@@ -498,11 +768,181 @@ impl AutocompleteUsage {
     }
 }
 
+/// Diccionario compacto curado de continuaciones naturales para desarrollo/Cockpit en español e inglés.
+/// Prioridad más baja: solo se usa cuando `AutocompleteUsage` y el contexto del hilo no producen coincidencia.
+const CURATED_DEV_PHRASES_ES: &[&str] = &[
+    "revisa los cambios y corre los tests",
+    "corrige el error y verifica con los tests",
+    "arregla el fallo y vuelve a compilar",
+    "explica cómo funciona este módulo paso a paso",
+    "implementa esta funcionalidad con pruebas unitarias",
+    "agrega pruebas unitarias para este cambio",
+    "añade tests unitarios y verifica que pasen",
+    "optimiza el rendimiento sin romper compatibilidad",
+    "refactoriza este código para hacerlo más limpio",
+    "resume los cambios realizados y el resultado de las pruebas",
+    "busca dónde se define y usa este símbolo",
+    "compila y ejecuta los tests del proyecto",
+    "crea un plan paso a paso antes de editar",
+    "actualiza la implementación y verifica con cargo test",
+    "verifica que compila sin warnings y pasan los tests",
+    "haz commit y push de los cambios",
+    "muestra el diff de los cambios realizados",
+    "analiza la causa raíz del problema",
+    "debuggea este error y propón una solución",
+    "mejora la legibilidad y cobertura de tests",
+    "corre los tests y reporta el resultado",
+    "comprueba que no haya regresiones",
+];
+
+const CURATED_DEV_PHRASES_EN: &[&str] = &[
+    "fix the error and run the tests",
+    "review the changes and run the tests",
+    "explain how this module works step by step",
+    "implement this feature with unit tests",
+    "add unit tests for this change",
+    "refactor this code to make it cleaner",
+    "optimize performance without breaking compatibility",
+    "summarize the changes made and test results",
+    "search where this symbol is defined and used",
+    "check that everything builds and tests pass",
+    "verify with cargo test and report the output",
+    "update the implementation and add unit tests",
+    "create a step-by-step plan before editing",
+    "run the unit tests and fix any failures",
+    "build and verify there are no warnings",
+    "debug this issue and identify the root cause",
+    "improve readability and edge-case handling",
+    "write unit tests covering the main edge cases",
+    "commit and push these changes",
+    "show the diff of the modified files",
+    "analyze the root cause of this issue",
+    "check for regressions across the workspace",
+    "can you review this and suggest improvements",
+    "please fix the failing tests and verify",
+    "help me debug why this is failing",
+    "how does this function handle edge cases",
+    "what is causing this error and how do we fix it",
+    "where is this symbol defined and called",
+    "why does this fail under concurrent load",
+    "let's make this faster and reduce memory usage",
+    "clean up dead code and unused imports",
+    "make sure it works on Windows, macOS, and Linux",
+    "compare the performance before and after this change",
+    "audit this module for bugs and security issues",
+    "continue with the next pending step and verify",
+    "revert the last change and try a simpler approach",
+];
+
+const CURATED_GENERAL_PHRASES_ES: &[&str] = &[
+    "ayúdame a redactar un mensaje claro y breve",
+    "resume este texto en 3 puntos clave",
+    "explícame esto de forma sencilla paso a paso",
+    "haz un plan paso a paso para organizar esto",
+    "traduce esto al inglés de forma natural",
+    "corrige la redacción y ortografía de este texto",
+    "dame 3 opciones breves para responder",
+    "compara los pros y contras de estas opciones",
+];
+
+const CURATED_GENERAL_PHRASES_EN: &[&str] = &[
+    "help me write a clear and concise message",
+    "summarize this text in 3 key bullet points",
+    "explain this simply step by step",
+    "create a step-by-step plan to organize this",
+    "translate this into natural Spanish",
+    "proofread and polish this text for clarity",
+    "give me 3 short options to reply",
+    "compare the pros and cons of these options",
+    "can you make this shorter and more direct",
+    "please draft a polite follow-up email",
+];
+
+fn match_curated_in_lists(trimmed: &str, trimmed_chars: usize, lists: &[&[&str]]) -> Option<String> {
+    let folded_query = fold_spanish(trimmed);
+    for &list in lists {
+        for &phrase in list {
+            let phrase_chars = phrase.chars().count();
+            if phrase_chars <= trimmed_chars + 1 {
+                continue;
+            }
+            let folded_phrase = fold_spanish(phrase);
+            if folded_phrase.starts_with(&folded_query) {
+                let suffix: String = phrase.chars().skip(trimmed_chars).collect();
+                if !suffix.is_empty() {
+                    return Some(suffix);
+                }
+            }
+        }
+    }
+    const POLITE_PREFIXES: &[&str] = &[
+        "please ",
+        "can you ",
+        "could you ",
+        "por favor ",
+        "puedes ",
+    ];
+    for &pol in POLITE_PREFIXES {
+        if let Some(rest_folded) = folded_query.strip_prefix(pol) {
+            let rest_chars = rest_folded.chars().count();
+            if rest_chars >= 2 {
+                for &list in lists {
+                    for &phrase in list {
+                        let phrase_chars = phrase.chars().count();
+                        if phrase_chars <= rest_chars + 1 {
+                            continue;
+                        }
+                        if fold_spanish(phrase).starts_with(rest_folded) {
+                            let suffix: String = phrase.chars().skip(rest_chars).collect();
+                            if !suffix.is_empty() {
+                                return Some(suffix);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Devuelve una continuación curada (español o inglés) para arranque en frío (*cold start*)
+/// tras 1 palabra + espacio o una palabra parcial de >= 2 caracteres, auto-detectando el idioma del borrador.
+pub fn curated_fallback_suggestion(draft: &str, prefer_spanish: bool) -> Option<String> {
+    let trimmed = draft.trim_start();
+    let trimmed_chars = trimmed.chars().count();
+    if trimmed_chars < 2 || trimmed.starts_with('/') || trimmed.starts_with('@') {
+        return None;
+    }
+    let effective_es = detect_draft_prefer_spanish(trimmed, "", prefer_spanish);
+    let lists: [&[&str]; 2] = if effective_es {
+        [CURATED_DEV_PHRASES_ES, CURATED_DEV_PHRASES_EN]
+    } else {
+        [CURATED_DEV_PHRASES_EN, CURATED_DEV_PHRASES_ES]
+    };
+    match_curated_in_lists(trimmed, trimmed_chars, &lists)
+}
+
+/// Variante general (sin jerga técnica/dev) para Modo Simple y chats de asistente personal (ES + EN).
+pub fn curated_general_fallback_suggestion(draft: &str, prefer_spanish: bool) -> Option<String> {
+    let trimmed = draft.trim_start();
+    let trimmed_chars = trimmed.chars().count();
+    if trimmed_chars < 2 || trimmed.starts_with('/') || trimmed.starts_with('@') {
+        return None;
+    }
+    let effective_es = detect_draft_prefer_spanish(trimmed, "", prefer_spanish);
+    let lists: [&[&str]; 2] = if effective_es {
+        [CURATED_GENERAL_PHRASES_ES, CURATED_GENERAL_PHRASES_EN]
+    } else {
+        [CURATED_GENERAL_PHRASES_EN, CURATED_GENERAL_PHRASES_ES]
+    };
+    match_curated_in_lists(trimmed, trimmed_chars, &lists)
+}
+
 #[derive(Debug, Clone)]
 struct WordSpan<'a> {
     raw: &'a str,
     folded: String,
-    start_byte: usize,
     end_byte: usize,
 }
 
@@ -525,11 +965,19 @@ fn clean_word_token(raw: &str) -> &str {
 }
 
 fn is_valid_ngram_word(w: &str) -> bool {
-    !w.is_empty()
-        && w.chars().count() <= 40
-        && !w.starts_with("http://")
-        && !w.starts_with("https://")
-        && w.chars().any(char::is_alphabetic)
+    let char_len = w.chars().count();
+    if w.is_empty()
+        || char_len > 40
+        || w.starts_with("http://")
+        || w.starts_with("https://")
+        || !w.chars().any(char::is_alphabetic)
+    {
+        return false;
+    }
+    if char_len >= 8 && w.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    true
 }
 
 fn extract_word_spans(text: &str) -> Vec<WordSpan<'_>> {
@@ -561,30 +1009,44 @@ fn extract_word_spans(text: &str) -> Vec<WordSpan<'_>> {
             continue;
         }
         let offset_in_tok = cleaned.as_ptr() as usize - raw_tok.as_ptr() as usize;
-        let start_byte = tok_start + offset_in_tok;
-        let end_byte = start_byte + cleaned.len();
+        let end_byte = tok_start + offset_in_tok + cleaned.len();
         out.push(WordSpan {
             raw: cleaned,
             folded: fold_spanish(cleaned),
-            start_byte,
             end_byte,
         });
     }
     out
 }
 
-/// Damerau-Levenshtein <= 1 (1 sustitución, 1 inserción/borrado o 1 transposición adyacente).
+/// Damerau-Levenshtein <= 1 sin asignaciones en heap para palabras <= 48 caracteres.
 fn edit_distance_le_1(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    let ac: Vec<char> = a.chars().collect();
-    let bc: Vec<char> = b.chars().collect();
-    let la = ac.len();
-    let lb = bc.len();
+    let mut abuf = ['\0'; 48];
+    let mut bbuf = ['\0'; 48];
+    let mut la = 0usize;
+    for c in a.chars() {
+        if la == abuf.len() {
+            return false;
+        }
+        abuf[la] = c;
+        la += 1;
+    }
+    let mut lb = 0usize;
+    for c in b.chars() {
+        if lb == bbuf.len() {
+            return false;
+        }
+        bbuf[lb] = c;
+        lb += 1;
+    }
     if la.abs_diff(lb) > 1 {
         return false;
     }
+    let ac = &abuf[..la];
+    let bc = &bbuf[..lb];
     if la == lb {
         let mut i = 0;
         let mut diffs = 0;
@@ -603,7 +1065,7 @@ fn edit_distance_le_1(a: &str, b: &str) -> bool {
         }
         diffs <= 1
     } else {
-        let (short, long) = if la < lb { (&ac, &bc) } else { (&bc, &ac) };
+        let (short, long) = if la < lb { (ac, bc) } else { (bc, ac) };
         let mut si = 0;
         let mut li = 0;
         let mut skipped = false;
@@ -910,7 +1372,9 @@ fn upsert_next_word(
     if let Some(existing) = list.iter_mut().find(|e| fold_spanish(&e.word) == next_folded) {
         existing.count = existing.count.saturating_add(1);
         existing.last_used_secs = now_secs;
-        existing.word = next_word.to_string();
+        if !next_word.chars().all(|c| !c.is_lowercase() && c.is_alphabetic()) {
+            existing.word = next_word.to_string();
+        }
     } else {
         list.push(NextWordEntry {
             word: next_word.to_string(),
@@ -1146,5 +1610,109 @@ mod tests {
         if let Some(entries) = usage.next_word_bigrams.get("seedword") {
             assert!(entries.len() <= MAX_NEXT_WORDS_PER_KEY);
         }
+    }
+
+    #[test]
+    fn markov_predicts_after_single_word_space_and_single_partial_word() {
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        for _ in 0..3 {
+            usage.record_phrase_at("compila el proyecto en release", "/proj/a", now - 10);
+        }
+
+        // 1 word + trailing space
+        let after_space = usage
+            .predict_next_phrase("compila ", now)
+            .expect("should predict after 1 word + trailing space");
+        assert!(
+            after_space.starts_with("el proyecto"),
+            "unexpected prediction after 1 word + space: {after_space}"
+        );
+
+        // Single partial word >= 2 chars (no space yet)
+        let partial = usage
+            .predict_next_phrase("comp", now)
+            .expect("should predict from single partial word >= 2 chars");
+        assert!(
+            partial.starts_with("ila el proyecto"),
+            "unexpected partial word prediction: {partial}"
+        );
+    }
+
+    #[test]
+    fn curated_fallback_covers_spanish_and_english_without_double_spaces() {
+        // Spanish: 1 word + trailing space
+        let es_space = curated_fallback_suggestion("revisa ", true)
+            .expect("should suggest Spanish continuation after 1 word + space");
+        assert!(!es_space.starts_with(' '), "must not start with space: {es_space:?}");
+        assert!(es_space.contains("tests"), "got: {es_space}");
+
+        // Spanish: partial word >= 2 chars with/without accent
+        let es_part = curated_fallback_suggestion("ex", true)
+            .expect("should suggest Spanish continuation for 2-char partial word");
+        assert!(es_part.starts_with("plica "), "got: {es_part}");
+        let es_accent = curated_fallback_suggestion("añ", true)
+            .expect("should match accented Spanish starter");
+        assert!(es_accent.starts_with("ade "), "got: {es_accent}");
+
+        // English: 1 word + trailing space and 2-char partial word
+        let en_space = curated_fallback_suggestion("fix ", false)
+            .expect("should suggest English continuation after 1 word + space");
+        assert!(!en_space.starts_with(' '), "must not start with space: {en_space:?}");
+        assert!(en_space.contains("tests"), "got: {en_space}");
+
+        let en_part = curated_fallback_suggestion("im", false)
+            .expect("should suggest English continuation for 2-char partial word");
+        assert!(en_part.starts_with("plement "), "got: {en_part}");
+
+        // Bilingual fallback works even when UI prefers Spanish
+        let en_in_es_ui = curated_fallback_suggestion("debug ", true)
+            .expect("should fall back to English curated phrase when Spanish has no match");
+        assert!(en_in_es_ui.contains("root cause"), "got: {en_in_es_ui}");
+
+        // Slash commands never trigger curated fallback
+        assert!(curated_fallback_suggestion("/ex", true).is_none());
+    }
+
+    #[test]
+    fn synthetic_prompts_and_secrets_never_poison_predictive_memory_and_en_autodetects() {
+        let now = 1_800_000_000u64;
+        let mut usage = AutocompleteUsage::default();
+        for bad in [
+            "[Corrección en vivo del usuario]\ncambia esto",
+            "Continúa exactamente la tarea pendiente desde donde se detuvo al alcanzar el límite.",
+            "Recuperación automática tras hang silencioso (1/2). Verifica lo ya escrito.",
+            "Analiza las imágenes o archivos adjuntos.",
+            "### Cockpit · Bugs (1)",
+            "use token ghp_1234567890abcdef1234567890abcdef",
+        ] {
+            usage.record_phrase_at(bad, "/proj/a", now);
+        }
+        assert!(usage.phrases.is_empty());
+        assert!(usage.next_word_bigrams.is_empty());
+
+        // English auto-detection works even when UI prefers Spanish
+        assert!(!detect_draft_prefer_spanish("please fix the ", "", true));
+        assert!(!detect_draft_prefer_spanish("can you explain ", "", true));
+        assert!(detect_draft_prefer_spanish("revisa los cambios", "", false));
+        assert!(detect_draft_prefer_spanish("qué pasó con ", "", false));
+
+        // Polite English prefix triggers English curated completion even in Spanish UI
+        let en_polite = curated_fallback_suggestion("please fix ", true)
+            .expect("should suggest English completion after polite prefix");
+        assert!(en_polite.contains("tests"), "got: {en_polite}");
+
+        // General non-dev curated fallback works in both English & Spanish
+        let gen_en = curated_general_fallback_suggestion("help me ", true).expect("general EN");
+        assert!(gen_en.contains("message"), "got: {gen_en}");
+        let gen_es = curated_general_fallback_suggestion("resume ", false).expect("general ES");
+        assert!(gen_es.contains("puntos"), "got: {gen_es}");
+
+        // Single-word Markov preserves Spanish accents
+        for _ in 0..2 {
+            usage.record_phrase_at("revisión completa del módulo", "/proj/a", now);
+        }
+        let acc = usage.predict_next_phrase("revi", now).expect("accented single word");
+        assert!(acc.starts_with("sión"), "expected accented suffix, got: {acc}");
     }
 }

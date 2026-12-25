@@ -171,8 +171,8 @@ fn render_syntax_diff_line_cached(
         2 => del_col,
         _ => muted,
     };
+    let pal = crate::theme::current_palette();
     let token_color = |tk: TokenKind| -> gpui::Hsla {
-        let pal = crate::theme::current_palette();
         if pal.monochrome {
             return match tk {
                 TokenKind::Keyword | TokenKind::Macro => base_fg,
@@ -207,11 +207,30 @@ fn render_syntax_diff_line_cached(
             TokenKind::Operator => gpui::rgb_to_hsla(if is_dark { rgb(0x94a3b8) } else { rgb(0x475569) }),
         }
     };
+    let mut full_text = String::with_capacity(raw_line.len());
+    let mut highlights: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> =
+        Vec::with_capacity(spans.len());
+    for sp in spans {
+        let start = full_text.len();
+        full_text.push_str(&sp.text);
+        let end = full_text.len();
+        if end > start {
+            highlights.push((
+                start..end,
+                gpui::HighlightStyle {
+                    color: Some(token_color(sp.kind)),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    if full_text.is_empty() {
+        full_text.push(' ');
+    }
     h_flex()
         .flex_1()
         .min_w_0()
-        .flex_wrap()
-        .items_baseline()
+        .items_start()
         .font_family(crate::theme::MONO_FONT)
         .text_size(ui_px(font_px))
         .when(!sigil.is_empty(), |r| {
@@ -224,7 +243,13 @@ fn render_syntax_diff_line_cached(
                     .child(sigil),
             )
         })
-        .children(spans.iter().map(|sp| div().text_color(token_color(sp.kind)).child(sp.text.clone())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .child(gpui::StyledText::new(full_text).with_highlights(highlights)),
+        )
         .into_any_element()
 }
 

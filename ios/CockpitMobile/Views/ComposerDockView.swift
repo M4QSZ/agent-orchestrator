@@ -77,6 +77,38 @@ struct ComposerDockView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
+            let predictiveSuggestions = buildComposerSuggestions()
+            if !predictiveSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(predictiveSuggestions) { item in
+                            Button {
+                                store.composerText = item.replacement
+                                editingMessage = true
+                            } label: {
+                                Text(item.label)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(CockpitTheme.ink)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .background(CockpitTheme.elevated)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16)
+                                            .stroke(CockpitTheme.border, lineWidth: 1)
+                                    )
+                                    .cornerRadius(16)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(item.label)
+                            .accessibilityHint(uiText("Insert into message", "Insertar en el mensaje"))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+
             VStack(spacing: 3) {
                 TextField(placeholder, text: $store.composerText,
                           prompt: Text(placeholder).foregroundColor(CockpitTheme.fieldHint),
@@ -241,6 +273,48 @@ struct ComposerDockView: View {
         .onChange(of: liveVoice.spokenStatus) { status in
             if !store.showDrawer { announceStatus(status) }
         }
+    }
+
+    private func buildComposerSuggestions() -> [ComposerSuggestion] {
+        let lastAiText: String?
+        let lastTurnHasError: Bool
+        let recentFiles: [String]
+        let recentUserPrompts: [String]
+        let hasReplyChoices: Bool
+        if store.localAiMode {
+            lastAiText = store.localTurns.last(where: { !$0.isUser })?.text
+            lastTurnHasError = false
+            recentFiles = []
+            recentUserPrompts = store.localTurns.filter(\.isUser).map(\.text)
+            hasReplyChoices = lastAiText.flatMap { ReplyChoices.cached($0) } != nil
+        } else if let thread = store.activeThread {
+            let lastAi = thread.turns.last(where: { !$0.isUser })
+            lastAiText = lastAi?.text
+            lastTurnHasError = (lastAi?.error?.isEmpty == false)
+            recentFiles = store.activeThreadModifiedFiles.map(\.path)
+            recentUserPrompts = thread.turns
+                .filter(\.isUser)
+                .map { PairingHelpers.stripRemotePrefix($0.text) }
+            let streaming = thread.running && thread.turns.last?.id == lastAi?.id
+            hasReplyChoices = !streaming && !lastTurnHasError
+                && (lastAiText.flatMap { ReplyChoices.cached($0) } != nil)
+        } else {
+            lastAiText = nil
+            lastTurnHasError = false
+            recentFiles = []
+            recentUserPrompts = []
+            hasReplyChoices = false
+        }
+        return ComposerPredictor.suggest(
+            draft: store.composerText,
+            lastAssistantText: lastAiText,
+            lastTurnHasError: lastTurnHasError,
+            recentFiles: recentFiles,
+            recentUserPrompts: recentUserPrompts,
+            isRunning: store.isRunning,
+            hasReplyChoices: hasReplyChoices,
+            uiLanguage: store.uiLanguage
+        )
     }
 
     private func openVoiceSettings() {

@@ -186,18 +186,20 @@ impl AgentCockpitApp {
 
         let cursor_preview = cached_cursor_preview(theme_pal.primary_hex, glow_on);
         let theme_name = self.theme_preset.spec().short_name;
+        let row_hover = pal.row_hover;
+        let active_tab = self.dive_in_modal_tab;
 
         v_flex()
             .w_full()
-            .gap_3p5()
-            // --- Hero: Master Toggle + Live Theme-Synced Glowing Cursor Preview ---
+            .gap_3()
+            // --- Compact Hero: Master Toggle + Live Theme-Synced Glowing Cursor Preview ---
             .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .items_center()
-                    .gap_3p5()
-                    .p_3p5()
+                    .gap_3()
+                    .p_3()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .bg(tile_bg)
@@ -205,7 +207,7 @@ impl AgentCockpitApp {
                     .border_color(pal.hairline)
                     .child(
                         div()
-                            .size(ui_px(84.))
+                            .size(ui_px(64.))
                             .flex_shrink_0()
                             .rounded(crate::theme::radius::control())
                             .bg(if is_dark { rgba(0x0b0e14cc) } else { rgba(0xeef2f8ff) })
@@ -216,7 +218,7 @@ impl AgentCockpitApp {
                             .justify_center()
                             .child(
                                 gpui::img(cursor_preview)
-                                    .size(ui_px(82.))
+                                    .size(ui_px(62.))
                                     .object_fit(gpui::ObjectFit::Contain),
                             ),
                     )
@@ -224,7 +226,7 @@ impl AgentCockpitApp {
                         v_flex()
                             .flex_1()
                             .min_w(ui_px(220.))
-                            .gap_1p5()
+                            .gap_1()
                             .child(
                                 h_flex()
                                     .w_full()
@@ -264,13 +266,13 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(ui_px(11.))
                                     .text_color(muted)
                                     .whitespace_normal()
                                     .child(crate::i18n::tr(
                                         lang,
-                                        "Accessibility-tree-first desktop control (zero screenshot spam) with Cockpit's own glowing cursor synced to your active theme — macOS, Windows & Linux.",
-                                        "Control de escritorio basado en Accesibilidad (sin capturas constantes) con cursor propio e iluminación sincronizada con tu tema activo — macOS, Windows y Linux.",
+                                        "Accessibility-first desktop control with a theme-synced glowing cursor.",
+                                        "Control de escritorio por Accesibilidad con cursor iluminado sincronizado al tema.",
                                     )),
                             )
                             .child(
@@ -278,7 +280,6 @@ impl AgentCockpitApp {
                                     .flex_wrap()
                                     .items_center()
                                     .gap_1p5()
-                                    .pt_0p5()
                                     .child(
                                         Button::new("cc-test-cursor")
                                             .xsmall()
@@ -286,8 +287,8 @@ impl AgentCockpitApp {
                                             .outline()
                                             .label(crate::i18n::tr(
                                                 lang,
-                                                "Preview Cursor on Screen",
-                                                "Probar cursor en pantalla",
+                                                "Preview Cursor",
+                                                "Probar cursor",
                                             ))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.run_glowing_cursor_demo(cx);
@@ -322,490 +323,650 @@ impl AgentCockpitApp {
                                             .text_color(muted)
                                             .child(format!(
                                                 "{}: {theme_name}",
-                                                crate::i18n::tr(lang, "Synced theme", "Tema sincronizado")
+                                                crate::i18n::tr(lang, "Theme", "Tema")
                                             )),
                                     ),
                             ),
                     ),
             )
-            // --- Cursor & Safety Toggles ---
+            // --- 3-Tab Segmented Bar: Cursor & Voice | Browser DOM | Security & Permissions ---
             .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
+                h_flex()
+                    .w_full()
+                    .p(ui_px(3.))
+                    .gap(ui_px(2.))
+                    .items_center()
+                    .rounded(crate::theme::radius::control())
+                    .bg(pal.pill_bg)
                     .border_1()
                     .border_color(pal.hairline)
-                    .child(modal_section_label(
-                        crate::i18n::tr(lang, "CURSOR & SAFETY GUARDRAILS", "CURSOR Y SEGURIDAD"),
-                        muted,
-                    ))
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("cc-toggle-cursor")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(custom_cursor_on, |b| b.primary())
-                                    .when(!custom_cursor_on, |b| b.ghost())
-                                    .label(if custom_cursor_on {
-                                        crate::i18n::tr(lang, "Custom Cursor: ON", "Cursor propio: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Custom Cursor: OFF", "Cursor propio: OFF")
-                                    })
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        pc_overlay::set_cursor_preferences(
-                                            !custom_cursor_on,
-                                            glow_on,
-                                            confirm_dest_on,
-                                        );
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("cc-toggle-glow")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(glow_on, |b| b.primary())
-                                    .when(!glow_on, |b| b.ghost())
-                                    .label(if glow_on {
-                                        crate::i18n::tr(lang, "Theme Under-Glow: ON", "Resplandor de tema: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Theme Under-Glow: OFF", "Resplandor de tema: OFF")
-                                    })
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        pc_overlay::set_cursor_preferences(
-                                            custom_cursor_on,
-                                            !glow_on,
-                                            confirm_dest_on,
-                                        );
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("cc-toggle-confirm")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(confirm_dest_on, |b| b.outline())
-                                    .when(!confirm_dest_on, |b| b.ghost())
-                                    .label(if confirm_dest_on {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Confirm Destructive/Payments: ON",
-                                            "Confirmar borrados/pagos: ON",
-                                        )
-                                    } else {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Confirm Destructive/Payments: OFF",
-                                            "Confirmar borrados/pagos: OFF",
-                                        )
-                                    })
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        pc_overlay::set_cursor_preferences(
-                                            custom_cursor_on,
-                                            glow_on,
-                                            !confirm_dest_on,
-                                        );
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            )
-            // --- Fast Voice Dive In Control ---
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .child(modal_section_label(
-                                crate::i18n::tr(lang, "FAST VOICE CONTROL · DIVE IN", "CONTROL POR VOZ ULTRA-RÁPIDO · DIVE IN"),
-                                muted,
-                            ))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        Button::new("cc-start-voice")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(live_voice_on, |b| b.primary())
-                                            .when(!live_voice_on, |b| b.outline())
-                                            .icon(LucideIconName::Mic)
-                                            .label(if live_voice_on {
-                                                crate::i18n::tr(lang, "Stop Live Voice", "Detener Voz en Vivo")
-                                            } else {
-                                                crate::i18n::tr(lang, "Start Live Voice", "Iniciar Voz en Vivo")
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_live_voice(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("cc-open-voice-cfg")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .ghost()
-                                            .label(crate::i18n::tr(lang, "Voice Settings", "Ajustes Voz"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.open_live_voice_modal(cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(
+                    .children(DiveInModalTab::ALL.into_iter().enumerate().map(|(tix, tab)| {
+                        let selected = active_tab == tab;
                         div()
-                            .text_size(ui_px(11.))
-                            .text_color(muted)
-                            .whitespace_normal()
-                            .child(crate::i18n::tr(
-                                lang,
-                                "Talk to click buttons, open apps, scroll, or steer Cockpit Browser in milliseconds — instant local reflexes fire in <10ms and Gemini Live drives multi-step actions directly.",
-                                "Habla para hacer clic, abrir apps, desplazarte o controlar el navegador de Cockpit en milisegundos: los reflejos locales responden en <10ms y Voz en Vivo controla el PC directamente.",
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
+                            .id(("dive-in-modal-tab", tix))
+                            .flex_1()
+                            .px_2()
+                            .py(ui_px(5.))
+                            .rounded(crate::theme::radius::control())
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(if selected {
+                                pal.row_active_border
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .when(selected, |d| {
+                                d.bg(pal.pill_active_bg)
+                                    .text_color(fg)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .when(!selected, |d| {
+                                d.text_color(muted)
+                                    .hover(move |s| s.bg(row_hover).text_color(fg))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.dive_in_modal_tab = tab;
+                                cx.notify();
+                            }))
                             .child(
-                                Button::new("cc-voice-pc-toggle")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(voice_pc_on, |b| b.primary())
-                                    .when(!voice_pc_on, |b| b.ghost())
-                                    .label(if voice_pc_on {
-                                        crate::i18n::tr(lang, "Direct Voice Tools: ON", "Herramientas PC por voz: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Direct Voice Tools: OFF", "Herramientas PC por voz: OFF")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.voice_computer_control;
-                                        this.live_voice.config.voice_computer_control = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        if let Some(ref h) = this.live_voice.handle {
-                                            h.send(LiveVoiceCommand::SetComputerControl(next && this.pc_control));
-                                        }
-                                        cx.notify();
-                                    })),
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(ui_px(11.5))
+                                    .truncate()
+                                    .child(tab.label(lang)),
                             )
-                            .child(
-                                Button::new("cc-voice-reflex-toggle")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(voice_reflex_on, |b| b.outline())
-                                    .when(!voice_reflex_on, |b| b.ghost())
-                                    .label(if voice_reflex_on {
-                                        crate::i18n::tr(lang, "Instant Reflexes (<10ms): ON", "Reflejos instantáneos (<10ms): ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Instant Reflexes (<10ms): OFF", "Reflejos instantáneos (<10ms): OFF")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live_voice.config.voice_fast_reflexes =
-                                            !this.live_voice.config.voice_fast_reflexes;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                    })),
             )
-            // --- Integrated Browser Engine, DOM Vision & Domain Allowlist ---
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_2p5()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
+            // --- Tab Body ---
+            .child(match active_tab {
+                DiveInModalTab::CursorVoice => v_flex()
+                    .w_full()
+                    .gap_3()
+                    // Cursor Appearance
                     .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
+                        v_flex()
+                            .p_3()
+                            .gap_2()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
                             .child(modal_section_label(
-                                crate::i18n::tr(
-                                    lang,
-                                    "INTEGRATED BROWSER · AUTH & DOM VISION",
-                                    "NAVEGADOR INTEGRADO · AUTH Y VISIÓN DOM",
-                                ),
+                                crate::i18n::tr(lang, "CURSOR APPEARANCE", "APARIENCIA DEL CURSOR"),
                                 muted,
                             ))
                             .child(
                                 h_flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(
-                                        Button::new("cc-open-browser")
+                                        Button::new("cc-toggle-cursor")
                                             .xsmall()
                                             .rounded_full()
-                                            .outline()
-                                            .label(crate::i18n::tr(lang, "Open Browser", "Abrir navegador"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.active_modal = None;
-                                                this.open_preview_panel(cx);
+                                            .when(custom_cursor_on, |b| b.primary())
+                                            .when(!custom_cursor_on, |b| b.ghost())
+                                            .label(if custom_cursor_on {
+                                                crate::i18n::tr(lang, "Custom Cursor: ON", "Cursor propio: ON")
+                                            } else {
+                                                crate::i18n::tr(lang, "Custom Cursor: OFF", "Cursor propio: OFF")
+                                            })
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                pc_overlay::set_cursor_preferences(
+                                                    !custom_cursor_on,
+                                                    glow_on,
+                                                    confirm_dest_on,
+                                                );
+                                                cx.notify();
                                             })),
                                     )
                                     .child(
-                                        Button::new("cc-open-work-chrome")
+                                        Button::new("cc-toggle-glow")
                                             .xsmall()
                                             .rounded_full()
-                                            .ghost()
-                                            .label(crate::i18n::tr(lang, "Work Chrome :9223", "Chrome Trabajo :9223"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.computer_control_notice = Some(
-                                                    match orchestrator_runtime::bridges::launch_chrome_work_profile() {
-                                                        Ok(m) | Err(m) => m,
-                                                    },
+                                            .when(glow_on, |b| b.primary())
+                                            .when(!glow_on, |b| b.ghost())
+                                            .label(if glow_on {
+                                                crate::i18n::tr(lang, "Theme Under-Glow: ON", "Resplandor de tema: ON")
+                                            } else {
+                                                crate::i18n::tr(lang, "Theme Under-Glow: OFF", "Resplandor de tema: OFF")
+                                            })
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                pc_overlay::set_cursor_preferences(
+                                                    custom_cursor_on,
+                                                    !glow_on,
+                                                    confirm_dest_on,
                                                 );
                                                 cx.notify();
                                             })),
                                     ),
                             ),
                     )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("cc-browser-engine")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .outline()
-                                    .label(if prefer_cdp {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Default Engine: Chrome CDP (Real Auth)",
-                                            "Motor por defecto: Chrome CDP (Auth real)",
-                                        )
-                                    } else {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Default Engine: Native WebView (Isolated)",
-                                            "Motor por defecto: WebView nativo (Aislado)",
-                                        )
-                                    })
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        let mut cfg = browser_snapshot::load_security_config();
-                                        cfg.prefer_chrome_cdp = !cfg.prefer_chrome_cdp;
-                                        let _ = browser_snapshot::save_security_config(&cfg);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("cc-browser-boxes")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(boxes_on, |b| b.primary())
-                                    .when(!boxes_on, |b| b.ghost())
-                                    .label(if boxes_on {
-                                        crate::i18n::tr(lang, "Bounding Boxes [1][2]: ON", "Cajas DOM [1][2]: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Bounding Boxes [1][2]: OFF", "Cajas DOM [1][2]: OFF")
-                                    })
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        let mut cfg = browser_snapshot::load_security_config();
-                                        cfg.show_bounding_boxes = !cfg.show_bounding_boxes;
-                                        let _ = browser_snapshot::save_security_config(&cfg);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("cc-browser-auth-pause")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(pause_auth_on, |b| b.outline())
-                                    .when(!pause_auth_on, |b| b.ghost())
-                                    .label(if pause_auth_on {
-                                        crate::i18n::tr(lang, "Pause on Login/Pay: ON", "Pausar en Login/Pago: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Pause on Login/Pay: OFF", "Pausar en Login/Pago: OFF")
-                                    })
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        let mut cfg = browser_snapshot::load_security_config();
-                                        cfg.pause_on_auth_or_payment = !cfg.pause_on_auth_or_payment;
-                                        let _ = browser_snapshot::save_security_config(&cfg);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
+                    // Fast Voice Dive In Control
                     .child(
                         v_flex()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Domain Allowlist (comma-separated, leave blank to allow all HTTPS & localhost):",
-                                        "Lista blanca de dominios (separados por comas; vacío = permitir todo HTTPS y localhost):",
-                                    )),
-                            )
+                            .p_3()
+                            .gap_2()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
                             .child(
                                 h_flex()
                                     .w_full()
                                     .items_center()
+                                    .justify_between()
+                                    .child(modal_section_label(
+                                        crate::i18n::tr(
+                                            lang,
+                                            "FAST VOICE CONTROL · DIVE IN",
+                                            "CONTROL POR VOZ ULTRA-RÁPIDO · DIVE IN",
+                                        ),
+                                        muted,
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                Button::new("cc-start-voice")
+                                                    .xsmall()
+                                                    .rounded_full()
+                                                    .when(live_voice_on, |b| b.primary())
+                                                    .when(!live_voice_on, |b| b.outline())
+                                                    .icon(LucideIconName::Mic)
+                                                    .label(if live_voice_on {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Stop Live Voice",
+                                                            "Detener Voz en Vivo",
+                                                        )
+                                                    } else {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Start Live Voice",
+                                                            "Iniciar Voz en Vivo",
+                                                        )
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.toggle_live_voice(cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("cc-open-voice-cfg")
+                                                    .xsmall()
+                                                    .rounded_full()
+                                                    .ghost()
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Voice Settings",
+                                                        "Ajustes Voz",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.open_live_voice_modal(cx);
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.))
+                                    .text_color(muted)
+                                    .whitespace_normal()
+                                    .child(crate::i18n::tr(
+                                        lang,
+                                        "Talk to click buttons, open apps, scroll, or steer Cockpit Browser in milliseconds — instant local reflexes fire in <10ms and Gemini Live drives multi-step actions directly.",
+                                        "Habla para hacer clic, abrir apps, desplazarte o controlar el navegador de Cockpit en milisegundos: los reflejos locales responden en <10ms y Voz en Vivo controla el PC directamente.",
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .items_center()
                                     .gap_1p5()
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(Input::new(&self.browser_allowlist_input).small()),
+                                        Button::new("cc-voice-pc-toggle")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(voice_pc_on, |b| b.primary())
+                                            .when(!voice_pc_on, |b| b.ghost())
+                                            .label(if voice_pc_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Direct Voice Tools: ON",
+                                                    "Herramientas PC por voz: ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Direct Voice Tools: OFF",
+                                                    "Herramientas PC por voz: OFF",
+                                                )
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let next = !this.live_voice.config.voice_computer_control;
+                                                this.live_voice.config.voice_computer_control = next;
+                                                let _ = live_voice::save_config(&this.live_voice.config);
+                                                if let Some(ref h) = this.live_voice.handle {
+                                                    h.send(LiveVoiceCommand::SetComputerControl(
+                                                        next && this.pc_control,
+                                                    ));
+                                                }
+                                                cx.notify();
+                                            })),
                                     )
                                     .child(
-                                        Button::new("cc-save-allowlist")
+                                        Button::new("cc-voice-reflex-toggle")
                                             .xsmall()
-                                            .primary()
                                             .rounded_full()
-                                            .label(crate::i18n::tr(lang, "Save", "Guardar"))
+                                            .when(voice_reflex_on, |b| b.outline())
+                                            .when(!voice_reflex_on, |b| b.ghost())
+                                            .label(if voice_reflex_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Instant Reflexes (<10ms): ON",
+                                                    "Reflejos instantáneos (<10ms): ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Instant Reflexes (<10ms): OFF",
+                                                    "Reflejos instantáneos (<10ms): OFF",
+                                                )
+                                            })
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.save_browser_allowlist(cx);
+                                                this.live_voice.config.voice_fast_reflexes =
+                                                    !this.live_voice.config.voice_fast_reflexes;
+                                                let _ = live_voice::save_config(&this.live_voice.config);
+                                                cx.notify();
                                             })),
                                     ),
                             ),
-                    ),
-            )
-            // --- OS Permissions Status ---
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .child(modal_section_label(
-                        crate::i18n::tr(lang, "OS PERMISSIONS", "PERMISOS DEL SISTEMA"),
-                        muted,
-                    ))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(status_dot(if ax_trusted { theme_pal.ok } else { theme_pal.warn }))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .text_color(fg)
-                                            .child(if cfg!(target_os = "windows") {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Windows UI Automation & Native Overlay: Ready (0-screenshot fast mode)",
-                                                    "UI Automation de Windows y Overlay nativo: Listo (modo rápido sin capturas)",
-                                                )
-                                            } else if cfg!(target_os = "linux") {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Linux AT-SPI2 / X11-Wayland Input & Overlay: Ready (0-screenshot fast mode)",
-                                                    "Linux AT-SPI2 / Entrada X11-Wayland y Overlay: Listo (modo rápido sin capturas)",
-                                                )
-                                            } else if ax_trusted {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Accessibility Control: Ready (0-screenshot fast mode)",
-                                                    "Control por Accesibilidad: Listo (modo rápido sin capturas)",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Accessibility Control: Needs macOS permission",
-                                                    "Control por Accesibilidad: Requiere permiso en macOS",
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .when(cfg!(target_os = "macos"), |row| {
-                                row.child(
-                                    Button::new("cc-open-ax-settings")
-                                        .xsmall()
-                                        .ghost()
-                                        .rounded_full()
-                                        .icon(LucideIconName::ExternalLink)
-                                        .label(crate::i18n::tr(lang, "Open Accessibility", "Abrir Accesibilidad"))
-                                        .on_click(cx.listener(|_, _, _, _| {
-                                            let _ = orchestrator_runtime::browser_open::open_url(
-                                                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-                                            );
-                                        })),
-                                )
-                            }),
                     )
+                    .into_any_element(),
+                DiveInModalTab::BrowserDom => v_flex()
+                    .w_full()
+                    .gap_3()
                     .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
+                        v_flex()
+                            .p_3()
+                            .gap_2p5()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
                             .child(
                                 h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(modal_section_label(
+                                        crate::i18n::tr(
+                                            lang,
+                                            "INTEGRATED BROWSER · AUTH & DOM VISION",
+                                            "NAVEGADOR INTEGRADO · AUTH Y VISIÓN DOM",
+                                        ),
+                                        muted,
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                Button::new("cc-open-browser")
+                                                    .xsmall()
+                                                    .rounded_full()
+                                                    .outline()
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Open Browser",
+                                                        "Abrir navegador",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.active_modal = None;
+                                                        this.open_preview_panel(cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("cc-open-work-chrome")
+                                                    .xsmall()
+                                                    .rounded_full()
+                                                    .ghost()
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Work Chrome :9223",
+                                                        "Chrome Trabajo :9223",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.computer_control_notice = Some(
+                                                            match orchestrator_runtime::bridges::launch_chrome_work_profile() {
+                                                                Ok(m) | Err(m) => m,
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(status_dot(if screen_granted { theme_pal.ok } else { theme_pal.warn }))
                                     .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .text_color(muted)
-                                            .child(if screen_granted {
+                                        Button::new("cc-browser-engine")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .outline()
+                                            .label(if prefer_cdp {
                                                 crate::i18n::tr(
                                                     lang,
-                                                    "Screen Recording (optional canvas fallback): Granted",
-                                                    "Grabación de pantalla (fallback opcional): Concedido",
+                                                    "Default Engine: Chrome CDP (Real Auth)",
+                                                    "Motor por defecto: Chrome CDP (Auth real)",
                                                 )
                                             } else {
                                                 crate::i18n::tr(
                                                     lang,
-                                                    "Screen Recording (optional): Off — Accessibility-first mode works without it",
-                                                    "Grabación de pantalla (opcional): Desactivado — Accesibilidad funciona sin esto",
+                                                    "Default Engine: Native WebView (Isolated)",
+                                                    "Motor por defecto: WebView nativo (Aislado)",
                                                 )
-                                            }),
+                                            })
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                let mut cfg = browser_snapshot::load_security_config();
+                                                cfg.prefer_chrome_cdp = !cfg.prefer_chrome_cdp;
+                                                let _ = browser_snapshot::save_security_config(&cfg);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cc-browser-boxes")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(boxes_on, |b| b.primary())
+                                            .when(!boxes_on, |b| b.ghost())
+                                            .label(if boxes_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Bounding Boxes [1][2]: ON",
+                                                    "Cajas DOM [1][2]: ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Bounding Boxes [1][2]: OFF",
+                                                    "Cajas DOM [1][2]: OFF",
+                                                )
+                                            })
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                let mut cfg = browser_snapshot::load_security_config();
+                                                cfg.show_bounding_boxes = !cfg.show_bounding_boxes;
+                                                let _ = browser_snapshot::save_security_config(&cfg);
+                                                cx.notify();
+                                            })),
                                     ),
                             )
-                            .when(cfg!(target_os = "macos"), |row| {
-                                row.child(
-                                    Button::new("cc-open-screen-settings")
-                                        .xsmall()
-                                        .ghost()
-                                        .rounded_full()
-                                        .icon(LucideIconName::ExternalLink)
-                                        .label(crate::i18n::tr(lang, "Screen Settings", "Ajustes Pantalla"))
-                                        .on_click(cx.listener(|_, _, _, _| {
-                                            let _ = orchestrator_runtime::browser_open::open_url(
-                                                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-                                            );
-                                        })),
-                                )
-                            }),
-                    ),
-            )
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .text_color(muted)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Domain Allowlist (comma-separated, leave blank to allow all HTTPS & localhost):",
+                                                "Lista blanca de dominios (separados por comas; vacío = permitir todo HTTPS y localhost):",
+                                            )),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(Input::new(&self.browser_allowlist_input).small()),
+                                            )
+                                            .child(
+                                                Button::new("cc-save-allowlist")
+                                                    .xsmall()
+                                                    .primary()
+                                                    .rounded_full()
+                                                    .label(crate::i18n::tr(lang, "Save", "Guardar"))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.save_browser_allowlist(cx);
+                                                    })),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
+                DiveInModalTab::SecurityPermissions => v_flex()
+                    .w_full()
+                    .gap_3()
+                    // Safety Guardrails
+                    .child(
+                        v_flex()
+                            .p_3()
+                            .gap_2()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .child(modal_section_label(
+                                crate::i18n::tr(lang, "SAFETY GUARDRAILS", "GUARDARRAÍLES DE SEGURIDAD"),
+                                muted,
+                            ))
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("cc-toggle-confirm")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(confirm_dest_on, |b| b.outline())
+                                            .when(!confirm_dest_on, |b| b.ghost())
+                                            .label(if confirm_dest_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Confirm Destructive/Payments: ON",
+                                                    "Confirmar borrados/pagos: ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Confirm Destructive/Payments: OFF",
+                                                    "Confirmar borrados/pagos: OFF",
+                                                )
+                                            })
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                pc_overlay::set_cursor_preferences(
+                                                    custom_cursor_on,
+                                                    glow_on,
+                                                    !confirm_dest_on,
+                                                );
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cc-browser-auth-pause")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(pause_auth_on, |b| b.outline())
+                                            .when(!pause_auth_on, |b| b.ghost())
+                                            .label(if pause_auth_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Pause on Login/Pay: ON",
+                                                    "Pausar en Login/Pago: ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Pause on Login/Pay: OFF",
+                                                    "Pausar en Login/Pago: OFF",
+                                                )
+                                            })
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                let mut cfg = browser_snapshot::load_security_config();
+                                                cfg.pause_on_auth_or_payment =
+                                                    !cfg.pause_on_auth_or_payment;
+                                                let _ = browser_snapshot::save_security_config(&cfg);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    // OS Permissions Status
+                    .child(
+                        v_flex()
+                            .p_3()
+                            .gap_2()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .child(modal_section_label(
+                                crate::i18n::tr(lang, "OS PERMISSIONS", "PERMISOS DEL SISTEMA"),
+                                muted,
+                            ))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(status_dot(if ax_trusted {
+                                                theme_pal.ok
+                                            } else {
+                                                theme_pal.warn
+                                            }))
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(11.))
+                                                    .text_color(fg)
+                                                    .child(if cfg!(target_os = "windows") {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Windows UI Automation & Native Overlay: Ready (0-screenshot fast mode)",
+                                                            "UI Automation de Windows y Overlay nativo: Listo (modo rápido sin capturas)",
+                                                        )
+                                                    } else if cfg!(target_os = "linux") {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Linux AT-SPI2 / X11-Wayland Input & Overlay: Ready (0-screenshot fast mode)",
+                                                            "Linux AT-SPI2 / Entrada X11-Wayland y Overlay: Listo (modo rápido sin capturas)",
+                                                        )
+                                                    } else if ax_trusted {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Accessibility Control: Ready (0-screenshot fast mode)",
+                                                            "Control por Accesibilidad: Listo (modo rápido sin capturas)",
+                                                        )
+                                                    } else {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Accessibility Control: Needs macOS permission",
+                                                            "Control por Accesibilidad: Requiere permiso en macOS",
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .when(cfg!(target_os = "macos"), |row| {
+                                        row.child(
+                                            Button::new("cc-open-ax-settings")
+                                                .xsmall()
+                                                .ghost()
+                                                .rounded_full()
+                                                .icon(LucideIconName::ExternalLink)
+                                                .label(crate::i18n::tr(
+                                                    lang,
+                                                    "Open Accessibility",
+                                                    "Abrir Accesibilidad",
+                                                ))
+                                                .on_click(cx.listener(|_, _, _, _| {
+                                                    let _ = orchestrator_runtime::browser_open::open_url(
+                                                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                                                    );
+                                                })),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(status_dot(if screen_granted {
+                                                theme_pal.ok
+                                            } else {
+                                                theme_pal.warn
+                                            }))
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(11.))
+                                                    .text_color(muted)
+                                                    .child(if screen_granted {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Screen Recording (optional canvas fallback): Granted",
+                                                            "Grabación de pantalla (fallback opcional): Concedido",
+                                                        )
+                                                    } else {
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Screen Recording (optional): Off — Accessibility-first mode works without it",
+                                                            "Grabación de pantalla (opcional): Desactivado — Accesibilidad funciona sin esto",
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .when(cfg!(target_os = "macos"), |row| {
+                                        row.child(
+                                            Button::new("cc-open-screen-settings")
+                                                .xsmall()
+                                                .ghost()
+                                                .rounded_full()
+                                                .icon(LucideIconName::ExternalLink)
+                                                .label(crate::i18n::tr(
+                                                    lang,
+                                                    "Screen Settings",
+                                                    "Ajustes Pantalla",
+                                                ))
+                                                .on_click(cx.listener(|_, _, _, _| {
+                                                    let _ = orchestrator_runtime::browser_open::open_url(
+                                                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                                                    );
+                                                })),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .into_any_element(),
+            })
             .when_some(self.computer_control_notice.clone(), |col, note| {
                 col.child(
                     div()

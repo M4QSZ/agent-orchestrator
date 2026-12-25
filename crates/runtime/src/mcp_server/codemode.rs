@@ -1132,9 +1132,19 @@ pub(super) fn handle_codemode_execute(args: &Value, allow_pc_control: bool, dept
     }
 
     if out.len() > MAX_EXECUTE_OUTPUT_CHARS {
-        let cut = out.floor_char_boundary(MAX_EXECUTE_OUTPUT_CHARS);
+        let raw_len = out.len();
+        let spill_suffix = crate::cli_filter::save_spill_ticket(&out)
+            .map(|id| {
+                format!(
+                    "\n…[capped at 8KB · full output in @spill:{id} · use fs_read_range(path:\"@spill:{id}\")]"
+                )
+            })
+            .unwrap_or_else(|| "\n…[capped at 8KB]".to_string());
+        let cap = MAX_EXECUTE_OUTPUT_CHARS.saturating_sub(spill_suffix.len());
+        let cut = out.floor_char_boundary(cap);
         out.truncate(cut);
-        out.push_str("\n…[capped at 8KB]");
+        out.push_str(&spill_suffix);
+        crate::telemetry::record_token_saving("codemode", raw_len, out.len(), "cockpit_execute_spill");
     }
 
     with_media(if aborted { err_text(out) } else { ok_text(out) }, media)

@@ -213,6 +213,18 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         buildDictationStrip(),
         LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
     )
+    suggestionRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    suggestionScroll = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        visibility = View.GONE
+        addView(suggestionRow, LinearLayout.LayoutParams(-2, -2))
+    }
+    dockContainer.addView(
+        suggestionScroll,
+        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) },
+    )
     val composerCard = column().apply {
         background = liquidGlassSurface(CockpitTheme.card, radiusDp = 22)
         setPadding(dp(14), dp(8), dp(10), dp(8))
@@ -232,6 +244,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 chatDrafts.changed(s?.toString().orEmpty())
                 updateSendStopUi()
+                updateComposerSuggestions()
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })

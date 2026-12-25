@@ -26,6 +26,7 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
         ActiveModal::QuickSearch
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
+            | ActiveModal::Colab
     )
 }
 
@@ -228,9 +229,17 @@ impl AgentCockpitApp {
                 LucideIconName::LogIn,
                 crate::i18n::tr(lang, "Accounts & Sign-In", "Cuentas e Inicio de Sesión").into(),
             ),
-            ActiveModal::Usage => (
+            ActiveModal::Quotas => (
                 LucideIconName::Zap,
-                crate::i18n::tr(lang, "Usage & Live Quotas", "Usos y Límites Reales").into(),
+                crate::i18n::tr(lang, "Live Quotas", "Cuotas en vivo").into(),
+            ),
+            ActiveModal::Usage => (
+                LucideIconName::Flame,
+                crate::i18n::tr(lang, "Usage & Stats", "Uso y estadísticas").into(),
+            ),
+            ActiveModal::Colab => (
+                LucideIconName::Sparkles,
+                "Google Colab GPU".into(),
             ),
             ActiveModal::Benchmarks => (
                 LucideIconName::Sparkles,
@@ -291,8 +300,8 @@ impl AgentCockpitApp {
                 .into(),
             ),
             ActiveModal::Appearance => (
-                LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Appearance & Themes (23 presets)", "Apariencia y paletas (23 temas)").into(),
+                LucideIconName::Palette,
+                crate::i18n::tr(lang, "Personalization & Themes (23 presets)", "Personalización y temas (23 paletas)").into(),
             ),
             ActiveModal::Profile => (
                 LucideIconName::User,
@@ -378,6 +387,10 @@ impl AgentCockpitApp {
         let rail = inline_rail_width(show_hub_sidebar, self.last_viewport_w, self.modal_rail_collapsed);
         let (modal_max_w, modal_max_h) = if modal == ActiveModal::Skills && !show_hub_sidebar {
             (620.0, 510.0)
+        } else if modal == ActiveModal::Quotas && !show_hub_sidebar {
+            (560.0, 580.0)
+        } else if modal == ActiveModal::Colab {
+            (660.0, 620.0)
         } else if modal == ActiveModal::ChatRules && !show_hub_sidebar {
             let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
             (540.0, 218.0 + rows * 52.0)
@@ -684,7 +697,9 @@ impl AgentCockpitApp {
                                                 ActiveModal::Models => self.render_models_modal(cx).into_any_element(),
                                                 ActiveModal::Changes => self.render_changes_modal(cx).into_any_element(),
                                                 ActiveModal::Accounts => self.render_accounts_modal(cx).into_any_element(),
+                                                ActiveModal::Quotas => self.render_quotas_modal(cx).into_any_element(),
                                                 ActiveModal::Usage => self.render_usage_modal(cx).into_any_element(),
+                                                ActiveModal::Colab => self.render_colab_modal(cx).into_any_element(),
                                                 ActiveModal::Benchmarks => self.render_benchmarks_modal(cx).into_any_element(),
                                                 ActiveModal::Commands => self.render_commands(cx).into_any_element(),
                                                 ActiveModal::RemotePairing => self.render_equipos(cx).into_any_element(),
@@ -1226,6 +1241,11 @@ mod modal_hub_tests {
         assert!(!should_show_hub_sidebar(ActiveModal::StarredOutputs, true));
         assert!(!should_show_hub_sidebar(ActiveModal::Trash, true));
         assert!(!should_show_hub_sidebar(ActiveModal::Usage, true));
+        assert!(should_show_hub_sidebar(ActiveModal::Quotas, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::Quotas, true));
+        assert!(!is_menu_hub_modal(ActiveModal::Colab));
+        assert!(!should_show_hub_sidebar(ActiveModal::Colab, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::Colab, true));
         assert!(should_show_hub_sidebar(ActiveModal::BugReport, false));
         assert!(!should_show_hub_sidebar(ActiveModal::BugReport, true));
         assert!(should_show_hub_sidebar(ActiveModal::TodoList, false));

@@ -29,12 +29,26 @@ fn brand_rgba(hex: u32, alpha: f32) -> gpui::Rgba {
     gpui::rgba((hex << 8) | ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32))
 }
 
+fn bridge_matches_group(cat: &str, group: BridgesCategoryFilter) -> bool {
+    match group {
+        BridgesCategoryFilter::All => true,
+        BridgesCategoryFilter::Code3d => {
+            matches!(cat, "Desarrollo" | "Juegos y 3D" | "Media y Ciencia")
+        }
+        BridgesCategoryFilter::OfficeWeb => {
+            matches!(cat, "Ofimática" | "Diseño" | "Navegador")
+        }
+        BridgesCategoryFilter::Custom => false,
+    }
+}
+
 fn clean_ui_copy(raw: &str) -> String {
     raw.replace('`', "")
 }
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_bridges_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let theme_pal = crate::theme::current_palette();
@@ -49,11 +63,27 @@ impl AgentCockpitApp {
         let chrome_live = !matches!(chrome_mode, bridges::ChromeAttachMode::IsolatedProfile);
 
         let skills_count = self.skills.len();
-        let active_bridges = self.bridge_state.values().filter(|b| b.enabled).count();
+        let active_catalog_bridges = self.bridge_state.values().filter(|b| b.enabled).count();
+        let active_custom_bridges = self.custom_bridges.iter().filter(|b| b.enabled).count();
+        let active_bridges = active_catalog_bridges + active_custom_bridges;
         let total_bridges = bridges::CATALOG.len();
         let lean_on = self.lean_mcp;
         let codemode_on = self.is_codemode_enabled();
-        let active_cat = self.bridge_category_filter;
+        let mcp_profile_label: String = if let Some(ref p) = self.mcp_profile
+            && !p.trim().is_empty()
+        {
+            p.trim().to_string()
+        } else if codemode_on && lean_on {
+            crate::i18n::tr(lang, "Code Mode + Lean", "Code Mode + Ligero").to_string()
+        } else if codemode_on {
+            "Code Mode".to_string()
+        } else if lean_on {
+            crate::i18n::tr(lang, "Lean MCP", "MCP Ligero").to_string()
+        } else {
+            crate::i18n::tr(lang, "Full MCP", "MCP Completo").to_string()
+        };
+        let active_group = self.bridges_category_filter;
+        let active_only = self.bridge_category_filter == Some("__active__");
         let query = self
             .bridge_search_input
             .read(cx)
@@ -61,17 +91,40 @@ impl AgentCockpitApp {
             .trim()
             .to_ascii_lowercase();
 
+        let filtered_custom_indices: Vec<usize> = if matches!(
+            active_group,
+            BridgesCategoryFilter::All | BridgesCategoryFilter::Custom
+        ) {
+            self.custom_bridges
+                .iter()
+                .enumerate()
+                .filter(|(_, cb)| {
+                    if active_only && !cb.enabled {
+                        return false;
+                    }
+                    if query.is_empty() {
+                        return true;
+                    }
+                    cb.name.to_ascii_lowercase().contains(&query)
+                        || cb.id.to_ascii_lowercase().contains(&query)
+                        || cb.command_or_url.to_ascii_lowercase().contains(&query)
+                        || cb.kind.to_ascii_lowercase().contains(&query)
+                })
+                .map(|(ix, _)| ix)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let filtered_indices: Vec<usize> = bridges::CATALOG
             .iter()
             .enumerate()
             .filter(|(_, b)| {
+                if !bridge_matches_group(b.category, active_group) {
+                    return false;
+                }
                 let on = self.bridge_state.get(b.id).is_some_and(|s| s.enabled);
-                let cat_ok = match active_cat {
-                    None => true,
-                    Some("__active__") => on,
-                    Some(c) => b.category == c,
-                };
-                if !cat_ok {
+                if active_only && !on {
                     return false;
                 }
                 if query.is_empty() {
@@ -85,6 +138,9 @@ impl AgentCockpitApp {
             })
             .map(|(ix, _)| ix)
             .collect();
+
+        let visible_count = filtered_indices.len() + filtered_custom_indices.len();
+        let total_all = total_bridges + self.custom_bridges.len();
 
         let editing_name = editing
             .and_then(|id| bridges::CATALOG.iter().find(|b| b.id == id))
@@ -130,7 +186,7 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1p5()
                             .min_w_0()
                             .child(status_dot(theme_pal.ok))
                             .child(
@@ -138,22 +194,21 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    .child(if lang == crate::i18n::UiLanguage::En {
                                         format!("{active_bridges} active")
                                     } else {
                                         format!("{active_bridges} activos")
                                     }),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                        format!("of {total_bridges} apps · Sync Claude, Codex, OpenCode & AGY")
-                                    } else {
-                                        format!("de {total_bridges} programas · Sync Claude, Codex, OpenCode y AGY")
-                                    }),
-                            ),
+                            .child(div().text_xs().text_color(muted).child("·"))
+                            .child(menu_pill_badge(
+                                mcp_profile_label,
+                                codemode_on || lean_on,
+                                false,
+                                is_dark,
+                                fg,
+                                muted,
+                            )),
                     )
                     .child(
                         h_flex()
@@ -365,20 +420,40 @@ impl AgentCockpitApp {
                                     ),
                             )
                             .child(
+                                Button::new("bridge-active-only-toggle")
+                                    .xsmall()
+                                    .when(active_only, |b| b.secondary())
+                                    .when(!active_only, |b| b.ghost())
+                                    .label(if lang == crate::i18n::UiLanguage::En {
+                                        format!("Active ({active_bridges})")
+                                    } else {
+                                        format!("Activos ({active_bridges})")
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.bridge_category_filter =
+                                            if this.bridge_category_filter == Some("__active__") {
+                                                None
+                                            } else {
+                                                Some("__active__")
+                                            };
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_size(ui_px(11.))
                                     .text_color(muted)
-                                    .child(if filtered_indices.len() == total_bridges {
-                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                            format!("{total_bridges} apps")
+                                    .child(if visible_count == total_all {
+                                        if lang == crate::i18n::UiLanguage::En {
+                                            format!("{total_all} total")
                                         } else {
-                                            format!("{total_bridges} programas")
+                                            format!("{total_all} en total")
                                         }
-                                    } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                        format!("{} of {total_bridges}", filtered_indices.len())
+                                    } else if lang == crate::i18n::UiLanguage::En {
+                                        format!("{visible_count} of {total_all}")
                                     } else {
-                                        format!("{} de {total_bridges}", filtered_indices.len())
+                                        format!("{visible_count} de {total_all}")
                                     }),
                             ),
                     )
@@ -393,42 +468,24 @@ impl AgentCockpitApp {
                             .bg(pal.pill_bg)
                             .border_1()
                             .border_color(pal.hairline)
-                            .child(
+                            .children(BridgesCategoryFilter::ALL.into_iter().enumerate().map(|(cix, group)| {
+                                let count = match group {
+                                    BridgesCategoryFilter::All => total_all,
+                                    BridgesCategoryFilter::Custom => self.custom_bridges.len(),
+                                    _ => bridges::CATALOG
+                                        .iter()
+                                        .filter(|b| bridge_matches_group(b.category, group))
+                                        .count(),
+                                };
+                                let selected = active_group == group;
                                 seg_tab(
-                                    "bridge-cat-all".into(),
-                                    crate::i18n::t("All", "Todos").into(),
-                                    total_bridges,
-                                    active_cat.is_none(),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.bridge_category_filter = None;
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                seg_tab(
-                                    "bridge-cat-active".into(),
-                                    crate::i18n::t("Active", "Activos").into(),
-                                    active_bridges,
-                                    active_cat == Some("__active__"),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.bridge_category_filter = Some("__active__");
-                                    cx.notify();
-                                })),
-                            )
-                            .children(BRIDGE_CATEGORIES.iter().enumerate().map(|(cix, (cat_key, en_label, es_label))| {
-                                let count = bridges::CATALOG.iter().filter(|b| b.category == *cat_key).count();
-                                let selected = active_cat == Some(*cat_key);
-                                let cat_val = *cat_key;
-                                seg_tab(
-                                    ("bridge-cat-pill", cix).into(),
-                                    crate::i18n::t(en_label, es_label).into(),
+                                    ("bridge-cat-group", cix).into(),
+                                    group.label(lang).to_string(),
                                     count,
                                     selected,
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.bridge_category_filter = Some(cat_val);
+                                    this.bridges_category_filter = group;
                                     cx.notify();
                                 }))
                             })),
@@ -546,9 +603,10 @@ impl AgentCockpitApp {
                     )
                 },
             )
-            .when(!self.custom_bridges.is_empty(), |col| {
+            .when(!filtered_custom_indices.is_empty(), |col| {
                 col.child(modal_section_label(
-                    crate::i18n::t(
+                    crate::i18n::tr(
+                        lang,
                         "CUSTOM / AI-CREATED CONNECTIONS",
                         "CONEXIONES PERSONALIZADAS / CREADAS POR LA IA",
                     ),
@@ -559,7 +617,8 @@ impl AgentCockpitApp {
                             .grid()
                             .grid_cols(3)
                             .gap_2p5()
-                            .children(self.custom_bridges.iter().enumerate().map(|(ix, cb)| {
+                            .children(filtered_custom_indices.iter().map(|&ix| {
+                                let cb = &self.custom_bridges[ix];
                                 let id_toggle = cb.id.clone();
                                 let id_del = cb.id.clone();
                                 let name_del = cb.name.clone();
@@ -666,7 +725,55 @@ impl AgentCockpitApp {
                             })),
                     )
             })
-            .child(if filtered_indices.is_empty() {
+            .when(active_group == BridgesCategoryFilter::Custom && filtered_custom_indices.is_empty(), |col| {
+                col.child(
+                    h_flex()
+                        .p_6()
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .bg(surface)
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .whitespace_normal()
+                                .child(if self.custom_bridges.is_empty() {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "No custom MCP connections yet. Create one manually or paste a JSON config from clipboard.",
+                                        "Aún no tienes conexiones MCP personalizadas. Crea una manualmente o pega un bloque JSON del portapapeles.",
+                                    )
+                                } else {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "No custom connections match the current search or filter.",
+                                        "Ninguna conexión personalizada coincide con la búsqueda o filtro actual.",
+                                    )
+                                }),
+                        )
+                        .when(self.custom_bridges.is_empty(), |row| {
+                            row.child(
+                                Button::new("bridge-empty-add-custom")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(LucideIconName::Plus)
+                                    .label(crate::i18n::tr(lang, "New connection", "Nueva conexión"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_new_bridge_form = true;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+            })
+            .when(active_group != BridgesCategoryFilter::Custom, |col| col.child(if filtered_indices.is_empty() {
                 div()
                     .p_6()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
@@ -675,7 +782,8 @@ impl AgentCockpitApp {
                     .bg(surface)
                     .text_xs()
                     .text_color(muted)
-                    .child(crate::i18n::t(
+                    .child(crate::i18n::tr(
+                        lang,
                         "No apps match the current filter. Try clearing the search or choosing All.",
                         "Ningún programa coincide con el filtro actual. Prueba limpiando la búsqueda o eligiendo Todos.",
                     ))
@@ -948,6 +1056,6 @@ impl AgentCockpitApp {
                             )
                     }))
                     .into_any_element()
-            })
+            }))
     }
 }

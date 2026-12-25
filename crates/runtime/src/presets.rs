@@ -14,7 +14,7 @@ use crate::workspace_state::atomic_write_bytes;
 pub struct PresetProfile {
     pub id: String,
     pub name: String,
-    /// `"pro" | "simple" | "both"`
+    /// `"chat" | "simple" | "work" | "creative" | "dev" | "pro" | "both"` (or comma-separated list)
     pub mode: String,
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +69,7 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
         PresetProfile {
             id: "roblox-playtest".into(),
             name: "Roblox Playtest".into(),
-            mode: "pro".into(),
+            mode: "pro,creative".into(),
             description: "Ciclo Edit -> Play -> perf_check/ui_audit -> fix -> Stop con skill roblox-studio.".into(),
             preferred_model: None,
             effort: "medium".into(),
@@ -82,7 +82,7 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
         PresetProfile {
             id: "blender-studio".into(),
             name: "Blender 3D · Studio".into(),
-            mode: "pro".into(),
+            mode: "pro,creative".into(),
             description: "Pipeline Blender 5.x + MCP :9876 + cockpit_blender_audit + Playbook 3D (Image-to-3D orgánico vs hard-surface paramétrico, contact_sheet, PBR, LODs, IK/R15).".into(),
             preferred_model: None,
             effort: "high".into(),
@@ -108,7 +108,7 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
         PresetProfile {
             id: "writer-clean".into(),
             name: "Redactor Claro".into(),
-            mode: "simple".into(),
+            mode: "simple,work".into(),
             description: "Correos, guiones, mensajes y documentos pulidos en español o inglés.".into(),
             preferred_model: None,
             effort: "medium".into(),
@@ -121,7 +121,7 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
         PresetProfile {
             id: "study-docs".into(),
             name: "Estudio / PDF y Office".into(),
-            mode: "simple".into(),
+            mode: "simple,work".into(),
             description: "Resume PDFs, Word y Excel, extrae tablas y crea guías de estudio.".into(),
             preferred_model: None,
             effort: "medium".into(),
@@ -134,7 +134,7 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
         PresetProfile {
             id: "canva-studio".into(),
             name: "Diseño Canva · Plantillas".into(),
-            mode: "both".into(),
+            mode: "both,creative".into(),
             description: "Crea y mejora diseños editables de Canva (Free y Pro): edición en vivo vía Canva MCP 2026, importación .pptx sin perder fotos/logos, clonar estilo, recortar fondo, vectorizar logos SVG, Magic Resize gratis y kits de venta.".into(),
             preferred_model: None,
             effort: "medium".into(),
@@ -209,6 +209,37 @@ fn save_file(path: &Path, list: &[PresetProfile]) -> Result<(), String> {
     atomic_write_bytes(path, &bytes)
 }
 
+fn normalize_mode_token(token: &str) -> &str {
+    match token {
+        "simple" | "chat" | "simple_chat" => "chat",
+        "work" => "work",
+        "creative" => "creative",
+        "pro" | "dev" | "programming" => "dev",
+        "both" | "all" => "both",
+        other => other,
+    }
+}
+
+fn preset_matches_mode(preset_mode: &str, mode_filter: &str) -> bool {
+    let filter_low = mode_filter.trim().to_ascii_lowercase();
+    if filter_low.is_empty() {
+        return true;
+    }
+    let want = normalize_mode_token(&filter_low);
+    preset_mode
+        .split(|c: char| c == ',' || c == '|' || c == '/' || c.is_whitespace())
+        .map(|part| part.trim().to_ascii_lowercase())
+        .filter(|part| !part.is_empty())
+        .any(|part| {
+            let norm = normalize_mode_token(&part);
+            if want == "both" {
+                norm == "both"
+            } else {
+                norm == "both" || norm == want
+            }
+        })
+}
+
 /// Devuelve presets fusionados: integrados + globales + proyecto (el proyecto sobrescribe por `id`).
 pub fn list_presets(project_root: Option<&Path>, mode_filter: Option<&str>) -> Vec<PresetProfile> {
     let mut merged = builtin_presets();
@@ -229,8 +260,7 @@ pub fn list_presets(project_root: Option<&Path>, mode_filter: Option<&str>) -> V
         }
     }
     if let Some(mode) = mode_filter.map(str::trim).filter(|m| !m.is_empty()) {
-        let mlow = mode.to_ascii_lowercase();
-        merged.retain(|p| p.mode == "both" || p.mode.eq_ignore_ascii_case(&mlow));
+        merged.retain(|p| preset_matches_mode(&p.mode, mode));
     }
     merged
 }
@@ -302,6 +332,33 @@ mod tests {
         assert!(pro.iter().any(|p| p.id == "audit-free"));
         assert!(pro.iter().any(|p| p.id == "blender-studio"));
         assert!(pro.iter().any(|p| p.id == "roblox-playtest"));
+    }
+
+    #[test]
+    fn filters_presets_by_four_profile_modes() {
+        let chat = list_presets(None, Some("chat"));
+        let work = list_presets(None, Some("work"));
+        let creative = list_presets(None, Some("creative"));
+        let dev = list_presets(None, Some("dev"));
+        let both = list_presets(None, Some("both"));
+
+        assert!(chat.iter().any(|p| p.id == "daily-assistant"));
+        assert!(!chat.iter().any(|p| p.id == "roblox-playtest"));
+
+        assert!(work.iter().any(|p| p.id == "writer-clean"));
+        assert!(work.iter().any(|p| p.id == "study-docs"));
+        assert!(work.iter().any(|p| p.id == "deep-researcher"));
+        assert!(!work.iter().any(|p| p.id == "audit-free"));
+
+        assert!(creative.iter().any(|p| p.id == "canva-studio"));
+        assert!(creative.iter().any(|p| p.id == "blender-studio"));
+        assert!(creative.iter().any(|p| p.id == "roblox-playtest"));
+        assert!(!creative.iter().any(|p| p.id == "audit-free"));
+
+        assert!(dev.iter().any(|p| p.id == "hard-arch"));
+        assert!(dev.iter().any(|p| p.id == "blender-studio"));
+        assert!(both.iter().any(|p| p.id == "canva-studio"));
+        assert!(both.iter().any(|p| p.id == "deep-researcher"));
     }
 
     #[test]

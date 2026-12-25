@@ -95,7 +95,16 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
                         len,
                     )
                 {
-                    crate::telemetry::record_token_saving("read_dedup", saved_len.max(len as usize), 110, path);
+                    let est_raw = if saved_len > 0 {
+                        saved_len
+                    } else {
+                        req_end
+                            .saturating_sub(req_start)
+                            .saturating_add(1)
+                            .saturating_mul(52)
+                            .min(len as usize)
+                    };
+                    crate::telemetry::record_token_saving("read_dedup", est_raw, 110, path);
                     let note = if cs == req_start && ce == req_end {
                         "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
                     } else {
@@ -116,7 +125,12 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
                         len,
                     )
                 {
-                    crate::telemetry::record_token_saving("read_dedup", len as usize, 110, path);
+                    let est_raw = req_end
+                        .saturating_sub(req_start)
+                        .saturating_add(1)
+                        .saturating_mul(52)
+                        .min(len as usize);
+                    crate::telemetry::record_token_saving("read_dedup", est_raw, 110, path);
                     let note = if cs == req_start && ce == req_end {
                         "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
                     } else {
@@ -264,7 +278,15 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
                 mtime,
                 len,
             ) {
-                crate::telemetry::record_token_saving("read_dedup", saved_len.max(len as usize), 110, path);
+                let est_raw = if saved_len > 0 {
+                    saved_len
+                } else {
+                    end.saturating_sub(start)
+                        .saturating_add(1)
+                        .saturating_mul(52)
+                        .min(len as usize)
+                };
+                crate::telemetry::record_token_saving("read_dedup", est_raw, 110, path);
                 let note = if cs == start && ce == end {
                     "[Sin cambios desde lectura previa en esta sesión; pasa force=true para re-leer]".to_string()
                 } else {
@@ -299,7 +321,12 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
             len,
         )
     {
-        crate::telemetry::record_token_saving("read_dedup", len as usize, 120, path);
+        let est_raw = end
+            .saturating_sub(start)
+            .saturating_add(1)
+            .saturating_mul(52)
+            .min(len as usize);
+        crate::telemetry::record_token_saving("read_dedup", est_raw, 120, path);
         let note = if cs == start && ce == end {
             "[Ya está en tu contexto del turno anterior; sin cambios; pasa force=true para re-leer]".to_string()
         } else {
@@ -435,8 +462,17 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
         .filter(|s| !s.is_empty());
     // PASTE (#33): 0ms mtime-validated hit when no custom focus_query is set.
     if focus_query.is_none()
-        && let Some(cached) = crate::speculative_cache::get_skeleton(path_ref, include_docstrings, max_lines)
+        && let Some(cached) =
+            crate::speculative_cache::get_skeleton(&canon_path, include_docstrings, max_lines)
     {
+        if let Ok(meta) = std::fs::metadata(&canon_path) {
+            crate::telemetry::record_token_saving(
+                "fs_skeleton",
+                meta.len() as usize,
+                cached.len(),
+                path,
+            );
+        }
         record_mcp_file_touch(path, false);
         return ok_text(format!("# skeleton {path} [cache-hit]\n{cached}"));
     }
@@ -451,8 +487,14 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
         max_lines,
         focus_query,
     );
+    crate::telemetry::record_token_saving("fs_skeleton", text.len(), skel.len(), path);
     if focus_query.is_none() {
-        crate::speculative_cache::put_skeleton(path_ref, include_docstrings, max_lines, skel.clone());
+        crate::speculative_cache::put_skeleton(
+            &canon_path,
+            include_docstrings,
+            max_lines,
+            skel.clone(),
+        );
     }
     record_mcp_file_touch(path, false);
     ok_text(format!("# skeleton {path}\n{skel}"))

@@ -17,7 +17,7 @@ use tracing::{error, info, warn};
 #[cfg(target_os = "windows")]
 use super::proxy::CREATE_NO_WINDOW;
 use super::proxy::{AgentInputCommand, RunningAgent, inherited_proxy_value, proxy_changes};
-use super::pty::{emit_normalized_line, emit_normalized_line_with_cleaned};
+use super::pty::emit_normalized_line;
 use super::resolve_cli::ensure_cli_installed;
 use super::stream_meta::terminal_headless_result_ok;
 
@@ -180,9 +180,11 @@ pub fn spawn_agent_headless(
     let (terminal_tx, mut terminal_rx) = tokio::sync::oneshot::channel::<bool>();
     let stdout_task = stdout.map(|out| {
         let tx = event_tx.clone();
+        let kill_tx = input_tx.clone();
         let mut terminal_tx = Some(terminal_tx);
         tokio::spawn(async move {
             let mut parse_state = StreamParseState::default();
+            let mut stream_guards = super::pty::StreamLoopGuards::new();
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let cleaned = if AnsiParser::contains_ansi_or_cr(&line) {
@@ -191,7 +193,7 @@ pub fn spawn_agent_headless(
                     std::borrow::Cow::Borrowed(line.as_str())
                 };
                 let term_ok = terminal_headless_result_ok(kind, &cleaned);
-                emit_normalized_line_with_cleaned(
+                let tripped = super::pty::emit_normalized_line_with_guards(
                     agent_id,
                     kind,
                     StreamChannel::Stdout,
@@ -199,7 +201,17 @@ pub fn spawn_agent_headless(
                     &cleaned,
                     &mut parse_state,
                     &tx,
+                    Some(&mut stream_guards),
                 );
+                if let Some(reason) = tripped {
+                    let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                        agent_id,
+                        message: format!("[LoopGuard] {reason} — turno detenido para evitar quema de tokens."),
+                        timestamp: Utc::now(),
+                    }));
+                    let _ = kill_tx.send(AgentInputCommand::Kill).await;
+                    break;
+                }
                 if let Some(ok) = term_ok {
                     if let Some(done_tx) = terminal_tx.take() {
                         let _ = done_tx.send(ok);

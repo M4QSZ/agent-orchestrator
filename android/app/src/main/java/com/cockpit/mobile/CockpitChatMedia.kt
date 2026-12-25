@@ -64,18 +64,41 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
     return box
 }
 
+private val imgExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE)
+private val imgUrlExtRegex = Regex(".*\\.(png|jpe?g|webp|gif|bmp)(\\?.*)?$", RegexOption.IGNORE_CASE)
+private val mdImgRegex = Regex("!\\[[^\\]]*\\]\\(([^)]+)\\)")
+
+private val attachmentBitmapCache = object : android.util.LruCache<String, android.graphics.Bitmap>(12 * 1024) {
+    override fun sizeOf(key: String, value: android.graphics.Bitmap): Int =
+        (value.allocationByteCount / 1024).coerceAtLeast(1)
+}
+
+private fun decodeSampledBitmap(bytes: ByteArray, maxEdgePx: Int = 1600): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    var w = bounds.outWidth
+    var h = bounds.outHeight
+    while (w > maxEdgePx || h > maxEdgePx) {
+        w /= 2
+        h /= 2
+        sample *= 2
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
 internal fun extractImagePaths(text: String, attachments: JSONArray?): List<String> {
     val out = linkedSetOf<String>()
     if (attachments != null) {
         for (i in 0 until attachments.length()) {
             val p = attachments.optString(i).trim()
-            if (p.matches(Regex(".*\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE))) out.add(p)
+            if (p.matches(imgExtRegex)) out.add(p)
         }
     }
-    val mdImg = Regex("!\\[[^\\]]*\\]\\(([^)]+)\\)")
-    for (m in mdImg.findAll(text)) {
+    for (m in mdImgRegex.findAll(text)) {
         val url = m.groupValues[1].trim()
-        if (url.matches(Regex(".*\\.(png|jpe?g|webp|gif|bmp)(\\?.*)?$", RegexOption.IGNORE_CASE))) out.add(url)
+        if (url.matches(imgUrlExtRegex)) out.add(url)
     }
     return out.toList()
 }
@@ -90,7 +113,36 @@ internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: 
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
         container.addView(imgView, LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(8) })
-        worker.execute {
+        val cacheKey = "${n.url}|$rawPath"
+        val bindBitmap: (android.graphics.Bitmap?) -> Unit = { bmp ->
+            if (bmp != null && !isDestroyed) {
+                imgView.setImageBitmap(bmp)
+                imgView.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                imgView.contentDescription = uiText("Open attached image", "Abrir imagen adjunta")
+                imgView.isFocusable = true
+                imgView.setOnClickListener {
+                    val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                    val full = ImageView(this).apply {
+                        setBackgroundColor(Color.BLACK)
+                        setImageBitmap(bmp)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = uiText("Close image", "Cerrar imagen")
+                        isFocusable = true
+                        setOnClickListener { dlg.dismiss() }
+                    }
+                    dlg.setContentView(full)
+                    dlg.show()
+                }
+            } else {
+                imgView.visibility = View.GONE
+            }
+        }
+        val cached = attachmentBitmapCache.get(cacheKey)
+        if (cached != null && !cached.isRecycled) {
+            bindBitmap(cached)
+            continue
+        }
+        mediaWorker.execute {
             val bmp = runCatching {
                 val encoded = java.net.URLEncoder.encode(rawPath, "UTF-8")
                 val attPath = "/v1/attachment?path=$encoded"
@@ -121,31 +173,13 @@ internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: 
                     }.getOrNull()
                     if (bytes != null) break
                 }
-                if (bytes != null) android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
-            }.getOrNull()
-            ui.post {
-                if (bmp != null && !isDestroyed) {
-                    imgView.setImageBitmap(bmp)
-                    imgView.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-                    imgView.contentDescription = uiText("Open attached image", "Abrir imagen adjunta")
-                    imgView.isFocusable = true
-                    imgView.setOnClickListener {
-                        val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-                        val full = ImageView(this).apply {
-                            setBackgroundColor(Color.BLACK)
-                            setImageBitmap(bmp)
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            contentDescription = uiText("Close image", "Cerrar imagen")
-                            isFocusable = true
-                            setOnClickListener { dlg.dismiss() }
-                        }
-                        dlg.setContentView(full)
-                        dlg.show()
+                if (bytes != null) {
+                    decodeSampledBitmap(bytes)?.also { decoded ->
+                        attachmentBitmapCache.put(cacheKey, decoded)
                     }
-                } else {
-                    imgView.visibility = View.GONE
-                }
-            }
+                } else null
+            }.getOrNull()
+            ui.post { bindBitmap(bmp) }
         }
     }
 }

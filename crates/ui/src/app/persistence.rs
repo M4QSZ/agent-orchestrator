@@ -12,7 +12,7 @@ const KEEP_FULL_RECENT_TURNS: usize = 4;
 const MAX_OLD_THINKING_CHARS: usize = 2_000;
 const MAX_OLD_SNIPPET_CHARS: usize = 600;
 const MAX_OLD_TOOLS: usize = 20;
-const MAX_SNAPSHOT_CACHE_THREADS: usize = 32;
+const MAX_SNAPSHOT_CACHE_THREADS: usize = 512;
 
 struct UiFnvHasher(u64);
 
@@ -565,15 +565,19 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn is_codemode_enabled(&self) -> bool {
-        self.mcp_profile
+        match self
+            .mcp_profile
             .as_deref()
             .and_then(orchestrator_runtime::app_settings::normalize_mcp_profile)
-            == Some("codemode")
+        {
+            None | Some("codemode") => true,
+            Some(_) => false,
+        }
     }
 
     pub(in crate::app) fn toggle_codemode(&mut self, cx: &mut Context<Self>) {
         self.mcp_profile = if self.is_codemode_enabled() {
-            None
+            Some("full".into())
         } else {
             Some("codemode".into())
         };
@@ -770,9 +774,7 @@ impl AgentCockpitApp {
             for t in &self.threads {
                 let working_dir_str = t.working_dir.display().to_string();
                 let is_active_thread = Some(t.id) == self.active_thread;
-                let cacheable = !t.archived
-                    && !t.is_trashed()
-                    && (is_active_thread || cached_live_count < MAX_SNAPSHOT_CACHE_THREADS);
+                let cacheable = is_active_thread || cached_live_count < MAX_SNAPSHOT_CACHE_THREADS;
                 let (turns_fp, turns_arc) = if cacheable {
                     cached_live_ids.insert(t.id);
                     if !is_active_thread {
@@ -957,11 +959,46 @@ impl AgentCockpitApp {
             false
         };
         // Skip inline ghost computation on huge pasted text (>2 KB) to guarantee zero UI freezes.
-        let next_ghost = if self.autocomplete.is_none() && !is_empty && text_snap.len() <= 2_048 {
-            self.compute_inline_ghost_suggestion(&text_snap, cursor_snap)
+        // Flicker-free prefix trimming: when the newly typed text extends the previous prompt and
+        // matches the start of the active ghost suggestion, immediately advance/trim the ghost
+        // suffix instead of clearing to None before recomputing — EXCEPT when the active ghost came
+        // from Stage (f) 2-char curated fallback and the user crossed >=3 chars (unlocking higher tiers).
+        let trimmed_draft = text_snap.trim_start();
+        if let Some(dismissed) = self.dismissed_ghost_prefix.as_deref()
+            && !trimmed_draft.starts_with(dismissed)
+        {
+            self.dismissed_ghost_prefix = None;
+        }
+        let suppressed_by_esc = self.dismissed_ghost_prefix.as_deref() == Some(trimmed_draft);
+        let (next_ghost, next_from_curated) = if self.autocomplete.is_none()
+            && !is_empty
+            && !suppressed_by_esc
+            && text_snap.len() <= 2_048
+        {
+            let should_recompute_upgrade =
+                self.inline_ghost_from_curated && trimmed_draft.chars().count() >= 3;
+            if !should_recompute_upgrade
+                && let Some(current_ghost) = self.inline_ghost_suggestion.as_deref()
+                && let Some(trimmed_rest) = crate::app::thread_manage::advance_inline_ghost_on_typing(
+                    &self.last_ghost_text,
+                    &text_snap,
+                    cursor_snap,
+                    current_ghost,
+                )
+            {
+                if trimmed_rest.is_empty() {
+                    self.compute_inline_ghost_suggestion_with_tier(&text_snap, cursor_snap)
+                } else {
+                    (Some(trimmed_rest), self.inline_ghost_from_curated)
+                }
+            } else {
+                self.compute_inline_ghost_suggestion_with_tier(&text_snap, cursor_snap)
+            }
         } else {
-            None
+            (None, false)
         };
+        self.last_ghost_text = text_snap.clone();
+        self.inline_ghost_from_curated = next_from_curated;
         let ghost_changed = self.inline_ghost_suggestion != next_ghost;
         if ghost_changed {
             self.inline_ghost_suggestion = next_ghost;
@@ -1071,6 +1108,7 @@ impl AgentCockpitApp {
         if self.project_hub_dir.is_some() {
             self.project_hub_prompt_input.update(cx, |i, cx| i.set_value(&target, window, cx));
         }
+        self.clear_composer_ephemeral_overlays();
         self.draft_was_empty = target.trim().is_empty();
         self.prompt_input.update(cx, |i, cx| {
             i.set_value(&target, window, cx);

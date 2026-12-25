@@ -101,13 +101,23 @@ struct PetHeading: View {
         }
     }
 
+    private static let fallbackPortraitCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 16
+        return c
+    }()
+
     private var portrait: UIImage? {
         if frames.count == 10 {
             return frames[animating ? (blink ? 9 : pointer.look) : 4]
         }
         // Older hosts supply just the full body.
-        guard let encoded = thread.assistantIcon ?? thread.assistantHead, let data = Data(base64Encoded: encoded) else { return nil }
-        return UIImage(data: data)
+        guard let encoded = thread.assistantIcon ?? thread.assistantHead else { return nil }
+        let key = encoded as NSString
+        if let cached = Self.fallbackPortraitCache.object(forKey: key) { return cached }
+        guard let data = Data(base64Encoded: encoded), let img = UIImage(data: data) else { return nil }
+        Self.fallbackPortraitCache.setObject(img, forKey: key)
+        return img
     }
 
     private static func decodeFrames(_ encoded: String?) -> [UIImage] {

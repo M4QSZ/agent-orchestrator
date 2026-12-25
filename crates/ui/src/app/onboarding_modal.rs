@@ -2,6 +2,7 @@
 
 use crate::readability::ui_px;
 use super::*;
+use workspace_state::spaces::SpaceMode;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_onboarding_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -17,6 +18,7 @@ impl AgentCockpitApp {
         let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
         let sel_border = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff48) } else { rgba(0x00000044) });
         let simple = self.simple_mode;
+        let active_mode = self.spaces.current().mode;
         let p2p = orchestrator_runtime::p2p_iroh::status();
         let lan_ready = p2p.lan_url.is_some();
 
@@ -89,115 +91,134 @@ impl AgentCockpitApp {
             ]
         };
 
+        let mode_card = |id: &'static str,
+                         mode: SpaceMode,
+                         icon: LucideIconName,
+                         title: &'static str,
+                         desc: &'static str,
+                         cx: &mut Context<Self>| {
+            let picked = active_mode == mode;
+            v_flex()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .p_3()
+                .gap_1p5()
+                .rounded(crate::theme::radius::surface())
+                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                .cursor_pointer()
+                .border_1()
+                .border_color(if picked { sel_border } else { border })
+                .bg(if picked { sel_bg } else { card })
+                .hover(move |s| s.bg(if picked { sel_bg } else { card_hover }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.activate_or_create_space_mode(mode, window, cx);
+                }))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(Icon::new(icon).size(ui_px(14.)).flex_shrink_0().text_color(fg))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(title),
+                                ),
+                        )
+                        .when(picked, |row| {
+                            row.child(menu_pill_badge(
+                                crate::i18n::t("Active", "Activo"),
+                                true,
+                                false,
+                                is_dark,
+                                fg,
+                                muted,
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .whitespace_normal()
+                        .child(desc),
+                )
+        };
+
         v_flex()
             .gap_4()
-            // ── 1. Modo de uso (las 2 tarjetas sobrias) ──
+            // ── 1. Perfil / Modo de uso (cuadrícula 2x2 de 4 perfiles) ──
             .child(
                 v_flex()
                     .gap_2()
-                    .child(modal_section_label(crate::i18n::t("1 · USAGE MODE", "1 · MODO DE USO"), muted))
+                    .child(modal_section_label(crate::i18n::t("1 · USAGE PROFILE", "1 · PERFIL DE USO"), muted))
                     .child(
-                        h_flex()
+                        v_flex()
                             .w_full()
                             .gap_2p5()
-                            .flex_wrap()
                             .child(
-                                v_flex()
-                                    .id("onboard-mode-simple")
-                                    .flex_1()
-                                    .min_w(ui_px(260.))
-                                    .p_3p5()
-                                    .gap_1p5()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(if simple { sel_border } else { border })
-                                    .bg(if simple { sel_bg } else { card })
-                                    .hover(move |s| s.bg(if simple { sel_bg } else { card_hover }))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_simple_mode(true, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(Icon::new(LucideIconName::Sparkles).size(ui_px(14.)).text_color(fg))
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(fg)
-                                                            .child(crate::i18n::t("Everyday (Simple)", "Uso diario (Sencillo)")),
-                                                    ),
-                                            )
-                                            .when(simple, |row| {
-                                                row.child(menu_pill_badge(crate::i18n::t("Active", "Activo"), true, false, is_dark, fg, muted))
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .whitespace_normal()
-                                            .child(crate::i18n::t(
-                                                "Clean interface without technical jargon. Ready to write, read files, and help on your PC.",
-                                                "Interfaz limpia sin jerga técnica. Listo para redactar, leer archivos y ayudarte en tu PC.",
-                                            )),
-                                    ),
+                                h_flex()
+                                    .w_full()
+                                    .gap_2p5()
+                                    .child(mode_card(
+                                        "onboard-mode-chat",
+                                        SpaceMode::SimpleChat,
+                                        LucideIconName::MessageSquare,
+                                        crate::i18n::t("Chat / Everyday", "Chat / Diario"),
+                                        crate::i18n::t(
+                                            "Clean interface without technical jargon. Ideal for writing, questions, and quick help.",
+                                            "Interfaz limpia sin jerga técnica. Ideal para redactar, dudas y ayuda rápida.",
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(mode_card(
+                                        "onboard-mode-work",
+                                        SpaceMode::Work,
+                                        LucideIconName::FolderOpen,
+                                        crate::i18n::t("Work / Study", "Trabajo / Estudio"),
+                                        crate::i18n::t(
+                                            "Projects, documents, PDFs, Office files, and daily workflows without dev clutter.",
+                                            "Proyectos, documentos, PDFs, Office y tareas diarias sin ruido técnico.",
+                                        ),
+                                        cx,
+                                    )),
                             )
                             .child(
-                                v_flex()
-                                    .id("onboard-mode-dev")
-                                    .flex_1()
-                                    .min_w(ui_px(260.))
-                                    .p_3p5()
-                                    .gap_1p5()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(if !simple { sel_border } else { border })
-                                    .bg(if !simple { sel_bg } else { card })
-                                    .hover(move |s| s.bg(if !simple { sel_bg } else { card_hover }))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_simple_mode(false, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(Icon::new(LucideIconName::SquareTerminal).size(ui_px(14.)).text_color(fg))
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(fg)
-                                                            .child(crate::i18n::t("Developer (Full)", "Programador (Completo)")),
-                                                    ),
-                                            )
-                                            .when(!simple, |row| {
-                                                row.child(menu_pill_badge(crate::i18n::t("Active", "Activo"), true, false, is_dark, fg, muted))
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .whitespace_normal()
-                                            .child(crate::i18n::t(
-                                                "Projects, diffs, terminal, model selector, quotas, MCP bridges, and advanced tools.",
-                                                "Proyectos, diffs, terminal, selector de modelos, cuotas, puentes MCP y herramientas avanzadas.",
-                                            )),
-                                    ),
+                                h_flex()
+                                    .w_full()
+                                    .gap_2p5()
+                                    .child(mode_card(
+                                        "onboard-mode-creative",
+                                        SpaceMode::Creative,
+                                        LucideIconName::Palette,
+                                        crate::i18n::t("Creative / Studio", "Creativo / Studio"),
+                                        crate::i18n::t(
+                                            "Canva templates, Blender 3D, Roblox Studio, and visual media with clean studio tools.",
+                                            "Plantillas Canva, Blender 3D, Roblox Studio y media visual en un entorno limpio.",
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(mode_card(
+                                        "onboard-mode-dev",
+                                        SpaceMode::Programming,
+                                        LucideIconName::SquareTerminal,
+                                        crate::i18n::t("Developer / Dev", "Programador / Dev"),
+                                        crate::i18n::t(
+                                            "Full environment with diffs, terminal, model selector, quotas, MCP bridges, and Git.",
+                                            "Entorno completo con diffs, terminal, selector de modelos, cuotas, puentes MCP y Git.",
+                                        ),
+                                        cx,
+                                    )),
                             ),
                     ),
             )

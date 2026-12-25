@@ -4,12 +4,18 @@ use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{MENU_ROW, MENU_ICON, MENU_GAP};
 
-const PRIMARY_SECTIONS: [&str; 4] = ["account", "ai", "workspace", "system"];
-const DEFAULT_COLLAPSED_SUBGROUPS: [&str; 1] = ["about"];
-const ACCOUNT_RAIL_MODALS: [ActiveModal; 3] = [
+const PRIMARY_SECTIONS: [&str; 5] = ["account", "ai", "workspace", "testing", "system"];
+const DEFAULT_COLLAPSED_SUBGROUPS: [&str; 1] = ["help"];
+const ACCOUNT_RAIL_MODALS: [ActiveModal; 4] = [
     ActiveModal::Accounts,
+    ActiveModal::Quotas,
     ActiveModal::Usage,
     ActiveModal::RemotePairing,
+];
+const TESTING_RAIL_MODALS: [ActiveModal; 3] = [
+    ActiveModal::Benchmarks,
+    ActiveModal::BugReport,
+    ActiveModal::Commands,
 ];
 const WORKSPACE_INBOX_ITEMS: [(&str, ActiveModal, LucideIconName, &str, &str); 2] = [
     ("opt-triage", ActiveModal::TriageInbox, LucideIconName::List, "Triage Inbox", "Bandeja Triage"),
@@ -21,7 +27,7 @@ impl AgentCockpitApp {
     /// persistent left navigation rail (`active_modal == Some(current)`), so every option is 1 click away.
     pub(in crate::app) fn render_account_menu_contents(
         &self,
-        is_fullscreen: bool,
+        _is_fullscreen: bool,
         active_modal: Option<ActiveModal>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -369,8 +375,6 @@ impl AgentCockpitApp {
         let v_profile = view.clone();
         let v_theme_modal = view.clone();
         let v_accessibility = view.clone();
-        let v_theme_flip = view.clone();
-        let v_lang = view.clone();
         let v_accounts = view.clone();
         let v_devices = view.clone();
         let v_use = view.clone();
@@ -394,15 +398,7 @@ impl AgentCockpitApp {
         let v_help = view.clone();
 
         let gm_peer_name = peer_name_now.clone();
-        let lang_code = if ui_language == crate::i18n::UiLanguage::En {
-            "EN"
-        } else {
-            "ES"
-        };
-
-        let v_fs_close = view.clone();
         let profile_active = active_modal == Some(ActiveModal::Profile);
-        let appearance_active = active_modal == Some(ActiveModal::Appearance);
         v_flex()
             .flex_1()
             .min_w_0()
@@ -449,230 +445,7 @@ impl AgentCockpitApp {
                     )),
             )
             .child(
-                // 2. Barra rápida compacta: Apariencia + Claro/Oscuro + Idioma + F11
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(ui_px(4.))
-                    .child(
-                        h_flex()
-                            .id(("opt-appearance-quick", id_scope))
-                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Appearance", "Apariencia")))
-                            .aria_toggled(appearance_active.into())
-                            .flex_1()
-                            .min_w_0()
-                            .min_h(ui_px(32.))
-                            .px_2p5()
-                            .rounded_full()
-                            .bg(if appearance_active {
-                                pal.row_active
-                            } else {
-                                pal.pill_bg
-                            })
-                            .border_1()
-                            .border_color(if appearance_active {
-                                pal.row_active_border
-                            } else {
-                                pal.hairline
-                            })
-                            .items_center()
-                            .justify_between()
-                            .gap_1p5()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| {
-                                make_wrapped_tooltip(
-                                    crate::i18n::tr(
-                                        ui_language,
-                                        "Appearance, 23 themes, High Contrast & Monochrome",
-                                        "Apariencia, 23 paletas, Alto contraste y Monocromático",
-                                    )
-                                    .into(),
-                                    w,
-                                    cx,
-                                )
-                            })
-                            .on_click(move |_, _, cx| {
-                                v_theme_modal.update(cx, |this, cx| {
-                                    if !in_modal {
-                                        this.sidebar_menu_open = false;
-                                    }
-                                    this.modal_standalone = false;
-                                    this.active_modal = Some(ActiveModal::Appearance);
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(Icon::new(LucideIconName::Palette).size(ui_px(13.5)).flex_shrink_0().text_color(pm))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(ui_px(11.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(pfg)
-                                            .child(crate::i18n::tr(ui_language, "Themes", "Temas")),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_right()
-                                            .text_size(ui_px(10.5))
-                                            .text_color(pm)
-                                            .child(theme_short_name),
-                                    ),
-                            )
-                            .child(Icon::new(LucideIconName::ChevronRight).size(ui_px(11.5)).flex_shrink_0().text_color(pm)),
-                    )
-                    .child(
-                        div()
-                            .id(("opt-theme-flip-quick", id_scope))
-                            .map(|b| cockpit_button::keyboard_button(b, if dark_now {
-                                crate::i18n::tr(ui_language, "Switch to light theme", "Cambiar a tema claro")
-                            } else {
-                                crate::i18n::tr(ui_language, "Switch to dark theme", "Cambiar a tema oscuro")
-                            }))
-                            .flex_shrink_0()
-                            .size(ui_px(32.))
-                            .rounded_full()
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| {
-                                make_wrapped_tooltip(
-                                    if dark_now {
-                                        crate::i18n::tr(ui_language, "Switch to light theme", "Cambiar a tema claro")
-                                    } else {
-                                        crate::i18n::tr(ui_language, "Switch to dark theme", "Cambiar a tema oscuro")
-                                    }
-                                    .into(),
-                                    w,
-                                    cx,
-                                )
-                            })
-                            .on_click(move |_, window, cx| {
-                                v_theme_flip.update(cx, |this, cx| {
-                                    this.toggle_quick_light_dark(window, cx);
-                                });
-                            })
-                            .child(
-                                Icon::new(if dark_now {
-                                    LucideIconName::Sun
-                                } else {
-                                    LucideIconName::Moon
-                                })
-                                .size(ui_px(13.5))
-                                .text_color(pfg),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("opt-language-quick", id_scope))
-                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Switch to Spanish", "Cambiar a inglés")))
-                            .flex_shrink_0()
-                            .min_h(ui_px(32.))
-                            .min_w(ui_px(32.))
-                            .px_2p5()
-                            .rounded_full()
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| {
-                                make_wrapped_tooltip(
-                                    crate::i18n::tr(ui_language, "Toggle language (EN / ES)", "Cambiar idioma (ES / EN)")
-                                        .into(),
-                                    w,
-                                    cx,
-                                )
-                            })
-                            .on_click(move |_, window, cx| {
-                                v_lang.update(cx, |this, cx| {
-                                    this.toggle_ui_language(window, cx);
-                                });
-                            })
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(pfg)
-                                    .child(lang_code),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("opt-fullscreen-quick", id_scope))
-                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Fullscreen", "Pantalla completa")))
-                            .aria_toggled(is_fullscreen.into())
-                            .aria_keyshortcuts("F11")
-                            .flex_shrink_0()
-                            .size(ui_px(32.))
-                            .rounded_full()
-                            .bg(if is_fullscreen { pal.pill_active_bg } else { pal.pill_bg })
-                            .border_1()
-                            .border_color(if is_fullscreen { pal.row_active_border } else { pal.hairline })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| {
-                                make_wrapped_tooltip(
-                                    if is_fullscreen {
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Exit fullscreen (F11)",
-                                            "Salir de pantalla completa (F11)",
-                                        )
-                                    } else {
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Fullscreen (F11)",
-                                            "Pantalla completa (F11)",
-                                        )
-                                    }
-                                    .into(),
-                                    w,
-                                    cx,
-                                )
-                            })
-                            .on_click(move |_, window, cx| {
-                                window.toggle_fullscreen();
-                                if !in_modal {
-                                    v_fs_close.update(cx, |this, cx| {
-                                        this.sidebar_menu_open = false;
-                                        cx.notify();
-                                    });
-                                }
-                            })
-                            .child(
-                                Icon::new(if is_fullscreen {
-                                    LucideIconName::Minimize2
-                                } else {
-                                    LucideIconName::Maximize2
-                                })
-                                .size(ui_px(13.5))
-                                .text_color(pfg),
-                            ),
-                    ),
-            )
-            .child(
-                // 3. Cuerpo principal compacto con scroll automático ocupando toda la altura disponible de la barra lateral
+                // 2. Cuerpo principal compacto con scroll automático ocupando toda la altura disponible de la barra lateral
                 div()
                     .relative()
                     .flex_1()
@@ -720,13 +493,32 @@ impl AgentCockpitApp {
                                                     }),
                                                 ))
                                             }
+                                            ActiveModal::Quotas => {
+                                                let v_q = v_use.clone();
+                                                col.child(menu_item(
+                                                    "opt-quotas",
+                                                    Some(ActiveModal::Quotas),
+                                                    LucideIconName::Zap,
+                                                    crate::i18n::tr(ui_language, "Quotas", "Cuotas").into(),
+                                                    String::new(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_q.update(cx, |this, cx| {
+                                                            this.modal_standalone = false;
+                                                            this.active_modal = Some(ActiveModal::Quotas);
+                                                            this.refresh_all_accounts_telemetry(cx);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                            }
                                             ActiveModal::Usage => {
                                                 let v_u = v_use.clone();
                                                 col.child(menu_item(
                                                     "opt-usage",
                                                     Some(ActiveModal::Usage),
-                                                    LucideIconName::Zap,
-                                                    crate::i18n::tr(ui_language, "Usage & Quotas", "Uso y cuotas").into(),
+                                                    LucideIconName::Flame,
+                                                    crate::i18n::tr(ui_language, "Usage & Stats", "Uso y estadísticas").into(),
                                                     String::new(),
                                                     true,
                                                     std::rc::Rc::new(move |_, cx| {
@@ -734,7 +526,6 @@ impl AgentCockpitApp {
                                                             this.modal_standalone = false;
                                                             this.active_modal = Some(ActiveModal::Usage);
                                                             this.refresh_all_accounts_telemetry(cx);
-                                                            this.refresh_colab_status_async(cx);
                                                             cx.notify();
                                                         });
                                                     }),
@@ -765,10 +556,10 @@ impl AgentCockpitApp {
                                             _ => col,
                                         })
                                     })
-                                    // ── AI & EXTENSIONS ────────────────────────────────────────
+                                    // ── AI & TOOLS ─────────────────────────────────────────────
                                     .child(section_hdr(
                                         PRIMARY_SECTIONS[1],
-                                        crate::i18n::tr(ui_language, "AI & EXTENSIONS", "IA Y EXTENSIONES"),
+                                        crate::i18n::tr(ui_language, "AI & TOOLS", "IA Y HERRAMIENTAS"),
                                         false,
                                     ))
                                     .when(!collapsed_groups.contains(PRIMARY_SECTIONS[1]), |col| {
@@ -842,6 +633,22 @@ impl AgentCockpitApp {
                                             }),
                                         ))
                                         .child(menu_item(
+                                            "opt-assistant-bot",
+                                            Some(ActiveModal::AssistantBot),
+                                            LucideIconName::Bot,
+                                            crate::i18n::tr(ui_language, "Assistants & Pets", "Asistentes y Pets").into(),
+                                            "".into(),
+                                            true,
+                                            std::rc::Rc::new(move |window, cx| {
+                                                v_bot.update(cx, |this, cx| {
+                                                    this.sync_assistant_bot_inputs(window, cx);
+                                                    this.modal_standalone = false;
+                                                    this.active_modal = Some(ActiveModal::AssistantBot);
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_item(
                                             "opt-live-voice",
                                             Some(ActiveModal::LiveVoice),
                                             LucideIconName::Mic,
@@ -872,37 +679,6 @@ impl AgentCockpitApp {
                                                 v_computer_ctrl.update(cx, |this, cx| {
                                                     this.modal_standalone = false;
                                                     this.open_computer_control_modal(window, cx);
-                                                });
-                                            }),
-                                        ))
-                                        .child(menu_item(
-                                            "opt-assistant-bot",
-                                            Some(ActiveModal::AssistantBot),
-                                            LucideIconName::Bot,
-                                            crate::i18n::tr(ui_language, "Assistants & Pets", "Asistentes y Pets").into(),
-                                            "".into(),
-                                            true,
-                                            std::rc::Rc::new(move |window, cx| {
-                                                v_bot.update(cx, |this, cx| {
-                                                    this.sync_assistant_bot_inputs(window, cx);
-                                                    this.modal_standalone = false;
-                                                    this.active_modal = Some(ActiveModal::AssistantBot);
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        ))
-                                        .child(menu_item(
-                                            "opt-benchmarks",
-                                            Some(ActiveModal::Benchmarks),
-                                            LucideIconName::Zap,
-                                            crate::i18n::tr(ui_language, "Benchmarks & A/B", "Benchmarks y A/B").into(),
-                                            "".into(),
-                                            true,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v_bench.update(cx, |this, cx| {
-                                                    this.modal_standalone = false;
-                                                    this.active_modal = Some(ActiveModal::Benchmarks);
-                                                    cx.notify();
                                                 });
                                             }),
                                         ))
@@ -979,25 +755,126 @@ impl AgentCockpitApp {
                                             )
                                         }))
                                     })
-                                    // ── SYSTEM ─────────────────────────────────────────────────
+                                    // ── TESTING & DIAGNOSTICS ──────────────────────────────────
                                     .child(section_hdr(
                                         PRIMARY_SECTIONS[3],
-                                        crate::i18n::tr(ui_language, "SYSTEM", "SISTEMA"),
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "TESTING & DIAGNOSTICS",
+                                            "PRUEBAS Y DIAGNÓSTICO",
+                                        ),
                                         false,
                                     ))
                                     .when(!collapsed_groups.contains(PRIMARY_SECTIONS[3]), |col| {
+                                        TESTING_RAIL_MODALS.into_iter().fold(col, |col, modal| match modal {
+                                            ActiveModal::Benchmarks => {
+                                                let v_b = v_bench.clone();
+                                                col.child(menu_item(
+                                                    "opt-benchmarks",
+                                                    Some(ActiveModal::Benchmarks),
+                                                    LucideIconName::Zap,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Benchmarks & A/B",
+                                                        "Benchmarks y A/B",
+                                                    )
+                                                    .into(),
+                                                    String::new(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_b.update(cx, |this, cx| {
+                                                            this.modal_standalone = false;
+                                                            this.active_modal =
+                                                                Some(ActiveModal::Benchmarks);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                            }
+                                            ActiveModal::BugReport => {
+                                                let v_bg = v_bug.clone();
+                                                col.child(menu_item(
+                                                    "opt-bug-report",
+                                                    Some(ActiveModal::BugReport),
+                                                    LucideIconName::Bug,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Errors & bugs",
+                                                        "Errores y bugs",
+                                                    )
+                                                    .into(),
+                                                    if bug_count > 0 {
+                                                        format!("{bug_count}")
+                                                    } else {
+                                                        String::new()
+                                                    },
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_bg.update(cx, |this, cx| {
+                                                            this.open_bug_detector(cx);
+                                                            this.modal_standalone = false;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                            }
+                                            ActiveModal::Commands => {
+                                                if simple_mode_now {
+                                                    col
+                                                } else {
+                                                    let v_c = v_cmd.clone();
+                                                    col.child(menu_item(
+                                                        "opt-cmd-queue",
+                                                        Some(ActiveModal::Commands),
+                                                        LucideIconName::SquareTerminal,
+                                                        crate::i18n::tr(
+                                                            ui_language,
+                                                            "Command queue",
+                                                            "Cola de comandos",
+                                                        )
+                                                        .into(),
+                                                        String::new(),
+                                                        true,
+                                                        std::rc::Rc::new(move |_, cx| {
+                                                            v_c.update(cx, |this, cx| {
+                                                                this.modal_standalone = false;
+                                                                this.show_command_queue(cx);
+                                                                this.modal_standalone = false;
+                                                            });
+                                                        }),
+                                                    ))
+                                                }
+                                            }
+                                            _ => col,
+                                        })
+                                    })
+                                    // ── SYSTEM & PREFERENCES ───────────────────────────────────
+                                    .child(section_hdr(
+                                        PRIMARY_SECTIONS[4],
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "SYSTEM & PREFERENCES",
+                                            "SISTEMA Y PREFERENCIAS",
+                                        ),
+                                        false,
+                                    ))
+                                    .when(!collapsed_groups.contains(PRIMARY_SECTIONS[4]), |col| {
                                         col.child(menu_item(
-                                            "opt-updates",
-                                            Some(ActiveModal::WhatsNew),
-                                            LucideIconName::RefreshCw,
-                                            crate::i18n::tr(ui_language, "Updates", "Actualizaciones").into(),
-                                            if has_update_now { "NEW".into() } else { "".into() },
+                                            "opt-appearance-quick",
+                                            Some(ActiveModal::Appearance),
+                                            LucideIconName::Palette,
+                                            crate::i18n::tr(
+                                                ui_language,
+                                                "Personalization",
+                                                "Personalización",
+                                            )
+                                            .into(),
+                                            theme_short_name.into(),
                                             true,
                                             std::rc::Rc::new(move |_, cx| {
-                                                v_updates.update(cx, |this, cx| {
+                                                v_theme_modal.update(cx, |this, cx| {
                                                     this.modal_standalone = false;
-                                                    this.active_modal = Some(ActiveModal::WhatsNew);
-                                                    this.check_for_updates(false, cx);
+                                                    this.active_modal = Some(ActiveModal::Appearance);
                                                     cx.notify();
                                                 });
                                             }),
@@ -1013,6 +890,22 @@ impl AgentCockpitApp {
                                                 v_accessibility.update(cx, |this, cx| {
                                                     this.modal_standalone = false;
                                                     this.open_accessibility();
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_item(
+                                            "opt-updates",
+                                            Some(ActiveModal::WhatsNew),
+                                            LucideIconName::RefreshCw,
+                                            crate::i18n::tr(ui_language, "Updates", "Actualizaciones").into(),
+                                            if has_update_now { "NEW".into() } else { "".into() },
+                                            true,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v_updates.update(cx, |this, cx| {
+                                                    this.modal_standalone = false;
+                                                    this.active_modal = Some(ActiveModal::WhatsNew);
+                                                    this.check_for_updates(false, cx);
                                                     cx.notify();
                                                 });
                                             }),
@@ -1099,56 +992,16 @@ impl AgentCockpitApp {
                                             )
                                         })
                                         .child(group_header(
-                                            "grp-about-hdr",
-                                            "about",
+                                            "grp-help-hdr",
+                                            DEFAULT_COLLAPSED_SUBGROUPS[0],
                                             LucideIconName::Sparkles,
-                                            crate::i18n::tr(ui_language, "Advanced & help", "Avanzado y ayuda").into(),
-                                            if bug_count > 0 {
-                                                format!("{bug_count}")
-                                            } else {
-                                                String::new()
-                                            },
+                                            crate::i18n::tr(ui_language, "Help", "Ayuda").into(),
+                                            String::new(),
                                             false,
                                         ))
                                         .when(!collapsed_groups.contains(DEFAULT_COLLAPSED_SUBGROUPS[0]), |sub| {
                                             sub.child(
                                                 inset_group_box()
-                                                    .when(!simple_mode_now, |box_c| {
-                                                        box_c.child(menu_item(
-                                                            "opt-cmd-queue",
-                                                            Some(ActiveModal::Commands),
-                                                            LucideIconName::SquareTerminal,
-                                                            crate::i18n::tr(ui_language, "Command queue", "Cola de comandos").into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_cmd.update(cx, |this, cx| {
-                                                                    this.modal_standalone = false;
-                                                                    this.show_command_queue(cx);
-                                                                    this.modal_standalone = false;
-                                                                });
-                                                            }),
-                                                        ))
-                                                    })
-                                                    .child(menu_item(
-                                                        "opt-bug-report",
-                                                        Some(ActiveModal::BugReport),
-                                                        LucideIconName::Bug,
-                                                        crate::i18n::tr(ui_language, "Errors & bugs", "Errores y bugs").into(),
-                                                        if bug_count > 0 {
-                                                            format!("{bug_count}")
-                                                        } else {
-                                                            "".into()
-                                                        },
-                                                        true,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_bug.update(cx, |this, cx| {
-                                                                this.open_bug_detector(cx);
-                                                                this.modal_standalone = false;
-                                                                cx.notify();
-                                                            });
-                                                        }),
-                                                    ))
                                                     .child(menu_item(
                                                         "opt-onboarding",
                                                         Some(ActiveModal::Onboarding),
@@ -1215,7 +1068,8 @@ mod tests {
                 "primary section `{primary}` must be open by default"
             );
         }
-        assert!(collapsed.contains("about"));
+        assert!(collapsed.contains("help"));
+        assert!(!collapsed.contains("testing"));
         assert!(!collapsed.contains("inboxes"));
     }
 
@@ -1225,8 +1079,17 @@ mod tests {
             ACCOUNT_RAIL_MODALS,
             [
                 ActiveModal::Accounts,
+                ActiveModal::Quotas,
                 ActiveModal::Usage,
                 ActiveModal::RemotePairing,
+            ]
+        );
+        assert_eq!(
+            TESTING_RAIL_MODALS,
+            [
+                ActiveModal::Benchmarks,
+                ActiveModal::BugReport,
+                ActiveModal::Commands,
             ]
         );
         let ws_modals: Vec<ActiveModal> = WORKSPACE_INBOX_ITEMS.into_iter().map(|i| i.1).collect();

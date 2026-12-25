@@ -118,7 +118,7 @@ pub fn check_workspace_trust_in(store_path: &Path, project_root: &Path) -> Trust
     }
 }
 
-const TRUST_CACHE_TTL: Duration = Duration::from_secs(5);
+const TRUST_CACHE_TTL: Duration = Duration::from_secs(30);
 
 fn trust_cache() -> &'static Mutex<HashMap<PathBuf, (Instant, TrustStatus)>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, TrustStatus)>>> = OnceLock::new();
