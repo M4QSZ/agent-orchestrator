@@ -189,7 +189,9 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
                     "auto_include_go", "game_mode", "caveman_mode", "lean_mcp", "mcp_profile", "browser",
                     "pc_control", "sidebar_open", "right_panel_open", "isolate_next_chat_worktree",
                     "theme_preset", "theme_monochrome_accent", "theme_high_contrast",
-                    "theme_glass", "theme_glass_opacity", "ui_language", "permission_profile",
+                    "theme_glass", "theme_glass_opacity", "sound_enabled", "sound_pack",
+                    "sound_volume_pct", "sound_only_unfocused", "sound_micro_ui", "ui_language",
+                    "permission_profile",
                     "effort", "model", "preset", "bridges",
                 ]
                 .iter()

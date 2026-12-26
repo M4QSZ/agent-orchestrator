@@ -139,6 +139,10 @@ impl AgentCockpitApp {
                 self.live_voice.input_turn_done = false;
                 self.live_voice.output_turn_done = false;
                 self.live_voice.handle = Some(handle);
+                orchestrator_runtime::ui_sounds::play(
+                    orchestrator_runtime::ui_sounds::SoundCue::LiveVoiceStart,
+                );
+                orchestrator_runtime::ui_sounds::set_suppressed(true);
                 self.live_voice.event_task = Some(cx.spawn(async move |weak, cx| {
                     while let Ok(ev) = rx.recv_async().await {
                         let ok = weak.update(cx, |this, cx| {
@@ -178,9 +182,16 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn stop_live_voice(&mut self, cx: &mut Context<Self>) {
-        self.live_voice.session_ended = self.live_voice.handle.is_some();
+        let was_active = self.live_voice.handle.is_some();
+        self.live_voice.session_ended = was_active;
         if let Some(h) = self.live_voice.handle.take() {
             h.stop();
+        }
+        orchestrator_runtime::ui_sounds::set_suppressed(false);
+        if was_active {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::LiveVoiceStop,
+            );
         }
         self.live_voice.event_task = None;
         self.live_voice.timer_task = None;
@@ -204,6 +215,7 @@ impl AgentCockpitApp {
                     self.live_voice.input_turn_done = true;
                 }
                 if matches!(st, LiveVoiceState::Disconnected) {
+                    orchestrator_runtime::ui_sounds::set_suppressed(false);
                     self.live_voice.session_ended = self.live_voice.handle.is_some();
                     self.live_voice.handle = None;
                     self.live_voice.timer_task = None;
@@ -233,6 +245,7 @@ impl AgentCockpitApp {
             }
             LiveVoiceEvent::Notice(msg) => self.live_voice.notice = Some(msg),
             LiveVoiceEvent::Error(err) => {
+                orchestrator_runtime::ui_sounds::set_suppressed(false);
                 self.live_voice.error = Some(err);
                 self.live_voice.handle = None;
                 self.live_voice.timer_task = None;

@@ -419,6 +419,9 @@ impl AgentCockpitApp {
             routing_reason: None,
         });
         if !enqueue {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::PetChirp,
+            );
             self.pop_and_run_next_queued(id, cx);
         }
         self.save_workspace_snapshot();

@@ -268,6 +268,30 @@ impl AgentCockpitApp {
                 self.theme_glass_opacity_pct = crate::theme::clamp_glass_opacity_pct(v);
                 theme_dirty = true;
             }
+            let mut sound_dirty = false;
+            if let Some(v) = patch.sound_enabled {
+                self.sound_enabled = v;
+                sound_dirty = true;
+            }
+            if let Some(ref v) = patch.sound_pack {
+                self.sound_pack = orchestrator_runtime::ui_sounds::SoundPack::from_id(v);
+                sound_dirty = true;
+            }
+            if let Some(v) = patch.sound_volume_pct {
+                self.sound_volume_pct = orchestrator_runtime::ui_sounds::clamp_volume_pct(v);
+                sound_dirty = true;
+            }
+            if let Some(v) = patch.sound_only_unfocused {
+                self.sound_only_unfocused = v;
+                sound_dirty = true;
+            }
+            if let Some(v) = patch.sound_micro_ui {
+                self.sound_micro_ui = v;
+                sound_dirty = true;
+            }
+            if sound_dirty {
+                self.sync_ui_sound_config();
+            }
             if let Some(ref lang_code) = patch.ui_language {
                 self.ui_language = crate::i18n::UiLanguage::from_code(lang_code);
             }

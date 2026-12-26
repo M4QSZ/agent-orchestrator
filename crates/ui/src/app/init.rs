@@ -811,6 +811,11 @@ impl AgentCockpitApp {
             theme_high_contrast,
             theme_glass,
             theme_glass_opacity_pct,
+            sound_enabled,
+            sound_pack,
+            sound_volume_pct,
+            sound_only_unfocused,
+            sound_micro_ui,
             theme_gpu_blur,
             theme_wallpaper_path,
             ui_language,
@@ -828,6 +833,13 @@ impl AgentCockpitApp {
             right_panel_width,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
         crate::i18n::set_current(ui_language);
+        orchestrator_runtime::ui_sounds::configure(orchestrator_runtime::ui_sounds::SoundConfig {
+            enabled: sound_enabled,
+            pack: sound_pack,
+            volume_pct: sound_volume_pct,
+            only_unfocused: sound_only_unfocused,
+            micro_ui: sound_micro_ui,
+        });
         #[cfg(target_os = "windows")]
         crate::windows_shell::set_gpu_blur_enabled(theme_gpu_blur);
         let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
@@ -1054,6 +1066,11 @@ impl AgentCockpitApp {
             theme_high_contrast,
             theme_glass,
             theme_glass_opacity_pct,
+            sound_enabled,
+            sound_pack,
+            sound_volume_pct,
+            sound_only_unfocused,
+            sound_micro_ui,
             theme_gpu_blur,
             theme_wallpaper_path,
             theme_wallpaper_revision: 0,

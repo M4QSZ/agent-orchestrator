@@ -73,8 +73,14 @@ impl AgentCockpitApp {
                 });
                 self.code_quotes.clear();
                 if interrupt {
+                    orchestrator_runtime::ui_sounds::play(
+                        orchestrator_runtime::ui_sounds::SoundCue::MessageSent,
+                    );
                     self.send_queued_now(thread_id, queue_index, cx);
                 } else {
+                    orchestrator_runtime::ui_sounds::play(
+                        orchestrator_runtime::ui_sounds::SoundCue::MessageQueued,
+                    );
                     self.promote_thread_to_top(thread_id);
                     self.save_workspace_snapshot();
                     cx.notify();
@@ -83,6 +89,9 @@ impl AgentCockpitApp {
             }
             thread.queue_paused = false;
         }
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::MessageSent,
+        );
         self.dispatch_turn_with(trimmed, model, kind, slot, staged, eff_override, auto_reason, cx);
         if self.active_thread.is_some() {
             self.code_quotes.clear();
@@ -110,6 +119,9 @@ impl AgentCockpitApp {
             if thread.should_enqueue_message() {
                 let thread_id = thread.id;
                 thread.queued_prompts.push(message);
+                orchestrator_runtime::ui_sounds::play(
+                    orchestrator_runtime::ui_sounds::SoundCue::MessageQueued,
+                );
                 self.promote_thread_to_top(thread_id);
                 self.save_workspace_snapshot();
                 cx.notify();
@@ -117,6 +129,9 @@ impl AgentCockpitApp {
             }
             thread.queue_paused = false;
         }
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::MessageSent,
+        );
         // If the first-turn rule transfer fails, dispatch restores the attempted
         // prompt. A shortcut must restore the independent new-chat buffer instead.
         let backup = self.active_thread.is_none().then(|| (
