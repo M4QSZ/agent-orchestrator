@@ -81,6 +81,7 @@ final class CockpitStore: ObservableObject {
     @Published var activeSpaceKey: String = "chat"
     @Published var activeSpaceId: Int?
     @Published var wallpaperImage: UIImage?
+    @Published var pendingAttachments: [PendingAttachment] = []
     @Published var localAiMode = false {
         didSet {
             bindDraft()
@@ -1172,10 +1173,32 @@ final class CockpitStore: ObservableObject {
         }
     }
 
+    func addPendingAttachment(name: String, data: Data) {
+        guard !data.isEmpty else { return }
+        if data.count > 8 * 1024 * 1024 {
+            statusBanner = uiText("Max 8 MB per file.", "Máximo 8 MB por archivo.")
+            return
+        }
+        guard pendingAttachments.count < 6 else {
+            statusBanner = uiText("Max 6 attachments per message.", "Máximo 6 adjuntos por mensaje.")
+            return
+        }
+        pendingAttachments.append(PendingAttachment(name: name, data: data))
+    }
+
+    func removePendingAttachment(_ id: UUID) {
+        pendingAttachments.removeAll { $0.id == id }
+    }
+
     func sendPrompt() {
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let attachmentsToSend = pendingAttachments
+        guard !text.isEmpty || !attachmentsToSend.isEmpty else { return }
         if localAiMode {
+            guard !text.isEmpty else {
+                statusBanner = uiText("File attachments require a connected PC.", "Adjuntar archivos requiere una PC conectada.")
+                return
+            }
             sendLocalAi(text)
             return
         }
@@ -1186,10 +1209,59 @@ final class CockpitStore: ObservableObject {
         }
         let submitted = draftOwner
         let thread = selectedThreadId ?? UUID().uuidString.lowercased()
+        let promptText = text.isEmpty ? uiText("Attachment", "Adjunto") : text
+        if !attachmentsToSend.isEmpty {
+            pendingAttachments = []
+            statusBanner = uiText("Uploading attachments…", "Subiendo adjuntos…")
+            let proj = selectedProjectFilter
+            let mod = selectedModelId
+            let eff = selectedEffort == "auto" ? nil : selectedEffort
+            let prof = selectedProfile == "SafeReadOnly" ? nil : selectedProfile
+            Task {
+                var uploadedPaths: [String] = []
+                do {
+                    for att in attachmentsToSend {
+                        let obj = try await transport.callNode(
+                            target: target,
+                            path: "/v1/upload",
+                            body: ["name": att.name, "data_b64": att.data.base64EncodedString()]
+                        )
+                        if let saved = obj["path"] as? String, !saved.isEmpty {
+                            uploadedPaths.append(saved)
+                        } else {
+                            throw URLError(.cannotParseResponse)
+                        }
+                    }
+                } catch {
+                    self.pendingAttachments.insert(contentsOf: attachmentsToSend, at: 0)
+                    self.statusBanner = uiText("Upload failed: ", "Error al subir adjunto: ") + CockpitTransport.shortNetError(error)
+                    return
+                }
+                let item = OutboxPrompt(
+                    id: UUID().uuidString.lowercased(),
+                    thread: thread,
+                    text: promptText,
+                    project: proj,
+                    model: mod,
+                    effort: eff,
+                    profile: prof,
+                    attachments: uploadedPaths
+                )
+                var queue = self.store.loadOutbox(for: target.url)
+                queue.append(item)
+                self.store.saveOutbox(queue, for: target.url)
+                self.finishDraft(submitted)
+                self.selectedThreadId = thread
+                self.lastSentAt = Date()
+                self.statusBanner = uiText("Sending message…", "Enviando mensaje…")
+                await self.flushOutboxNow()
+            }
+            return
+        }
         let item = OutboxPrompt(
             id: UUID().uuidString.lowercased(),
             thread: thread,
-            text: text,
+            text: promptText,
             project: selectedProjectFilter,
             model: selectedModelId,
             effort: selectedEffort == "auto" ? nil : selectedEffort,

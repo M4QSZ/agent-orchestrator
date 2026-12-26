@@ -407,6 +407,17 @@
     border-color:var(--bd-strong);
   }
   .composer-top{display:flex;align-items:center;gap:4px;min-width:0}
+  .attach-chips{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding:4px 4px 2px}
+  .attach-chip{
+    display:inline-flex;align-items:center;gap:6px;min-height:28px;max-width:180px;
+    padding:3px 6px 3px 10px;border-radius:999px;background:var(--elev);border:1px solid var(--bd);
+    color:var(--fg);font-size:12px;flex-shrink:0;
+  }
+  .attach-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .attach-chip button{
+    min-width:20px;min-height:20px;width:20px;height:20px;border:0;border-radius:50%;
+    background:transparent;color:var(--mut);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;
+  }
   .composer-card.expanded .composer-top{align-items:flex-end}
   .composer-in{
     flex:1;min-width:0;width:100%;border:0;outline:0;background:transparent;color:var(--fg);
@@ -985,8 +996,10 @@
 
   <footer id="dock" class="dock hide">
     <div id="composerCard" class="composer-card">
+      <input id="attachInput" type="file" multiple class="hide">
+      <div id="attachChips" class="attach-chips hide"></div>
       <div class="composer-top">
-        <button id="composerPlusBtn" type="button" class="dock-btn compact-plus" title="Opciones" data-en-title="Options" aria-label="Abrir opciones del chat" data-en-label="Open chat options">
+        <button id="composerPlusBtn" type="button" class="dock-btn compact-plus" title="Adjuntar foto o archivo" data-en-title="Attach photo or file" aria-label="Adjuntar foto o archivo" data-en-label="Attach photo or file">
           <svg><use href="#ic-plus"/></svg>
         </button>
         <textarea id="txt" class="composer-in" rows="1" aria-label="Mensaje" data-en-label="Message" aria-describedby="composerHelp" placeholder="Escribe un mensaje…" data-en-placeholder="Write a message…"></textarea>
@@ -999,7 +1012,7 @@
         <div class="composer-extras-inner">
           <div class="composer-row">
             <div class="left-pills">
-              <button id="composerPlusExpanded" type="button" class="dock-btn plus-mini" title="Opciones" data-en-title="Options" aria-label="Opciones del chat" data-en-label="Chat options">
+              <button id="composerPlusExpanded" type="button" class="dock-btn plus-mini" title="Adjuntar foto o archivo" data-en-title="Attach photo or file" aria-label="Adjuntar foto o archivo" data-en-label="Attach photo or file">
                 <svg><use href="#ic-plus"/></svg>
               </button>
               <button id="aiPill" type="button" class="ai-pill" title="Motor IA activo" data-en-title="Active AI model">
@@ -2228,8 +2241,25 @@ function setComposerExpanded(open){
   requestAnimationFrame(syncChromeMetrics);
 }
 
+let pendingAttachments=[];
+function renderPendingAttachments(){
+  const box=$("attachChips");
+  if(!box) return;
+  box.replaceChildren();
+  if(!pendingAttachments.length){ box.classList.add("hide"); return; }
+  pendingAttachments.forEach((att,idx)=>{
+    const chip=document.createElement("span"); chip.className="attach-chip";
+    const nm=document.createElement("span"); nm.textContent=att.name;
+    const rm=document.createElement("button"); rm.type="button"; rm.textContent="×";
+    rm.setAttribute("aria-label",tr("Quitar adjunto","Remove attachment"));
+    rm.onclick=()=>{ pendingAttachments.splice(idx,1); renderPendingAttachments(); updateComposerButtons(); };
+    chip.append(nm,rm);
+    box.appendChild(chip);
+  });
+  box.classList.remove("hide");
+}
 function updateComposerButtons(){
-  const hasText=$("txt").value.trim().length>0;
+  const hasText=$("txt").value.trim().length>0 || pendingAttachments.length>0;
   if(hasText && !composerExpanded) setComposerExpanded(true);
   const primary=$("primaryAction"), icon=$("primaryActionIcon");
   const inline=$("primaryInline"), inlineIcon=$("primaryInlineIcon");
@@ -2491,16 +2521,32 @@ $("primaryAction").onclick=handlePrimaryAction;
 $("primaryInline").onclick=handlePrimaryAction;
 $("composerPlusBtn").onclick=()=>{
   setComposerExpanded(true);
-  $("txt").focus({preventScroll:true});
+  $("attachInput")?.click();
 };
-$("composerPlusExpanded").onclick=openDrawer;
+$("composerPlusExpanded").onclick=()=>{ $("attachInput")?.click(); };
+$("attachInput")?.addEventListener("change",async e=>{
+  const files=Array.from(e.target.files||[]);
+  e.target.value="";
+  if(!files.length) return;
+  let tooBig=false;
+  for(const f of files.slice(0,6)){
+    if(pendingAttachments.length>=6) break;
+    if(f.size>8*1024*1024){ tooBig=true; continue; }
+    const buf=await f.arrayBuffer();
+    let bin=""; const bytes=new Uint8Array(buf);
+    for(let i=0;i<bytes.length;i+=8192) bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    pendingAttachments.push({name:f.name||"archivo.bin",data_b64:btoa(bin)});
+  }
+  if(tooBig) showToast(tr("Máximo 8 MB por archivo.","Max 8 MB per file."),"warn");
+  if(pendingAttachments.length){ setComposerExpanded(true); renderPendingAttachments(); updateComposerButtons(); }
+});
 $("composerCard").addEventListener("pointerdown",()=>{ composerPointerInside=true; setTimeout(()=>{ composerPointerInside=false; },260); });
 $("txt").addEventListener("focus",()=>setComposerExpanded(true));
 $("txt").addEventListener("click",()=>setComposerExpanded(true));
 $("txt").addEventListener("blur",()=>{
   setTimeout(()=>{
     if(composerPointerInside) return;
-    if(!$("composerCard").contains(document.activeElement) && !$("txt").value.trim()){
+    if(!$("composerCard").contains(document.activeElement) && !$("txt").value.trim() && !pendingAttachments.length){
       setComposerExpanded(false);
     }
   },80);
@@ -2569,15 +2615,32 @@ function genUuid(){
 let sending=false;
 async function submit(isSteer){
   const input=$("txt"), draft=input.value, text=draft.trim(), thread=tid;
-  if(sending||!text||!thread) return;
+  const atts=pendingAttachments.slice();
+  if(sending||(!text && !atts.length)||!thread) return;
   sending=true; $("dock").setAttribute("aria-busy","true");
-  const r=await (isSteer?api("/v1/steer",{thread,text}):api("/v1/prompt",{id:genUuid(),thread,text})).catch(()=>null);
+  let uploadedPaths=[];
+  if(!isSteer && atts.length){
+    for(const att of atts){
+      const ur=await api("/v1/upload",{name:att.name,data_b64:att.data_b64}).catch(()=>null);
+      const saved=ur?.ok?ur.data:null;
+      if(saved?.path){ uploadedPaths.push(saved.path); }
+      else {
+        sending=false; $("dock").setAttribute("aria-busy","false");
+        showToast(tr("Error al subir adjunto.","Attachment upload failed."),"warn");
+        return;
+      }
+    }
+  }
+  const promptBody={id:genUuid(),thread,text:text||tr("Adjunto","Attachment")};
+  if(uploadedPaths.length) promptBody.attachments=uploadedPaths;
+  const r=await (isSteer?api("/v1/steer",{thread,text}):api("/v1/prompt",promptBody)).catch(()=>null);
   sending=false; $("dock").setAttribute("aria-busy","false");
   if(!token) return;
   if(!r?.ok){
     showToast(r?.status===429?tr("La cola está llena.","The queue is full."):tr("No se pudo confirmar el envío.","Delivery could not be confirmed."),"warn");
     return;
   }
+  if(atts.length){ pendingAttachments=[]; renderPendingAttachments(); }
   if(thread===tid && input.value===draft){ input.value=""; updateComposerButtons(); }
   announce(isSteer?tr("Indicación enviada.","Guidance sent."):tr("Mensaje enviado.","Message sent."));
   setTimeout(()=>poll(true),350);

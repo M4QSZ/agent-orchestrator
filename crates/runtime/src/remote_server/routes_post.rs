@@ -163,6 +163,64 @@ impl Remote {
         };
         let device_id = caller.id;
         match path {
+            "/v1/upload" => {
+                let raw_name = value
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("archivo.bin")
+                    .trim();
+                let raw_b64 = value
+                    .get("data_b64")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if raw_b64.is_empty() || raw_b64.len() > 11_500_000 {
+                    return reply(StatusCode::BAD_REQUEST, json!({"error":"archivo inválido o demasiado grande"}));
+                }
+                let Ok(bytes) = base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    raw_b64,
+                ) else {
+                    return reply(StatusCode::BAD_REQUEST, json!({"error":"base64 inválido"}));
+                };
+                if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+                    return reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"máximo 8 MB por archivo"}));
+                }
+                let leaf = raw_name
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("archivo.bin");
+                let clean: String = leaf
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    .take(80)
+                    .collect();
+                let clean = clean.trim_start_matches('.').to_string();
+                let clean = if clean.is_empty() { "archivo.bin".to_string() } else { clean };
+                let dir = app_data_dir().join("attachments");
+                if std::fs::create_dir_all(&dir).is_err() {
+                    return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"no se pudo crear carpeta"}));
+                }
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let dest = dir.join(format!("mobile-{ts}-{clean}"));
+                if std::fs::write(&dest, &bytes).is_err() {
+                    return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"no se pudo guardar archivo"}));
+                }
+                let saved = std::fs::canonicalize(&dest).unwrap_or(dest);
+                audit(Some(device_id), "upload", None);
+                reply(
+                    StatusCode::OK,
+                    json!({
+                        "ok": true,
+                        "path": saved.to_string_lossy(),
+                        "name": clean,
+                        "size": bytes.len(),
+                    }),
+                )
+            }
             "/v1/prompt" => {
                 let Some(prompt) = serde_json::from_value::<Prompt>(value)
                     .ok()

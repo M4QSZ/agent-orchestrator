@@ -335,8 +335,29 @@ pub(super) fn exchange_peer_link_inbound(
 
 /// Valida y limpia un prompt entrante evitando escalado de privilegios desde dispositivos no confiables.
 pub(super) fn sanitize_prompt(mut prompt: Prompt, caller: &Device) -> Option<Prompt> {
-    if prompt.text.trim().is_empty() || prompt.text.len() > 24_000 {
+    let att_root = crate::skills::app_data_dir().join("attachments");
+    let att_root_canon = std::fs::canonicalize(&att_root).ok();
+    if !prompt.attachments.is_empty() {
+        prompt.attachments = prompt
+            .attachments
+            .into_iter()
+            .take(6)
+            .filter_map(|raw| {
+                let root = att_root_canon.as_ref()?;
+                let canon = std::fs::canonicalize(raw.trim()).ok()?;
+                if canon.is_file() && canon.starts_with(root) {
+                    Some(canon.to_string_lossy().into_owned())
+                } else {
+                    None
+                }
+            })
+            .collect();
+    }
+    if (prompt.text.trim().is_empty() && prompt.attachments.is_empty()) || prompt.text.len() > 24_000 {
         return None;
+    }
+    if prompt.text.trim().is_empty() && !prompt.attachments.is_empty() {
+        prompt.text = "Adjunto".to_string();
     }
     let is_desktop = caller.client == DESKTOP_CLIENT;
     prompt.via = is_desktop.then(|| DESKTOP_CLIENT.to_string());

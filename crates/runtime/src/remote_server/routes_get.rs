@@ -159,7 +159,7 @@ impl Remote {
             return maybe_gzip_response(resp, accept_gzip).await;
         }
         if method == Method::POST && path == "/v1/mesh" {
-            let Ok(collected) = Limited::new(request.into_body(), 4_200_000).collect().await else {
+            let Ok(collected) = Limited::new(request.into_body(), 12_500_000).collect().await else {
                 return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
             };
             let resp = self.handle_mesh_envelope(&collected.to_bytes(), rate_key).await;
@@ -171,7 +171,11 @@ impl Remote {
             .and_then(|h| h.to_str().ok())
             .map(|s| s.trim().to_string());
         let body_value = if method == Method::POST {
-            let max_body = if path == "/v1/sync/push" { 4_000_000 } else { 36_000 };
+            let max_body = match path.as_str() {
+                "/v1/upload" => 12_000_000,
+                "/v1/sync/push" => 4_000_000,
+                _ => 36_000,
+            };
             let Ok(body) = Limited::new(request.into_body(), max_body).collect().await else {
                 return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
             };

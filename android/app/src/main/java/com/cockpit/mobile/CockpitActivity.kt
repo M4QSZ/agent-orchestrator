@@ -117,6 +117,10 @@ class CockpitActivity : Activity() {
     internal var composerExpanded = false
     internal lateinit var suggestionScroll: android.widget.HorizontalScrollView
     internal lateinit var suggestionRow: LinearLayout
+    internal lateinit var composerAttachScroll: android.widget.HorizontalScrollView
+    internal lateinit var composerAttachRow: LinearLayout
+    internal data class PendingAttachment(val name: String, val bytes: ByteArray)
+    internal val pendingAttachments = mutableListOf<PendingAttachment>()
     internal var lastSuggestionKey: String = ""
     internal var cachedSuggestKey: String = ""
     internal var cachedSuggestLastAi: String? = null
@@ -444,6 +448,112 @@ class CockpitActivity : Activity() {
         runCatching { wallpaperFile().delete() }
         applyWallpaperToRoot()
         showNotice(uiText("Background photo removed", "Foto de fondo eliminada"))
+    }
+
+    internal fun openAttachPicker(mimeType: String) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_ATTACH_PICK)
+        }.onFailure {
+            showNotice(uiText("Couldn’t open file picker", "No se pudo abrir el selector de archivos"))
+        }
+    }
+
+    internal fun openAttachSheet() {
+        showSheet(
+            uiText("Attach to chat", "Adjuntar al chat"),
+            uiText("Photos, screenshots, or documents (up to 8 MB each)", "Fotos, capturas o documentos (hasta 8 MB c/u)"),
+        ) { dialog, body ->
+            body.addView(
+                sheetOptionCard(
+                    title = uiText("Photos & images", "Fotos e imágenes"),
+                    subtitle = uiText("Pick one or more images from your gallery", "Elige una o varias imágenes de tu galería"),
+                    leadingIcon = CockpitIcon.IMAGE,
+                ) {
+                    dialog.dismiss()
+                    openAttachPicker("image/*")
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+            )
+            body.addView(
+                sheetOptionCard(
+                    title = uiText("Files & documents", "Archivos y documentos"),
+                    subtitle = uiText("PDF, code, text, audio, or any file", "PDF, código, texto, audio o cualquier archivo"),
+                    leadingIcon = CockpitIcon.PAPERCLIP,
+                ) {
+                    dialog.dismiss()
+                    openAttachPicker("*/*")
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+            )
+            body.addView(
+                sheetOptionCard(
+                    title = uiText("AI model & pace", "Modelo y ritmo de IA"),
+                    subtitle = uiText("Change active model, effort, or permissions", "Cambiar modelo activo, esfuerzo o permisos"),
+                    leadingIcon = CockpitIcon.SPARKLES,
+                ) {
+                    dialog.dismiss()
+                    openAiControlSheet()
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+        }
+    }
+
+    internal fun renderPendingAttachments() {
+        if (!::composerAttachScroll.isInitialized || !::composerAttachRow.isInitialized) return
+        composerAttachRow.removeAllViews()
+        if (pendingAttachments.isEmpty()) {
+            composerAttachScroll.visibility = View.GONE
+            return
+        }
+        pendingAttachments.forEachIndexed { idx, att ->
+            val chip = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 14)
+                setPadding(dp(10), dp(4), dp(6), dp(4))
+                addView(
+                    text(att.name, 12, CockpitTheme.ink).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                        maxWidth = dp(160)
+                    },
+                    LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) },
+                )
+                addView(
+                    iconView(CockpitIcon.CLOSE, 13, CockpitTheme.muted).apply {
+                        contentDescription = uiText("Remove attachment", "Quitar adjunto")
+                        setOnClickListener {
+                            if (idx in pendingAttachments.indices) {
+                                pendingAttachments.removeAt(idx)
+                                renderPendingAttachments()
+                                updateSendStopUi()
+                            }
+                        }
+                    },
+                    LinearLayout.LayoutParams(dp(20), dp(20)),
+                )
+            }
+            composerAttachRow.addView(chip, LinearLayout.LayoutParams(-2, dp(30)).apply { rightMargin = dp(6) })
+        }
+        composerAttachScroll.visibility = View.VISIBLE
+    }
+
+    private fun resolveUriDisplayName(uri: android.net.Uri): String {
+        runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0)?.trim()
+                    if (!name.isNullOrEmpty()) return name
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "archivo.bin" } ?: "archivo.bin"
     }
 
     internal data class MobileSpaceItem(val id: Long?, val name: String, val modeKey: String)
@@ -925,6 +1035,46 @@ class CockpitActivity : Activity() {
                     }
                 }
             }
+        } else if (requestCode == REQUEST_ATTACH_PICK && resultCode == RESULT_OK && data != null) {
+            val uris = mutableListOf<android.net.Uri>()
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+            if (uris.isNotEmpty()) {
+                worker.execute {
+                    val added = mutableListOf<PendingAttachment>()
+                    var tooBig = false
+                    for (uri in uris.take(6)) {
+                        val bytes = runCatching {
+                            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        }.getOrNull() ?: continue
+                        if (bytes.isEmpty()) continue
+                        if (bytes.size > 8 * 1024 * 1024) {
+                            tooBig = true
+                            continue
+                        }
+                        added.add(PendingAttachment(resolveUriDisplayName(uri), bytes))
+                    }
+                    ui.post {
+                        for (item in added) {
+                            if (pendingAttachments.size < 6) pendingAttachments.add(item)
+                        }
+                        if (added.isNotEmpty()) {
+                            setComposerExpanded(true, animate = true)
+                            renderPendingAttachments()
+                            updateSendStopUi()
+                        }
+                        if (tooBig) {
+                            showNotice(uiText("Max 8 MB per file", "Máximo 8 MB por archivo"))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -985,7 +1135,7 @@ class CockpitActivity : Activity() {
     internal fun updateSendStopUi() {
         if (!::sendBtn.isInitialized) return
         val landscape = isLandscape()
-        val hasText = ::input.isInitialized && !input.text.isNullOrBlank()
+        val hasText = (::input.isInitialized && !input.text.isNullOrBlank()) || pendingAttachments.isNotEmpty()
         val lvSnap = liveVoiceManager?.snapshot
         val lvActive = lvSnap?.isActive == true
         val showStop = isRunning && !hasText && !localAiMode && !lvActive
@@ -1527,8 +1677,13 @@ class CockpitActivity : Activity() {
     internal fun send() {
         inlineDictation?.stop()
         val text = input.text.toString().trim()
-        if (text.isEmpty()) return
+        val attachmentsToSend = pendingAttachments.toList()
+        if (text.isEmpty() && attachmentsToSend.isEmpty()) return
         if (localAiMode) {
+            if (text.isEmpty()) {
+                showNotice(uiText("File attachments require a connected PC", "Adjuntar archivos requiere una PC conectada"))
+                return
+            }
             sendLocalAi(text)
             return
         }
@@ -1540,14 +1695,50 @@ class CockpitActivity : Activity() {
             statusLine.visibility = View.VISIBLE
             return
         }
-        val prompt = JSONObject().put("id", UUID.randomUUID().toString()).put("thread", thread).put("text", text)
+        val promptText = text.ifEmpty { uiText("Attachment", "Adjunto") }
+        val prompt = JSONObject().put("id", UUID.randomUUID().toString()).put("thread", thread).put("text", promptText)
         selectedProjectFilter?.let { prompt.put("project", it) }
         selectedModelId?.let { prompt.put("model", it) }
         if (selectedEffort != "auto") prompt.put("effort", selectedEffort)
         if (selectedProfile != "SafeReadOnly") prompt.put("profile", selectedProfile)
         sendBtn.isEnabled = false
         lastSentAtMs = System.currentTimeMillis()
+        if (attachmentsToSend.isNotEmpty()) {
+            pendingAttachments.clear()
+            renderPendingAttachments()
+            statusLine.text = uiText("Uploading attachments…", "Subiendo adjuntos…")
+            statusLine.visibility = View.VISIBLE
+        }
         worker.execute {
+            val uploadedPaths = JSONArray()
+            var uploadErr: String? = null
+            for (att in attachmentsToSend) {
+                val b64 = android.util.Base64.encodeToString(att.bytes, android.util.Base64.NO_WRAP)
+                val upRes = runCatching {
+                    callNode(target, "/v1/upload", JSONObject().put("name", att.name).put("data_b64", b64))
+                }
+                val savedPath = upRes.getOrNull()?.optString("path")?.trim().orEmpty()
+                if (savedPath.isNotEmpty()) {
+                    uploadedPaths.put(savedPath)
+                } else {
+                    uploadErr = upRes.exceptionOrNull()?.message ?: uiText("upload failed", "error al subir")
+                    break
+                }
+            }
+            if (uploadErr != null) {
+                ui.post {
+                    pendingAttachments.addAll(0, attachmentsToSend)
+                    renderPendingAttachments()
+                    statusLine.text = uiText("Upload failed: ", "Error al subir adjunto: ") + uploadErr
+                    statusLine.visibility = View.VISIBLE
+                    sendBtn.isEnabled = true
+                    updateSendStopUi()
+                }
+                return@execute
+            }
+            if (uploadedPaths.length() > 0) {
+                prompt.put("attachments", uploadedPaths)
+            }
             val stored = runCatching {
                 val name = "outbox:${target.url}"
                 val pending = JSONArray(store.get(name) ?: "[]").put(prompt)
@@ -1661,5 +1852,6 @@ class CockpitActivity : Activity() {
         internal const val EXTRA_OPEN_THREAD_ID = "cockpit_open_thread_id"
         private const val REQUEST_POST_NOTIFICATIONS = 402
         private const val REQUEST_WALLPAPER_PICK = 7042
+        private const val REQUEST_ATTACH_PICK = 7043
     }
 }
