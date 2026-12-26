@@ -301,7 +301,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
                     13,
                     bold = true,
                 ) {
-                    clearWallpaper()
+                    clearCustomWallpaper()
                     dialog.dismiss()
                     openThemePickerSheet()
                 },
