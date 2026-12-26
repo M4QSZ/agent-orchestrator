@@ -464,6 +464,7 @@
   .Drawer::backdrop{background:#000;opacity:calc(var(--drawer-backdrop) * 0.22)}
   .Drawer-scroller{
     position:relative;display:grid;grid-template-columns:100% 100%;
+    height:100%;
     overflow-x:scroll;overscroll-behavior:none;scrollbar-width:none;
     scroll-snap-type:x mandatory;
   }
@@ -477,7 +478,8 @@
   .Drawer-sheet{
     display:flex;flex-direction:column;
     width:100%;
-    height:100svh;
+    height:100%;
+    min-height:100dvh;
     margin:0;
     border-radius:0;
     background:var(--glass-panel);background-image:var(--glass-sheen);
@@ -611,7 +613,8 @@
   }
   .drw-foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:10px}
   #rightPanelDlg{
-    width:100vw;max-width:780px;height:100svh;max-height:100svh;
+    inset:0;
+    width:100vw;max-width:780px;height:100dvh;max-height:100dvh;
     margin:0 auto;border-radius:0;border:0;
     padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
   }
@@ -919,8 +922,8 @@
           <button id="titleBtn" type="button" style="border:0;background:transparent;min-height:32px;min-width:0;padding:0;cursor:pointer;display:flex;flex-direction:column;align-items:center">
             <span id="host" class="host-title">Cockpit</span>
             <span class="status-row">
-              <span id="headerEq" class="cockpit-eq hide" aria-hidden="true"><i></i><i></i><i></i></span>
               <span id="sub" class="status-line" data-en="Connected">Conectado</span>
+              <span id="headerEq" class="cockpit-eq hide" aria-hidden="true"><i></i><i></i><i></i></span>
             </span>
           </button>
         </div>
@@ -2852,12 +2855,13 @@ function render(){
         eq.innerHTML="<i></i><i></i><i></i>";
         const ttl=document.createElement("span"); ttl.className="run-pill-title";
         ttl.textContent=t.assistant||cleanThreadTitle(t.title,t.turns)||"Chat";
-        pill.append(eq,ttl);
+        pill.appendChild(ttl);
         if(!t.running && t.queued>0){
           const qTag=document.createElement("span"); qTag.className="run-pill-tag";
           qTag.textContent=t.queued+tr(" fila"," q");
           pill.appendChild(qTag);
         }
+        pill.appendChild(eq);
         runStrip.appendChild(pill);
       });
     }

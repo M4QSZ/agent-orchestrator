@@ -70,8 +70,8 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     headerStatusRow = row().apply {
         gravity = Gravity.CENTER
         visibility = View.GONE
-        addView(headerWorkingEq, LinearLayout.LayoutParams(dp(13), dp(11)).apply { rightMargin = dp(5) })
         addView(statusLine, LinearLayout.LayoutParams(-2, -2))
+        addView(headerWorkingEq, LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(5) })
     }
     companion = ChatCompanion(this)
     val titleStack = column().apply {

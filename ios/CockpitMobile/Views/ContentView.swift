@@ -375,15 +375,15 @@ struct ContentView: View {
                             if let sub = store.headerStatusLine {
                                 let brand = CockpitAiBrand.resolve(provider: store.activeThread?.provider, model: store.activeThread?.model)
                                 HStack(spacing: 5) {
-                                    if store.isRunning && !store.localAiMode {
-                                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
-                                    }
                                     Text(sub)
                                         .font(.caption)
                                         .foregroundColor(store.isRunning && !store.localAiMode ? CockpitTheme.ink : CockpitTheme.muted)
                                         .multilineTextAlignment(.center)
                                         .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                                         .fixedSize(horizontal: false, vertical: true)
+                                    if store.isRunning && !store.localAiMode {
+                                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
+                                    }
                                 }
                             }
                         }
@@ -483,7 +483,6 @@ struct ContentView: View {
                         store.selectThread(rt.id)
                     } label: {
                         HStack(spacing: 6) {
-                            CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
                             Text(title)
                                 .font(.caption.weight(.semibold))
                                 .foregroundColor(CockpitTheme.ink)
@@ -493,6 +492,7 @@ struct ContentView: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundColor(CockpitTheme.workingAmber)
                             }
+                            CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
                         }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)
