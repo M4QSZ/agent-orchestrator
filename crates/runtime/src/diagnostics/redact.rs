@@ -13,24 +13,36 @@ const URL_SCHEMES: &[&str] = &[
     "http://",
 ];
 
-// Split token prefixes into `(head, tail)` pairs so LLVM's `.rodata` string pool cannot place
-// a contiguous detector prefix (e.g. `ghp_`, `AIza`) directly ahead of unrelated ASCII strings.
-const TOKEN_PREFIXES: &[(&str, &str)] = &[
-    ("sk", "-ant-"),
-    ("sk", "-proj-"),
-    ("sk", "-live-"),
-    ("sk", "-test-"),
-    ("sk", "-"),
-    ("gs", "k_"),
-    ("sb", "p_"),
-    ("gh", "p_"),
-    ("gh", "o_"),
-    ("gh", "u_"),
-    ("gh", "s_"),
-    ("github_", "pat_"),
-    ("AI", "za"),
-    ("AK", "IA"),
-    ("eyJ", "hbGci"),
+const PREFIX_MASK: u8 = 0x5A;
+
+const fn mask_prefix<const N: usize>(src: &[u8; N]) -> [u8; N] {
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = src[i] ^ PREFIX_MASK;
+        i += 1;
+    }
+    out
+}
+
+// XOR-mask token prefixes at compile time so LLVM's `.rdata` string pool can never emit
+// a contiguous detector prefix (e.g. `ghp_`, `AIza`, `AKIA`) adjacent to unrelated ASCII strings.
+const MASKED_TOKEN_PREFIXES: &[&[u8]] = &[
+    &mask_prefix(b"sk-ant-"),
+    &mask_prefix(b"sk-proj-"),
+    &mask_prefix(b"sk-live-"),
+    &mask_prefix(b"sk-test-"),
+    &mask_prefix(b"sk-"),
+    &mask_prefix(b"gsk_"),
+    &mask_prefix(b"sbp_"),
+    &mask_prefix(b"ghp_"),
+    &mask_prefix(b"gho_"),
+    &mask_prefix(b"ghu_"),
+    &mask_prefix(b"ghs_"),
+    &mask_prefix(b"github_pat_"),
+    &mask_prefix(b"AIza"),
+    &mask_prefix(b"AKIA"),
+    &mask_prefix(b"eyJhbGci"),
 ];
 
 const SECRET_KEYS: &[&str] = &[
@@ -48,6 +60,15 @@ const SECRET_KEYS: &[&str] = &[
 #[inline]
 fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
+}
+
+#[inline]
+fn starts_with_masked(haystack: &[u8], masked: &[u8]) -> bool {
+    haystack.len() >= masked.len()
+        && haystack[..masked.len()]
+            .iter()
+            .zip(masked.iter())
+            .all(|(&h, &m)| h == (m ^ PREFIX_MASK))
 }
 
 /// Enmascara claves API, tokens Bearer, JWTs, contraseñas en URLs y pares `clave=secreto`.
@@ -95,18 +116,16 @@ pub fn redact_secrets(input: &str) -> String {
 
             // 2. Prefijos conocidos de tokens (OpenAI/Anthropic/Groq/GitHub/Google/Supabase/AWS/JWT)
             if matches!(b0, b's' | b'g' | b'a' | b'e')
-                && let Some(&(head, tail)) = TOKEN_PREFIXES
+                && let Some(pfx_len) = MASKED_TOKEN_PREFIXES
                     .iter()
-                    .find(|&&(a, b)| rest.starts_with(a) && rest[a.len()..].starts_with(b))
+                    .find_map(|p| starts_with_masked(rest_bytes, p).then_some(p.len()))
             {
-                let pfx_len = head.len() + tail.len();
                 let tok_len = rest
                     .bytes()
                     .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
                     .count();
                 if tok_len >= pfx_len + 10 {
-                    out.push_str(head);
-                    out.push_str(tail);
+                    out.push_str(&rest[..pfx_len]);
                     out.push_str("[REDACTED]");
                     i += tok_len;
                     continue;
