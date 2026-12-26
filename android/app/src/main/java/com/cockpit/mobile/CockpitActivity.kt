@@ -431,10 +431,10 @@ class CockpitActivity : Activity() {
         }.getOrNull()
     }
 
-    internal fun applyWallpaperToRoot() {
+    internal fun applyWallpaperToRoot(preloaded: android.graphics.Bitmap? = null) {
         val imgView = wallpaperBgView ?: return
         val scrim = wallpaperScrimView ?: return
-        val bmp = loadWallpaperBitmap()
+        val bmp = preloaded ?: loadWallpaperBitmap()
         if (bmp != null) {
             imgView.setImageBitmap(bmp)
             imgView.visibility = View.VISIBLE
@@ -450,6 +450,8 @@ class CockpitActivity : Activity() {
             if (::pairingScroll.isInitialized && pairingScroll.childCount > 0) {
                 pairingScroll.getChildAt(0)?.setBackgroundColor(Color.TRANSPARENT)
             }
+            if (::chatScroll.isInitialized) chatScroll.setBackgroundColor(Color.TRANSPARENT)
+            if (::messages.isInitialized) messages.setBackgroundColor(Color.TRANSPARENT)
         } else {
             imgView.setImageDrawable(null)
             imgView.visibility = View.GONE
@@ -458,30 +460,67 @@ class CockpitActivity : Activity() {
                 pairingScroll.getChildAt(0)?.setBackgroundColor(CockpitTheme.bg)
             }
         }
+        imgView.requestLayout()
+        scrim.requestLayout()
         imgView.invalidate()
         scrim.invalidate()
+        glassBackdropHost?.invalidate()
         ui.post { invalidateGlassBackdrops() }
     }
 
     internal fun openWallpaperPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            type = "image/*"
+        val candidates = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            candidates.add(
+                Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).apply {
+                    type = "image/*"
+                },
+            )
         }
-        runCatching {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_WALLPAPER_PICK)
-        }.onFailure {
-            showNotice(uiText("Couldn’t open photo picker", "No se pudo abrir el selector de fotos"))
+        candidates.add(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                type = "image/*"
+            },
+        )
+        candidates.add(
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            },
+        )
+        for (intent in candidates) {
+            val launched = runCatching {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQUEST_WALLPAPER_PICK)
+                true
+            }.getOrDefault(false)
+            if (launched) return
         }
+        showNotice(uiText("Couldn’t open photo picker", "No se pudo abrir el selector de fotos"))
     }
 
-    private fun saveNormalizedWallpaperFromUri(uri: android.net.Uri): Boolean {
+    private fun decodeBitmapWithFactory(rawBytes: ByteArray, maxDim: Int): android.graphics.Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        val w = bounds.outWidth.coerceAtLeast(1)
+        val h = bounds.outHeight.coerceAtLeast(1)
+        var sample = 1
+        while ((w / sample) > maxDim || (h / sample) > maxDim) sample *= 2
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        return android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+    }
+
+    private fun saveNormalizedWallpaperFromUri(uri: android.net.Uri): android.graphics.Bitmap? {
         val maxDim = 1920
-        val decoded: android.graphics.Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
-            android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+        val rawBytes = runCatching {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+        var decoded: android.graphics.Bitmap? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val onHeader = android.graphics.ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
                 decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
                 val w = info.size.width.coerceAtLeast(1)
                 val h = info.size.height.coerceAtLeast(1)
@@ -493,28 +532,55 @@ class CockpitActivity : Activity() {
                     )
                 }
             }
-        } else {
-            val rawBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-            val w = bounds.outWidth.coerceAtLeast(1)
-            val h = bounds.outHeight.coerceAtLeast(1)
-            var sample = 1
-            while ((w / sample) > maxDim || (h / sample) > maxDim) sample *= 2
-            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts) ?: return false
+            if (rawBytes != null) {
+                decoded = runCatching {
+                    val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(rawBytes))
+                    android.graphics.ImageDecoder.decodeBitmap(src, onHeader)
+                }.getOrNull()
+            }
+            if (decoded == null) {
+                decoded = runCatching {
+                    val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+                    android.graphics.ImageDecoder.decodeBitmap(src, onHeader)
+                }.getOrNull()
+            }
         }
+        if (decoded == null && rawBytes != null) {
+            decoded = runCatching { decodeBitmapWithFactory(rawBytes, maxDim) }.getOrNull()
+        }
+        val bmp = decoded ?: return null
+
         val tmp = java.io.File(filesDir, "mobile_wallpaper.tmp")
         return try {
-            tmp.outputStream().use { out ->
-                decoded.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+            var compressed = tmp.outputStream().use { out ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            if (!compressed || tmp.length() <= 0L) {
+                compressed = tmp.outputStream().use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                }
+            }
+            if (!compressed || !tmp.isFile || tmp.length() <= 0L) {
+                bmp.recycle()
+                return null
             }
             val dest = wallpaperFile()
             if (dest.exists()) dest.delete()
-            tmp.renameTo(dest) && hasCustomWallpaper()
+            val moved = tmp.renameTo(dest) || runCatching {
+                tmp.copyTo(dest, overwrite = true)
+                true
+            }.getOrDefault(false)
+            if (moved && hasCustomWallpaper()) {
+                bmp
+            } else {
+                bmp.recycle()
+                null
+            }
+        } catch (_: Throwable) {
+            bmp.recycle()
+            null
         } finally {
-            decoded.recycle()
-            if (tmp.exists()) tmp.delete()
+            if (tmp.exists()) runCatching { tmp.delete() }
         }
     }
 
@@ -1187,19 +1253,24 @@ class CockpitActivity : Activity() {
                 handleQrScanResult(raw)
             }
         } else if (requestCode == REQUEST_WALLPAPER_PICK && resultCode == RESULT_OK) {
-            val uri = data?.data
+            val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             if (uri != null) {
-                worker.execute {
-                    val saved = runCatching { saveNormalizedWallpaperFromUri(uri) }.getOrDefault(false)
+                mediaWorker.execute {
+                    val bmp = runCatching { saveNormalizedWallpaperFromUri(uri) }.getOrNull()
                     ui.post {
-                        if (saved) {
-                            applyWallpaperToRoot()
+                        if (bmp != null && !isFinishing && !isDestroyed) {
+                            applyWallpaperToRoot(bmp)
                             showNotice(uiText("Background photo updated", "Foto de fondo actualizada"))
                         } else {
-                            showNotice(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
+                            bmp?.recycle()
+                            if (!isFinishing && !isDestroyed) {
+                                showNotice(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
+                            }
                         }
                     }
                 }
+            } else {
+                showNotice(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
             }
         } else if (requestCode == REQUEST_ATTACH_PICK && resultCode == RESULT_OK && data != null) {
             val uris = mutableListOf<android.net.Uri>()
