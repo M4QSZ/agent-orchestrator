@@ -300,6 +300,30 @@ fn main() {
                 window_min_size: Some(size(px(340.), px(420.))),
                 ..TitleBar::window_options()
             };
+            #[cfg(target_os = "linux")]
+            {
+                let force_ssd = matches!(
+                    std::env::var("COCKPIT_LINUX_SSD")
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "1" | "true" | "yes" | "on"
+                );
+                if !force_ssd {
+                    options.window_decorations = Some(gpui::WindowDecorations::Client);
+                }
+                // Keep an alpha-capable ARGB visual on Linux so compositor blur and rounded
+                // CSD corners work at startup and when toggling Liquid Glass at runtime.
+                options.linux_window_background = if initial_glass {
+                    gpui::LinuxWindowBackground::Blurred
+                } else {
+                    gpui::LinuxWindowBackground::Transparent
+                };
+                if options.app_id.is_none() {
+                    options.app_id = Some("cockpit".into());
+                }
+            }
             if let Some(tb) = options.titlebar.as_mut() {
                 tb.title = Some(window_title().into());
                 #[cfg(target_os = "macos")]

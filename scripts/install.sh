@@ -202,9 +202,14 @@ install_cockpit() {
         Linux:x86_64)
             install -m 755 "$stage/$release/orchestrator-ui" "$stage/cockpit"
             mv -f "$stage/cockpit" "$launcher"
+            ln -sfn "$launcher" "$bin_dir/orchestrator-ui"
             if [ -f "$stage/$release/cockpit-mcp" ]; then
                 install -m 755 "$stage/$release/cockpit-mcp" "$stage/cockpit-mcp"
                 mv -f "$stage/cockpit-mcp" "$bin_dir/cockpit-mcp"
+            fi
+            if [ -f "$stage/$release/cockpit-exec" ]; then
+                install -m 755 "$stage/$release/cockpit-exec" "$stage/cockpit-exec"
+                mv -f "$stage/cockpit-exec" "$bin_dir/cockpit-exec"
             fi
             ;;
     esac

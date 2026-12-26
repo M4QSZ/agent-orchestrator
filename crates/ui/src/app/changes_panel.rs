@@ -7,9 +7,23 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_changes_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme_pal = crate::theme::current_palette();
         let is_dark = theme_pal.is_dark;
+        let glass_active = theme_pal.glass && !theme_pal.high_contrast;
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let card_bg = theme_pal.row_hover;
+        let border = if glass_active {
+            gpui::rgb_to_hsla(theme_pal.hairline)
+        } else {
+            cx.theme().border
+        };
+        let card_bg = if glass_active {
+            theme_pal.glass_panel_card_bg()
+        } else {
+            theme_pal.row_hover
+        };
+        let inline_diff_bg = if glass_active {
+            theme_pal.glass_panel_card_bg()
+        } else {
+            theme_pal.glass_card_bg()
+        };
         let add_col = gpui::rgb_to_hsla(theme_pal.ok);
         let del_col = gpui::rgb_to_hsla(theme_pal.err);
         let hunk_col = gpui::rgb_to_hsla(theme_pal.sel);
@@ -640,7 +654,7 @@ impl AgentCockpitApp {
                                                 .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                                                 .border_1()
                                                 .border_color(border)
-                                                .bg(crate::theme::current_palette().glass_card_bg())
+                                                .bg(inline_diff_bg)
                                                 .child(
                                                     h_flex()
                                                         .pb_1p5()

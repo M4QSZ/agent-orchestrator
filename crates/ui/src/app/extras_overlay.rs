@@ -202,7 +202,9 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
-        let modal_bg = crate::theme::current_palette().glass_hub_modal_bg();
+        let theme_pal = crate::theme::current_palette();
+        let modal_glass = theme_pal.glass && !theme_pal.high_contrast;
+        let modal_bg = theme_pal.glass_hub_modal_bg();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
@@ -477,6 +479,7 @@ impl AgentCockpitApp {
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .when(modal_glass, |d| d.backdrop_blur(px(18.)))
                     .bg(modal_bg)
                     .border_1()
                     .border_color(pal.border)
