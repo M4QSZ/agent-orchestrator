@@ -149,21 +149,24 @@ class CockpitBgWatcherService : Service() {
                 val title = cleanMobileThreadTitle(t.optString("title"), t.optJSONArray("turns")).ifBlank { "Cockpit" }
                 val attn = t.optString("needs_attention").takeUnless { it.isBlank() || it == "null" }.orEmpty()
                 val oldAttn = prevAttn[id].orEmpty()
+                val sig = threadCompletionSignature(t.optJSONArray("turns"))
 
-                if (attn.isNotBlank() && attn != oldAttn) {
+                if (attn.isNotBlank() && attn != oldAttn && !isThreadAttnSeen(this, id, attn)) {
+                    markThreadAttnSeen(this, id, attn)
                     postAlertNotification(
                         title = uiText("Attention · $title", "Atención · $title"),
                         body = attn,
-                        notifId = 9100 + (id.hashCode() and 0x3FF),
+                        notifId = notifIdForThread(id),
                         threadId = id,
                     )
-                } else if (prevRunning[id] == true && !isRun) {
+                } else if (prevRunning[id] == true && !isRun && sig.isNotEmpty() && !isThreadReplySeen(this, id, sig)) {
+                    markThreadReplySeen(this, id, sig)
                     val snippet = extractLastReplySnippet(t.optJSONArray("turns"))
                         ?: uiText("Your agent on PC has finished.", "Tu agente en la PC terminó.")
                     postAlertNotification(
                         title = uiText("Chat complete · $title", "Chat completado · $title"),
                         body = snippet,
-                        notifId = 9100 + (id.hashCode() and 0x3FF),
+                        notifId = notifIdForThread(id),
                         threadId = id,
                     )
                 }
@@ -282,7 +285,58 @@ class CockpitBgWatcherService : Service() {
     companion object {
         private const val WATCH_CHANNEL_ID = "cockpit_bg_watch"
         private const val ALERT_CHANNEL_ID = "cockpit_alerts"
+        private const val NOTIF_SEEN_PREFS = "cockpit_notif_seen"
         private const val WATCH_NOTIF_ID = 9001
+
+        internal fun notifIdForThread(threadId: String): Int = 9100 + (threadId.hashCode() and 0x3FF)
+
+        internal fun threadCompletionSignature(turns: JSONArray?): String {
+            if (turns == null || turns.length() == 0) return ""
+            for (i in turns.length() - 1 downTo 0) {
+                val tu = turns.optJSONObject(i) ?: continue
+                if (tu.optBoolean("user", false)) continue
+                val err = tu.optString("error").takeUnless { it.isBlank() || it == "null" }.orEmpty()
+                val txt = tu.optString("text")
+                return "${turns.length()}:$i:${txt.length}:${txt.hashCode()}:${err.hashCode()}"
+            }
+            return ""
+        }
+
+        internal fun isThreadReplySeen(context: Context, threadId: String, sig: String): Boolean {
+            if (sig.isEmpty()) return true
+            val prefs = context.getSharedPreferences(NOTIF_SEEN_PREFS, Context.MODE_PRIVATE)
+            return prefs.getString("reply:$threadId", null) == sig
+        }
+
+        internal fun markThreadReplySeen(context: Context, threadId: String, sig: String) {
+            if (sig.isEmpty()) return
+            context.getSharedPreferences(NOTIF_SEEN_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString("reply:$threadId", sig)
+                .apply()
+        }
+
+        internal fun isThreadAttnSeen(context: Context, threadId: String, attn: String): Boolean {
+            if (attn.isBlank()) return true
+            val prefs = context.getSharedPreferences(NOTIF_SEEN_PREFS, Context.MODE_PRIVATE)
+            return prefs.getString("attn:$threadId", null) == attn
+        }
+
+        internal fun markThreadAttnSeen(context: Context, threadId: String, attn: String) {
+            if (attn.isBlank()) return
+            context.getSharedPreferences(NOTIF_SEEN_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString("attn:$threadId", attn)
+                .apply()
+        }
+
+        internal fun cancelThreadNotification(context: Context, threadId: String?) {
+            if (threadId.isNullOrBlank()) return
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(notifIdForThread(threadId))
+            }
+        }
         private const val ACTION_STOP = "com.cockpit.mobile.STOP_WATCHER"
         private const val EXTRA_URL = "url"
         private const val EXTRA_TOKEN = "token"
