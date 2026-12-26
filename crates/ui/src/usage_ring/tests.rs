@@ -241,8 +241,10 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
     let err = gpui::Rgba::new(0.94, 0.27, 0.27, 1.0);
 
     for pixels in [20u32, 40u32] {
+        // Single-quota mode fills whole mark from bottom to top.
         let img0 = super::liquid_logo::rasterize_liquid_logo_image(
             Some(50.0),
+            None,
             0.0,
             0.0,
             pixels,
@@ -252,6 +254,7 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
         );
         let img1 = super::liquid_logo::rasterize_liquid_logo_image(
             Some(50.0),
+            None,
             0.5,
             1.0,
             pixels,
@@ -272,7 +275,7 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
             assert_eq!(alpha(b0, side - 1, i), 0, "right clipped at y={i}");
         }
 
-        // Bottom half must have strong opaque liquid pixels; top half stays subtle track.
+        // Single quota at 50%: bottom half has strong liquid, top half stays subtle track.
         let top_opaque = (0..side / 2)
             .flat_map(|y| (0..side).map(move |x| alpha(b0, x, y)))
             .filter(|&a| a > 180)
@@ -283,8 +286,58 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
             .count();
         assert!(
             bottom_opaque > top_opaque * 2 && bottom_opaque >= 12,
-            "expected liquid concentrated in bottom half at 50% (top={top_opaque}, bottom={bottom_opaque}, size={pixels})"
+            "expected single-quota liquid in bottom half at 50% (top={top_opaque}, bottom={bottom_opaque}, size={pixels})"
         );
         assert_ne!(b0, b1, "wave phase + slosh should visibly animate frames");
+
+        // Dual-quota mode: top stroke = daily_5h (100%), bottom stroke = weekly (0%).
+        let dual_top_full = super::liquid_logo::rasterize_liquid_logo_image(
+            Some(100.0),
+            Some(0.0),
+            0.0,
+            0.0,
+            pixels,
+            fg,
+            warn,
+            err,
+        );
+        let dt = dual_top_full.as_bytes(0).expect("dual top bytes");
+        let dt_top = (0..side / 2)
+            .flat_map(|y| (0..side).map(move |x| alpha(dt, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        let dt_bottom = (side / 2..side)
+            .flat_map(|y| (0..side).map(move |x| alpha(dt, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        assert!(
+            dt_top > dt_bottom * 2 && dt_top >= 12,
+            "expected dual-quota top stroke (5h=100%, 7d=0%) filled in top half (top={dt_top}, bottom={dt_bottom}, size={pixels})"
+        );
+
+        // Dual-quota mode: top stroke = daily_5h (0%), bottom stroke = weekly (100%).
+        let dual_bottom_full = super::liquid_logo::rasterize_liquid_logo_image(
+            Some(0.0),
+            Some(100.0),
+            0.0,
+            0.0,
+            pixels,
+            fg,
+            warn,
+            err,
+        );
+        let db = dual_bottom_full.as_bytes(0).expect("dual bottom bytes");
+        let db_top = (0..side / 2)
+            .flat_map(|y| (0..side).map(move |x| alpha(db, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        let db_bottom = (side / 2..side)
+            .flat_map(|y| (0..side).map(move |x| alpha(db, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        assert!(
+            db_bottom > db_top * 2 && db_bottom >= 12,
+            "expected dual-quota bottom stroke (5h=0%, 7d=100%) filled in bottom half (top={db_top}, bottom={db_bottom}, size={pixels})"
+        );
     }
 }
