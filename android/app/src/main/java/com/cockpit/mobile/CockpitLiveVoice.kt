@@ -1,8 +1,12 @@
 package com.cockpit.mobile
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -10,6 +14,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -153,6 +158,85 @@ internal object LiveVoiceDefaults {
     }
 }
 
+internal enum class PreferredAudioRoute {
+    HEADPHONES_WIRED_OR_USB,
+    HEADPHONES_BLUETOOTH_SCO,
+    HEADPHONES_BLUETOOTH_A2DP,
+    SPEAKER,
+}
+
+@Suppress("InlinedApi")
+internal object LiveVoiceAudioRouting {
+    private val wiredOrUsbTypes = intArrayOf(
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+    )
+
+    private fun bluetoothScoTypes(sdkInt: Int): IntArray =
+        if (sdkInt >= Build.VERSION_CODES.S) {
+            intArrayOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        } else {
+            intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        }
+
+    private fun bluetoothA2dpTypes(sdkInt: Int): IntArray = when {
+        sdkInt >= Build.VERSION_CODES.S -> intArrayOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+        )
+        sdkInt >= Build.VERSION_CODES.P -> intArrayOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+        )
+        else -> intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+    }
+
+    fun isBluetoothHeadphoneType(
+        type: Int,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Boolean = type in bluetoothScoTypes(sdkInt) || type in bluetoothA2dpTypes(sdkInt)
+
+    fun pickPreferredCommunicationDeviceType(
+        availableTypes: List<Int>,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Int? {
+        for (preferred in wiredOrUsbTypes) {
+            if (preferred in availableTypes) return preferred
+        }
+        for (preferred in bluetoothScoTypes(sdkInt)) {
+            if (preferred in availableTypes) return preferred
+        }
+        for (preferred in bluetoothA2dpTypes(sdkInt)) {
+            if (preferred in availableTypes) return preferred
+        }
+        return null
+    }
+
+    fun pickPreferredOutputDeviceType(
+        outputTypes: List<Int>,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Int? = pickPreferredCommunicationDeviceType(outputTypes, sdkInt)
+
+    fun resolveOutputRoute(
+        outputDeviceTypes: List<Int>,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): PreferredAudioRoute {
+        if (outputDeviceTypes.any { it in wiredOrUsbTypes }) {
+            return PreferredAudioRoute.HEADPHONES_WIRED_OR_USB
+        }
+        if (outputDeviceTypes.any { it in bluetoothScoTypes(sdkInt) }) {
+            return PreferredAudioRoute.HEADPHONES_BLUETOOTH_SCO
+        }
+        if (outputDeviceTypes.any { it in bluetoothA2dpTypes(sdkInt) }) {
+            return PreferredAudioRoute.HEADPHONES_BLUETOOTH_A2DP
+        }
+        return PreferredAudioRoute.SPEAKER
+    }
+}
+
 /**
  * Motor nativo de Voz en Vivo (Gemini 3.8 Live · BidiGenerateContent) para Android:
  * - Captura PCM 16 kHz mono con cancelación de eco por hardware (`VOICE_COMMUNICATION`).
@@ -179,6 +263,10 @@ internal class CockpitLiveVoiceManager(
     @Volatile private var aec: AcousticEchoCanceler? = null
     @Volatile private var ns: NoiseSuppressor? = null
     @Volatile private var captureThread: Thread? = null
+    @Volatile private var audioDeviceCallback: AudioDeviceCallback? = null
+    @Volatile private var btScoReceiver: BroadcastReceiver? = null
+    @Volatile private var preferredOutputDevice: AudioDeviceInfo? = null
+    @Volatile private var btScoStarted = false
     @Volatile private var activeKey: String = ""
     @Volatile private var inputTurnDone = false
     @Volatile private var outputTurnDone = false
@@ -514,12 +602,185 @@ internal class CockpitLiveVoiceManager(
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (active) {
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = true
+                registerAudioDeviceCallback(am)
+                registerBluetoothScoReceiver(am)
+                updateAudioOutputRoute(am)
             } else {
+                unregisterBluetoothScoReceiver()
+                unregisterAudioDeviceCallback(am)
+                preferredOutputDevice = null
+                runCatching { audioTrack?.setPreferredDevice(null) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { am.clearCommunicationDevice() }
+                }
+                stopBluetoothScoIfNeeded(am)
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
                 am.mode = AudioManager.MODE_NORMAL
             }
         }
+    }
+
+    private fun registerBluetoothScoReceiver(am: AudioManager) {
+        if (btScoReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (!running.get()) return
+                if (intent?.action != AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED) return
+                val state = intent.getIntExtra(
+                    AudioManager.EXTRA_SCO_AUDIO_STATE,
+                    AudioManager.SCO_AUDIO_STATE_DISCONNECTED,
+                )
+                when (state) {
+                    AudioManager.SCO_AUDIO_STATE_CONNECTED -> {
+                        if (btScoStarted) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                am.isSpeakerphoneOn = false
+                                @Suppress("DEPRECATION")
+                                am.isBluetoothScoOn = true
+                            }
+                        }
+                    }
+                    AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> {
+                        if (btScoStarted) {
+                            btScoStarted = false
+                            runCatching { updateAudioOutputRoute(am) }
+                        }
+                    }
+                }
+            }
+        }
+        btScoReceiver = receiver
+        val filter = IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(receiver, filter)
+            }
+        }
+    }
+
+    private fun unregisterBluetoothScoReceiver() {
+        val receiver = btScoReceiver ?: return
+        btScoReceiver = null
+        runCatching { context.unregisterReceiver(receiver) }
+    }
+
+    private fun registerAudioDeviceCallback(am: AudioManager) {
+        if (audioDeviceCallback != null) return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (running.get()) {
+                    runCatching { updateAudioOutputRoute(am) }
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (running.get()) {
+                    runCatching { updateAudioOutputRoute(am) }
+                }
+            }
+        }
+        audioDeviceCallback = cb
+        runCatching { am.registerAudioDeviceCallback(cb, mainHandler) }
+    }
+
+    private fun unregisterAudioDeviceCallback(am: AudioManager) {
+        val cb = audioDeviceCallback ?: return
+        audioDeviceCallback = null
+        runCatching { am.unregisterAudioDeviceCallback(cb) }
+    }
+
+    private fun stopBluetoothScoIfNeeded(am: AudioManager) {
+        if (!btScoStarted) return
+        btScoStarted = false
+        runCatching {
+            @Suppress("DEPRECATION")
+            am.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            am.stopBluetoothSco()
+        }
+    }
+
+    private fun updateAudioOutputRoute(am: AudioManager) {
+        val outputDevices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val outputTypes = outputDevices.map { it.type }
+        val route = LiveVoiceAudioRouting.resolveOutputRoute(outputTypes, Build.VERSION.SDK_INT)
+        val preferredOutType = LiveVoiceAudioRouting.pickPreferredOutputDeviceType(outputTypes, Build.VERSION.SDK_INT)
+        val preferredOutDevice = preferredOutType?.let { wanted ->
+            outputDevices.firstOrNull { it.type == wanted }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commDevices = am.availableCommunicationDevices
+            val preferredType = LiveVoiceAudioRouting.pickPreferredCommunicationDeviceType(
+                commDevices.map { it.type },
+                Build.VERSION.SDK_INT,
+            )
+            if (preferredType != null) {
+                val target = commDevices.firstOrNull { it.type == preferredType }
+                if (target != null) {
+                    am.setCommunicationDevice(target)
+                    applyPreferredTrackOutput(preferredOutDevice ?: target)
+                    return
+                }
+            }
+            if (route != PreferredAudioRoute.SPEAKER) {
+                // External Bluetooth/wired headphones (e.g. A2DP-only or BLE speaker) connected; avoid forcing speakerphone.
+                runCatching { am.clearCommunicationDevice() }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+                applyPreferredTrackOutput(preferredOutDevice)
+                return
+            }
+            applyPreferredTrackOutput(null)
+            val speaker = commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            if (speaker != null) {
+                am.setCommunicationDevice(speaker)
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
+            return
+        }
+
+        when (route) {
+            PreferredAudioRoute.HEADPHONES_WIRED_OR_USB,
+            PreferredAudioRoute.HEADPHONES_BLUETOOTH_A2DP -> {
+                stopBluetoothScoIfNeeded(am)
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+                applyPreferredTrackOutput(preferredOutDevice)
+            }
+            PreferredAudioRoute.HEADPHONES_BLUETOOTH_SCO -> {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+                applyPreferredTrackOutput(preferredOutDevice)
+                if (am.isBluetoothScoAvailableOffCall && !btScoStarted) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        am.startBluetoothSco()
+                        @Suppress("DEPRECATION")
+                        am.isBluetoothScoOn = true
+                        btScoStarted = true
+                    }
+                }
+            }
+            PreferredAudioRoute.SPEAKER -> {
+                stopBluetoothScoIfNeeded(am)
+                applyPreferredTrackOutput(null)
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
+        }
+    }
+
+    private fun applyPreferredTrackOutput(device: AudioDeviceInfo?) {
+        preferredOutputDevice = device
+        runCatching { audioTrack?.setPreferredDevice(device) }
     }
 
     private fun initAudioTrack() {
@@ -545,6 +806,7 @@ internal class CockpitLiveVoiceManager(
                 .setBufferSizeInBytes(minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            preferredOutputDevice?.let { dev -> runCatching { track.setPreferredDevice(dev) } }
             track.play()
             audioTrack = track
         }

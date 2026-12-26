@@ -97,6 +97,7 @@ final class LiveVoiceManager: ObservableObject {
     private var inputConverter: AVAudioConverter?
     private var targetInputFormat: AVAudioFormat?
     private var audioConfigured = false
+    private var routeChangeObserver: NSObjectProtocol?
 
     private var micActiveUnsafe = false
     private var speakerMutedUnsafe = false
@@ -535,10 +536,12 @@ final class LiveVoiceManager: ObservableObject {
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.defaultToSpeaker, handsFree]
+            options: [.defaultToSpeaker, handsFree, .allowBluetoothA2DP]
         )
         try session.setPreferredSampleRate(24_000)
         try session.setActive(true)
+        applyPreferredAudioOutputRoute(session)
+        installRouteChangeObserver()
 
         let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
         playbackFormat = outFmt
@@ -647,6 +650,10 @@ final class LiveVoiceManager: ObservableObject {
     }
 
     private func teardownAudio() {
+        if let observer = routeChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            routeChangeObserver = nil
+        }
         if audioEngine.isRunning {
             audioEngine.inputNode.removeTap(onBus: 0)
             playerNode.stop()
@@ -659,7 +666,66 @@ final class LiveVoiceManager: ObservableObject {
         inputConverter = nil
         targetInputFormat = nil
         playbackFormat = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setPreferredInput(nil)
+        try? session.overrideOutputAudioPort(.none)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func installRouteChangeObserver() {
+        if let observer = routeChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.audioConfigured else { return }
+                self.applyPreferredAudioOutputRoute(AVAudioSession.sharedInstance())
+            }
+        }
+    }
+
+    private func applyPreferredAudioOutputRoute(_ session: AVAudioSession) {
+        let outputs = session.currentRoute.outputs.map(\.portType)
+        let hasWiredOrUsb = outputs.contains { $0 == .headphones || $0 == .usbAudio }
+        if !hasWiredOrUsb,
+           !Self.prefersBluetoothOutput(for: outputs),
+           let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP })
+        {
+            try? session.setPreferredInput(btInput)
+            try? session.overrideOutputAudioPort(.none)
+            return
+        }
+        if Self.prefersHeadphoneOutput(for: outputs) {
+            try? session.overrideOutputAudioPort(.none)
+        } else if outputs.contains(.builtInReceiver) {
+            try? session.overrideOutputAudioPort(.speaker)
+        }
+    }
+
+    nonisolated static func prefersBluetoothOutput(for portTypes: [AVAudioSession.Port]) -> Bool {
+        portTypes.contains { port in
+            switch port {
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    nonisolated static func prefersHeadphoneOutput(for portTypes: [AVAudioSession.Port]) -> Bool {
+        prefersBluetoothOutput(for: portTypes) || portTypes.contains { port in
+            switch port {
+            case .headphones, .usbAudio:
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     private nonisolated static func computePcm16Level(_ data: Data) -> CGFloat {
