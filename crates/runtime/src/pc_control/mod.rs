@@ -101,6 +101,38 @@ pub fn capture_screen_opt(
     }
 }
 
+/// Captura diferencial silenciosa sin activar el overlay (para visión adaptativa de Live Voice).
+pub fn capture_screen_diff_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenDiffCapture, String> {
+    #[cfg(target_os = "windows")]
+    {
+        win_capture::capture_screen_diff_quiet(max_width, jpeg_quality, region)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unix_desktop::capture_screen_diff_quiet(max_width, jpeg_quality, region)
+    }
+}
+
+/// Captura silenciosa de pantalla sin activar el overlay (para visión adaptativa de Live Voice).
+pub fn capture_screen_opt_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenCapture, String> {
+    #[cfg(target_os = "windows")]
+    {
+        win_capture::capture_screen_quiet(max_width, jpeg_quality, region)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unix_desktop::capture_screen_quiet(max_width, jpeg_quality, region)
+    }
+}
+
 /// Captura diferencial de pantalla: devuelve `Unchanged` si casi no cambió o recorta el área modificada.
 pub fn capture_screen_diff(
     max_width: u32,

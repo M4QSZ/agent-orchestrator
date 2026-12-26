@@ -18,6 +18,7 @@ fn recognizes_internal_cockpit_overlay_classes() {
     assert!(is_internal_overlay_class(PILL_WINDOW_CLASS));
     assert!(is_internal_overlay_class(TRAY_WINDOW_CLASS));
     assert!(is_internal_overlay_class(CURSOR_WINDOW_CLASS));
+    assert!(is_internal_overlay_class(TARGET_WINDOW_CLASS));
     assert!(!is_internal_overlay_class("Chrome_WidgetWin_1"));
 }
 
@@ -149,6 +150,23 @@ fn cursor_flight_glides_smoothly_and_converts_macos_coordinates() {
 
     let (ax, ay, aw, ah) = cg_to_appkit_rect(200.0, 100.0, 96.0, 96.0, 1080.0);
     assert_eq!((ax, ay, aw, ah), (200.0, 884.0, 96.0, 96.0));
+
+    // Speed presets scale cursor flight duration cleanly (Precise > Default > Fastest).
+    let mut slow = CursorFlight::default();
+    let mut fast = CursorFlight::default();
+    slow.set_target_with_speed(0.0, 0.0, 0, false, 0);
+    fast.set_target_with_speed(0.0, 0.0, 0, false, 2);
+    slow.set_target_with_speed(1000.0, 500.0, 1, true, 0);
+    fast.set_target_with_speed(1000.0, 500.0, 1, true, 2);
+    assert!(slow.duration_secs > fast.duration_secs * 2.0);
+
+    // Active highlight prefers non-expired annotation_rect over target_rect.
+    let mut st = PcControlState::default();
+    st.target_rect = Some([10, 20, 100, 40]);
+    st.annotation_rect = Some([300, 400, 120, 50]);
+    st.annotation_expires_ms = 5_000;
+    assert_eq!(st.active_highlight_rect(4_000), Some([300, 400, 120, 50]));
+    assert_eq!(st.active_highlight_rect(6_000), Some([10, 20, 100, 40]));
 }
 
 #[test]

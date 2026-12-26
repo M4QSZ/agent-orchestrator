@@ -1,4 +1,4 @@
-//! Integración GPUI de Voz en Vivo (Gemini 3.8 Live · BYOK) en el composer sin sobrecargarlo.
+//! Integración GPUI de Voz en Vivo (Gemini Live 1 · BYOK/Managed) en el composer sin sobrecargarlo.
 
 use super::*;
 use orchestrator_runtime::live_voice::{
@@ -120,6 +120,7 @@ impl AgentCockpitApp {
             pc_control_enabled: self.pc_control && self.live_voice.config.voice_computer_control,
         };
         let cfg = self.live_voice.config.clone();
+        orchestrator_runtime::pc_overlay::set_guide_only(cfg.guide_only);
         match live_voice::start_session(cfg.clone(), ctx) {
             Ok(handle) => {
                 let rx = handle.events.clone();

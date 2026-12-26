@@ -433,3 +433,228 @@ fn entropy_guard_stops_chaining_on_ambiguous_continuations() {
         "expected entropy guard to cut chain on high-entropy node, got: {pred}"
     );
 }
+
+#[test]
+fn unseen_bilingual_conjugation_and_cold_start_eval_suite() {
+    use crate::predictive::{inflect_partial_verb, predict_base_ngram};
+
+    let inflection_cases: &[(Option<&str>, &str, &str, bool, &str)] = &[
+        (None, "está", "corr", true, "iendo"),
+        (None, "sigue", "fall", true, "ando"),
+        (None, "estaba", "compil", true, "ando"),
+        (None, "están", "constru", true, "yendo"),
+        (None, "para", "corr", true, "er"),
+        (Some("para"), "que", "corr", true, "a"),
+        (None, "ha", "rot", true, "o"),
+        (None, "he", "hech", true, "o"),
+        (None, "hemos", "resuelt", true, "o"),
+        (None, "is", "run", false, "ning"),
+        (None, "are", "build", false, "ing"),
+        (None, "was", "compil", false, "ing"),
+        (None, "has", "brok", false, "en"),
+        (None, "have", "writt", false, "en"),
+        (None, "it", "compil", false, "es"),
+        (None, "without", "break", false, "ing"),
+        (None, "can", "compil", false, "e"),
+    ];
+
+    let mut hits = 0usize;
+    let mut latencies_us = Vec::with_capacity(inflection_cases.len() + 8);
+    for &(p2, p1, partial, pref_es, expected) in inflection_cases {
+        let t0 = Instant::now();
+        let got = inflect_partial_verb(p2, p1, partial, pref_es);
+        latencies_us.push(t0.elapsed().as_micros());
+        if got.as_deref() == Some(expected) {
+            hits += 1;
+        }
+        assert_eq!(
+            got.as_deref(),
+            Some(expected),
+            "inflect_partial_verb({p2:?}, {p1:?}, {partial:?}, {pref_es})"
+        );
+    }
+
+    let cold_cases: &[(&str, bool, &str)] = &[
+        ("por que ", true, "falla"),
+        ("revisa los ", true, "cambios"),
+        ("why is ", false, "this"),
+        ("run the ", false, "tests"),
+    ];
+    for &(draft, pref_es, expected) in cold_cases {
+        let t0 = Instant::now();
+        let got = predict_base_ngram(draft, pref_es);
+        latencies_us.push(t0.elapsed().as_micros());
+        assert_eq!(got.as_deref(), Some(expected), "predict_base_ngram({draft:?})");
+    }
+
+    // UTF-8 safety (0 panics)
+    for (p1, partial) in [("está", "diseñ"), ("para", "añad"), ("está", "cód"), ("está", "compilánd")] {
+        let _ = inflect_partial_verb(None, p1, partial, true);
+    }
+
+    let precision = hits as f64 / inflection_cases.len() as f64;
+    assert!(precision >= 0.80, "Precision@Show below 0.80: {precision}");
+    latencies_us.sort_unstable();
+    let p99_us = latencies_us[(latencies_us.len() * 99) / 100];
+    assert!(
+        p99_us < 5_000,
+        "Conjugation + cold-start p99 too slow: {p99_us} us"
+    );
+}
+
+#[test]
+fn round2_homographs_opening_punct_threshold_and_unicode_whitespace_regressions() {
+    use crate::autocomplete_usage::{complete_word_in_context, AutocompleteUsage};
+    use crate::predictive::{
+        bilingual_grammar_score, inflect_partial_verb, predict_base_ngram, spanish_grammar_score,
+        truncate_ghost_to_clause, TurnPredictionIndex, TurnPredictionInput,
+    };
+
+    // 1. Homograph "he" (ES haber vs EN 3sg pronoun + modal inversion)
+    assert_eq!(inflect_partial_verb(None, "he", "compil", false).as_deref(), Some("es"));
+    assert_eq!(inflect_partial_verb(None, "he", "work", false).as_deref(), Some("s"));
+    assert_eq!(inflect_partial_verb(None, "he", "run", false).as_deref(), Some("s"));
+    assert_eq!(inflect_partial_verb(Some("can"), "he", "compil", false), None);
+    assert_eq!(inflect_partial_verb(None, "he", "hech", true).as_deref(), Some("o"));
+    assert_eq!(inflect_partial_verb(Some("ya"), "he", "compil", false).as_deref(), Some("ado"));
+    assert!(bilingual_grammar_score(Some("can"), "he", "appear") >= 0);
+
+    // 2. Cross-language "has" leak
+    for p2 in ["ya", "lo", "me", "te", "tú"] {
+        assert!(
+            bilingual_grammar_score(Some(p2), "has", "broken") <= 0,
+            "expected non-positive score for `{p2} has broken`"
+        );
+    }
+    assert_eq!(spanish_grammar_score(None, "has", "correr"), -120);
+    assert_eq!(spanish_grammar_score(None, "has", "compilar"), -120);
+    assert_eq!(spanish_grammar_score(None, "has", "fallar"), -120);
+    for es_draft in ["has ", "lo has ", "me has ", "te has "] {
+        let pred = predict_base_ngram(es_draft, true);
+        assert_ne!(
+            pred.as_deref(),
+            Some("broken"),
+            "cross-language leak on `{es_draft}`: {pred:?}"
+        );
+    }
+
+    // 3. Leading opening punctuation (`¿`, `¡`, `(`, `"`)
+    assert_eq!(inflect_partial_verb(None, "¿está", "corr", true).as_deref(), Some("iendo"));
+    assert_eq!(inflect_partial_verb(Some("¿para"), "que", "corr", true).as_deref(), Some("a"));
+    assert_eq!(inflect_partial_verb(None, "¿sigue", "fall", true).as_deref(), Some("ando"));
+    assert_eq!(inflect_partial_verb(None, "¿ha", "rot", true).as_deref(), Some("o"));
+    assert!(predict_base_ngram("¿por que ", true).is_some());
+    assert!(predict_base_ngram("¿está ", true).is_some());
+
+    let tidx = TurnPredictionIndex::build(&TurnPredictionInput {
+        last_ai_markdown: "corre corre corre corre corre corriendo".into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        tidx.complete_domain_word_contextual(None, Some("¿está"), "corr", 4)
+            .as_deref(),
+        Some("iendo")
+    );
+
+    // 4. Consistent <= -90 grammar threshold in autocomplete_usage (blocks "it compile" / "it require")
+    assert_ne!(
+        complete_word_in_context("it req", "This will require extra memory", false, false)
+            .as_deref(),
+        Some("uire")
+    );
+    assert_ne!(
+        complete_word_in_context("it compil", "compile", false, false).as_deref(),
+        Some("e")
+    );
+    let now = 1_800_000_000u64;
+    let mut u = AutocompleteUsage::default();
+    for _ in 0..3 {
+        u.record_phrase_at("it compile fast", "/proj/a", now);
+    }
+    assert_ne!(
+        u.predict_next_phrase("it ", now).as_deref(),
+        Some("compile")
+    );
+
+    // 5. UTF-8 safety in truncate_ghost_to_clause with multibyte Unicode whitespace (NBSP \u{00A0})
+    let nbsp_ghost = format!("{} de\u{00A0}la\u{00A0}palabra_extra_larga_para_recortar_el_limite", "a".repeat(52));
+    let _ = truncate_ghost_to_clause(&nbsp_ghost, 60);
+}
+
+#[test]
+fn round3_cross_lang_homographs_and_spanish_open_punct_regressions() {
+    use crate::predictive::{inflect_partial_verb, predict_base_ngram, spanish_grammar_score};
+
+    // 1. "has" locked by prev2 never crosses to opposite language table
+    assert_eq!(inflect_partial_verb(Some("it"), "has", "prob", false), None);
+    assert_eq!(inflect_partial_verb(Some("this"), "has", "compl", false), None);
+    assert_eq!(inflect_partial_verb(Some("ya"), "has", "brok", true), None);
+    assert_eq!(inflect_partial_verb(Some("lo"), "has", "deb", true), None);
+
+    // 2. "he " / "if he " / "does he " / "did he " never leak ES "probado"
+    assert_ne!(predict_base_ngram("he ", false).as_deref(), Some("probado"));
+    assert_ne!(predict_base_ngram("if he ", false).as_deref(), Some("probado"));
+    assert_ne!(predict_base_ngram("he prob", false).as_deref(), Some("ado"));
+    assert_ne!(predict_base_ngram("does he ", false).as_deref(), Some("probado"));
+    assert_ne!(predict_base_ngram("does he ", true).as_deref(), Some("probado"));
+    assert_ne!(predict_base_ngram("did he ", false).as_deref(), Some("probado"));
+
+    // 3. Spanish-exclusive opening punctuation `¿`/`¡` preserved for language detection
+    assert_eq!(inflect_partial_verb(None, "¿he", "compil", false).as_deref(), Some("ado"));
+    assert_eq!(inflect_partial_verb(None, "¿has", "rot", false).as_deref(), Some("o"));
+    assert_ne!(predict_base_ngram("¿has ", false).as_deref(), Some("broken"));
+    assert!(spanish_grammar_score(None, "¿has", "broken") <= 0);
+
+    // 4. "what he comp" resolves to EN 3sg ("es")
+    assert_eq!(inflect_partial_verb(Some("what"), "he", "compil", false).as_deref(), Some("es"));
+}
+
+#[test]
+fn round4_remaining_edge_cases_regressions() {
+    use crate::autocomplete_usage::complete_word_in_context;
+    use crate::predictive::{bilingual_grammar_score, inflect_partial_verb, predict_base_ngram};
+
+    // 1. complete_word_in_context preserves leading `¿`/`¡` on prev1 ("¿has disab", "¿has brok")
+    assert_ne!(complete_word_in_context("¿has disab", "", true, false).as_deref(), Some("led"));
+    assert_ne!(
+        complete_word_in_context("¿has brok", "It has broken", true, false).as_deref(),
+        Some("en")
+    );
+
+    // 2. EN prev2 + "has" never leaks ES "probado" or gives +55 to ES verb forms
+    for en_draft in ["he has ", "who has ", "already has ", "just has ", "never has "] {
+        assert_ne!(
+            predict_base_ngram(en_draft, true).as_deref(),
+            Some("probado"),
+            "cross-language leak on `{en_draft}`"
+        );
+    }
+    assert!(bilingual_grammar_score(Some("it"), "has", "probado") <= -90);
+    assert!(bilingual_grammar_score(Some("he"), "has", "probado") <= -90);
+
+    // 3. "nunca has" / "siempre has" locked to ES
+    assert_eq!(inflect_partial_verb(Some("nunca"), "has", "brok", true), None);
+    assert_eq!(inflect_partial_verb(Some("siempre"), "has", "brok", true), None);
+    assert_eq!(
+        inflect_partial_verb(Some("nunca"), "has", "compil", false).as_deref(),
+        Some("ado")
+    );
+}
+
+#[test]
+fn round5_me_he_homograph_and_nunca_base_ngrams_regressions() {
+    use crate::predictive::{inflect_partial_verb, predict_base_ngram, spanish_grammar_score};
+
+    // "tell me he comp" (EN) vs "me he compil" (ES)
+    assert_eq!(inflect_partial_verb(Some("me"), "he", "comp", false).as_deref(), Some("iles"));
+    assert_eq!(inflect_partial_verb(Some("me"), "he", "compil", true).as_deref(), Some("ado"));
+    assert_ne!(predict_base_ngram("tell me he ", false).as_deref(), Some("probado"));
+    assert_eq!(spanish_grammar_score(Some("me"), "he", "compile"), -90);
+    assert_eq!(spanish_grammar_score(Some("me"), "he", "compiles"), 40);
+    assert_eq!(spanish_grammar_score(Some("me"), "he", "probado"), 55);
+    assert_eq!(spanish_grammar_score(Some("me"), "has", "broken"), -120);
+
+    // "nunca has " / "siempre has " in base_ngrams
+    assert_eq!(predict_base_ngram("nunca has ", false).as_deref(), Some("probado"));
+    assert_eq!(predict_base_ngram("siempre has ", false).as_deref(), Some("probado"));
+}

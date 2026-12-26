@@ -12,10 +12,11 @@ use tokio_tungstenite::tungstenite::Message;
 use super::audio::AudioEngine;
 use super::protocol::{
     LiveVoiceAuth, ServerDirective, build_audio_chunk_message, build_audio_stream_end_message,
-    build_setup_message, build_tool_response_message, build_ws_url_for_auth, parse_server_message,
-    redact_api_key,
+    build_setup_message, build_text_input_message, build_tool_response_message,
+    build_video_frame_message, build_ws_url_for_auth, parse_server_message, redact_api_key,
 };
-use super::tools::spawn_live_tool;
+use super::screen_stream;
+use super::tools::{RecentReflexCache, spawn_live_tool};
 use super::{
     LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceMode,
     LiveVoiceState, resolve_api_key,
@@ -287,9 +288,16 @@ async fn run_single_ws(
     }
 
     let (tool_tx, tool_rx) = flume::unbounded::<(String, String, Value)>();
+    let (video_tx, video_rx) = flume::bounded::<Vec<u8>>(4);
+    let reflex_cache = Arc::new(RecentReflexCache::new());
     let cancelled_ids: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut setup_complete = false;
     let mut active_tools = 0usize;
+    let mut current_turn_input = String::new();
+    let mut turn_reflex_fired = false;
+    let mut vision_tick = tokio::time::interval(Duration::from_millis(2200));
+    vision_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut vision_capture_in_flight = false;
 
     loop {
         tokio::select! {
@@ -330,6 +338,31 @@ async fn run_single_ws(
                         }
                         crate::pc_overlay::set_voice_cursor_pulse(on && *mic_active);
                     }
+                    Ok(LiveVoiceCommand::SetScreenVision(on)) => {
+                        cfg.screen_vision_enabled = on;
+                        if on && setup_complete && cfg.voice_computer_control {
+                            let vtx = video_tx.clone();
+                            tokio::task::spawn_blocking(move || {
+                                if let Ok(Some(jpeg)) = screen_stream::capture_adaptive_live_frame(true) {
+                                    let _ = vtx.try_send(jpeg);
+                                }
+                            });
+                        }
+                    }
+                    Ok(LiveVoiceCommand::SetGuideOnly(on)) => {
+                        cfg.guide_only = on;
+                        crate::pc_overlay::set_guide_only(on);
+                    }
+                    Ok(LiveVoiceCommand::SendText(txt)) => {
+                        let clean = txt.trim();
+                        if !clean.is_empty() && setup_complete {
+                            let msg = build_text_input_message(clean);
+                            if let Err(e) = ws_tx.send(Message::Text(msg.to_string().into())).await {
+                                return ConnOutcome::Reconnect(format!("envío texto: {e}"));
+                            }
+                            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
+                        }
+                    }
                     Ok(LiveVoiceCommand::UpdateContext {
                         thread_id,
                         working_dir,
@@ -348,6 +381,27 @@ async fn run_single_ws(
                     && let Err(e) = ws_tx.send(Message::Text(build_audio_chunk_message(&bytes).to_string().into())).await
                 {
                     return ConnOutcome::Reconnect(format!("envío audio: {e}"));
+                }
+            }
+            _ = vision_tick.tick(), if setup_complete && cfg.screen_vision_enabled && cfg.voice_computer_control && !vision_capture_in_flight => {
+                let pc_ok = shared_ctx.lock().ok().is_none_or(|g| g.pc_control_enabled);
+                if pc_ok {
+                    vision_capture_in_flight = true;
+                    let vtx = video_tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        if let Ok(Some(jpeg)) = screen_stream::capture_adaptive_live_frame(false) {
+                            let _ = vtx.try_send(jpeg);
+                        }
+                    });
+                }
+            }
+            jpeg = video_rx.recv_async(), if setup_complete => {
+                vision_capture_in_flight = false;
+                if let Ok(bytes) = jpeg
+                    && !bytes.is_empty()
+                    && let Err(e) = ws_tx.send(Message::Text(build_video_frame_message(&bytes).to_string().into())).await
+                {
+                    return ConnOutcome::Reconnect(format!("envío video: {e}"));
                 }
             }
             tool_done = tool_rx.recv_async() => {
@@ -393,25 +447,70 @@ async fn run_single_ws(
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Speaking));
                         }
                         ServerDirective::InputTranscript(txt) => {
-                            if cfg.voice_fast_reflexes
-                                && super::voice_reflex::is_emergency_stop_utterance(&txt)
-                            {
-                                crate::pc_overlay::abort_pc_control("Voz en Vivo: detener");
-                                let _ = ev_tx.send(LiveVoiceEvent::Notice(
-                                    "Emergency voice stop triggered.".into(),
-                                ));
+                            if !current_turn_input.is_empty() && !txt.starts_with(char::is_whitespace) {
+                                current_turn_input.push(' ');
+                            }
+                            current_turn_input.push_str(&txt);
+                            if cfg.voice_fast_reflexes {
+                                if super::voice_reflex::is_emergency_stop_utterance(&txt)
+                                    || super::voice_reflex::is_emergency_stop_utterance(&current_turn_input)
+                                {
+                                    crate::pc_overlay::abort_pc_control("Voz en Vivo: detener");
+                                    turn_reflex_fired = true;
+                                    let _ = ev_tx.send(LiveVoiceEvent::Notice(
+                                        "Emergency voice stop triggered.".into(),
+                                    ));
+                                } else if !turn_reflex_fired
+                                    && cfg.voice_computer_control
+                                    && !cfg.guide_only
+                                    && shared_ctx.lock().ok().is_none_or(|g| g.pc_control_enabled)
+                                    && let Some(reflex) =
+                                        super::voice_reflex::parse_voice_reflex(&current_turn_input)
+                                {
+                                    turn_reflex_fired = true;
+                                    reflex_cache.record(&reflex);
+                                    let ev_tx_clone = ev_tx.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        if let Ok(msg) =
+                                            super::voice_reflex::execute_voice_reflex(&reflex)
+                                        {
+                                            let _ = ev_tx_clone.send(LiveVoiceEvent::ToolDispatched {
+                                                tool: "voice_reflex".into(),
+                                                summary: msg,
+                                            });
+                                        }
+                                    });
+                                }
                             }
                             let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(txt));
                         }
-                        ServerDirective::OutputTranscript(txt) => { let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(txt)); }
+                        ServerDirective::OutputTranscript(txt) => {
+                            current_turn_input.clear();
+                            turn_reflex_fired = false;
+                            let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(txt));
+                        }
                         ServerDirective::Interrupted => {
                             audio.clear_playback();
+                            current_turn_input.clear();
+                            turn_reflex_fired = false;
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                         }
-                        ServerDirective::TurnComplete if active_tools == 0 => {
-                            let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
+                        ServerDirective::TurnComplete => {
+                            current_turn_input.clear();
+                            turn_reflex_fired = false;
+                            if active_tools == 0 {
+                                let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
+                            }
                         }
-                        ServerDirective::TurnComplete => {}
+                        ServerDirective::InteractionStatus(status) => {
+                            if status.eq_ignore_ascii_case("IDLE") {
+                                current_turn_input.clear();
+                                turn_reflex_fired = false;
+                                if active_tools == 0 && !audio.is_playing() {
+                                    let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
+                                }
+                            }
+                        }
                         ServerDirective::SessionResumptionUpdate(h) => *resumption_handle = Some(h),
                         ServerDirective::GoAway(left) => {
                             let _ = ws_tx.close().await;
@@ -424,7 +523,14 @@ async fn run_single_ws(
                             for call in calls {
                                 active_tools += 1;
                                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::ExecutingTool));
-                                spawn_live_tool(call, Arc::clone(shared_ctx), tool_tx.clone(), ev_tx.clone());
+                                spawn_live_tool(
+                                    call,
+                                    Arc::clone(shared_ctx),
+                                    Arc::clone(&reflex_cache),
+                                    video_tx.clone(),
+                                    tool_tx.clone(),
+                                    ev_tx.clone(),
+                                );
                             }
                         }
                     }

@@ -1,13 +1,15 @@
-//! Voz en Vivo (Live Voice) nativa sobre Gemini Live API (`gemini-3.8-live`).
+//! Voz en Vivo (Live Voice) nativa sobre Gemini Live API (`gemini-live-1`).
 //!
 //! Arquitectura modular (`<=300` líneas por archivo):
-//! - [`protocol`]: cliente WebSocket (`BidiGenerateContent`), `setup`, barge-in, `goAway`, tools `NON_BLOCKING`.
+//! - [`protocol`]: cliente WebSocket (`BidiGenerateContent`), `setup`, barge-in, `goAway`, video adaptativo, tools `NON_BLOCKING`.
 //! - [`audio`]: captura/reproducción PCM en tiempo real con `cpal` + downmix/resampler + ring buffer.
-//! - [`session`]: máquina de estados, reconexión con `sessionResumption` y eventos `flume` hacia la UI.
+//! - [`screen_stream`]: captura diff-gated con máscara local de ventanas sensibles (0 frames en reposo).
+//! - [`session`]: máquina de estados, reflejos `<10ms` con dedup, reconexión `sessionResumption` y eventos `flume`.
 
 pub mod audio;
 pub mod protocol;
 pub mod resample;
+pub mod screen_stream;
 pub mod session;
 pub mod tools;
 pub mod voice_reflex;
@@ -19,8 +21,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_LIVE_MODEL: &str = "gemini-3.8-live";
-pub const LIVE_VOICE_VOICES: &[&str] = &["Aoede", "Puck", "Charon", "Kore", "Fenrir"];
+pub const DEFAULT_LIVE_MODEL: &str = "gemini-live-1";
+pub const LIVE_VOICE_VOICES: &[&str] = &["Fola", "Aoede", "Puck", "Charon", "Kore", "Fenrir"];
 pub const LIVE_VOICE_CONFIG_FILE: &str = "live_voice_config.json";
 
 /// Modo de captura de micrófono durante una sesión de Voz en Vivo.
@@ -67,6 +69,12 @@ pub struct LiveVoiceConfig {
     /// Ejecuta reflejos locales instantáneos (<10ms) para "stop/para", scroll, atajos y abrir apps.
     #[serde(default = "default_true")]
     pub voice_fast_reflexes: bool,
+    /// Envía frames JPEG diff-gated del escritorio (0 frames en reposo, con máscara de privacidad local).
+    #[serde(default = "default_true")]
+    pub screen_vision_enabled: bool,
+    /// Modo Guía (solo señala y anota en pantalla sin hacer clics ni escribir).
+    #[serde(default)]
+    pub guide_only: bool,
 }
 
 fn default_model() -> String {
@@ -74,7 +82,7 @@ fn default_model() -> String {
 }
 
 fn default_voice() -> String {
-    "Aoede".to_string()
+    "Fola".to_string()
 }
 
 fn default_true() -> bool {
@@ -91,6 +99,8 @@ impl Default for LiveVoiceConfig {
             speaker_echo_guard: true,
             voice_computer_control: true,
             voice_fast_reflexes: true,
+            screen_vision_enabled: true,
+            guide_only: false,
         }
     }
 }
@@ -116,6 +126,9 @@ pub enum LiveVoiceCommand {
     SetMode(LiveVoiceMode),
     SetEchoGuard(bool),
     SetComputerControl(bool),
+    SetScreenVision(bool),
+    SetGuideOnly(bool),
+    SendText(String),
     UpdateContext {
         thread_id: Option<String>,
         working_dir: PathBuf,
@@ -145,7 +158,11 @@ pub fn load_config_from(path: &std::path::Path) -> LiveVoiceConfig {
         return LiveVoiceConfig::default();
     };
     let mut cfg: LiveVoiceConfig = serde_json::from_str(&raw).unwrap_or_default();
-    if cfg.model.trim().is_empty() {
+    let trimmed_model = cfg.model.trim();
+    if trimmed_model.is_empty()
+        || trimmed_model == "gemini-3.8-live"
+        || trimmed_model == "models/gemini-3.8-live"
+    {
         cfg.model = default_model();
     }
     if !LIVE_VOICE_VOICES.contains(&cfg.voice_name.as_str()) {

@@ -100,9 +100,20 @@ impl Default for CursorFlight {
 }
 
 impl CursorFlight {
-    /// Sets a new destination target. Short distances glide quickly (~90ms),
-    /// long cross-screen flights stay crisp (~220ms) so fast loops never lag behind.
+    /// Sets a new destination target using the default speed preset.
     pub fn set_target(&mut self, tx: f32, ty: f32, click_seq: u64, initialized: bool) {
+        self.set_target_with_speed(tx, ty, click_seq, initialized, 1);
+    }
+
+    /// Sets a new destination target scaled by `speed_preset` (`0 = Precise`, `1 = Default`, `2 = Fastest`).
+    pub fn set_target_with_speed(
+        &mut self,
+        tx: f32,
+        ty: f32,
+        click_seq: u64,
+        initialized: bool,
+        speed_preset: u8,
+    ) {
         if !initialized {
             self.cur_x = tx;
             self.cur_y = ty;
@@ -121,7 +132,12 @@ impl CursorFlight {
             self.target_x = tx;
             self.target_y = ty;
             let travel = (tx - self.cur_x).hypot(ty - self.cur_y);
-            self.duration_secs = (0.085 + (travel / 2600.0) * 0.14).clamp(0.085, 0.24);
+            let base = (0.085 + (travel / 2600.0) * 0.14).clamp(0.085, 0.24);
+            self.duration_secs = match speed_preset {
+                0 => (base * 1.55).clamp(0.13, 0.36),
+                2 => (base * 0.45).clamp(0.04, 0.11),
+                _ => base,
+            };
             self.progress = 0.0;
         }
         if click_seq > self.last_click_seq {

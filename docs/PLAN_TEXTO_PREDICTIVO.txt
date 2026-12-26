@@ -1,0 +1,455 @@
+================================================================================
+PLAN DE MEJORA: TEXTO PREDICTIVO REAL + CONJUGACIONES CONTEXTUALES (ES / EN)
+Proyecto: Cockpit (agent-orchestrator)
+Archivo:  docs/PLAN_TEXTO_PREDICTIVO.txt
+Alcance:  Fases 1, 2, 4 y 5 (Stage 0 local, $0, 0 GPU, <0.3 ms release)
+          Fase 3 documentada como opt-in posterior (apagada por defecto)
+================================================================================
+
+1. DIAGNOSTICO ACTUAL (ESTADO VERIFICADO EN CODIGO)
+--------------------------------------------------------------------------------
+El motor actual es 100% local y determinista ($0, <1 ms), pero tiene 5 brechas
+que hacen que se sienta repetitivo y sin conjugacion real:
+
+1) Prioridad excesiva a frases memorizadas:
+   - Archivo: crates/ui/src/app/thread_manage.rs (L2987-L3313)
+   - Bandas actuales:
+     * Habitos repetidos (count >= 2): 520..700
+     * Historial del hilo: 560
+     * Plantillas con slots: 500..680
+     * Entidades inline: 375..605
+     * Markov personal (predict_next_phrase_in_project): 310
+     * Bilingue mid-clause: 280
+     * Palabra dominio turno IA (complete_domain_word): 265
+     * Palabra contexto + vocabulario: 255
+     * Frase reciente (count == 1): 220..280
+     * Curado cold-start: 150
+
+2) Sin conjugacion activa ni cobertura de tiempos/formas verbales:
+   - Archivo: crates/runtime/src/predictive/spanish_grammar.rs
+   - WordPos (L26-L34) solo distingue: Noun, VerbInf, VerbSubj, VerbOther, Adj,
+     CliticOrAdv, Unknown. No existen VerbGerund, VerbParticiple, VerbIndicative,
+     VerbImperative, VerbPast ni Verb3Sg.
+   - Espanol (spanish_grammar_score, L481-L630):
+     * Cubre determinantes, infinitivo y ~75 subjuntivos.
+     * NO cubre gerundios tras esta/estan/estoy/estaba/sigue/anda/lleva
+       ("esta corre" recibe score 0 y no pide "corriendo").
+     * NO cubre participios tras ha/han/he/hemos/habia/fue/quedo.
+   - Ingles (english_grammar_score, L643-L765):
+     * El comentario en L641 menciona `is`/`are` + `-ing`, pero L739-L750 NO lo
+       implementa (solo cubre without/before/after/keep/avoid/stop/finish).
+     * NO cubre participios tras has/have/had/been/got.
+     * NO cubre 3a persona singular (-s) tras it/this/that/he/she.
+   - VOCAB_ES (crates/runtime/src/autocomplete_usage.rs) casi no incluye
+     gerundios ni formas conjugadas; tampoco se generan formas al vuelo.
+
+3) Bypass gramatical en palabras del turno IA:
+   - Archivo: crates/runtime/src/predictive/index.rs (L704-L714)
+   - Llamado en: crates/ui/src/app/thread_manage.rs (L3224-L3245)
+   - TurnPredictionIndex::complete_domain_word devuelve el primer prefijo por
+     frecuencia (score 265 > 255) SIN pasar por bilingual_grammar_score.
+
+4) Cold start limitado y Markov sin generalizacion por lema:
+   - Archivo: crates/runtime/src/autocomplete_usage.rs (L1144-L1295)
+   - Sin historial repetido (count >= 2), Markov no predice nada.
+   - Si el usuario escribio "corre los tests", al escribir "corriendo " Markov
+     no hereda la continuacion "los tests" porque las claves son literales.
+
+5) Brecha movil (Android + iOS):
+   - Archivos:
+     * android/app/src/main/java/com/cockpit/mobile/ComposerPredictor.kt
+     * ios/CockpitMobile/Core/ComposerPredictor.swift
+   - Solo manejan slash, @archivos, palabras del ultimo turno y frases fijas;
+     no aplican reglas de conjugacion ni filtro gramatical al turno IA.
+
+================================================================================
+2. FASES DE IMPLEMENTACION
+================================================================================
+
+--------------------------------------------------------------------------------
+FASE 1 — MORFOLOGIA Y CONJUGACION CONTEXTUAL ES/EN ($0, <0.1 ms)
+--------------------------------------------------------------------------------
+Archivos:
+- NUEVO:     crates/runtime/src/predictive/morphology.rs
+- MODIFICAR: crates/runtime/src/predictive/mod.rs
+- MODIFICAR: crates/runtime/src/predictive/spanish_grammar.rs
+- MODIFICAR: crates/runtime/src/autocomplete_usage.rs
+- MODIFICAR: crates/ui/src/app/thread_manage.rs
+
+Requisitos tecnicos:
+1.1 Ampliar WordPos en spanish_grammar.rs:
+    - Agregar variantes: VerbGerund, VerbParticiple, VerbIndicative,
+      VerbImperative, VerbPast, Verb3Sg.
+    - Actualizar analyze_word_morph para reconocer con precision:
+      * Gerundios ES (-ando, -iendo, -yendo) excluyendo sustantivos/adverbios
+        falsos positivos (cuando, comando, mando, bando, blando, aguinaldo,
+        memorando, contrabando, operando como sustantivo si aplica, etc.).
+      * Participios ES (-ado/-ada/-ados/-adas, -ido/-ida/-idos/-idas) mas
+        irregulares (hecho, roto, visto, puesto, escrito, resuelto, abierto,
+        cubierto, vuelto, devuelto, dicho, muerto, impreso, descrito, provisto,
+        satisfecho) cuidando no romper concordancia de sustantivos como
+        "estado", "lado", "modo", "archivo", "resultado", "contenido", "sentido",
+        "pedido", "partido", "teclado", "apartado", "mercado", "certificado"
+        cuando van precedidos por determinante ("el estado", "un resultado").
+      * Indicativo/imperativo presente frecuente (corre, falla, compila, abre,
+        cierra, rompe, carga, guarda, ejecuta, muestra, revisa, arregla, etc.).
+
+1.2 Reglas ES nuevas en spanish_grammar_score:
+    - Preservar la distincion exacta entre "esta" (demostrativo femenino sin
+      tilde) y "está" (verbo con tilde), asi como "están", "estás", "esté".
+    - Auxiliares progresivos / de gerundio:
+      `está`, `están`, `estoy`, `estás`, `estamos`, `estaba`, `estaban`,
+      `estabas`, `estuve`, `estuvo`, `sigue`, `siguen`, `sigues`, `seguía`,
+      `anda`, `andan`, `lleva`, `llevan`, `viene`, `vienen`:
+      * +55 a VerbGerund (`corriendo`, `fallando`, `compilando`, `construyendo`)
+      * Nota especial para `está`/`están`/`estaba`/`estaban`: TAMBIEN admiten
+        participio adjetival (`está roto`, `está hecho`, `están guardados`,
+        `está compilado`) -> score positivo (+30) o neutro, NUNCA penalizar.
+      * -120 a VerbInf y VerbIndicative/VerbImperative (`está corre`,
+        `sigue fallar`, `estaba compila` -> bloqueados).
+      * Evitar falso bloqueo si sigue `a` (`va a correr` ya es regla de infinitivo).
+    - Auxiliares de participio compuesto:
+      `ha`, `han`, `he`, `hemos`, `has`, `había`, `habían`, `habrá`, `habrían`,
+      `haya`, `hayan`:
+      * +55 a VerbParticiple (`roto`, `hecho`, `compilado`, `fallado`, `escrito`,
+        `resuelto`, `corrido`).
+      * -120 a VerbInf, VerbGerund y VerbIndicative (`ha correr`, `he corriendo`,
+        `han corre` -> bloqueados).
+      * Cuidar `ha de` / `he de` (no bloquear `de` ni cliticos/adverbios como
+        `no`, `ya`, `sido`, `estado`, `podido`).
+
+1.3 Reglas EN nuevas en english_grammar_score:
+    - Auxiliares progresivos / pasivos (`is`, `are`, `am`, `was`, `were`, `been`,
+      `still`, `currently`):
+      * +50 a formas `-ing` (incluyendo cortas validas como `using`, `doing`,
+        `going`, `being`, `dying`, `lying`, `tying` — revisar el umbral actual
+        `len >= 6` que excluye `using`/`doing`/`going`).
+      * Permitir y puntuar positivo (+30) participios pasivos validos tras
+        `is`/`are`/`was`/`were`/`been` (`is broken`, `was fixed`, `are built`,
+        `been updated`) — NO castigar voz pasiva.
+      * -130 a verbo base puro o 3a persona `-s` claramente verbal (`is run`,
+        `is runs`, `are fails`, `was compiles`), cuidando no castigar
+        sustantivos/adjetivos ambiguos (`is open`, `is clean`, `is fast`,
+        `is clear`, `is ready`, `is fine`, `is free`, `is empty`, `is null`,
+        `is true`, `is false`, `is ok`, `is good`, `is valid`, `is live`).
+    - Auxiliares perfectivos (`has`, `have`, `had`, `got`, `gets`):
+      * +50 a participios (`-ed` + irregulares: `broken`, `written`, `built`,
+        `run`, `sent`, `done`, `made`, `found`, `taken`, `given`, `seen`, `gone`,
+        `known`, `shown`, `kept`, `left`, `put`, `set`, `read`, `cut`, `hit`,
+        `drawn`, `thrown`, `grown`, `chosen`, `frozen`, `driven`, `spoken`,
+        `fallen`, `forgotten`, `begun`, `become`, `brought`, `caught`, `held`,
+        `lost`, `paid`, `said`, `sold`, `spent`, `stood`, `told`, `understood`,
+        `won`, `been`).
+      * -120 a verbo base incongruente cuando tiene participio distinto
+        (`has break`, `have write`, `had go`, `has fail`, `have build`).
+      * Excepcion importante: `have to` / `has to` / `had to` -> permitir `to`
+        y luego verbo base (infinitivo EN tras `to`).
+    - Sujeto 3a persona singular (`it`, `this`, `that`, `he`, `she`):
+      * Solo cuando prev2 NO es auxiliar modal/do (`can`, `could`, `should`,
+        `would`, `will`, `must`, `does`, `did`, `doesn't`, `didn't`).
+      * +40 a verbos 3a persona `-s` conocidos (`fails`, `runs`, `compiles`,
+        `breaks`, `works`, `builds`, `returns`, `shows`, `crashes`, `loads`,
+        `saves`, `parses`, `renders`, `starts`, `stops`, `opens`, `closes`,
+        `creates`, `updates`, `deletes`, `checks`, `passes`, `throws`, `calls`,
+        `uses`, `needs`, `wants`, `takes`, `makes`, `gives`, `gets`, `keeps`,
+        `sends`, `reads`, `writes`, `finds`, `fixes`, `looks`, `seems`, `means`,
+        `has`, `does`, `goes`, `is`, `was`).
+      * -90 a verbo base puro inambiguo tras `it`/`he`/`she` (`it compile`,
+        `it fail`, `he work`, `she write`), sin penalizar sustantivos tras
+        `this`/`that` (`this file`, `that test`, `this build`, `that run`).
+
+1.4 Nuevo modulo crates/runtime/src/predictive/morphology.rs (inflexion activa):
+    - Tabla estatica compacta (0 heap allocations al consultar):
+      * ~120 verbos ES (dev + conversacion diaria): lemma/infinitivo, gerundio,
+        participio (masc sg + soporte concordancia basica), subjuntivo 3a sg,
+        indicativo 3a sg (ej. correr -> corriendo/corrido/corra/corre;
+        romper -> rompiendo/roto/rompa/rompe; hacer -> haciendo/hecho/haga/hace;
+        escribir -> escribiendo/escrito/escriba/escribe; resolver -> resolviendo/
+        resuelto/resuelva/resuelve; construir -> construyendo/construido/construya/
+        construye; corregir -> corrigiendo/corregido/corrija/corrige; seguir ->
+        siguiendo/seguido/siga/sigue; pedir -> pidiendo/pedido/pida/pide;
+        abrir -> abriendo/abierto/abra/abre; poner -> poniendo/puesto/ponga/pone;
+        ver -> viendo/visto/vea/ve; decir -> diciendo/dicho/diga/dice;
+        volver -> volviendo/vuelto/vuelva/vuelve; fallar, compilar, ejecutar,
+        arreglar, revisar, actualizar, guardar, cargar, buscar, mostrar, crear,
+        borrar, eliminar, agregar, subir, bajar, probar, verificar, optimizar,
+        refactorizar, renderizar, conectar, desconectar, reiniciar, desplegar,
+        analizar, explicar, resumir, traducir, copiar, pegar, mover, cambiar,
+        enviar, recibir, abrir, cerrar, empezar, terminar, continuar, parar,
+        detener, bloquear, pasar, devolver, llamar, usar, aplicar, etc.).
+      * ~120 verbos EN (dev + conversacion diaria): base, -ing, past_participle,
+        third_person_s (run -> running/run/runs; break -> breaking/broken/breaks;
+        write -> writing/written/writes; build -> building/built/builds;
+        compile -> compiling/compiled/compiles; fix -> fixing/fixed/fixes;
+        fail -> failing/failed/fails; pass -> passing/passed/passes;
+        read, send, make, do, go, get, take, give, see, show, keep, leave,
+        find, put, set, cut, hit, throw, catch, bring, hold, lose, pay, say,
+        tell, win, begin, become, choose, drive, fall, forget, grow, know,
+        speak, check, test, debug, refactor, optimize, deploy, push, pull,
+        merge, commit, revert, update, upgrade, install, remove, delete, add,
+        create, edit, save, load, parse, render, start, stop, restart, open,
+        close, connect, disconnect, retry, crash, hang, freeze, leak, lock,
+        unlock, sync, fetch, search, filter, sort, match, format, lint, type,
+        print, log, trace, profile, benchmark, verify, validate, etc.).
+    - Reglas de fallback regular para verbos fuera de tabla (con cuidado de
+      ortografia ES/EN y verificacion anti-basura).
+    - Funciones publicas exportadas en predictive/mod.rs:
+      1. `pub fn inflect_partial_verb(prev2: Option<&str>, prev1: &str, partial: &str, prefer_spanish: bool) -> Option<String>`
+         - Determina la forma esperada segun `(prev2, prev1)` (gerundio,
+           participio, infinitivo, subjuntivo, 3a sg EN, base EN).
+         - Busca coincidencia por prefijo (respetando UTF-8/char boundaries y
+           preservando tildes/n) sobre las formas objetivo de la tabla (o raiz).
+         - Devuelve UNICAMENTE el sufijo exacto faltante (len >= 1 char; si
+           partial ya coincide completo, retorna None).
+         - Ejemplos obligatorios:
+           * ("", "está", "corr", true)      -> Some("iendo")
+           * ("", "sigue", "fall", true)     -> Some("ando")
+           * ("", "estaba", "compil", true)  -> Some("ando")
+           * ("", "para", "corr", true)      -> Some("er")
+           * ("para", "que", "corr", true)   -> Some("a")
+           * ("", "ha", "rot", true)         -> Some("o")
+           * ("", "he", "hech", true)        -> Some("o")
+           * ("", "hemos", "resuelt", true)  -> Some("o")
+           * ("", "is", "run", false)        -> Some("ning")
+           * ("", "are", "build", false)     -> Some("ing")
+           * ("", "has", "brok", false)      -> Some("en")
+           * ("", "have", "writt", false)    -> Some("en")
+           * ("", "it", "compil", false)     -> Some("es")
+           * ("", "without", "break", false) -> Some("ing")
+           * ("", "can", "compil", false)    -> Some("e")
+      2. `pub fn lemmatize_verb(word: &str) -> Option<&'static str>`
+         - Mapea cualquier forma conocida de un verbo ES/EN a su lema canonico
+           (ej. "corriendo" / "corre" / "corrido" / "corra" -> Some("correr");
+           "running" / "runs" / "ran" -> Some("run")).
+      3. Integracion en `thread_manage.rs` / `autocomplete_usage.rs`:
+         - Invocar `inflect_partial_verb` cuando `!is_slash && !ends_with_space && last_word_chars >= 2`
+           y exista `prev1`.
+         - Prioridad sugerida: score 295 (por encima de `complete_domain_word` 265,
+           `complete_word_in_context` 255 y `curated` 150; por debajo de
+           plantillas/entidades/habitos exactos verificados).
+         - Asegurar que si el usuario escribio `partial` con mayuscula o tilde,
+           el slicing de sufijo sea por `.chars().skip(partial_chars)` (NUNCA por
+           indices de bytes crudos para evitar panics UTF-8).
+
+--------------------------------------------------------------------------------
+FASE 2 — PREDICCION REAL EN COLD START + CIERRE DE HUECOS DESKTOP ($0)
+--------------------------------------------------------------------------------
+Archivos:
+- NUEVO:     crates/runtime/src/predictive/base_ngrams.rs
+- MODIFICAR: crates/runtime/src/predictive/mod.rs
+- MODIFICAR: crates/runtime/src/predictive/index.rs
+- MODIFICAR: crates/runtime/src/autocomplete_usage.rs
+- MODIFICAR: crates/ui/src/app/thread_manage.rs
+
+Requisitos tecnicos:
+2.1 Cerrar bypass gramatical en TurnPredictionIndex (index.rs + thread_manage.rs):
+    - Agregar metodo:
+      `pub fn complete_domain_word_contextual(&self, prev2: Option<&str>, prev1: Option<&str>, folded_prefix: &str, prefix_chars: usize) -> Option<String>`
+    - Mantener `complete_domain_word` delegando a `complete_domain_word_contextual(None, None, ...)`
+      para retrocompatibilidad total con tests existentes.
+    - Cuando `prev1` esta presente:
+      * Evaluar cada palabra coincidente en `self.domain_words` con
+        `bilingual_grammar_score(prev2, prev1, display)`.
+      * Rechazar candidatos con `grammar_score <= -100` (ej. si el turno IA
+        tiene tanto "corre" (freq 10) como "corriendo" (freq 1), tras "está corr"
+        "corre" se descarta y gana "corriendo" -> "iendo").
+      * Rankear por `base_freq_score + grammar_score`.
+    - En `thread_manage.rs` (L3224-L3245), extraer `(prev2, prev1)` de la linea
+      actual y llamar a `tidx.complete_domain_word_contextual(...)`.
+
+2.2 N-gramas base embebidos ES/EN (~20-35 KB estaticos, base_ngrams.rs):
+    - Tablas estaticas compiladas en el binario (0 disco, 0 red, <0.05 ms lookup
+      con busqueda binaria o phf/slice ordenado):
+      * Trigramas y bigramas frecuentes de conversacion natural + desarrollo
+        (Rust/TS/Python/Git/UI/tests/debugging/arquitectura) en ES y EN.
+      * Ejemplos ES: ("por", "que") -> "falla esto", ("esta", "fallando") -> "en",
+        ("revisa", "los") -> "cambios", ("corre", "los") -> "tests",
+        ("sin", "romper") -> "nada", ("para", "que") -> "funcione",
+        ("como", "puedo") -> "arreglar", ("voy", "a") -> "revisar",
+        ("hay", "que") -> "corregir", ("no", "esta") -> "funcionando", ...
+      * Ejemplos EN: ("why", "is") -> "this failing", ("run", "the") -> "tests",
+        ("fix", "the") -> "error", ("without", "breaking") -> "existing tests",
+        ("make", "sure") -> "all tests pass", ("check", "if") -> "there are",
+        ("how", "do") -> "we fix", ("it", "is") -> "failing because", ...
+    - Funcion publica:
+      `pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String>`
+      * Soporta tanto draft terminado en espacio (siguiente frase 1-3 palabras)
+        como palabra parcial tras prev1 (completado + 0-2 palabras).
+      * Respeta idioma del draft (detecta si las ultimas palabras son ES o EN
+        antes de caer en `prefer_spanish`) para no mezclar idiomas de forma
+        incoherente.
+      * Valida cada paso con `bilingual_grammar_score` (descarta <= -80).
+    - Prioridad en `thread_manage.rs`:
+      * Score 240: estrictamente menor que Markov personal (310), inflexion
+        verbal (295), mid-clause (280), domain word (265), context word (255),
+        pero estrictamente mayor que curado generico (150) y funciona desde
+        el dia 1 sin depender de `count >= 2` ni bloquearse por
+        `suppress_canned_mid_sentence`.
+
+2.3 Backoff por lema en Markov personal (autocomplete_usage.rs):
+    - En `pick_best_next_word` (o helper dedicado dentro de
+      `predict_next_phrase_in_project`):
+      * Si no hay candidato fuerte para el `(prev2, prev1)` literal, llamar a
+        `crate::predictive::morphology::lemmatize_verb(prev1)`.
+      * Si existe lema, buscar en `self.next_word_bigrams` las entradas de otras
+        formas flexionadas que compartan el mismo lema (ej. si `prev1` es
+        "corriendo" -> lema "correr" -> encuentra entradas bajo "corre"/"correr").
+      * Aplicar penalizacion suave (ej. -15 respecto a match literal) y filtrar
+        con `bilingual_grammar_score(prev2, prev1, candidate)` para asegurar
+        que la continuacion encaje gramaticalmente con la forma actual.
+      * Ejemplo verificable: usuario escribe 2+ veces "corre los tests"; luego
+        escribe "esta corriendo " -> Markov hereda "los tests".
+    - Asegurar complejidad acotada (no escanear todo el mapa linealmente en
+      caliente si el mapa es grande; consultar directamente las formas
+      conjugadas conocidas del lema desde `morphology::verb_forms_for_lemma(lemma)`
+      en O(k) donde k <= 6 -> microsegundos).
+
+2.4 Rebalanceo memoria vs contexto vivo (thread_manage.rs):
+    - Problema: una frase memorizada vieja (score 520..700) o historial viejo
+      puede aplastar una respuesta directa a una pregunta de la IA o a un error
+      recien ocurrido en el turno activo.
+    - Ajuste limpio y determinista:
+      * Si `input.turn_index` tiene `has_error` o `reply_questions` activas y
+        el borrador comienza con un cue claro de respuesta/reparacion ("si",
+        "sí", "no", "hazlo", "aplica", "arregla", "corrige", "fix", "yes",
+        "apply", "run") y es corto (<= 2 palabras), dar prioridad al contexto
+        vivo del turno sobre frases viejas de otros proyectos o antiguas.
+      * Mantener determinismo y respetar `is_suggestion_suppressed` y
+        `MAX_GHOST_CLAUSE_CHARS`.
+
+--------------------------------------------------------------------------------
+FASE 3 — STAGE 1 SEMANTICO OPCIONAL (SOLO EN PAUSA, OPT-IN — NO IMPLEMENTAR AHORA)
+--------------------------------------------------------------------------------
+- Dejar fuera del alcance obligatorio de esta entrega salvo solicitud explicita.
+- Especificacion reservada para fase futura:
+  * Solo disparar tras >= 350 ms sin teclear cuando Stage 0 tenga score < 320.
+  * Cancelacion instantanea al teclear (AbortHandle) + cache LRU por prefijo.
+  * Backend configurable (modelo local ultra-pequeno o gratuito $0), apagado
+    por defecto para preservar 0 GPU y 0 RAM extra.
+
+--------------------------------------------------------------------------------
+FASE 4 — PARIDAD MOVIL (ANDROID + IOS)
+--------------------------------------------------------------------------------
+Archivos:
+- MODIFICAR: android/app/src/main/java/com/cockpit/mobile/ComposerPredictor.kt
+- MODIFICAR: ios/CockpitMobile/Core/ComposerPredictor.swift
+- TESTS:     tests unitarios correspondientes si existen en android/ e ios/
+             (y/o scripts/check-mobile-prompts.py).
+
+Requisitos tecnicos:
+4.1 Portar tabla compacta de conjugacion ES+EN (~60-80 verbos nucleo mas reglas
+    regulares) y helper de inflexion parcial contextual:
+    - ES: gerundio tras está/están/estoy/estaba/sigue/anda/lleva, participio
+      tras ha/han/he/hemos/había, infinitivo tras para/sin/puedes/quiero/voy a,
+      subjuntivo tras para que/quiero que/necesito que.
+    - EN: -ing tras is/are/am/was/were/still/without/before/after/keep/avoid,
+      participio tras has/have/had/been, 3a sg tras it/he/she, base tras
+      can/should/would/will/must/don't/doesn't/didn't.
+4.2 Aplicar filtro gramatical a las palabras cosechadas del ultimo turno IA
+    (no sugerir "corre" tras "está" ni "run" tras "is").
+4.3 Mantener latencia <0.3 ms, 0 dependencias externas y nunca auto-enviar.
+
+--------------------------------------------------------------------------------
+FASE 5 — VERIFICACION, SUITE OFFLINE Y BENCHMARKS
+--------------------------------------------------------------------------------
+Archivo principal: crates/runtime/src/predictive/eval.rs
+Ademas: tests unitarios en morphology.rs, base_ngrams.rs, spanish_grammar.rs,
+        index.rs, autocomplete_usage.rs y thread_manage.rs.
+
+Casos de prueba OBLIGATORIOS (prompts nunca vistos):
+- ES conjugacion contextual:
+  * "está corr" -> "iendo"
+  * "sigue fall" -> "ando"
+  * "estaba compil" -> "ando"
+  * "están constru" -> "yendo"
+  * "para corr" -> "er"
+  * "para que corr" -> "a"
+  * "ha rot" -> "o"
+  * "he hech" -> "o"
+  * "hemos resuelt" -> "o"
+  * Anti-regresion ES: "esta" (sin tilde) sigue pidiendo femenino singular
+    ("esta pantalla" ok, no exige gerundio); "está roto" (participio adjetival)
+    NO bloqueado; "está corre" y "sigue fallar" SI bloqueados; "el estado" y
+    "un resultado" NO rotos por clasificacion de participio.
+- EN conjugacion contextual:
+  * "is run" -> "ning"
+  * "are build" -> "ing"
+  * "was compil" -> "ing"
+  * "has brok" -> "en"
+  * "have writt" -> "en"
+  * "it compil" -> "es"
+  * "without break" -> "ing"
+  * "can run" -> NO sugiere "running" ni "runs"
+  * Anti-regresion EN: voz pasiva "is broken" / "was fixed" / "are built" NO
+    penalizada; "is ready" / "is open" / "this file" NO penalizados; "have to"
+    permite "to" y verbo base.
+- Bypass cerrado en TurnPredictionIndex:
+  * Turno IA con "corre" (repetido 5x) y "corriendo" (1x):
+    complete_domain_word_contextual(None, Some("está"), "corr", 4) -> Some("iendo").
+- Markov backoff por lema:
+  * Entrenar con "corre los tests" (x3), consultar "está corriendo " -> sugiere
+    "los tests" (sin haber escrito nunca "corriendo los tests").
+- Cold-start n-gramas base ES/EN:
+  * Con AutocompleteUsage vacio, "por que " / "why is " / "run the " /
+    "revisa los " producen continuaciones naturales y gramaticales.
+- UTF-8 safety:
+  * Probar prefijos con tildes y ñ ("diseñ", "añad", "cód", "está compilánd")
+    asegurando 0 panics por limites de bytes UTF-8.
+
+Presupuesto duro de calidad y rendimiento:
+- Latencia p99 Stage 0: < 0.3 ms release (< 5 ms debug).
+- Precision@Show >= 0.80 en eval.rs.
+- KSR igual o superior al baseline actual en eval.rs.
+- Cero warnings nuevos en crates tocados y cero regresiones.
+
+Comandos de validacion obligatorios:
+1. cargo test -p orchestrator-runtime --lib predictive
+2. cargo test -p orchestrator-runtime --lib autocomplete_usage
+3. cargo check -p orchestrator-ui
+4. cargo test -p orchestrator-ui --lib predict
+5. python scripts/check-mobile-prompts.py (si existe y aplica)
+6. cockpit_self_rebuild { "apply_and_restart": false }
+
+================================================================================
+3. PROTOCOLO DE VERIFICACION ITERATIVA (HELIUM <-> NEON)
+================================================================================
+Flujo obligatorio de trabajo hasta alcanzar 0 bugs:
+
+1. Helium lee este archivo completo y ejecuta Fases 1 -> 2 -> 5 -> 4
+   (verificando localmente cada fase con los comandos de cargo).
+2. Al completar la implementacion y tener todos los tests/checks en verde,
+   Helium delega una auditoria rigurosa a un subagente **Neon** en modo
+   solo lectura (`read_only: true`, `background: true`):
+     cockpit_delegate_agent({
+       engine: "antigravity",
+       model: "gemini-4-neon-high",
+       read_only: true,
+       background: true,
+       task: "<instrucciones de auditoria sobre diff, archivos tocados,
+               casos borde ES/EN, UTF-8, latencia p99, score collisions,
+               paridad movil y verificacion de tests>"
+     })
+   y espera su resultado con:
+     cockpit_tasks({ action: "delegate_status", ids: ["<id>"], wait_secs: 30 })
+3. Neon audita exhaustivamente el codigo real, los tests y el diff, y responde
+   obligatoriamente con uno de estos dos veredictos:
+   - `VEREDICTO: APROBADO` (0 bugs criticos, altos o medios; tests y p99 OK).
+   - `VEREDICTO: CON_BUGS` + lista numerada con severidad, archivo:linea,
+     caso que falla y causa raiz.
+4. Si Neon devuelve `VEREDICTO: CON_BUGS`:
+   - Helium aplica debugging sistematico:
+     a) Escribe primero un test unitario que reproduzca cada bug encontrado.
+     b) Corrige la causa raiz (sin parches cosmeticos).
+     c) Re-ejecuta toda la suite de tests y checks hasta verde.
+     d) Vuelve a enviar a Neon (`gemini-4-neon-high`, `read_only: true`) el
+        diff actualizado y la evidencia de tests para una nueva ronda.
+   - Repetir el ciclo cuantas rondas sean necesarias hasta que Neon emita
+     `VEREDICTO: APROBADO` con 0 bugs pendientes.
+5. Restriccion de seguridad y entorno:
+   - No tocar archivos en Agenda-Equipo/inertia/ ni fuera del alcance predictivo.
+   - Respetar reglas de Windows (cero ventanas cmd visibles) y multiplataforma.
+   - Usar fs_patch para editar archivos y pc_run_command_queued si hay builds
+     pesados concurrentes.
+   - NO reiniciar Cockpit (`apply_and_restart: false`) salvo que el usuario lo
+     pida explicitamente al final.
+================================================================================

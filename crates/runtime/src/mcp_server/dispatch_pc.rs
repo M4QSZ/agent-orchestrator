@@ -258,6 +258,40 @@ pub(super) fn dispatch_pc_tool(name: &str, args: &Value) -> Value {
                 Err(e) => err_text(e),
             }
         }
+        "pc_annotate" => {
+            let label = args.get("label").and_then(Value::as_str).unwrap_or("Guía").trim();
+            let ttl_ms = args.get("ttl_ms").and_then(Value::as_u64).unwrap_or(4500);
+            let rect = if let Some(target) = args
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let hit = pc_control::cached_ui_tree()
+                    .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
+                    .or_else(|| {
+                        pc_control::inspect_ui_tree(None, 80)
+                            .ok()
+                            .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
+                    });
+                match hit {
+                    Some(node) if node.width > 0 && node.height > 0 => [node.x, node.y, node.width, node.height],
+                    _ => return err_text(format!("No UI control matching `{target}`. Provide x/y/width/height.")),
+                }
+            } else if let (Some(x), Some(y)) = (
+                args.get("x").and_then(Value::as_i64),
+                args.get("y").and_then(Value::as_i64),
+            ) {
+                let w = args.get("width").and_then(Value::as_i64).unwrap_or(120).clamp(16, 2000) as i32;
+                let h = args.get("height").and_then(Value::as_i64).unwrap_or(44).clamp(16, 1200) as i32;
+                [x as i32, y as i32, w, h]
+            } else {
+                return err_text("Provide `target` or (`x`, `y`) for `pc_annotate`.".into());
+            };
+            crate::pc_overlay::clear_pc_control_abort();
+            crate::pc_overlay::set_annotation(rect, label, ttl_ms);
+            ok_text(format!("Annotated {:?} with `{label}` for {ttl_ms}ms (Guide Mode, 0 clicks).", rect))
+        }
         _ => err_text(format!("Unknown PC tool `{name}`")),
     }
 }

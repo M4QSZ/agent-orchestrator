@@ -1,10 +1,18 @@
 package com.cockpit.mobile
 
 import android.animation.ValueAnimator
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.util.Base64
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -13,6 +21,130 @@ import org.json.JSONObject
 
 internal fun JSONObject.assistantName() =
     optString("assistant").takeIf { it.isNotBlank() && it != "null" }
+
+/**
+ * Full-screen ambient pet aura rendered behind the entire Android layout (top bar, chat,
+ * composer, and drawers) with smooth linear + radial gradients and zero hard edges.
+ */
+internal class AssistantAuraView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var active = false
+    private var isEmptyChat = true
+    private var accentColor = CockpitTheme.accent
+    private var lastAccentHex: String? = null
+    private var lastDark = CockpitTheme.isDark
+    private var lastMono = CockpitTheme.monochromeAccent
+
+    init {
+        visibility = GONE
+        isClickable = false
+        isFocusable = false
+    }
+
+    fun bind(thread: JSONObject?) {
+        val name = thread?.assistantName()
+        if (name == null) {
+            if (active) {
+                active = false
+                visibility = GONE
+                (parent as? View)?.invalidate()
+            }
+            return
+        }
+        val hex = thread.optString("assistant_accent").takeIf { it.isNotBlank() && it != "null" }
+        val turns = thread.optJSONArray("turns")
+        val empty = turns == null || turns.length() == 0
+        val parsed = runCatching { if (hex != null) Color.parseColor(hex) else CockpitTheme.accent }
+            .getOrElse { CockpitTheme.accent }
+        val changed = !active || isEmptyChat != empty || lastAccentHex != hex
+            || accentColor != parsed || lastDark != CockpitTheme.isDark
+            || lastMono != CockpitTheme.monochromeAccent
+        active = true
+        isEmptyChat = empty
+        lastAccentHex = hex
+        accentColor = parsed
+        lastDark = CockpitTheme.isDark
+        lastMono = CockpitTheme.monochromeAccent
+        visibility = VISIBLE
+        if (changed) {
+            invalidate()
+            (parent as? View)?.invalidate()
+        }
+    }
+
+    private fun shiftHue(base: Int, deltaDeg: Float, satScale: Float, isDark: Boolean): Int {
+        if (CockpitTheme.monochromeAccent) {
+            val v = if (isDark) 0xB8 else 0x6B
+            return Color.rgb(v, v, v)
+        }
+        val hsv = FloatArray(3)
+        Color.colorToHSV(base, hsv)
+        hsv[0] = ((hsv[0] + deltaDeg) % 360f + 360f) % 360f
+        val sat = if (hsv[1] < 0.14f) 0.38f else hsv[1].coerceIn(0.45f, 0.88f)
+        hsv[1] = (sat * satScale).coerceAtMost(0.86f)
+        hsv[2] = if (isDark) hsv[2].coerceIn(0.62f, 0.88f) else hsv[2].coerceIn(0.56f, 0.82f)
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun withAlpha(color: Int, alpha: Float): Int =
+        Color.argb((alpha.coerceIn(0f, 1f) * 255f).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+
+    override fun onDraw(canvas: Canvas) {
+        if (!active || width <= 0 || height <= 0) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val isDark = CockpitTheme.isDark
+        val primary = shiftHue(accentColor, 0f, 1.0f, isDark)
+        val secondary = shiftHue(accentColor, 27f, 0.92f, isDark)
+        val tertiary = shiftHue(accentColor, -23.4f, 0.85f, isDark)
+        val washTop = if (isEmptyChat) (if (isDark) 0.18f else 0.16f) else (if (isDark) 0.11f else 0.10f)
+        val glowPeak = if (isEmptyChat) (if (isDark) 0.22f else 0.19f) else (if (isDark) 0.12f else 0.11f)
+
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, h * if (isEmptyChat) 0.78f else 0.48f,
+            withAlpha(primary, washTop), withAlpha(secondary, 0f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = LinearGradient(
+            0f, 0f, w * 0.72f, h * 0.64f,
+            withAlpha(tertiary, washTop * 0.65f), withAlpha(primary, 0f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = LinearGradient(
+            w, 0f, w * 0.28f, h * 0.56f,
+            withAlpha(secondary, washTop * 0.48f), withAlpha(tertiary, 0f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        val maxDim = maxOf(w, h)
+        paint.shader = RadialGradient(
+            w * 0.50f, h * if (isEmptyChat) 0.32f else 0.08f,
+            (maxDim * if (isEmptyChat) 0.62f else 0.46f).coerceAtLeast(1f),
+            intArrayOf(withAlpha(primary, glowPeak), withAlpha(primary, 0f)),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = RadialGradient(
+            w * 0.24f, h * if (isEmptyChat) 0.26f else 0.04f,
+            (maxDim * 0.45f).coerceAtLeast(1f),
+            intArrayOf(withAlpha(tertiary, glowPeak * 0.55f), withAlpha(tertiary, 0f)),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = RadialGradient(
+            w * 0.76f, h * if (isEmptyChat) 0.30f else 0.06f,
+            (maxDim * 0.45f).coerceAtLeast(1f),
+            intArrayOf(withAlpha(secondary, glowPeak * 0.55f), withAlpha(secondary, 0f)),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+    }
+}
 
 private val petBitmapCache = object : android.util.LruCache<String, Bitmap>(16) {}
 

@@ -222,6 +222,7 @@ enum SnapshotParser {
                     profile: nonNullString(t["profile"]),
                     assistant: nonNullString(t["assistant"]),
                     assistantOrder: t["assistant_order"] as? Int ?? 0,
+                    assistantAccent: nonNullString(t["assistant_accent"]),
                     assistantStride: nonNullString(t["assistant_stride"]),
                     assistantIcon: nonNullString(t["assistant_icon"]),
                     assistantHead: nonNullString(t["assistant_head"]),

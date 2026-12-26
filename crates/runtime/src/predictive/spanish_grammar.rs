@@ -27,6 +27,12 @@ pub enum WordPos {
     Noun,
     VerbInf,
     VerbSubj,
+    VerbGerund,
+    VerbParticiple,
+    VerbIndicative,
+    VerbImperative,
+    VerbPast,
+    Verb3Sg,
     VerbOther,
     Adj,
     CliticOrAdv,
@@ -133,6 +139,50 @@ pub fn analyze_word_morph(raw: &str) -> WordMorph {
             pos: WordPos::VerbSubj,
             gender: None,
             number: None,
+            tonic_a_fem: false,
+        };
+    }
+
+    // 5b. Gerundios ES (`-ando`, `-iendo`, `-yendo`), excluyendo falsos positivos (`cuando`, `comando`).
+    if crate::predictive::morphology::is_es_gerund(&low) {
+        return WordMorph {
+            pos: WordPos::VerbGerund,
+            gender: None,
+            number: None,
+            tonic_a_fem: false,
+        };
+    }
+
+    // 5c. Participios ES irregulares y regulares (`roto`, `hecho`, `compilado`, `resuelto`),
+    //     sin romper sustantivos frecuentes tras determinante (`el estado`, `un resultado`).
+    if crate::predictive::morphology::is_es_participle(&low)
+        && !crate::predictive::morphology::is_es_participle_noun(&folded)
+    {
+        let (g, n) = if folded.ends_with("os") {
+            (Some(Gender::Masc), Some(Number::Pl))
+        } else if folded.ends_with("as") {
+            (Some(Gender::Fem), Some(Number::Pl))
+        } else if folded.ends_with('a') {
+            (Some(Gender::Fem), Some(Number::Sg))
+        } else if folded.ends_with('o') {
+            (Some(Gender::Masc), Some(Number::Sg))
+        } else {
+            (None, None)
+        };
+        return WordMorph {
+            pos: WordPos::VerbParticiple,
+            gender: g,
+            number: n,
+            tonic_a_fem: false,
+        };
+    }
+
+    // 5d. Indicativo/imperativo presente frecuente ES (`corre`, `falla`, `compila`, ...).
+    if crate::predictive::morphology::is_es_indicative_or_imperative(&folded) {
+        return WordMorph {
+            pos: WordPos::VerbIndicative,
+            gender: None,
+            number: Some(Number::Sg),
             tonic_a_fem: false,
         };
     }
@@ -478,7 +528,29 @@ fn is_common_subjunctive(folded: &str, low: &str) -> bool {
 /// - `<= -100`: violación gramatical fuerte (debe descartarse).
 /// - `> 0`: concordancia positiva (bonus de ranking).
 /// - `0`: neutral.
+/// Indica si un token comienza con puntuación de apertura exclusiva del español (`¿` o `¡`).
+#[inline]
+pub(crate) fn has_spanish_open_punct(tok: &str) -> bool {
+    tok.trim_start().starts_with(['¿', '¡'])
+}
+
+/// Recorta únicamente signos de puntuación de apertura (`¿`, `¡`, `(`, `[`, `{`, `"`, `'`, `«`, `“`, `‘`)
+/// preservando signos de cierre (`.`, `,`, `;`, `?`, `!`, `)`, `]`) para no cruzar límites de cláusula.
+#[inline]
+pub(crate) fn strip_opening_punct(tok: &str) -> &str {
+    tok.trim_start_matches(|c: char| {
+        matches!(
+            c,
+            '¿' | '¡' | '(' | '[' | '{' | '"' | '\'' | '«' | '“' | '‘'
+        )
+    })
+}
+
 pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) -> i32 {
+    let has_es_open_punct =
+        has_spanish_open_punct(prev1) || prev2.is_some_and(has_spanish_open_punct);
+    let prev1 = strip_opening_punct(prev1.trim());
+    let prev2 = prev2.map(|p| strip_opening_punct(p.trim()));
     let p1_low = prev1.to_lowercase();
     let p1_fold = fold_spanish(&p1_low);
     let cand_low = candidate.to_lowercase();
@@ -551,7 +623,7 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
                 return -130;
             }
         }
-        if morph.pos == WordPos::VerbSubj {
+        if morph.pos == WordPos::VerbSubj || morph.pos == WordPos::VerbGerund {
             return -120;
         }
         if let (Some(g), Some(n)) = (morph.gender, morph.number) {
@@ -560,7 +632,11 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
                 || g == exp_g
                 || (allows_tonic_a_fem && morph.tonic_a_fem && exp_n == Number::Sg);
             if gen_ok && num_ok {
-                return 45;
+                return if morph.pos == WordPos::VerbParticiple {
+                    20
+                } else {
+                    45
+                };
             }
             if !gen_ok || !num_ok {
                 return -140;
@@ -624,8 +700,124 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         };
     }
 
+    // 5b. Perífrasis progresivas ES (`está`, `están`, `estoy`, `estaba`, `sigue`, `anda`, `lleva`, `viene`).
+    // Nota: `esta` (sin tilde) es demostrativo femenino y se maneja arriba en determinantes.
+    let is_es_estar_prog = matches!(
+        p1_low.as_str(),
+        "está" | "están" | "estás" | "esté" | "estén" | "estés" | "estoy" | "estamos"
+            | "estaba" | "estaban" | "estabas" | "estuve" | "estuvo"
+    );
+    let is_es_other_prog = matches!(
+        p1_low.as_str(),
+        "sigue" | "siguen" | "sigues" | "seguía" | "seguia" | "anda" | "andan" | "lleva"
+            | "llevan" | "viene" | "vienen"
+    );
+    if is_es_estar_prog || is_es_other_prog {
+        if cand_fold == "a" || morph.pos == WordPos::CliticOrAdv {
+            return 0;
+        }
+        if morph.pos == WordPos::VerbGerund {
+            return 55;
+        }
+        let allows_adj_participle =
+            matches!(p1_low.as_str(), "está" | "están" | "estaba" | "estaban" | "estoy" | "estamos");
+        if allows_adj_participle
+            && (morph.pos == WordPos::VerbParticiple
+                || crate::predictive::morphology::is_es_participle(&cand_low))
+        {
+            return 30;
+        }
+        if matches!(
+            morph.pos,
+            WordPos::VerbInf | WordPos::VerbIndicative | WordPos::VerbImperative
+        ) || crate::predictive::morphology::is_es_indicative_or_imperative(&cand_fold)
+        {
+            return -120;
+        }
+    }
+
+    // 5c. Tiempos compuestos ES (`ha`, `han`, `hemos`, `había`, `habían`, `habrá`, `habrían`, `haya`, `hayan`),
+    //     más desambiguación explícita de homógrafos `has` (`has roto` vs `has broken`) y `he` (`he hecho` vs `he compiles`/`can he appear`).
+    let p2_fold = prev2.map(|p2| fold_spanish(&p2.to_lowercase()));
+    let p2_low_ascii = prev2.map(|p2| p2.to_ascii_lowercase());
+    let prev2_is_es_he_cue = p2_fold.as_deref().is_some_and(|p2| {
+        matches!(
+            p2,
+            "ya" | "tu" | "yo" | "no" | "que" | "te" | "lo" | "la" | "le" | "nos" | "se"
+                | "nunca" | "siempre"
+        )
+    });
+    let prev2_is_es_has_cue = prev2_is_es_he_cue || p2_fold.as_deref() == Some("me");
+    let prev2_is_en_modal_or_do = p2_low_ascii.as_deref().is_some_and(|p2| {
+        matches!(
+            p2,
+            "can" | "could" | "should" | "would" | "will" | "must"
+                | "does" | "did" | "doesn't" | "doesnt" | "didn't" | "didnt"
+        )
+    });
+    let prev2_is_en_has_cue = p2_low_ascii.as_deref().is_some_and(|p2| {
+        matches!(
+            p2,
+            "it" | "this" | "that" | "he" | "she" | "who" | "which" | "there"
+                | "already" | "just" | "still" | "never"
+        )
+    });
+    let cand_is_es_verb_form = crate::predictive::morphology::is_es_participle(&cand_low)
+        || crate::predictive::morphology::is_es_gerund(&cand_low)
+        || crate::predictive::morphology::is_es_indicative_or_imperative(&cand_fold)
+        || crate::predictive::morphology::is_es_known_infinitive(&cand_fold)
+        || !cand_low.is_ascii();
+    if p1_low == "has" && prev2_is_en_has_cue && !has_es_open_punct {
+        if cand_is_es_verb_form && !crate::predictive::morphology::is_en_participle(&cand_low) {
+            return -120;
+        }
+    }
+    let is_es_haber_strict = matches!(
+        p1_low.as_str(),
+        "ha" | "han" | "hemos" | "había" | "habia" | "habían" | "habian"
+            | "habrá" | "habra" | "habrían" | "habrian" | "haya" | "hayan"
+    );
+    let is_es_has_ctx = p1_low == "has"
+        && !prev2_is_en_has_cue
+        && (has_es_open_punct || prev2_is_es_has_cue || cand_is_es_verb_form);
+    let is_es_he_ctx = p1_low == "he"
+        && !prev2_is_en_modal_or_do
+        && (has_es_open_punct || prev2_is_es_he_cue || cand_is_es_verb_form);
+    if is_es_haber_strict || is_es_has_ctx || is_es_he_ctx {
+        if matches!(cand_fold.as_str(), "de" | "que" | "no" | "ya" | "sido" | "estado" | "podido")
+            || morph.pos == WordPos::CliticOrAdv
+        {
+            return 0;
+        }
+        if morph.pos == WordPos::VerbParticiple
+            || crate::predictive::morphology::is_es_participle(&cand_low)
+        {
+            return 55;
+        }
+        if matches!(
+            morph.pos,
+            WordPos::VerbInf | WordPos::VerbGerund | WordPos::VerbIndicative | WordPos::VerbImperative
+        ) || crate::predictive::morphology::is_es_indicative_or_imperative(&cand_fold)
+            || crate::predictive::morphology::is_es_known_infinitive(&cand_fold)
+        {
+            return -120;
+        }
+        // En contexto explícito ES (`ya has `, `lo has `, `me has `, `¿has `, `ya he `, `ha `), jamás caer a `english_grammar_score`
+        // (evita que `ya has broken` o `¿has broken` obtengan +50 por regla EN).
+        let explicit_es_cue = is_es_haber_strict
+            || has_es_open_punct
+            || (p1_low == "has" && prev2_is_es_has_cue)
+            || (p1_low == "he" && prev2_is_es_he_cue);
+        if explicit_es_cue {
+            if crate::predictive::morphology::is_en_participle(&cand_low) {
+                return -120;
+            }
+            return 0;
+        }
+    }
+
     // 6. Reglas gramaticales en inglés (no colisionan con español; manejan `a`/`an` fonético,
-    //    singular/plural, modales+infinitivo, gerundios tras preposición y concordancia sujeto-verbo).
+    //    singular/plural, modales+infinitivo, gerundios/participios y concordancia sujeto-verbo).
     english_grammar_score(prev2, prev1, candidate)
 }
 
@@ -641,6 +833,8 @@ pub fn bilingual_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str
 /// - Preposiciones/auxiliares de gerundio (`without`/`before`/`after`/`keep`/`avoid`/`is`/`are`) + `-ing`
 /// - Concordancia sujeto-verbo (`it/this/that` vs `they/we/you/these/those`) y duplicados (`the a`, `a the`).
 pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) -> i32 {
+    let prev1 = strip_opening_punct(prev1.trim());
+    let prev2 = prev2.map(|p| strip_opening_punct(p.trim()));
     let p1 = prev1.to_ascii_lowercase();
     let cand = candidate.to_ascii_lowercase();
     if p1.is_empty() || cand.is_empty() || !cand.is_ascii() {
@@ -728,32 +922,164 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         if is_english_base_verb(&cand) {
             return 40;
         }
-        if cand.ends_with("ing") && cand.len() >= 6 {
+        if crate::predictive::morphology::is_en_gerund(&cand) {
             return -130;
         }
-        if is_english_third_person_verb(&cand) {
+        if is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+        {
             return -130;
         }
     }
 
-    // 5. Preposiciones de gerundio (`without`, `before`, `after`, `keep`, `avoid`, `stop`).
-    if matches!(
-        p1.as_str(),
-        "without" | "before" | "after" | "keep" | "avoid" | "stop" | "finish"
-    ) {
-        if cand.ends_with("ing") && cand.len() >= 6 {
-            return 38;
+    // 4b. Infinitivo EN tras `to` (`have to compile`, rechaza `have to compiles` / `have to compiling`).
+    if p1 == "to"
+        && prev2.is_some_and(|p2| {
+            matches!(
+                p2.to_ascii_lowercase().as_str(),
+                "have" | "has" | "had" | "want" | "wants" | "need" | "needs" | "try" | "trying"
+                    | "able" | "going" | "used" | "how" | "ready" | "way"
+            )
+        })
+    {
+        if is_english_base_verb(&cand)
+            || crate::predictive::morphology::is_en_unambiguous_base_verb(&cand)
+        {
+            return 35;
         }
-        if is_english_third_person_verb(&cand) {
+        if is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+            || crate::predictive::morphology::is_en_gerund(&cand)
+        {
             return -110;
         }
     }
 
-    // 6. Concordancia sujeto-verbo básica EN.
-    if matches!(p1.as_str(), "it" | "this" | "that")
-        && matches!(cand.as_str(), "are" | "were" | "have" | "do")
-    {
-        return -120;
+    // 5. Preposiciones de gerundio (`without`, `before`, `after`, `keep`, `avoid`, `stop`, `finish`).
+    if matches!(
+        p1.as_str(),
+        "without" | "before" | "after" | "keep" | "avoid" | "stop" | "finish"
+    ) {
+        if crate::predictive::morphology::is_en_gerund(&cand) {
+            return 38;
+        }
+        if is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+        {
+            return -110;
+        }
+    }
+
+    // 5b. Adverbios aspectuales EN (`still`, `currently`) admiten `-ing`, base y 3ª sg (`it still fails`, `currently runs`).
+    if matches!(p1.as_str(), "still" | "currently") {
+        if crate::predictive::morphology::is_en_gerund(&cand) {
+            return 50;
+        }
+        if is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+            || is_english_base_verb(&cand)
+        {
+            return 20;
+        }
+        return 0;
+    }
+
+    // 5b2. Auxiliares progresivos / pasivos EN (`is`, `are`, `am`, `was`, `were`, `been`).
+    if matches!(
+        p1.as_str(),
+        "is" | "are" | "am" | "was" | "were" | "been"
+    ) {
+        if crate::predictive::morphology::is_en_gerund(&cand) {
+            return 50;
+        }
+        // Verbos base cuya forma coincide con el participio (`run`, `read`, `put`, `set`, `cut`, `hit`, `become`)
+        // se tratan como verbo base agramatical tras `is`/`are`/`was`/`were` (en `has`/`have` sí son participios válidos).
+        if crate::predictive::morphology::is_en_participle(&cand)
+            && !matches!(cand.as_str(), "run" | "read" | "put" | "set" | "cut" | "hit" | "become")
+        {
+            return 30;
+        }
+        if crate::predictive::morphology::is_en_valid_after_be(&cand) {
+            return 0;
+        }
+        if is_english_base_verb(&cand)
+            || crate::predictive::morphology::is_en_unambiguous_base_verb(&cand)
+            || is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+            || crate::predictive::morphology::EN_VERBS
+                .iter()
+                .any(|v| v.base == cand && v.base != v.participle)
+        {
+            return -130;
+        }
+    }
+
+    // 5c. Auxiliares perfectivos EN (`has`, `have`, `had`, `got`, `gets`), con excepción `have to` / `has to` / `had to`
+    //     y sin bloquear sustantivos posesivos homógrafos (`has tests`, `have changes`, `has better`).
+    if matches!(p1.as_str(), "has" | "have" | "had" | "got" | "gets") {
+        if cand == "to" && matches!(p1.as_str(), "has" | "have" | "had") {
+            return 20;
+        }
+        if crate::predictive::morphology::is_en_participle(&cand) {
+            return 50;
+        }
+        if matches!(
+            cand.as_str(),
+            "break" | "write" | "go" | "begin" | "choose" | "drive" | "eat" | "fall"
+                | "forget" | "grow" | "know" | "see" | "speak" | "take" | "throw" | "do"
+                | "be" | "fail" | "build" | "compile" | "send" | "make" | "find" | "give"
+                | "keep" | "leave"
+        ) {
+            return -120;
+        }
+    }
+
+    // 6. Concordancia sujeto-verbo básica + 3ª persona singular `-s` EN.
+    let p2_low = prev2.map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+    let prev2_is_modal_or_do = matches!(
+        p2_low.as_str(),
+        "can"
+            | "could"
+            | "should"
+            | "would"
+            | "will"
+            | "must"
+            | "does"
+            | "did"
+            | "doesn't"
+            | "doesnt"
+            | "didn't"
+            | "didnt"
+    );
+    if matches!(p1.as_str(), "it" | "this" | "that" | "he" | "she") {
+        if matches!(cand.as_str(), "are" | "were" | "have" | "do") {
+            return -120;
+        }
+        if prev2_is_modal_or_do {
+            // Inversión modal/auxiliar (`can it compile` ok; `can it compiles` / `does it failing` bloqueados).
+            if is_english_third_person_verb(&cand)
+                || crate::predictive::morphology::is_en_third_person_s(&cand)
+                || crate::predictive::morphology::is_en_gerund(&cand)
+            {
+                return -120;
+            }
+            if is_english_base_verb(&cand)
+                || crate::predictive::morphology::is_en_unambiguous_base_verb(&cand)
+            {
+                return 40;
+            }
+        } else {
+            if is_english_third_person_verb(&cand)
+                || crate::predictive::morphology::is_en_third_person_s(&cand)
+            {
+                return 40;
+            }
+            if matches!(p1.as_str(), "it" | "he" | "she")
+                && crate::predictive::morphology::is_en_unambiguous_base_verb(&cand)
+            {
+                return -90;
+            }
+        }
     }
     if matches!(p1.as_str(), "they" | "we" | "you" | "these" | "those")
         && matches!(cand.as_str(), "is" | "was" | "has" | "does")
@@ -1291,7 +1617,14 @@ pub fn truncate_ghost_to_clause(suffix: &str, max_chars: usize) -> String {
         let Some(last_sp) = out.rfind(char::is_whitespace) else {
             break;
         };
-        let last_word = fold_spanish(out[last_sp + 1..].trim_matches(|c: char| !c.is_alphanumeric()));
+        let sp_len = out[last_sp..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        let last_word = fold_spanish(
+            out[last_sp + sp_len..].trim_matches(|c: char| !c.is_alphanumeric()),
+        );
         if DANGLING_END.contains(&last_word.as_str()) && last_sp >= 12 {
             out.truncate(last_sp);
             out = out.trim_end().to_string();
@@ -1427,5 +1760,67 @@ mod tests {
         assert!(is_likely_typo("erorr", 1));
         assert!(!is_likely_typo("performance", 1));
         assert!(!is_likely_typo("improvements", 1));
+    }
+
+    #[test]
+    fn enforces_spanish_and_english_verb_conjugation_rules() {
+        // ES gerundios y bloqueo de infinitivo/indicativo tras progresivos
+        assert!(spanish_grammar_score(None, "está", "corriendo") > 0);
+        assert!(spanish_grammar_score(None, "sigue", "fallando") > 0);
+        assert!(spanish_grammar_score(None, "estaba", "compilando") > 0);
+        assert!(spanish_grammar_score(None, "están", "construyendo") > 0);
+        assert!(spanish_grammar_score(None, "está", "corre") <= -100);
+        assert!(spanish_grammar_score(None, "sigue", "fallar") <= -100);
+        // Participio adjetival tras está/están/estaba NO se bloquea
+        assert!(spanish_grammar_score(None, "está", "roto") >= 0);
+        assert!(spanish_grammar_score(None, "está", "hecho") >= 0);
+        assert!(spanish_grammar_score(None, "están", "guardados") >= 0);
+        // `esta` (sin tilde) sigue pidiendo femenino singular, no gerundio
+        assert!(spanish_grammar_score(None, "esta", "pantalla") > 0);
+        // Sustantivos en -ado NO se rompen tras determinante
+        assert!(spanish_grammar_score(None, "el", "estado") > 0);
+        assert!(spanish_grammar_score(None, "un", "resultado") > 0);
+        // Tiempos compuestos ES
+        assert!(spanish_grammar_score(None, "ha", "roto") > 0);
+        assert!(spanish_grammar_score(None, "he", "hecho") > 0);
+        assert!(spanish_grammar_score(None, "hemos", "resuelto") > 0);
+        assert!(spanish_grammar_score(None, "ha", "correr") <= -100);
+        assert!(spanish_grammar_score(None, "he", "corriendo") <= -100);
+        assert_eq!(spanish_grammar_score(None, "ha", "de"), 0);
+
+        // EN progresivo, voz pasiva y perfectivo
+        assert!(english_grammar_score(None, "is", "running") > 0);
+        assert!(english_grammar_score(None, "are", "building") > 0);
+        assert!(english_grammar_score(None, "is", "using") > 0);
+        assert!(english_grammar_score(None, "is", "run") <= -100);
+        assert!(english_grammar_score(None, "is", "runs") <= -100);
+        assert!(english_grammar_score(None, "is", "broken") >= 0);
+        assert!(english_grammar_score(None, "was", "fixed") >= 0);
+        assert!(english_grammar_score(None, "are", "built") >= 0);
+        assert!(english_grammar_score(None, "is", "ready") >= 0);
+        assert!(english_grammar_score(None, "is", "open") >= 0);
+        assert!(english_grammar_score(None, "has", "broken") > 0);
+        assert!(english_grammar_score(None, "have", "written") > 0);
+        assert!(english_grammar_score(None, "has", "break") <= -100);
+        assert!(english_grammar_score(None, "have", "to") > 0);
+        // 3ª persona singular EN
+        assert!(english_grammar_score(None, "it", "compiles") > 0);
+        assert!(english_grammar_score(None, "it", "compile") < 0);
+        assert!(english_grammar_score(Some("can"), "it", "compile") >= 0);
+        assert!(english_grammar_score(Some("can"), "it", "compiles") <= -100);
+        assert!(english_grammar_score(None, "can", "doing") <= -100);
+        assert!(english_grammar_score(None, "is", "crash") <= -100);
+        assert!(english_grammar_score(Some("it"), "still", "fails") > 0);
+        assert!(english_grammar_score(Some("have"), "to", "compile") > 0);
+        assert!(english_grammar_score(Some("have"), "to", "compiles") <= -100);
+        assert!(bilingual_grammar_score(None, "has", "tests") >= 0);
+        assert!(bilingual_grammar_score(None, "has", "better") >= 0);
+        assert!(spanish_grammar_score(None, "está", "añade") <= -100);
+        assert!(spanish_grammar_score(None, "está", "diseña") <= -100);
+        assert!(spanish_grammar_score(None, "esta", "fallando") <= -100);
+        assert!(spanish_grammar_score(None, "la", "corriendo") <= -100);
+        assert!(spanish_grammar_score(None, "esté", "corre") <= -100);
+        assert!(spanish_grammar_score(None, "ha", "dado") > 0);
+        assert!(english_grammar_score(None, "this", "file") > 0);
     }
 }

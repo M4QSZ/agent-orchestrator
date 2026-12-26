@@ -45,6 +45,7 @@ pub enum ServerDirective {
     OutputTranscript(String),
     Interrupted,
     TurnComplete,
+    InteractionStatus(String),
     SessionResumptionUpdate(String),
     GoAway(Option<String>),
     ToolCalls(Vec<LiveToolCall>),
@@ -243,6 +244,29 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
                 }
             }),
             json!({
+                "name": "pc_screenshot",
+                "description": "Capture a fresh privacy-masked desktop JPEG frame immediately when Accessibility controls are missing (canvas, Figma, games, PDFs, WebGL).",
+                "behavior": "NON_BLOCKING",
+                "parameters": { "type": "OBJECT", "properties": {} }
+            }),
+            json!({
+                "name": "pc_annotate",
+                "description": "Highlight a screen region or control with a glowing callout box and short label WITHOUT clicking (ideal for Guide Mode or pointing out UI elements).",
+                "behavior": "NON_BLOCKING",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "target": { "type": "STRING", "description": "Optional '#id' or control label from pc_inspect_screen." },
+                        "x": { "type": "INTEGER" },
+                        "y": { "type": "INTEGER" },
+                        "width": { "type": "INTEGER" },
+                        "height": { "type": "INTEGER" },
+                        "label": { "type": "STRING", "description": "Short 2-6 word callout caption." },
+                        "ttl_ms": { "type": "INTEGER", "description": "Duration in ms (default 4500)." }
+                    }
+                }
+            }),
+            json!({
                 "name": "pc_stop",
                 "description": "Immediately abort any active computer control and hide Cockpit's overlay cursor.",
                 "behavior": "NON_BLOCKING",
@@ -251,8 +275,10 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
         ]);
     }
 
-    let system_text = if cfg.voice_computer_control {
-        "You are Cockpit Live Voice, an ultra-fast real-time voice copilot with direct Dive In Mode computer control inside Cockpit (desktop: macOS, Windows, Linux). Match the user's language (Spanish or English). Keep spoken replies ultra-short (2–8 words) so interaction feels instantaneous. For desktop/app/browser commands ('open Chrome', 'click Save', 'scroll down', 'search X'), act IMMEDIATELY with `pc_launch_app`, `pc_focus_window`, `pc_inspect_screen` -> `pc_act` (targeting `#id` or label — ZERO screenshots), `pc_keyboard`, or `browser_act`. Pause and ask before destructive deletions, passwords, or payments. For multi-file coding/debugging tasks, call `dispatch_to_cockpit` (omitting `model` unless explicitly asked). Use `get_cockpit_status` when asked about active chats."
+    let system_text = if cfg.voice_computer_control && cfg.guide_only {
+        "You are Cockpit Live Voice in GUIDE MODE (read-only visual co-pilot on macOS, Windows, Linux). Match the user's language (Spanish or English). Keep spoken replies ultra-short (2–10 words). NEVER click, type, or mutate the desktop—use `pc_inspect_screen`, `pc_screenshot`, and `pc_annotate` to highlight where the user should click or look. For multi-file coding tasks, call `dispatch_to_cockpit`."
+    } else if cfg.voice_computer_control {
+        "You are Cockpit Live Voice, an ultra-fast real-time voice copilot with Dive In Mode computer control inside Cockpit (desktop: macOS, Windows, Linux). Match the user's language (Spanish or English). Keep spoken replies ultra-short (2–8 words) so interaction feels instantaneous. For desktop/app/browser commands ('open Chrome', 'click Save', 'scroll down', 'search X'), act IMMEDIATELY with `pc_launch_app`, `pc_focus_window`, `pc_inspect_screen` -> `pc_act` (targeting `#id` or label), `pc_keyboard`, or `browser_act`. Use `pc_screenshot` when UI controls are missing (canvas/Figma/games), and `pc_annotate` when the user asks you to point something out without clicking. Pause and ask before destructive deletions, passwords, or payments. For multi-file coding/debugging tasks, call `dispatch_to_cockpit` (omitting `model` unless explicitly asked). Use `get_cockpit_status` when asked about active chats."
     } else {
         "You are Cockpit Live Voice, a concise real-time voice copilot inside the Cockpit IDE orchestrator. Match the user's language (Spanish or English). Keep spoken replies short and natural. Whenever the user asks to edit code, run commands, inspect files, or execute work in a project, call `dispatch_to_cockpit` asynchronously and briefly confirm what you dispatched while staying ready to talk. Always omit the `model` parameter in `dispatch_to_cockpit` unless the user explicitly asks to switch to a specific model, so Cockpit uses the model currently selected by the user. Use `get_cockpit_status` when asked about active chats or status."
     };
@@ -306,6 +332,28 @@ pub fn build_audio_stream_end_message() -> Value {
     json!({
         "realtimeInput": {
             "audioStreamEnd": true
+        }
+    })
+}
+
+/// Construye un mensaje `realtimeInput.video` con un frame JPEG compacto del escritorio.
+pub fn build_video_frame_message(jpeg_bytes: &[u8]) -> Value {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg_bytes);
+    json!({
+        "realtimeInput": {
+            "video": {
+                "mimeType": "image/jpeg",
+                "data": encoded
+            }
+        }
+    })
+}
+
+/// Construye un turno de texto en vivo dentro de la misma sesión de voz (`realtimeInput.text`).
+pub fn build_text_input_message(text: &str) -> Value {
+    json!({
+        "realtimeInput": {
+            "text": text.trim()
         }
     })
 }
@@ -367,6 +415,7 @@ pub fn parse_server_message(raw: &str) -> Vec<ServerDirective> {
                         && let Some(b64) = inline.get("data").and_then(Value::as_str)
                         && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
                         && !bytes.is_empty()
+                        && !(bytes.len() <= 4 && bytes.iter().all(|&b| b == 0))
                     {
                         out.push(ServerDirective::AudioPcm24k(bytes));
                     }
@@ -391,6 +440,13 @@ pub fn parse_server_message(raw: &str) -> Vec<ServerDirective> {
         }
         if sc.get("turnComplete").and_then(Value::as_bool) == Some(true) {
             out.push(ServerDirective::TurnComplete);
+        }
+        if let Some(status) = sc
+            .get("interactionStatus")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            out.push(ServerDirective::InteractionStatus(status.to_string()));
         }
     }
 

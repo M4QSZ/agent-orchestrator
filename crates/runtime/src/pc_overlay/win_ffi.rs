@@ -24,6 +24,10 @@ pub(super) const SWP_SHOWWINDOW: u32 = 0x0040;
 
 pub(super) const SM_CXSCREEN: i32 = 0;
 pub(super) const SM_CYSCREEN: i32 = 1;
+pub(super) const SM_XVIRTUALSCREEN: i32 = 76;
+pub(super) const SM_YVIRTUALSCREEN: i32 = 77;
+pub(super) const SM_CXVIRTUALSCREEN: i32 = 78;
+pub(super) const SM_CYVIRTUALSCREEN: i32 = 79;
 
 pub(super) const WM_DESTROY: u32 = 0x0002;
 pub(super) const WM_ERASEBKGND: u32 = 0x0014;
@@ -42,8 +46,10 @@ pub(super) const WM_OVERLAY_DEACTIVATE: u32 = WM_APP + 202;
 pub(super) const MA_NOACTIVATE: isize = 3;
 pub(super) const TME_LEAVE: u32 = 0x0000_0002;
 pub(super) const WH_KEYBOARD_LL: i32 = 13;
+pub(super) const WH_MOUSE_LL: i32 = 14;
 pub(super) const VK_ESCAPE: u32 = 0x1B;
 pub(super) const LLKHF_INJECTED: u32 = 0x10;
+pub(super) const LLMHF_INJECTED: u32 = 0x01;
 
 pub(super) const ULW_ALPHA: u32 = 0x0000_0002;
 pub(super) const AC_SRC_OVER: u8 = 0x00;
@@ -157,6 +163,35 @@ pub(super) struct KBDLLHOOKSTRUCT {
     pub flags: u32,
     pub time: u32,
     pub dw_extra_info: usize,
+}
+
+#[repr(C)]
+pub(super) struct MSLLHOOKSTRUCT {
+    pub pt: POINT,
+    pub mouse_data: u32,
+    pub flags: u32,
+    pub time: u32,
+    pub dw_extra_info: usize,
+}
+
+/// Devuelve los límites del escritorio virtual multi-monitor `(x, y, w, h)` con fallback al monitor primario.
+pub(super) fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if vw >= 640 && vh >= 480 {
+            (vx, vy, vw, vh)
+        } else {
+            (
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN).max(640),
+                GetSystemMetrics(SM_CYSCREEN).max(480),
+            )
+        }
+    }
 }
 
 #[link(name = "user32")]

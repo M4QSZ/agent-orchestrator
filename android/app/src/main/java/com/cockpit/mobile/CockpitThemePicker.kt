@@ -218,11 +218,17 @@ internal fun CockpitActivity.openThemePickerSheet() {
                     val rmono = remoteTheme.optBoolean("monochrome_accent", false)
                     val rglass = remoteTheme.optBoolean("glass", true)
                     val rpct = remoteTheme.optInt("glass_opacity_pct", 55)
+                    val rwpRev = remoteTheme.optLong("wallpaper_rev", 0L)
                     if (rid != null) {
                         applyThemeAndRebuild(rid, rmono, persistManual = false, glass = rglass, glassOpacityPct = rpct)
                     }
+                    val target = node
+                    if (target != null && remoteTheme.has("wallpaper_rev")) {
+                        syncDesktopWallpaperIfNeeded(target, rwpRev)
+                    }
                 }
             }
+            applyWallpaperToRoot()
             dialog.dismiss()
             this.showNotice(if (themeSyncWithDesktop) uiText("Syncing theme with your PC", "Sincronizando tema con tu PC") else uiText("Using a separate theme on this phone", "Tema independiente en el teléfono"))
         }

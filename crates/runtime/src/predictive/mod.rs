@@ -8,16 +8,20 @@
 //!   (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`, `{REPO}`, `{SKILL}`, `{BRANCH}`, `{BRIDGE}`, `{MODEL}`).
 //! - `eval` (`#[cfg(test)]`): harness offline de métricas KSR, Precision@Show y latencia p99.
 
+pub mod base_ngrams;
 pub mod entities;
 pub mod index;
+pub mod morphology;
 pub mod spanish_grammar;
 pub mod templates;
 
 #[cfg(test)]
 mod eval;
 
+pub use base_ngrams::predict_base_ngram;
 pub use entities::{EntityKind, MentionEntity, WorkspaceEntityIndex, detect_entity_cue};
 pub use index::{TurnPredictionIndex, TurnPredictionInput};
+pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};
 pub use spanish_grammar::{
     MAX_GHOST_CLAUSE_CHARS, analyze_word_morph, bilingual_grammar_score, english_grammar_score,
     extract_reusable_clauses, is_likely_typo, ngram_key_spanish, spanish_grammar_score,

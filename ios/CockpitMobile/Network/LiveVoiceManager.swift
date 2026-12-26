@@ -24,14 +24,14 @@ enum LiveVoiceMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Motor nativo de Voz en Vivo para iOS (Gemini 3.8 Live · `BidiGenerateContent`) usando
+/// Motor nativo de Voz en Vivo para iOS (Gemini Live 1 · `BidiGenerateContent`) usando
 /// `URLSessionWebSocketTask` + `AVAudioEngine` (captura 16 kHz PCM16 + reproducción 24 kHz PCM16,
 /// cancelación de eco por hardware `.voiceChat`, barge-in inmediato y tools `NON_BLOCKING`).
 @MainActor
 final class LiveVoiceManager: ObservableObject {
-    static let modelId = "gemini-3.8-live"
+    static let modelId = "gemini-live-1"
     static let wsEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-    static let voices = ["Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Zephyr"]
+    static let voices = ["Fola", "Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Zephyr"]
 
     static let keyApi = "live_voice_api_key"
     static let keyVoice = "live_voice_name"
@@ -61,7 +61,7 @@ final class LiveVoiceManager: ObservableObject {
     @Published var speakerMuted = false
     @Published var collapsed = false
     @Published var mode: LiveVoiceMode = .continuous
-    @Published var voiceName: String = "Aoede"
+    @Published var voiceName: String = "Fola"
     @Published var echoGuard: Bool = true
     @Published var elapsedSeconds: Int = 0
     @Published var inputTranscript: String = ""
@@ -112,8 +112,8 @@ final class LiveVoiceManager: ObservableObject {
     var onStatusQuery: (() -> [String: Any])?
 
     init() {
-        let savedVoice = store.get(Self.keyVoice) ?? "Aoede"
-        voiceName = Self.voices.contains(savedVoice) ? savedVoice : "Aoede"
+        let savedVoice = store.get(Self.keyVoice) ?? "Fola"
+        voiceName = Self.voices.contains(savedVoice) ? savedVoice : "Fola"
         mode = LiveVoiceMode(rawValue: store.get(Self.keyMode) ?? "") ?? .continuous
         echoGuard = store.get(Self.keyEcho) != "0"
         echoGuardUnsafe = echoGuard
@@ -175,7 +175,7 @@ final class LiveVoiceManager: ObservableObject {
                 store.put(Self.keyApi, value: clean)
             }
         }
-        let validVoice = Self.voices.contains(voice) ? voice : "Aoede"
+        let validVoice = Self.voices.contains(voice) ? voice : "Fola"
         store.put(Self.keyVoice, value: validVoice)
         store.put(Self.keyMode, value: mode.rawValue)
         store.put(Self.keyEcho, value: echoGuard ? "1" : "0")
@@ -284,6 +284,13 @@ final class LiveVoiceManager: ObservableObject {
         }
     }
 
+    func sendTextTurn(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isActive, !clean.isEmpty else { return }
+        sendJSON(["realtimeInput": ["text": clean]])
+        inputTranscript = clean
+    }
+
     func toggleCollapsed() {
         collapsed.toggle()
     }
@@ -383,6 +390,7 @@ final class LiveVoiceManager: ObservableObject {
                           mime.hasPrefix("audio/pcm"),
                           let b64 = inline["data"] as? String,
                           let pcm = Data(base64Encoded: b64) else { continue }
+                    if pcm.count <= 4 && pcm.allSatisfy({ $0 == 0 }) { continue }
                     playPcm24k(pcm)
                     inputTurnDone = true
                     let lvl = Self.computePcm16Level(pcm)
@@ -393,7 +401,8 @@ final class LiveVoiceManager: ObservableObject {
                 }
             }
 
-            if (sc["turnComplete"] as? Bool) == true {
+            let interactionStatus = (sc["interactionStatus"] as? String)?.uppercased()
+            if (sc["turnComplete"] as? Bool) == true || interactionStatus == "IDLE" {
                 outputTurnDone = true
                 if activeTools == 0 {
                     state = .listening

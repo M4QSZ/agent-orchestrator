@@ -60,6 +60,8 @@ impl AgentCockpitApp {
         let echo_on = self.live_voice.config.speaker_echo_guard;
         let voice_pc_on = self.live_voice.config.voice_computer_control;
         let voice_reflex_on = self.live_voice.config.voice_fast_reflexes;
+        let vision_on = self.live_voice.config.screen_vision_enabled;
+        let guide_on = self.live_voice.config.guide_only;
         let is_ptt = self.live_voice.config.mode == LiveVoiceMode::PushToTalk;
 
         v_flex()
@@ -290,6 +292,59 @@ impl AgentCockpitApp {
                                         let next = !this.live_voice.config.voice_fast_reflexes;
                                         this.live_voice.config.voice_fast_reflexes = next;
                                         let _ = live_voice::save_config(&this.live_voice.config);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("lv-cfg-vision")
+                                    .xsmall()
+                                    .rounded_full()
+                                    .when(vision_on, |b| b.primary())
+                                    .when(!vision_on, |b| b.ghost())
+                                    .label(if vision_on {
+                                        crate::i18n::tr(lang, "Screen Vision: ON", "Visión pantalla: ON")
+                                    } else {
+                                        crate::i18n::tr(lang, "Screen Vision: OFF", "Visión pantalla: OFF")
+                                    })
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Stream diff-gated desktop frames (0 frames when idle) with local password-window masking",
+                                        "Envía frames del escritorio solo cuando cambia (0 en reposo) con máscara local de contraseñas",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = !this.live_voice.config.screen_vision_enabled;
+                                        this.live_voice.config.screen_vision_enabled = next;
+                                        let _ = live_voice::save_config(&this.live_voice.config);
+                                        if let Some(ref h) = this.live_voice.handle {
+                                            h.send(LiveVoiceCommand::SetScreenVision(next));
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("lv-cfg-guide")
+                                    .xsmall()
+                                    .rounded_full()
+                                    .when(guide_on, |b| b.primary())
+                                    .when(!guide_on, |b| b.ghost())
+                                    .label(if guide_on {
+                                        crate::i18n::tr(lang, "Guide Mode: ON", "Modo Guía: ON")
+                                    } else {
+                                        crate::i18n::tr(lang, "Guide Mode: OFF", "Modo Guía: OFF")
+                                    })
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Read-only co-pilot: highlights where to click with glowing boxes without clicking for you",
+                                        "Copiloto solo lectura: señala dónde clicar con cajas luminosas sin tocar nada",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = !this.live_voice.config.guide_only;
+                                        this.live_voice.config.guide_only = next;
+                                        let _ = live_voice::save_config(&this.live_voice.config);
+                                        orchestrator_runtime::pc_overlay::set_guide_only(next);
+                                        if let Some(ref h) = this.live_voice.handle {
+                                            h.send(LiveVoiceCommand::SetGuideOnly(next));
+                                        }
                                         cx.notify();
                                     })),
                             ),

@@ -31,6 +31,14 @@ pub(super) fn capture_screen(
     region: Option<(i32, i32, i32, i32)>,
 ) -> Result<ScreenCapture, String> {
     crate::pc_overlay::begin_pc_action("Observando pantalla")?;
+    capture_screen_quiet(max_width, jpeg_quality, region)
+}
+
+pub(super) fn capture_screen_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenCapture, String> {
     let (raw_img, sx, sy, sw, sh) = capture_raw_rgb(region)?;
     encode_rgb_capture(raw_img, sx, sy, sw, sh, max_width, jpeg_quality)
 }
@@ -43,6 +51,14 @@ pub(super) fn capture_screen_diff(
     region: Option<(i32, i32, i32, i32)>,
 ) -> Result<ScreenDiffCapture, String> {
     crate::pc_overlay::begin_pc_action("Observando pantalla")?;
+    capture_screen_diff_quiet(max_width, jpeg_quality, region)
+}
+
+pub(super) fn capture_screen_diff_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenDiffCapture, String> {
     let (raw_img, sx, sy, sw, sh) = capture_raw_rgb(region)?;
     let curr_rgb = raw_img.as_raw().clone();
     let store = PREV_FRAME.get_or_init(|| Mutex::new(None));

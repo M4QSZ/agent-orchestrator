@@ -3157,12 +3157,28 @@ fn predict_ghost_suggestion_with_tier(
     }
 
     // (4) Respuesta contextual directa al turno vivo del asistente (preguntas, errores, archivos tocados, plan).
+    let short_live_cue = trimmed.split_whitespace().count() <= 2
+        && input.turn_index.is_some_and(|t| t.has_error || !t.reply_questions.is_empty())
+        && trimmed
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| {
+                let clean = w.trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?'));
+                matches!(
+                    orchestrator_runtime::autocomplete_usage::fold_spanish(clean).as_str(),
+                    "si" | "no" | "hazlo" | "aplica" | "arregla" | "corrige" | "fix" | "yes"
+                        | "apply" | "run"
+                )
+            });
     if input.contextual.has_ai_turn {
+        // Bono moderado (+220): supera hábitos viejos/de otros proyectos y curado,
+        // sin aplastar hábitos exactos recientes del mismo proyecto (520..700) ni plantillas.
+        let live_bonus = if short_live_cue { 220 } else { 0 };
         for (raw_sc, suffix) in build_contextual_ghost_candidates(input.contextual, input.turn_index)
             .into_iter()
             .take(4)
         {
-            candidates.push((180 + raw_sc, suffix, false));
+            candidates.push((180 + live_bonus + raw_sc, suffix, false));
         }
     }
 
@@ -3206,6 +3222,76 @@ fn predict_ghost_suggestion_with_tier(
         candidates.push((310, markov, false));
     }
 
+    // Detectar idioma del borrador actual para no mezclar ES/EN cuando el usuario escribe en otro idioma que la UI.
+    let draft_prefer_es = {
+        let mut es_hits = 0i32;
+        let mut en_hits = 0i32;
+        for tok in trimmed.split_whitespace().take(6) {
+            let has_es_char = tok.chars().any(|c| {
+                matches!(
+                    c,
+                    '¿' | '¡' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ'
+                        | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ü' | 'Ñ'
+                )
+            });
+            let clean_tok = tok.trim_start_matches(|c: char| {
+                matches!(c, '¿' | '¡' | '(' | '[' | '{' | '"' | '\'' | '«' | '“' | '‘')
+            });
+            let low = clean_tok.to_lowercase();
+            let f = orchestrator_runtime::autocomplete_usage::fold_spanish(&low);
+            if has_es_char
+                || matches!(
+                    f.as_str(),
+                    "el" | "la" | "los" | "las" | "lo" | "te" | "le" | "nos" | "yo"
+                        | "esta" | "estan" | "estoy" | "estaba" | "este"
+                        | "sigue" | "por" | "que" | "para" | "sin" | "con" | "ya" | "tu" | "no"
+                        | "revisa" | "arregla" | "corrige" | "corre" | "compila" | "ha" | "han" | "hemos"
+                )
+            {
+                es_hits += 1;
+            }
+            if matches!(
+                low.as_str(),
+                "the" | "is" | "are" | "am" | "was" | "were" | "been" | "have" | "had"
+                    | "it" | "she" | "this" | "that" | "can" | "could" | "should" | "would"
+                    | "will" | "must" | "does" | "did" | "doesn't" | "didn't" | "to" | "without"
+                    | "before" | "after" | "why" | "how" | "what" | "tell" | "show" | "let"
+                    | "fix" | "run" | "review" | "check"
+            ) {
+                en_hits += 1;
+            }
+        }
+        if en_hits > es_hits {
+            false
+        } else if es_hits > en_hits {
+            true
+        } else {
+            input.contextual.prefer_spanish
+        }
+    };
+
+    // (6b) Inflexión verbal activa ES/EN (`está corr` -> `iendo`, `is run` -> `ning`, `ha rot` -> `o`).
+    if !is_slash && !ends_with_space && last_word_chars >= 2 {
+        let prefix_before_last = input
+            .current_line
+            .get(..input.current_line.len().saturating_sub(last_word.len()))
+            .unwrap_or("");
+        let mut prev_iter = prefix_before_last.split_whitespace().rev();
+        if let Some(prev1) = prev_iter.next() {
+            let prev2 = prev_iter.next();
+            if let Some(inflected_sfx) =
+                orchestrator_runtime::predictive::inflect_partial_verb(
+                    prev2,
+                    prev1,
+                    last_word,
+                    draft_prefer_es,
+                )
+            {
+                candidates.push((295, inflected_sfx, false));
+            }
+        }
+    }
+
     // (7) Predictor bilingüe (ES + EN) de cláusulas y colocaciones a mitad o inicio de oración.
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
@@ -3220,11 +3306,20 @@ fn predict_ghost_suggestion_with_tier(
         candidates.push((280, mid_clause, false));
     }
 
-    // (8) Completado de palabra contextual (TurnPredictionIndex zero-scan -> fallback markdown + vocab ES/EN).
+    // (8) Completado de palabra contextual (TurnPredictionIndex zero-scan con filtro gramatical -> fallback markdown + vocab ES/EN).
     if !is_slash && !ends_with_space && last_word_chars >= 3 {
         if let Some(tidx) = input.turn_index {
             let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
-            if let Some(word_sfx) = tidx.complete_domain_word(&folded_last, last_word_chars) {
+            let prefix_before_last = input
+                .current_line
+                .get(..input.current_line.len().saturating_sub(last_word.len()))
+                .unwrap_or("");
+            let mut prev_iter = prefix_before_last.split_whitespace().rev();
+            let prev1 = prev_iter.next();
+            let prev2 = prev_iter.next();
+            if let Some(word_sfx) =
+                tidx.complete_domain_word_contextual(prev2, prev1, &folded_last, last_word_chars)
+            {
                 candidates.push((265, word_sfx, false));
             }
         }
@@ -3242,6 +3337,17 @@ fn predict_ghost_suggestion_with_tier(
         {
             candidates.push((255, word_sfx, false));
         }
+    }
+
+    // (8b) N-gramas base embebidos ES/EN (cold-start natural desde el día 1, no bloqueado por `suppress_canned_mid_sentence`).
+    if !is_slash
+        && (ends_with_space || last_word_chars >= 2)
+        && let Some(base_pred) = orchestrator_runtime::predictive::predict_base_ngram(
+            input.current_line,
+            draft_prefer_es,
+        )
+    {
+        candidates.push((240, base_pred, false));
     }
 
     // (9) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1`.

@@ -73,6 +73,14 @@ struct ContentView: View {
                         .ignoresSafeArea()
                 }
 
+                if !inWelcome, !store.localAiMode,
+                   let activeAssistant = store.activeThread, activeAssistant.assistant != nil {
+                    AssistantAuraBackdrop(
+                        accentHex: activeAssistant.assistantAccent,
+                        isEmpty: activeAssistant.turns.isEmpty
+                    )
+                }
+
                 Group {
                     if inWelcome {
                         PairingWelcomeView()

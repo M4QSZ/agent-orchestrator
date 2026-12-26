@@ -39,14 +39,15 @@
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .ic{width:20px;height:20px;display:block;flex-shrink:0}
   .app{
-    position:relative;
+    position:relative;z-index:1;
     display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;
     max-width:780px;margin:0 auto;background:var(--bg);
     transition:transform 260ms var(--ease-out),filter 260ms var(--ease-out);
   }
-  .app.has-wp{background:transparent}
-  .wp-layer{position:fixed;inset:0;z-index:-2;background-size:cover;background-position:center;pointer-events:none;display:none}
-  .wp-scrim{position:fixed;inset:0;z-index:-1;background:var(--bg);opacity:.54;pointer-events:none;display:none}
+  body.has-wp{background:transparent}
+  .app.has-wp,.app.has-wp .pair{background:transparent}
+  .wp-layer{position:fixed;inset:0;z-index:0;background-size:cover;background-position:center;pointer-events:none;display:none}
+  .wp-scrim{position:fixed;inset:0;z-index:0;background:var(--bg);opacity:.54;pointer-events:none;display:none}
   body.has-wp .wp-layer,body.has-wp .wp-scrim{display:block}
   body.drawer-glass-active .app{transform:scale(.984);filter:blur(10px)}
 
@@ -883,7 +884,7 @@
       <div class="drw-sec" data-en="Appearance & wallpaper">Apariencia y fondo</div>
       <select id="thm" class="drw-sel" aria-label="Apariencia" data-en-label="Appearance"></select>
       <div class="drw-wp-row">
-        <input id="wpInput" type="file" accept="image/*" class="hide">
+        <input id="wpInput" type="file" accept="image/*" class="sr-only">
         <button id="wpPickBtn" type="button" class="mini-btn" style="flex:1;min-height:36px" data-en="Background photo">Foto de fondo</button>
         <button id="wpClearBtn" type="button" class="mini-btn hide" style="min-height:36px;color:var(--red)" data-en="Remove">Quitar</button>
       </div>
@@ -2406,22 +2407,53 @@ $("sessionFootBtn").onclick=()=>{ closeDrawer(); $("rightPanelDlg").showModal();
     const has=Boolean(dataUrl);
     document.body.classList.toggle("has-wp",has);
     $("appShell")?.classList.toggle("has-wp",has);
-    if($("wpLayer")) $("wpLayer").style.backgroundImage=has?`url(${dataUrl})`:"";
+    if($("wpLayer")) $("wpLayer").style.backgroundImage=has?`url("${dataUrl}")`:"";
     $("wpClearBtn")?.classList.toggle("hide",!has);
+  }
+  function saveAndApplyWp(url){
+    if(!url){ showToast(tr("No se pudo cargar la imagen","Couldn't load image"),"warn"); return; }
+    try{ localStorage.setItem(KEY,url); }catch{}
+    applyWp(url);
+    closeDrawer();
+    showToast(tr("Foto de fondo actualizada","Background photo updated"));
+  }
+  function normalizeWpFile(file, done){
+    const reader=new FileReader();
+    reader.onerror=()=>done("");
+    reader.onload=()=>{
+      const rawUrl=String(reader.result||"");
+      if(!rawUrl){ done(""); return; }
+      const img=new Image();
+      img.onload=()=>{
+        try{
+          const maxDim=1600;
+          let w=img.naturalWidth||img.width||0, h=img.naturalHeight||img.height||0;
+          if(!w || !h){ done(rawUrl); return; }
+          if(w>maxDim || h>maxDim){
+            const s=maxDim/Math.max(w,h);
+            w=Math.max(1,Math.round(w*s));
+            h=Math.max(1,Math.round(h*s));
+          }
+          const c=document.createElement("canvas");
+          c.width=w; c.height=h;
+          const ctx=c.getContext("2d");
+          if(!ctx){ done(rawUrl); return; }
+          ctx.drawImage(img,0,0,w,h);
+          const out=c.toDataURL("image/jpeg",0.84);
+          done(out && out.startsWith("data:image/") ? out : rawUrl);
+        }catch{ done(rawUrl); }
+      };
+      img.onerror=()=>done(rawUrl);
+      img.src=rawUrl;
+    };
+    reader.readAsDataURL(file);
   }
   try{ applyWp(localStorage.getItem(KEY)||""); }catch{}
   $("wpPickBtn").onclick=()=>$("wpInput")?.click();
   $("wpClearBtn").onclick=()=>{ try{ localStorage.removeItem(KEY); }catch{} applyWp(""); showToast(tr("Foto de fondo eliminada","Background photo removed")); };
   $("wpInput").addEventListener("change",e=>{
     const file=e.target.files?.[0]; if(!file) return;
-    const reader=new FileReader();
-    reader.onload=()=>{
-      const url=String(reader.result||"");
-      try{ localStorage.setItem(KEY,url); }catch{}
-      applyWp(url);
-      showToast(tr("Foto de fondo actualizada","Background photo updated"));
-    };
-    reader.readAsDataURL(file);
+    normalizeWpFile(file, saveAndApplyWp);
     e.target.value="";
   });
 })();

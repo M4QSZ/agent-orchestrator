@@ -37,6 +37,30 @@ pub(in crate::app) fn format_subagent_session_report(
             session.working_dir.display()
         )
     };
+    let prompt_body = if !session.prompt_text.trim().is_empty() {
+        session.prompt_text.trim().to_string()
+    } else {
+        orchestrator_runtime::coordination::clean_subagent_title(&session.title)
+    };
+    if !prompt_body.is_empty() {
+        out.push_str(&format!(
+            "\n\n{}:\n{}",
+            crate::i18n::t("Task", "Tarea"),
+            prompt_body
+        ));
+    }
+    let response_body = if !session.response_text.trim().is_empty() {
+        session.response_text.trim()
+    } else {
+        session.result_preview.as_deref().unwrap_or("").trim()
+    };
+    if !response_body.is_empty() {
+        out.push_str(&format!(
+            "\n\n{}:\n{}",
+            crate::i18n::t("Response", "Respuesta"),
+            response_body
+        ));
+    }
     out.push_str(&format!(
         "\n\n{} ({}):",
         crate::i18n::t("Modified files", "Archivos modificados"),

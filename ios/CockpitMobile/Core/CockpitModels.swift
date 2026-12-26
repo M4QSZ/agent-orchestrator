@@ -162,6 +162,7 @@ struct ChatThread: Identifiable, Equatable {
     var profile: String? = nil
     var assistant: String? = nil
     var assistantOrder: Int = 0
+    var assistantAccent: String? = nil
     var assistantStride: String? = nil
     var assistantIcon: String? = nil
     var assistantHead: String? = nil

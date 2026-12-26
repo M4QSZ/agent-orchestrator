@@ -1,12 +1,14 @@
-//! Estado estático del hilo Win32 del overlay y hook global `WH_KEYBOARD_LL` para `Escape`.
+//! Estado estático del hilo Win32 del overlay y hooks globales `WH_KEYBOARD_LL` (`Escape`)
+//! + `WH_MOUSE_LL` (takeover físico instantáneo al mover el ratón real).
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
-use super::state::abort_pc_control;
+use super::state::{abort_pc_control, now_ms, pause_pc_control_by_user};
 use super::win_ffi::{
     CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
-    VK_ESCAPE, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    LLMHF_INJECTED, MSLLHOOKSTRUCT, VK_ESCAPE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+    WM_MOUSEMOVE, WM_SYSKEYDOWN,
 };
 
 pub(super) static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -15,8 +17,13 @@ pub(super) static OVERLAY_THREAD_READY: Once = Once::new();
 pub(super) static GLOW_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) static PILL_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) static CURSOR_HWND: AtomicIsize = AtomicIsize::new(0);
+pub(super) static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) static TRACKED_MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
+static MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);
+static LAST_PHYS_X: AtomicI32 = AtomicI32::new(i32::MIN);
+static LAST_PHYS_Y: AtomicI32 = AtomicI32::new(i32::MIN);
+static LAST_PHYS_MS: AtomicI64 = AtomicI64::new(0);
 pub(super) static ACTION_LABEL: OnceLock<Mutex<String>> = OnceLock::new();
 pub(super) static LAST_PULSE_MS: AtomicI64 = AtomicI64::new(0);
 
@@ -50,14 +57,49 @@ unsafe extern "system" fn kb_ll_hook_proc(n_code: i32, w_param: usize, l_param: 
     }
 }
 
+unsafe extern "system" fn mouse_ll_hook_proc(n_code: i32, w_param: usize, l_param: isize) -> isize {
+    unsafe {
+        if n_code >= 0
+            && OVERLAY_ACTIVE.load(Ordering::Acquire)
+            && w_param == WM_MOUSEMOVE as usize
+            && l_param != 0
+        {
+            let ms = &*(l_param as *const MSLLHOOKSTRUCT);
+            let is_injected = (ms.flags & LLMHF_INJECTED) != 0;
+            if !is_injected {
+                let now = now_ms();
+                let prev_x = LAST_PHYS_X.swap(ms.pt.x, Ordering::AcqRel);
+                let prev_y = LAST_PHYS_Y.swap(ms.pt.y, Ordering::AcqRel);
+                let prev_t = LAST_PHYS_MS.swap(now, Ordering::AcqRel);
+                if prev_x != i32::MIN && now.saturating_sub(prev_t) <= 250 {
+                    let dx = (ms.pt.x - prev_x).abs();
+                    let dy = (ms.pt.y - prev_y).abs();
+                    if dx + dy >= 28 {
+                        pause_pc_control_by_user("Usuario movió el ratón");
+                    }
+                }
+            }
+        }
+        CallNextHookEx(0, n_code, w_param, l_param)
+    }
+}
+
 pub(super) unsafe fn install_esc_hook() {
     unsafe {
-        if KB_HOOK.load(Ordering::Acquire) != 0 {
-            return;
+        if KB_HOOK.load(Ordering::Acquire) == 0 {
+            let h = SetWindowsHookExW(WH_KEYBOARD_LL, kb_ll_hook_proc, 0, 0);
+            if h != 0 {
+                KB_HOOK.store(h, Ordering::Release);
+            }
         }
-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, kb_ll_hook_proc, 0, 0);
-        if h != 0 {
-            KB_HOOK.store(h, Ordering::Release);
+        if MOUSE_HOOK.load(Ordering::Acquire) == 0 {
+            LAST_PHYS_X.store(i32::MIN, Ordering::Release);
+            LAST_PHYS_Y.store(i32::MIN, Ordering::Release);
+            LAST_PHYS_MS.store(0, Ordering::Release);
+            let hm = SetWindowsHookExW(WH_MOUSE_LL, mouse_ll_hook_proc, 0, 0);
+            if hm != 0 {
+                MOUSE_HOOK.store(hm, Ordering::Release);
+            }
         }
     }
 }
@@ -67,6 +109,10 @@ pub(super) unsafe fn uninstall_esc_hook() {
         let h = KB_HOOK.swap(0, Ordering::AcqRel);
         if h != 0 {
             let _ = UnhookWindowsHookEx(h);
+        }
+        let hm = MOUSE_HOOK.swap(0, Ordering::AcqRel);
+        if hm != 0 {
+            let _ = UnhookWindowsHookEx(hm);
         }
     }
 }

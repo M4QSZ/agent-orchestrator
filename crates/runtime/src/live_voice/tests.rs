@@ -6,8 +6,9 @@ use serde_json::json;
 use super::audio::{resample_f32_to_pcm16le, resample_pcm16le_to_f32};
 use super::protocol::{
     LIVE_CONSTRAINED_WS_ENDPOINT, LiveVoiceAuth, ServerDirective, build_audio_chunk_message,
-    build_audio_stream_end_message, build_setup_message, build_tool_response_message,
-    build_ws_url_for_auth, parse_server_message, redact_api_key,
+    build_audio_stream_end_message, build_setup_message, build_text_input_message,
+    build_tool_response_message, build_video_frame_message, build_ws_url_for_auth,
+    parse_server_message, redact_api_key,
 };
 use super::{
     LiveVoiceConfig, LiveVoiceMode, load_config_from, mask_api_key, resolve_api_key_with,
@@ -17,21 +18,23 @@ use super::{
 #[test]
 fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_tools() {
     let cfg = LiveVoiceConfig {
-        model: "gemini-3.8-live".into(),
-        voice_name: "Kore".into(),
+        model: "gemini-live-1".into(),
+        voice_name: "Fola".into(),
         mode: LiveVoiceMode::PushToTalk,
         api_key: String::new(),
         speaker_echo_guard: true,
         voice_computer_control: true,
         voice_fast_reflexes: true,
+        screen_vision_enabled: true,
+        guide_only: false,
     };
     let msg = build_setup_message(&cfg, Some("resume-handle-42"));
     let setup = &msg["setup"];
-    assert_eq!(setup["model"], "models/gemini-3.8-live");
+    assert_eq!(setup["model"], "models/gemini-live-1");
     assert_eq!(setup["generationConfig"]["responseModalities"], json!(["AUDIO"]));
     assert_eq!(
         setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
-        "Kore"
+        "Fola"
     );
     assert!(setup.get("inputAudioTranscription").is_some());
     assert!(setup.get("outputAudioTranscription").is_some());
@@ -42,9 +45,76 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
     let dispatch = decls.iter().find(|d| d["name"] == "dispatch_to_cockpit").unwrap();
     assert_eq!(dispatch["behavior"], "NON_BLOCKING");
     assert!(decls.iter().any(|d| d["name"] == "pc_inspect_screen"));
+    assert!(decls.iter().any(|d| d["name"] == "pc_screenshot"));
+    assert!(decls.iter().any(|d| d["name"] == "pc_annotate"));
     assert!(decls.iter().any(|d| d["name"] == "pc_act"));
     assert!(decls.iter().any(|d| d["name"] == "browser_act"));
     assert!(decls.iter().any(|d| d["name"] == "pc_stop"));
+}
+
+#[test]
+fn legacy_38_live_config_auto_migrates_to_gemini_live_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live_voice_config.json");
+    std::fs::write(&path, r#"{"model":"gemini-3.8-live","voice_name":"Aoede"}"#).unwrap();
+    let loaded = load_config_from(&path);
+    assert_eq!(loaded.model, "gemini-live-1");
+    assert_eq!(loaded.voice_name, "Aoede");
+    assert!(loaded.screen_vision_enabled);
+    assert!(!loaded.guide_only);
+}
+
+#[test]
+fn video_frame_text_turn_and_zero_pcm_filtering_match_live_api() {
+    let vf = build_video_frame_message(&[0xFF, 0xD8, 0xFF, 0xD9]);
+    assert_eq!(vf["realtimeInput"]["video"]["mimeType"], "image/jpeg");
+    assert!(!vf["realtimeInput"]["video"]["data"].as_str().unwrap().is_empty());
+
+    let txt = build_text_input_message("  haz click en guardar  ");
+    assert_eq!(txt["realtimeInput"]["text"], "haz click en guardar");
+
+    // Tiny <=4 byte all-zero PCM chunks must be filtered out; interactionStatus must parse.
+    let zero_b64 = base64::engine::general_purpose::STANDARD.encode([0u8, 0, 0, 0]);
+    let frame = json!({
+        "serverContent": {
+            "interactionStatus": "IDLE",
+            "modelTurn": {
+                "parts": [
+                    { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": zero_b64 } }
+                ]
+            }
+        }
+    })
+    .to_string();
+    let dirs = parse_server_message(&frame);
+    assert!(!dirs.iter().any(|d| matches!(d, ServerDirective::AudioPcm24k(_))));
+    assert!(dirs.contains(&ServerDirective::InteractionStatus("IDLE".into())));
+}
+
+#[test]
+fn privacy_masking_and_reflex_dedup_work_accurately() {
+    use super::screen_stream::{is_sensitive_window_title, mask_sensitive_rects_in_rgb};
+    use super::tools::RecentReflexCache;
+    use super::voice_reflex::VoiceReflex;
+
+    assert!(is_sensitive_window_title("1Password — Vault"));
+    assert!(is_sensitive_window_title("Bitwarden"));
+    assert!(is_sensitive_window_title("Google Chrome - Incognito"));
+    assert!(!is_sensitive_window_title("Visual Studio Code - main.rs"));
+
+    // 10x10 white RGB image covering screen 0,0..100x100; mask top-left 50x50 -> top-left 5x5 becomes black.
+    let mut rgb = vec![255u8; 10 * 10 * 3];
+    let masked = mask_sensitive_rects_in_rgb(&mut rgb, 10, 10, 0, 0, 100, 100, &[[0, 0, 50, 50]]);
+    assert_eq!(masked, 1);
+    assert_eq!(&rgb[0..3], &[0, 0, 0]);
+    let bottom_right = (9 * 10 + 9) * 3;
+    assert_eq!(&rgb[bottom_right..bottom_right + 3], &[255, 255, 255]);
+
+    let cache = RecentReflexCache::new();
+    cache.record(&VoiceReflex::LaunchApp { target: "chrome".into() });
+    assert!(cache.consume_if_duplicate("pc_launch_app"));
+    // Consumed once -> second call must not falsely suppress.
+    assert!(!cache.consume_if_duplicate("pc_launch_app"));
 }
 
 #[test]

@@ -60,7 +60,7 @@ internal data class LiveVoiceSnapshot(
     val speakerMuted: Boolean = false,
     val collapsed: Boolean = false,
     val mode: LiveVoiceMode = LiveVoiceMode.CONTINUOUS,
-    val voiceName: String = "Aoede",
+    val voiceName: String = "Fola",
     val echoGuard: Boolean = true,
     val startedAtMs: Long = 0L,
     val inputTranscript: String = "",
@@ -93,10 +93,10 @@ internal data class LiveVoiceSnapshot(
 }
 
 internal object LiveVoiceDefaults {
-    const val MODEL = "gemini-3.8-live"
+    const val MODEL = "gemini-live-1"
     const val WS_ENDPOINT =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-    val VOICES = listOf("Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Zephyr")
+    val VOICES = listOf("Fola", "Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Zephyr")
     const val KEY_API = "live_voice_api_key"
     const val KEY_VOICE = "live_voice_name"
     const val KEY_MODE = "live_voice_mode"
@@ -238,7 +238,7 @@ internal object LiveVoiceAudioRouting {
 }
 
 /**
- * Motor nativo de Voz en Vivo (Gemini 3.8 Live · BidiGenerateContent) para Android:
+ * Motor nativo de Voz en Vivo (Gemini Live 1 · BidiGenerateContent) para Android:
  * - Captura PCM 16 kHz mono con cancelación de eco por hardware (`VOICE_COMMUNICATION`).
  * - Reproducción fluida PCM 24 kHz mono con barge-in inmediato (`interrupted`) y mute.
  * - Tools asíncronas (`NON_BLOCKING`): `dispatch_to_cockpit` y `get_cockpit_status`.
@@ -285,7 +285,7 @@ internal class CockpitLiveVoiceManager(
     }
 
     private fun loadInitialSnapshot(): LiveVoiceSnapshot {
-        val voice = store.get(LiveVoiceDefaults.KEY_VOICE)?.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Aoede"
+        val voice = store.get(LiveVoiceDefaults.KEY_VOICE)?.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Fola"
         val mode = LiveVoiceMode.fromId(store.get(LiveVoiceDefaults.KEY_MODE))
         val echo = store.get(LiveVoiceDefaults.KEY_ECHO) != "0"
         echoGuardFlag.set(echo)
@@ -300,7 +300,7 @@ internal class CockpitLiveVoiceManager(
             if (trimmed.isEmpty()) store.remove(LiveVoiceDefaults.KEY_API)
             else store.put(LiveVoiceDefaults.KEY_API, trimmed)
         }
-        val cleanVoice = voiceName.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Aoede"
+        val cleanVoice = voiceName.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Fola"
         store.put(LiveVoiceDefaults.KEY_VOICE, cleanVoice)
         store.put(LiveVoiceDefaults.KEY_MODE, mode.id)
         store.put(LiveVoiceDefaults.KEY_ECHO, if (echoGuard) "1" else "0")
@@ -400,6 +400,14 @@ internal class CockpitLiveVoiceManager(
         speakerMutedFlag.set(next)
         if (next) flushPlayback()
         emit(snapshot.copy(speakerMuted = next))
+    }
+
+    fun sendTextTurn(text: String) {
+        val clean = text.trim()
+        if (!snapshot.isActive || clean.isEmpty()) return
+        val msg = JSONObject().put("realtimeInput", JSONObject().put("text", clean))
+        ws?.sendText(msg.toString())
+        emit(snapshot.copy(inputTranscript = clean))
     }
 
     fun toggleCollapsed() {
@@ -509,6 +517,7 @@ internal class CockpitLiveVoiceManager(
                     val b64 = inline.optString("data")
                     if (mime.startsWith("audio/pcm") && b64.isNotEmpty()) {
                         val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                        if (pcm.size <= 4 && pcm.all { it == 0.toByte() }) continue
                         playPcm24k(pcm)
                         inputTurnDone = true
                         val lvl = computePcmLevel(pcm, pcm.size)
@@ -519,7 +528,9 @@ internal class CockpitLiveVoiceManager(
                 }
             }
 
-            if (serverContent.optBoolean("turnComplete", false)) {
+            val interactionStatus = serverContent.optString("interactionStatus")
+            val turnDone = serverContent.optBoolean("turnComplete", false) || interactionStatus.equals("IDLE", ignoreCase = true)
+            if (turnDone) {
                 outputTurnDone = true
                 if (activeTools == 0) {
                     emit(snapshot.copy(state = LiveVoiceState.LISTENING, audioLevel = 0f))

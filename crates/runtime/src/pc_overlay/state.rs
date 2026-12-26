@@ -22,6 +22,7 @@ pub const TRAY_WINDOW_CLASS: &str = "CockpitSystemTrayWindow";
 pub const GLOW_WINDOW_CLASS: &str = "CockpitPcGlowOverlay";
 pub const PILL_WINDOW_CLASS: &str = "CockpitPcControlPill";
 pub const CURSOR_WINDOW_CLASS: &str = "CockpitPcCursorOverlay";
+pub const TARGET_WINDOW_CLASS: &str = "CockpitPcTargetOverlay";
 
 const STATE_FILE: &str = "pc_control_state.json";
 pub(super) const IDLE_TIMEOUT_MS: i64 = 12_000;
@@ -43,6 +44,10 @@ fn default_glow_hex() -> u32 {
     super::cursor_render::DEFAULT_CURSOR_GLOW_HEX
 }
 
+fn default_speed_preset() -> u8 {
+    1
+}
+
 /// Estado persistido de la sesión activa de Control PC, cursor animado y colores del tema.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PcControlState {
@@ -56,6 +61,21 @@ pub struct PcControlState {
     pub aborted: bool,
     #[serde(default)]
     pub abort_reason: Option<String>,
+    #[serde(default)]
+    pub paused_by_user: bool,
+    #[serde(default)]
+    pub pause_reason: Option<String>,
+    #[serde(default)]
+    pub guide_only: bool,
+    /// Velocidad de ejecución/vuelo del cursor: `0 = Precise`, `1 = Default`, `2 = Fastest`.
+    #[serde(default = "default_speed_preset")]
+    pub speed_preset: u8,
+    #[serde(default)]
+    pub annotation_rect: Option<[i32; 4]>,
+    #[serde(default)]
+    pub annotation_label: String,
+    #[serde(default)]
+    pub annotation_expires_ms: i64,
     #[serde(default)]
     pub cockpit_hwnd: usize,
     #[serde(default)]
@@ -96,6 +116,13 @@ impl Default for PcControlState {
             updated_at_ms: 0,
             aborted: false,
             abort_reason: None,
+            paused_by_user: false,
+            pause_reason: None,
+            guide_only: false,
+            speed_preset: default_speed_preset(),
+            annotation_rect: None,
+            annotation_label: String::new(),
+            annotation_expires_ms: 0,
             cockpit_hwnd: 0,
             cockpit_pid: 0,
             cursor_x: 0,
@@ -150,6 +177,17 @@ impl PcControlState {
     /// Returns `true` when Dive In Mode is actively live right now.
     pub fn is_live_now(&self) -> bool {
         self.is_live_at(now_ms())
+    }
+
+    /// Returns the active bounding-box highlight rect (explicit `pc_annotate` callout if not expired,
+    /// otherwise the current Accessibility `target_rect`).
+    pub fn active_highlight_rect(&self, now_ms: i64) -> Option<[i32; 4]> {
+        if let Some(rect) = self.annotation_rect
+            && self.annotation_expires_ms > now_ms
+        {
+            return Some(rect);
+        }
+        self.target_rect
     }
 
     /// Cheap metadata stamp `(modified, len, ino)` for `pc_control_state.json`, or `None` if absent.
@@ -232,7 +270,11 @@ fn save_state(state: &PcControlState) {
 pub fn is_internal_overlay_class(class_name: &str) -> bool {
     matches!(
         class_name,
-        GLOW_WINDOW_CLASS | PILL_WINDOW_CLASS | TRAY_WINDOW_CLASS | CURSOR_WINDOW_CLASS
+        GLOW_WINDOW_CLASS
+            | PILL_WINDOW_CLASS
+            | TRAY_WINDOW_CLASS
+            | CURSOR_WINDOW_CLASS
+            | TARGET_WINDOW_CLASS
     )
 }
 
@@ -409,7 +451,94 @@ pub fn cockpit_window_identity() -> (usize, u32) {
     (st.cockpit_hwnd, st.cockpit_pid)
 }
 
-/// Comprueba rápidamente que el usuario no haya cancelado Control PC mediante `Escape`.
+/// Actualiza si Modo Guía (solo señalar/anotar, sin clics ni teclado) está activo.
+pub fn set_guide_only(guide_only: bool) {
+    let mut st = load_state();
+    if st.guide_only != guide_only {
+        st.guide_only = guide_only;
+        save_state(&st);
+    }
+}
+
+/// Actualiza la velocidad de vuelo del cursor (`0 = Precise`, `1 = Default`, `2 = Fastest`).
+pub fn set_speed_preset(preset: u8) {
+    let clamped = preset.min(2);
+    let mut st = load_state();
+    if st.speed_preset != clamped {
+        st.speed_preset = clamped;
+        save_state(&st);
+    }
+}
+
+/// Muestra una anotación visual (caja brillante + etiqueta corta + cursor guía) sin hacer clic.
+pub fn set_annotation(rect: [i32; 4], label: &str, ttl_ms: u64) {
+    let mut st = load_state();
+    if st.aborted {
+        return;
+    }
+    let now = now_ms();
+    let ttl = (ttl_ms.clamp(1_000, 15_000)) as i64;
+    let clean_lbl: String = label.trim().chars().take(48).collect();
+    st.active = true;
+    st.annotation_rect = Some(rect);
+    st.annotation_label = clean_lbl.clone();
+    st.annotation_expires_ms = now.saturating_add(ttl);
+    st.cursor_x = rect[0].saturating_add(rect[2] / 2);
+    st.cursor_y = rect[1].saturating_add(rect[3] / 2);
+    st.cursor_visible = st.custom_cursor_enabled;
+    st.cursor_action = "guide".into();
+    st.action_label = if clean_lbl.is_empty() {
+        "Guía · Elemento destacado".into()
+    } else {
+        format!("Guía · {clean_lbl}")
+    };
+    st.updated_at_ms = now;
+    save_state(&st);
+
+    #[cfg(target_os = "windows")]
+    {
+        if !win_ffi::send_pulse_to_tray() {
+            win_wndproc::activate_local_overlay(0, &st.action_label);
+        }
+    }
+}
+
+/// Limpia cualquier anotación activa en pantalla.
+pub fn clear_annotation() {
+    let mut st = load_state();
+    if st.annotation_rect.is_some() || !st.annotation_label.is_empty() {
+        st.annotation_rect = None;
+        st.annotation_label.clear();
+        st.annotation_expires_ms = 0;
+        save_state(&st);
+    }
+}
+
+/// Pausa Control PC inmediatamente cuando el usuario toma el control físico del ratón/teclado.
+pub fn pause_pc_control_by_user(reason: &str) {
+    let mut st = load_state();
+    if !st.active || st.aborted || st.paused_by_user {
+        return;
+    }
+    st.paused_by_user = true;
+    st.pause_reason = Some(reason.to_string());
+    st.action_label = "Pausado · Control humano".into();
+    st.updated_at_ms = now_ms();
+    save_state(&st);
+}
+
+/// Reanuda Control PC tras una pausa por intervención humana.
+pub fn resume_pc_control() {
+    let mut st = load_state();
+    if st.paused_by_user || st.pause_reason.is_some() {
+        st.paused_by_user = false;
+        st.pause_reason = None;
+        st.updated_at_ms = now_ms();
+        save_state(&st);
+    }
+}
+
+/// Comprueba rápidamente que el usuario no haya cancelado ni pausado Control PC.
 pub fn check_not_aborted() -> Result<(), String> {
     let st = load_state();
     if st.aborted {
@@ -418,6 +547,14 @@ pub fn check_not_aborted() -> Result<(), String> {
             .unwrap_or_else(|| "Usuario presionó Escape".to_string());
         return Err(format!(
             "Control PC detenido por el usuario ({reason}). Detén cualquier herramienta pc_* y avisa al usuario."
+        ));
+    }
+    if st.paused_by_user {
+        let reason = st
+            .pause_reason
+            .unwrap_or_else(|| "Usuario movió el ratón".to_string());
+        return Err(format!(
+            "Control PC pausado por intervención humana ({reason}). Cede el control y espera a que el usuario indique continuar."
         ));
     }
     Ok(())
@@ -441,12 +578,14 @@ pub fn abort_pc_control(reason: &str) {
     }
 }
 
-/// Limpia cualquier estado previo de aborto por `Escape` al iniciar un turno nuevo.
+/// Limpia cualquier estado previo de aborto o pausa al iniciar un turno nuevo.
 pub fn clear_pc_control_abort() {
     let mut st = load_state();
-    if st.aborted || st.abort_reason.is_some() {
+    if st.aborted || st.abort_reason.is_some() || st.paused_by_user || st.pause_reason.is_some() {
         st.aborted = false;
         st.abort_reason = None;
+        st.paused_by_user = false;
+        st.pause_reason = None;
         save_state(&st);
     }
 }

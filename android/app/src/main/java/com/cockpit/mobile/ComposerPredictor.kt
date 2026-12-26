@@ -13,6 +13,241 @@ internal data class ComposerSuggestion(
  * Never auto-sends: selecting a suggestion always fills the editable composer.
  */
 internal object ComposerPredictor {
+    private data class EsVerb(val inf: String, val ger: String, val part: String, val subj: String, val ind: String)
+    private data class EnVerb(val base: String, val ing: String, val part: String, val s3: String)
+
+    private val esVerbs = listOf(
+        EsVerb("abrir", "abriendo", "abierto", "abra", "abre"),
+        EsVerb("actualizar", "actualizando", "actualizado", "actualice", "actualiza"),
+        EsVerb("agregar", "agregando", "agregado", "agregue", "agrega"),
+        EsVerb("analizar", "analizando", "analizado", "analice", "analiza"),
+        EsVerb("añadir", "añadiendo", "añadido", "añada", "añade"),
+        EsVerb("aplicar", "aplicando", "aplicado", "aplique", "aplica"),
+        EsVerb("arreglar", "arreglando", "arreglado", "arregle", "arregla"),
+        EsVerb("buscar", "buscando", "buscado", "busque", "busca"),
+        EsVerb("cambiar", "cambiando", "cambiado", "cambie", "cambia"),
+        EsVerb("cargar", "cargando", "cargado", "cargue", "carga"),
+        EsVerb("cerrar", "cerrando", "cerrado", "cierre", "cierra"),
+        EsVerb("compilar", "compilando", "compilado", "compile", "compila"),
+        EsVerb("comprobar", "comprobando", "comprobado", "compruebe", "comprueba"),
+        EsVerb("conectar", "conectando", "conectado", "conecte", "conecta"),
+        EsVerb("construir", "construyendo", "construido", "construya", "construye"),
+        EsVerb("corregir", "corrigiendo", "corregido", "corrija", "corrige"),
+        EsVerb("correr", "corriendo", "corrido", "corra", "corre"),
+        EsVerb("crear", "creando", "creado", "cree", "crea"),
+        EsVerb("decir", "diciendo", "dicho", "diga", "dice"),
+        EsVerb("detener", "deteniendo", "detenido", "detenga", "detiene"),
+        EsVerb("devolver", "devolviendo", "devuelto", "devuelva", "devuelve"),
+        EsVerb("ejecutar", "ejecutando", "ejecutado", "ejecute", "ejecuta"),
+        EsVerb("eliminar", "eliminando", "eliminado", "elimine", "elimina"),
+        EsVerb("enviar", "enviando", "enviado", "envíe", "envía"),
+        EsVerb("escribir", "escribiendo", "escrito", "escriba", "escribe"),
+        EsVerb("explicar", "explicando", "explicado", "explique", "explica"),
+        EsVerb("fallar", "fallando", "fallado", "falle", "falla"),
+        EsVerb("funcionar", "funcionando", "funcionado", "funcione", "funciona"),
+        EsVerb("guardar", "guardando", "guardado", "guarde", "guarda"),
+        EsVerb("hacer", "haciendo", "hecho", "haga", "hace"),
+        EsVerb("implementar", "implementando", "implementado", "implemente", "implementa"),
+        EsVerb("instalar", "instalando", "instalado", "instale", "instala"),
+        EsVerb("leer", "leyendo", "leído", "lea", "lee"),
+        EsVerb("limpiar", "limpiando", "limpiado", "limpie", "limpia"),
+        EsVerb("mejorar", "mejorando", "mejorado", "mejore", "mejora"),
+        EsVerb("mostrar", "mostrando", "mostrado", "muestre", "muestra"),
+        EsVerb("optimizar", "optimizando", "optimizado", "optimice", "optimiza"),
+        EsVerb("pasar", "pasando", "pasado", "pase", "pasa"),
+        EsVerb("poner", "poniendo", "puesto", "ponga", "pone"),
+        EsVerb("probar", "probando", "probado", "pruebe", "prueba"),
+        EsVerb("refactorizar", "refactorizando", "refactorizado", "refactorice", "refactoriza"),
+        EsVerb("reiniciar", "reiniciando", "reiniciado", "reinicie", "reinicia"),
+        EsVerb("renderizar", "renderizando", "renderizado", "renderice", "renderiza"),
+        EsVerb("resolver", "resolviendo", "resuelto", "resuelva", "resuelve"),
+        EsVerb("resumir", "resumiendo", "resumido", "resuma", "resume"),
+        EsVerb("revisar", "revisando", "revisado", "revise", "revisa"),
+        EsVerb("romper", "rompiendo", "roto", "rompa", "rompe"),
+        EsVerb("seguir", "siguiendo", "seguido", "siga", "sigue"),
+        EsVerb("subir", "subiendo", "subido", "suba", "sube"),
+        EsVerb("usar", "usando", "usado", "use", "usa"),
+        EsVerb("validar", "validando", "validado", "valide", "valida"),
+        EsVerb("ver", "viendo", "visto", "vea", "ve"),
+        EsVerb("verificar", "verificando", "verificado", "verifique", "verifica"),
+        EsVerb("volver", "volviendo", "vuelto", "vuelva", "vuelve"),
+    )
+
+    private val enVerbs = listOf(
+        EnVerb("add", "adding", "added", "adds"),
+        EnVerb("apply", "applying", "applied", "applies"),
+        EnVerb("break", "breaking", "broken", "breaks"),
+        EnVerb("build", "building", "built", "builds"),
+        EnVerb("check", "checking", "checked", "checks"),
+        EnVerb("clean", "cleaning", "cleaned", "cleans"),
+        EnVerb("close", "closing", "closed", "closes"),
+        EnVerb("commit", "committing", "committed", "commits"),
+        EnVerb("compile", "compiling", "compiled", "compiles"),
+        EnVerb("connect", "connecting", "connected", "connects"),
+        EnVerb("create", "creating", "created", "creates"),
+        EnVerb("debug", "debugging", "debugged", "debugs"),
+        EnVerb("delete", "deleting", "deleted", "deletes"),
+        EnVerb("deploy", "deploying", "deployed", "deploys"),
+        EnVerb("do", "doing", "done", "does"),
+        EnVerb("explain", "explaining", "explained", "explains"),
+        EnVerb("fail", "failing", "failed", "fails"),
+        EnVerb("find", "finding", "found", "finds"),
+        EnVerb("fix", "fixing", "fixed", "fixes"),
+        EnVerb("get", "getting", "got", "gets"),
+        EnVerb("give", "giving", "given", "gives"),
+        EnVerb("go", "going", "gone", "goes"),
+        EnVerb("have", "having", "had", "has"),
+        EnVerb("keep", "keeping", "kept", "keeps"),
+        EnVerb("load", "loading", "loaded", "loads"),
+        EnVerb("make", "making", "made", "makes"),
+        EnVerb("merge", "merging", "merged", "merges"),
+        EnVerb("open", "opening", "opened", "opens"),
+        EnVerb("optimize", "optimizing", "optimized", "optimizes"),
+        EnVerb("parse", "parsing", "parsed", "parses"),
+        EnVerb("pass", "passing", "passed", "passes"),
+        EnVerb("print", "printing", "printed", "prints"),
+        EnVerb("push", "pushing", "pushed", "pushes"),
+        EnVerb("read", "reading", "read", "reads"),
+        EnVerb("refactor", "refactoring", "refactored", "refactors"),
+        EnVerb("remove", "removing", "removed", "removes"),
+        EnVerb("render", "rendering", "rendered", "renders"),
+        EnVerb("restart", "restarting", "restarted", "restarts"),
+        EnVerb("return", "returning", "returned", "returns"),
+        EnVerb("revert", "reverting", "reverted", "reverts"),
+        EnVerb("review", "reviewing", "reviewed", "reviews"),
+        EnVerb("run", "running", "run", "runs"),
+        EnVerb("save", "saving", "saved", "saves"),
+        EnVerb("search", "searching", "searched", "searches"),
+        EnVerb("see", "seeing", "seen", "sees"),
+        EnVerb("send", "sending", "sent", "sends"),
+        EnVerb("show", "showing", "shown", "shows"),
+        EnVerb("start", "starting", "started", "starts"),
+        EnVerb("stop", "stopping", "stopped", "stops"),
+        EnVerb("take", "taking", "taken", "takes"),
+        EnVerb("test", "testing", "tested", "tests"),
+        EnVerb("update", "updating", "updated", "updates"),
+        EnVerb("use", "using", "used", "uses"),
+        EnVerb("verify", "verifying", "verified", "verifies"),
+        EnVerb("work", "working", "worked", "works"),
+        EnVerb("write", "writing", "written", "writes"),
+    )
+
+    private val esProgAux = setOf("está", "están", "estás", "esté", "estén", "estés", "estoy", "estamos", "estaba", "estaban", "sigue", "siguen", "anda", "lleva")
+    private val esPartAux = setOf("ha", "han", "hemos", "había", "habían", "haya")
+    private val esHasPrev2 = setOf("ya", "tu", "yo", "no", "que", "me", "te", "lo", "la", "le", "nos", "se", "nunca", "siempre")
+    private val esHePrev2 = setOf("ya", "tu", "yo", "no", "que", "te", "lo", "la", "le", "nos", "se", "nunca", "siempre")
+    private val enHasPrev2 = setOf("it", "he", "she", "this", "that", "which", "who", "there", "already", "just", "still", "never")
+    private val enHePrev2 = setOf("if", "when", "what", "that", "and", "but", "so", "because", "while", "where", "then", "now", "maybe")
+    private val enToPrev2 = setOf("have", "has", "had", "want", "wants", "need", "needs", "try", "trying", "able", "going", "used", "how", "fail", "fails", "failed", "way", "time", "ready", "hard", "easy")
+    private val esInfAux = setOf("para", "sin", "al", "puedes", "puede", "puedo", "quiero", "necesito", "debes", "debe")
+    private val enBeAux = setOf("is", "are", "am", "was", "were", "been")
+    private val enProgAux = setOf("is", "are", "am", "was", "were", "been", "still", "currently", "without", "before", "after", "keep", "avoid")
+    private val enPartAux = setOf("has", "have", "had", "got", "gets")
+    private val enModalAux = setOf("can", "could", "should", "would", "will", "must", "does", "did", "don't", "dont", "doesn't", "doesnt", "didn't", "didnt")
+    private val en3SgSubj = setOf("it", "he", "she")
+    private val enValidAfterBe = setOf("open", "clean", "fast", "clear", "ready", "fine", "free", "empty", "null", "true", "false", "ok", "good", "bad", "valid", "invalid", "live", "done", "broken", "fixed", "built", "enabled", "disabled")
+    private val enBaseBlockedAfterBe = setOf("run", "read", "put", "set", "cut", "hit", "go", "write", "break", "compile", "fail", "build", "take", "give", "do", "be")
+    private val enBaseBlockedAfterHave = setOf("break", "write", "go", "begin", "choose", "drive", "fall", "forget", "grow", "know", "see", "speak", "take", "throw", "do", "be", "fail", "build", "compile", "send", "make", "find", "give", "keep", "leave")
+
+    private fun hasSpanishOpenPunct(tok: String): Boolean {
+        val t = tok.trimStart()
+        return t.startsWith('¿') || t.startsWith('¡')
+    }
+
+    private fun stripOpeningPunct(tok: String): String =
+        tok.trimStart('¿', '¡', '(', '[', '{', '"', '\'', '«', '“', '‘')
+
+    private fun inflectPartialWord(prev2: String?, prev1: String, partial: String, english: Boolean): String? {
+        if (partial.length < 2 || !partial.all { it.isLetter() }) return null
+        val hasEsOpen = hasSpanishOpenPunct(prev1) || (prev2 != null && hasSpanishOpenPunct(prev2))
+        val p1 = stripOpeningPunct(prev1).lowercase()
+        val p1f = foldDiacritics(p1)
+        val p2Clean = prev2?.let { stripOpeningPunct(it).lowercase() }
+        val p2f = p2Clean?.let { foldDiacritics(it) }
+        val pf = foldDiacritics(partial.lowercase())
+
+        val primary: List<String> = when {
+            p1 == "he" -> when {
+                p2Clean in enModalAux -> return null
+                hasEsOpen || p2f in esHePrev2 -> esVerbs.map { it.part }
+                p2Clean in enHePrev2 -> enVerbs.map { it.s3 }
+                english -> enVerbs.map { it.s3 }
+                else -> esVerbs.map { it.part }
+            }
+            p1 == "has" -> when {
+                p2Clean in enHasPrev2 -> enVerbs.map { it.part }
+                hasEsOpen || p2f in esHasPrev2 -> esVerbs.map { it.part }
+                english -> enVerbs.map { it.part }
+                else -> esVerbs.map { it.part }
+            }
+            p1 == "to" && (english || p2Clean in enToPrev2) -> enVerbs.map { it.base }
+            p1 in esProgAux -> esVerbs.map { it.ger }
+            p1 in esPartAux -> esVerbs.map { it.part }
+            p1f == "que" && p2f in setOf("para", "quiero", "necesito", "espero", "sin") -> esVerbs.map { it.subj }
+            p1f in esInfAux || (p1f == "a" && p2f in setOf("voy", "vas", "va", "vamos")) -> esVerbs.map { it.inf }
+            p1 in enProgAux -> enVerbs.map { it.ing }
+            p1 in enPartAux -> enVerbs.map { it.part }
+            p1 in enModalAux -> enVerbs.map { it.base }
+            p1 in en3SgSubj && p2Clean !in enModalAux -> enVerbs.map { it.s3 }
+            else -> emptyList()
+        }
+        val direct = primary
+            .filter { foldDiacritics(it.lowercase()).startsWith(pf) && it.length > partial.length }
+            .minByOrNull { it.length }
+        if (direct != null) return direct
+        if (p1 in setOf("está", "están", "estaba", "estaban")) {
+            return esVerbs.map { it.part }
+                .filter { foldDiacritics(it.lowercase()).startsWith(pf) && it.length > partial.length }
+                .minByOrNull { it.length }
+        }
+        if (p1 in enBeAux) {
+            return enVerbs.map { it.part }
+                .filter { foldDiacritics(it.lowercase()).startsWith(pf) && it.length > partial.length }
+                .minByOrNull { it.length }
+        }
+        return null
+    }
+
+    private fun passesMobileGrammar(prev2: String?, prev1: String?, candidate: String, english: Boolean): Boolean {
+        val p1Raw = prev1 ?: return true
+        val hasEsOpen = hasSpanishOpenPunct(p1Raw) || (prev2 != null && hasSpanishOpenPunct(prev2))
+        val p1 = stripOpeningPunct(p1Raw).lowercase()
+        val p2Clean = prev2?.let { stripOpeningPunct(it).lowercase() }
+        val p2f = p2Clean?.let { foldDiacritics(it) }
+        val c = candidate.lowercase()
+        val cf = foldDiacritics(c)
+        if (p1 in esProgAux) {
+            if (esVerbs.any { foldDiacritics(it.inf) == cf || foldDiacritics(it.ind) == cf }) return false
+        }
+        val isEsHas = p1 == "has" && (hasEsOpen || p2f in esHasPrev2 || (!english && p2Clean !in enHasPrev2))
+        val isEsHe = p1 == "he" && p2Clean !in enModalAux && (hasEsOpen || p2f in esHePrev2 || (!english && p2Clean !in enHePrev2))
+        if (p1 in esPartAux || isEsHas || isEsHe) {
+            if (esVerbs.any { foldDiacritics(it.inf) == cf || foldDiacritics(it.ger) == cf || foldDiacritics(it.ind) == cf }) return false
+            val explicitEsPrev2 = (p1 == "has" && p2f in esHasPrev2) || (p1 == "he" && p2f in esHePrev2)
+            if ((p1 in esPartAux || hasEsOpen || explicitEsPrev2) && enVerbs.any { it.part == c && it.part != it.base }) return false
+        }
+        if (p1 in enBeAux) {
+            if (c in enValidAfterBe) return true
+            if (c in enBaseBlockedAfterBe) return false
+            if (enVerbs.any { (it.base == c && it.base != it.part) || it.s3 == c }) return false
+        }
+        if (p1 in enPartAux && !isEsHas && c != "to") {
+            if (c in enBaseBlockedAfterHave) return false
+        }
+        if (p1 in enModalAux) {
+            if (enVerbs.any { it.ing == c || it.s3 == c }) return false
+        }
+        if (p1 in en3SgSubj && !isEsHe) {
+            if (p2Clean in enModalAux) {
+                if (enVerbs.any { it.ing == c || it.s3 == c }) return false
+            } else {
+                if (c in enBaseBlockedAfterHave || c in enBaseBlockedAfterBe) return false
+                if (c !in enValidAfterBe && enVerbs.any { it.base == c && it.base != it.part }) return false
+            }
+        }
+        return true
+    }
+
     private val backtickTokenRegex = Regex("""`([A-Za-z0-9_./:-]{3,64})`""")
     private val whitespaceRegex = Regex("\\s+")
 
@@ -27,6 +262,7 @@ internal object ComposerPredictor {
         "problema", "codigo", "paso", "si", "necesito", "mejores", "sistema",
         "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
         "listo", "ahora", "antes", "despues", "porque", "hacer", "rendimiento",
+        "ya", "tu", "yo", "lo", "la", "te", "le", "nos", "ha", "han", "hemos", "sigue",
     )
 
     private val enCues = setOf(
@@ -37,6 +273,7 @@ internal object ComposerPredictor {
         "those", "with", "without", "for", "from", "into", "about", "help", "write",
         "summarize", "continue", "apply", "revert", "commit", "push", "branch", "file",
         "files", "issue", "changes", "code", "step", "yes", "don't", "doesn't",
+        "it", "she", "is", "are", "am", "was", "were", "been", "have", "had", "still", "already", "just", "never", "tell", "let",
         "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
     )
 
@@ -285,6 +522,22 @@ internal object ComposerPredictor {
                 }
             }
 
+            // 1b. Contextual ES/EN verb inflection ("está corr" -> "corriendo", "is run" -> "running")
+            if (!endsWithSpace && trailingToken.length >= 2) {
+                val beforeTok = trimmedLine.dropLast(trailingToken.length).trimEnd()
+                val prevToks = if (beforeTok.isEmpty()) emptyList() else beforeTok.split(whitespaceRegex)
+                val p1 = prevToks.lastOrNull()
+                val p2 = if (prevToks.size >= 2) prevToks[prevToks.size - 2] else null
+                if (p1 != null) {
+                    val inflected = inflectPartialWord(p2, p1, trailingToken, english)
+                    if (inflected != null && seen.add(foldDiacritics(inflected))) {
+                        val basePrefix = draft.dropLast(trailingToken.length)
+                        out.add(ComposerSuggestion(inflected, "$basePrefix$inflected ", SuggestionKind.COMPLETION))
+                        if (out.size >= 4) return out
+                    }
+                }
+            }
+
             // 2. Mid-sentence bilingual clause continuations (trailing space)
             if (endsWithSpace) {
                 val clauseFolded = foldDiacritics(trimmedLine.trimEnd())
@@ -323,15 +576,19 @@ internal object ComposerPredictor {
                 }
             }
 
-            // 5. Live conversation word completion (>= 3 alphabetic chars mid-sentence)
+            // 5. Live conversation word completion (>= 3 alphabetic chars mid-sentence, grammar-filtered)
             if (!endsWithSpace && trailingToken.length >= 3 && trailingToken.all { it.isLetter() } && !lastAssistantText.isNullOrBlank()) {
                 val foldedTok = foldDiacritics(trailingToken)
                 val basePrefix = draft.dropLast(trailingToken.length)
+                val beforeTok = trimmedLine.dropLast(trailingToken.length).trimEnd()
+                val prevToks = if (beforeTok.isEmpty()) emptyList() else beforeTok.split(whitespaceRegex)
+                val prevTok = prevToks.lastOrNull()
+                val prev2Tok = if (prevToks.size >= 2) prevToks[prevToks.size - 2] else null
                 for (raw in lastAssistantText.take(6_000).split(whitespaceRegex)) {
                     val w = raw.trim('.', ',', ';', ':', '!', '?', '(', ')', '"', '`', '*', '#')
                     if (w.length > trailingToken.length + 1 && w.length <= 28 && w.all { it.isLetter() }) {
                         val fw = foldDiacritics(w)
-                        if (fw.startsWith(foldedTok) && fw != foldedTok && seen.add(fw)) {
+                        if (fw.startsWith(foldedTok) && fw != foldedTok && passesMobileGrammar(prev2Tok, prevTok, w, english) && seen.add(fw)) {
                             val lower = w.lowercase()
                             out.add(ComposerSuggestion(lower, "$basePrefix$lower ", SuggestionKind.COMPLETION))
                             if (out.size >= 4) return out
