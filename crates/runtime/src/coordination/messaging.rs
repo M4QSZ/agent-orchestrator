@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
 use super::leases::fnv1a_hex;
-use super::{PeerMessage, SteerReceipt};
+use super::{PeerMessage, SteerReceipt, SubagentSteer};
 
 fn safe_thread_key(thread_id: &str) -> String {
     thread_id
@@ -146,4 +146,98 @@ pub fn take_steer_receipt(thread_id: &str) -> Option<SteerReceipt> {
     let receipt = serde_json::from_slice::<SteerReceipt>(&raw).ok();
     let _ = std::fs::remove_file(&path);
     receipt
+}
+
+/// Clave de buzón dedicada para notas de "Guiar" dirigidas a un subagente por `run_id`.
+pub fn subagent_steer_inbox_key(run_id: &str) -> String {
+    format!("subagent:{}", run_id.trim())
+}
+
+fn subagent_steers_log_path(run_id: &str) -> PathBuf {
+    app_data_dir()
+        .join("peer_inbox")
+        .join(format!("subagent_{}.steers.json", safe_thread_key(run_id.trim())))
+}
+
+/// Envía una corrección en vivo ("Guiar") a un subagente activo y la registra para la UI.
+pub fn send_subagent_steer(run_id: &str, from: &str, body: &str) -> Result<SubagentSteer, String> {
+    let rid = run_id.trim();
+    if rid.is_empty() {
+        return Err("Missing target `run_id`".into());
+    }
+    let body_trimmed = body.trim();
+    if body_trimmed.is_empty() {
+        return Err("Empty steer message".into());
+    }
+    let from_norm = if from.trim().eq_ignore_ascii_case("user") {
+        "user"
+    } else {
+        "coordinator"
+    };
+    let inbox_key = subagent_steer_inbox_key(rid);
+    let msg = send_peer_message(from_norm, &inbox_key, "steer", body_trimmed)?;
+    let entry = SubagentSteer {
+        id: msg.id,
+        from: from_norm.to_string(),
+        body: msg.body,
+        sent_at: msg.created_at,
+        seen_at: None,
+        seen_via: None,
+    };
+    let log_path = subagent_steers_log_path(rid);
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut history = read_subagent_steers(rid);
+    history.push(entry.clone());
+    if history.len() > 40 {
+        let drop_n = history.len() - 40;
+        history.drain(0..drop_n);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&history) {
+        let _ = atomic_write_bytes(&log_path, &bytes);
+    }
+    Ok(entry)
+}
+
+/// Lee el historial de notas "Guiar" enviadas a un subagente (con estado de lectura).
+pub fn read_subagent_steers(run_id: &str) -> Vec<SubagentSteer> {
+    let rid = run_id.trim();
+    if rid.is_empty() {
+        return Vec::new();
+    }
+    let path = subagent_steers_log_path(rid);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Vec<SubagentSteer>>(&bytes).unwrap_or_default()
+}
+
+/// Marca como vistas todas las notas "Guiar" pendientes de un subagente.
+pub fn mark_subagent_steers_seen(run_id: &str, via: &str) {
+    let rid = run_id.trim();
+    if rid.is_empty() {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let via_clipped: String = via.chars().take(60).collect();
+    let log_path = subagent_steers_log_path(rid);
+    let mut history = read_subagent_steers(rid);
+    let mut newly_seen = 0usize;
+    for entry in &mut history {
+        if entry.seen_at.is_none() {
+            entry.seen_at = Some(now);
+            entry.seen_via = Some(via_clipped.clone());
+            newly_seen += 1;
+        }
+    }
+    if newly_seen > 0
+        && let Ok(bytes) = serde_json::to_vec(&history)
+    {
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = atomic_write_bytes(&log_path, &bytes);
+    }
+    mark_steer_seen(&subagent_steer_inbox_key(rid), &via_clipped, newly_seen.max(1));
 }

@@ -24,6 +24,8 @@ pub(super) struct BackgroundDelegateJob {
     pub(super) output_tokens: u64,
     #[serde(default)]
     pub(super) owner_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) run_id: Option<String>,
 }
 
 fn is_pid_alive(pid: u32) -> bool {
@@ -279,6 +281,7 @@ mod cache_bounds_tests {
                 input_tokens: 0,
                 output_tokens: 0,
                 owner_pid: None,
+                run_id: None,
             };
             insert_bg_job_bounded(&mut map, job);
         }

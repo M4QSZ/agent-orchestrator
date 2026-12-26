@@ -144,3 +144,42 @@ fn subagent_session_strips_delegation_wrapper_and_captures_live_chat_stream() {
     assert!(done.response_text.contains("Fix aplicado"));
     let _ = std::fs::remove_file(session_path(&id));
 }
+
+#[test]
+fn subagent_steer_roundtrip_tracks_user_and_coordinator_and_seen_receipts() {
+    let run_id = format!("sub-steer-test-{}", std::process::id());
+    let inbox_key = subagent_steer_inbox_key(&run_id);
+    let _ = read_peer_messages(&inbox_key, true);
+
+    let s1 = send_subagent_steer(&run_id, "user", "No toques animations.rs").unwrap();
+    let s2 = send_subagent_steer(&run_id, "coordinator", "Céntrate solo en el header").unwrap();
+    assert_eq!(s1.from, "user");
+    assert_eq!(s2.from, "coordinator");
+    assert!(s1.seen_at.is_none());
+
+    let pending = read_peer_messages(&inbox_key, false);
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].from_thread, "user");
+    assert_eq!(pending[1].from_thread, "coordinator");
+
+    let log_before = read_subagent_steers(&run_id);
+    assert!(log_before.iter().any(|s| s.id == s1.id && s.seen_at.is_none()));
+    assert!(log_before.iter().any(|s| s.id == s2.id && s.seen_at.is_none()));
+
+    mark_subagent_steers_seen(&run_id, "MCP · fs_read_range");
+    let log_after = read_subagent_steers(&run_id);
+    assert!(log_after.iter().all(|s| s.seen_at.is_some()));
+    assert!(
+        log_after
+            .iter()
+            .any(|s| s.seen_via.as_deref() == Some("MCP · fs_read_range"))
+    );
+
+    let _ = read_peer_messages(&inbox_key, true);
+    let _ = take_steer_receipt(&inbox_key);
+    let _ = std::fs::remove_file(
+        crate::skills::app_data_dir()
+            .join("peer_inbox")
+            .join(format!("subagent_{run_id}.steers.json")),
+    );
+}

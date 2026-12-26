@@ -38,6 +38,21 @@ impl AgentCockpitApp {
                 "Escribe una regla…",
             ))
         });
+        let subagent_steer_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Steer subagent live… (Enter)",
+                "Guiar al subagente en vivo… (Enter)",
+            ))
+        });
+        let _subagent_steer_sub = cx.subscribe_in(
+            &subagent_steer_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_subagent_steer_input(window, cx);
+                }
+            },
+        );
         let _pin_rule_sub = cx.subscribe_in(
             &pin_rule_input,
             window,
@@ -1210,6 +1225,9 @@ impl AgentCockpitApp {
             pending_approvals: Vec::new(),
             subagent_cache: HashMap::new(),
             subagent_md_cache: HashMap::new(),
+            subagent_steers: HashMap::new(),
+            subagent_steer_input,
+            _subagent_steer_sub,
             subagent_expanded_sections: HashSet::new(),
             subagent_view: None,
             subagent_views: HashMap::new(),

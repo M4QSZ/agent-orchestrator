@@ -258,26 +258,44 @@ pub(super) fn handle_request(id: Value, method: &str, params: &Value, allow_pc_c
     handle_request_with_depth(id, method, params, allow_pc_control, current_delegate_depth())
 }
 
-/// Consumes any mid-run user steering notes sent to `COCKPIT_THREAD_ID` and appends them directly
-/// to the next MCP tool response so Claude, Codex, Antigravity, and OpenCode all steer mid-turn.
+/// Consumes any mid-run steering notes sent to `COCKPIT_THREAD_ID` (for main chats) or
+/// `subagent:<COCKPIT_RUN_ID>` (for delegated subagents) and appends them directly to the
+/// next MCP tool response so Claude, Codex, Antigravity, and OpenCode all steer mid-turn.
 pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
-    // Never let delegated subagents consume live user steering intended for the parent thread.
-    if current_delegate_depth() > 0 {
-        return;
-    }
-    let Ok(tid) = std::env::var("COCKPIT_THREAD_ID") else {
-        return;
+    let is_subagent = current_delegate_depth() > 0;
+    let (inbox_key, subagent_run_id) = if is_subagent {
+        let Ok(rid) = std::env::var("COCKPIT_RUN_ID") else {
+            return;
+        };
+        let rid = rid.trim().to_string();
+        if rid.is_empty() {
+            return;
+        }
+        (crate::coordination::subagent_steer_inbox_key(&rid), Some(rid))
+    } else {
+        let Ok(tid) = std::env::var("COCKPIT_THREAD_ID") else {
+            return;
+        };
+        let tid = tid.trim().to_string();
+        if tid.is_empty() {
+            return;
+        }
+        (tid, None)
     };
-    let tid = tid.trim();
-    if tid.is_empty() {
-        return;
-    }
-    let pending = crate::coordination::read_peer_messages(tid, false);
-    let is_authentic_user_steer =
-        |m: &crate::coordination::PeerMessage| m.kind.eq_ignore_ascii_case("steer") && m.from_thread == "user";
+    let pending = crate::coordination::read_peer_messages(&inbox_key, false);
+    let is_authentic_steer = |m: &crate::coordination::PeerMessage| {
+        if !m.kind.eq_ignore_ascii_case("steer") {
+            return false;
+        }
+        if is_subagent {
+            m.from_thread == "user" || m.from_thread == "coordinator"
+        } else {
+            m.from_thread == "user"
+        }
+    };
     let steers: Vec<_> = pending
         .iter()
-        .filter(|m| is_authentic_user_steer(m))
+        .filter(|m| is_authentic_steer(m))
         .cloned()
         .collect();
     if steers.is_empty() {
@@ -286,21 +304,42 @@ pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
     let steer_count = steers.len();
     let others: Vec<_> = pending
         .into_iter()
-        .filter(|m| !is_authentic_user_steer(m))
+        .filter(|m| !is_authentic_steer(m))
         .collect();
     // Consume inbox and re-queue any non-steer peer messages untouched.
-    let _ = crate::coordination::read_peer_messages(tid, true);
+    let _ = crate::coordination::read_peer_messages(&inbox_key, true);
     for m in others {
         let _ = crate::coordination::send_peer_message(&m.from_thread, &m.to_thread, &m.kind, &m.body);
     }
-    let block = steers
-        .into_iter()
-        .map(|m| format!("- {}", m.body))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let notice = format!(
-        "\n\n[⚠ CORRECCIÓN EN VIVO DEL USUARIO — ajusta el rumbo de inmediato]\n{block}"
-    );
+    let notice = if is_subagent {
+        let has_user = steers.iter().any(|m| m.from_thread == "user");
+        let has_coord = steers.iter().any(|m| m.from_thread == "coordinator");
+        let header = match (has_user, has_coord) {
+            (true, false) => "[⚠ CORRECCIÓN EN VIVO DEL USUARIO — ajusta el rumbo de inmediato]",
+            (false, true) => "[⚠ CORRECCIÓN EN VIVO DEL COORDINADOR — ajusta el rumbo de inmediato]",
+            _ => "[⚠ CORRECCIÓN EN VIVO (USUARIO + COORDINADOR) — ajusta el rumbo de inmediato]",
+        };
+        let block = steers
+            .into_iter()
+            .map(|m| {
+                if has_user && has_coord {
+                    let who = if m.from_thread == "user" { "Usuario" } else { "Coordinador" };
+                    format!("- [{who}] {}", m.body)
+                } else {
+                    format!("- {}", m.body)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("\n\n{header}\n{block}")
+    } else {
+        let block = steers
+            .into_iter()
+            .map(|m| format!("- {}", m.body))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("\n\n[⚠ CORRECCIÓN EN VIVO DEL USUARIO — ajusta el rumbo de inmediato]\n{block}")
+    };
     if let Some(arr) = result.get_mut("content").and_then(Value::as_array_mut)
         && let Some(first) = arr.first_mut()
         && let Some(txt) = first.get("text").and_then(Value::as_str)
@@ -311,7 +350,11 @@ pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
         } else {
             format!("MCP · {tool_name}")
         };
-        crate::coordination::mark_steer_seen(tid, &via, steer_count);
+        if let Some(rid) = subagent_run_id {
+            crate::coordination::mark_subagent_steers_seen(&rid, &via);
+        } else {
+            crate::coordination::mark_steer_seen(&inbox_key, &via, steer_count);
+        }
     }
 }
 

@@ -520,6 +520,7 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
     if background {
         let short_id: String = orchestrator_core::AgentId::new().short().chars().take(8).collect();
         let task_id = format!("bg-{short_id}");
+        let run_id_str = run_params.spec.id.to_string();
         let initial_job = BackgroundDelegateJob {
             task_id: task_id.clone(),
             status: "running".into(),
@@ -540,6 +541,7 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
             input_tokens: 0,
             output_tokens: 0,
             owner_pid: Some(std::process::id()),
+            run_id: Some(run_id_str.clone()),
         };
         save_bg_delegate_job(&initial_job);
         let mut job_bg = initial_job.clone();
@@ -568,6 +570,7 @@ fn handle_delegate_agent_single(args: &Value) -> Value {
                 "ok": true,
                 "background": true,
                 "task_id": task_id,
+                "run_id": run_id_str,
                 "status": "running",
                 "engine": initial_job.engine,
                 "model": initial_job.model,

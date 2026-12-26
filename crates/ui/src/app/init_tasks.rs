@@ -363,7 +363,15 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             std::collections::HashMap::new()
                         };
                         let delegated = if poll_delegated {
-                            Some(orchestrator_runtime::coordination::recent_delegated_sessions(900))
+                            let sessions = orchestrator_runtime::coordination::recent_delegated_sessions(900);
+                            let mut steers_map = std::collections::HashMap::new();
+                            for s in &sessions {
+                                let list = orchestrator_runtime::coordination::read_subagent_steers(&s.run_id);
+                                if !list.is_empty() {
+                                    steers_map.insert(s.run_id.clone(), list);
+                                }
+                            }
+                            Some((sessions, steers_map))
                         } else {
                             None
                         };
@@ -511,8 +519,17 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         };
                         let subagent_panel_visible =
                             this.right_panel_open && this.subagent_view.is_some();
-                        let delegated_changed = if let Some(recent_delegated) = recent_delegated {
-                            let changed = this.delegated.len() != recent_delegated.len()
+                        let delegated_changed = if let Some((recent_delegated, polled_steers)) = recent_delegated {
+                            let steers_changed = polled_steers.iter().any(|(rid, list)| {
+                                this.subagent_steers.get(rid) != Some(list)
+                            });
+                            if steers_changed {
+                                for (rid, list) in polled_steers {
+                                    this.subagent_steers.insert(rid, list);
+                                }
+                            }
+                            let changed = steers_changed
+                                || this.delegated.len() != recent_delegated.len()
                                 || this
                                     .delegated
                                     .iter()
@@ -602,6 +619,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                     this.subagent_md_cache
                                         .retain(|k, _| this.subagent_cache.contains_key(k));
                                     this.subagent_md_cache.shrink_to(64);
+                                    this.subagent_steers
+                                        .retain(|k, _| this.subagent_cache.contains_key(k));
+                                    this.subagent_steers.shrink_to(64);
                                 }
                             }
                             changed

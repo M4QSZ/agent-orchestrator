@@ -100,6 +100,7 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
         input_tokens: 100,
         output_tokens: 20,
         owner_pid: Some(std::process::id()),
+        run_id: Some(format!("run-test-{}", std::process::id())),
     });
     let got = handle_cockpit_tasks(&json!({"action": "get", "id": test_id}), 0);
     let txt = got["content"][0]["text"].as_str().unwrap();
@@ -123,6 +124,63 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
     );
     let multi_txt = multi["content"][0]["text"].as_str().unwrap();
     assert!(multi_txt.contains("OK media_0.jpg") && multi_txt.contains("not_found"));
+
+    // Coordinator can live-steer a running background delegate via `cockpit_tasks(action: "delegate_steer")`.
+    let running_id = format!("bg-runsteer{}", std::process::id());
+    let running_run_id = format!("run-steer-{}", std::process::id());
+    let running_inbox = crate::coordination::subagent_steer_inbox_key(&running_run_id);
+    let _ = crate::coordination::read_peer_messages(&running_inbox, true);
+    save_bg_delegate_job(&BackgroundDelegateJob {
+        task_id: running_id.clone(),
+        status: "running".into(),
+        engine: "Antigravity".into(),
+        model: "gemini-4-neon-medium".into(),
+        mode: "solo lectura".into(),
+        working_dir: ".".into(),
+        task_preview: "Inspect header".into(),
+        started_at_utc: chrono::Utc::now().timestamp(),
+        finished_at_utc: None,
+        elapsed_ms: None,
+        timeout_secs: 300,
+        ok: None,
+        report: None,
+        modified_files: Vec::new(),
+        analyzed_files: Vec::new(),
+        tool_steps: Vec::new(),
+        input_tokens: 0,
+        output_tokens: 0,
+        owner_pid: Some(std::process::id()),
+        run_id: Some(running_run_id.clone()),
+    });
+    let steered = handle_cockpit_tasks(
+        &json!({
+            "action": "delegate_steer",
+            "id": running_id,
+            "message": "Revisa también los tooltips del header"
+        }),
+        0,
+    );
+    assert_ne!(steered.get("isError").and_then(Value::as_bool), Some(true), "steered={steered}");
+    assert!(steered["content"][0]["text"].as_str().unwrap().contains(&running_run_id));
+    let nested_steer = handle_cockpit_tasks(
+        &json!({
+            "action": "delegate_steer",
+            "id": running_id,
+            "message": "No permitido"
+        }),
+        1,
+    );
+    assert_eq!(nested_steer.get("isError").and_then(Value::as_bool), Some(true));
+    let queued = crate::coordination::read_peer_messages(&running_inbox, true);
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].from_thread, "coordinator");
+    assert_eq!(queued[0].body, "Revisa también los tooltips del header");
+    let _ = std::fs::remove_file(bg_delegate_path(&running_id));
+    let _ = std::fs::remove_file(
+        crate::skills::app_data_dir()
+            .join("peer_inbox")
+            .join(format!("subagent_{running_run_id}.steers.json")),
+    );
 
     // Alternating successful external-bridge live audits (e.g. Roblox ui_audit <-> perf_check
     // across external execute_luau edits) must NOT false-positive LoopGuard period-2.
@@ -195,6 +253,7 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
         input_tokens: 0,
         output_tokens: 0,
         owner_pid: Some(u32::MAX - 7),
+        run_id: None,
     };
     assert!(reconcile_orphaned_bg_job(&mut orphan));
     assert_eq!(orphan.status, "interrupted");
