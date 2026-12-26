@@ -770,6 +770,47 @@ internal fun CockpitActivity.openChatsDrawer() {
     val scroll = ScrollView(this).apply { addView(listContainer, LinearLayout.LayoutParams(-1, -2)) }
     panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
 
+    // Fila de actualización OTA directa (GitHub Releases)
+    val verName = CockpitUpdater.currentVersionName(this)
+    val avail = CockpitUpdater.availableRelease
+    val updateRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(
+            if (avail != null) CockpitTheme.activeBg else CockpitTheme.elevated,
+            if (avail != null) CockpitTheme.accentBorder else CockpitTheme.border,
+            18,
+        )
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        minimumHeight = dp(40)
+        setOnClickListener {
+            closeAnimated {
+                val rel = CockpitUpdater.availableRelease
+                if (rel != null) {
+                    CockpitUpdater.startDownloadAndInstall(this@openChatsDrawer, rel)
+                } else {
+                    CockpitUpdater.checkForUpdate(this@openChatsDrawer, manual = true)
+                }
+            }
+        }
+    }
+    updateRow.addView(
+        iconView(CockpitIcon.DOWNLOAD, 14, if (avail != null) CockpitTheme.primaryBg else CockpitTheme.muted),
+        LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) },
+    )
+    val updateText = if (avail != null) {
+        uiText("Update to ${avail.tag}", "Actualizar a ${avail.tag}")
+    } else {
+        uiText("Check for updates · v$verName", "Buscar actualizaciones · v$verName")
+    }
+    updateRow.addView(
+        text(updateText, 12, if (avail != null) CockpitTheme.ink else CockpitTheme.muted, bold = avail != null).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        },
+        LinearLayout.LayoutParams(0, -2, 1f),
+    )
+    panel.addView(updateRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
     // Pie inferior estilo Escritorio: píldora de Sesión/Perfil + acceso rápido a Personalización
     val footerRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL

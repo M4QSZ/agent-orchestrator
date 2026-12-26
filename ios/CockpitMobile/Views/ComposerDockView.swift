@@ -304,15 +304,15 @@ struct ComposerDockView: View {
                 let shape = RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                 if CockpitTheme.glassEnabled {
                     let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
-                    let cardAlpha = isDark ? (0.58 + norm * 0.34) : (0.68 + norm * 0.26)
+                    let cardAlpha = isDark ? (0.36 + norm * 0.34) : (0.44 + norm * 0.30)
                     ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(CockpitTheme.card.opacity(min(0.94, cardAlpha)))
+                        shape.fill(.regularMaterial)
+                        shape.fill(CockpitTheme.card.opacity(min(0.82, cardAlpha)))
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(isDark ? 0.14 : 0.45),
-                                    Color.white.opacity(isDark ? 0.03 : 0.10),
+                                    Color.white.opacity(isDark ? 0.16 : 0.48),
+                                    Color.white.opacity(isDark ? 0.04 : 0.12),
                                     .clear
                                 ],
                                 startPoint: .top,

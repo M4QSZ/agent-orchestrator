@@ -115,6 +115,10 @@ final class CockpitStore: ObservableObject {
     // Sesión Cockpit (Supabase opcional)
     @Published var cloudEmail: String?
 
+    // Actualizaciones OTA (GitHub Releases)
+    @Published var availableUpdate: AppUpdateRelease?
+    @Published var isCheckingUpdate: Bool = false
+
     @Published var selectedModelId: String?
     @Published var selectedModelLabel: String?
     @Published var selectedEffort = "auto"
@@ -285,6 +289,10 @@ final class CockpitStore: ObservableObject {
         monochromeAccent = CockpitTheme.monochromeAccent
         glassEnabled = CockpitTheme.glassEnabled
         glassOpacityPct = CockpitTheme.glassOpacityPct
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            await self?.checkForUpdates(manual: false)
+        }
         isDarkTheme = CockpitTheme.isDark
 
         if let rawForce = store.get(Self.forceRelayKey),
@@ -1624,5 +1632,56 @@ final class CockpitStore: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Actualizaciones OTA (GitHub Releases)
+
+    func checkForUpdates(manual: Bool = false) async {
+        guard !isCheckingUpdate else { return }
+        let now = Date().timeIntervalSince1970
+        let lastKey = "ota_last_check_ts"
+        let dismissedKey = "ota_dismissed_tag"
+        if !manual {
+            let last = Double(store.get(lastKey) ?? "0") ?? 0
+            if availableUpdate == nil && now - last < 1800 { return }
+        } else {
+            showToast(uiText("Checking for updates…", "Buscando actualizaciones…"))
+        }
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+
+        let latest = await CockpitUpdater.fetchLatestRelease()
+        store.put(lastKey, value: String(Int(Date().timeIntervalSince1970)))
+        let current = CockpitUpdater.currentVersion
+        if let rel = latest, CockpitUpdater.isNewerVersion(remote: rel.version, current: current) {
+            let dismissed = store.get(dismissedKey)
+            if manual || dismissed != rel.tag {
+                availableUpdate = rel
+            }
+            if manual {
+                showToast(uiText("Update \(rel.tag) available", "Actualización \(rel.tag) disponible"))
+            }
+        } else {
+            availableUpdate = nil
+            if manual {
+                if latest == nil {
+                    showToast(uiText("Could not check updates right now", "No se pudo comprobar actualizaciones ahora"))
+                } else {
+                    showToast(uiText("Cockpit v\(current) is up to date", "Cockpit v\(current) está al día"))
+                }
+            }
+        }
+    }
+
+    func dismissAvailableUpdate() {
+        if let tag = availableUpdate?.tag {
+            store.put("ota_dismissed_tag", value: tag)
+        }
+        availableUpdate = nil
+    }
+
+    func installAvailableUpdate() {
+        guard let rel = availableUpdate else { return }
+        CockpitUpdater.openUpdate(rel)
     }
 }

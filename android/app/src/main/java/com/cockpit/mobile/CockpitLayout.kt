@@ -29,11 +29,8 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
             CockpitTheme.card,
             radiusDp = 26,
             borderColor = CockpitTheme.glassComposerBorder,
-            isFloatingPanel = false,
+            isFloatingPanel = true,
         )
-        elevation = dp(8).toFloat()
-        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-        clipToOutline = true
         setPadding(dp(6), dp(4), dp(6), dp(4))
     }
 
@@ -111,7 +108,17 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     topRow.addView(rightPanelBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
     menuBtn.contentDescription = uiText("Open menu", "Abrir menú")
     rightPanelBtn.contentDescription = uiText("Open right panel", "Abrir panel derecho")
-    topBar.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+    val topGlass = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 26).apply {
+        elevation = dp(8).toFloat()
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(topRow, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }
+    topBarGlassContainer = topGlass
+    topBar.addView(topGlass, LinearLayout.LayoutParams(-1, -2))
+    topBar.addView(
+        buildUpdateBanner(),
+        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) },
+    )
 
     runningStripRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -270,11 +277,8 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
             CockpitTheme.card,
             radiusDp = 26,
             borderColor = CockpitTheme.glassComposerBorder,
-            isFloatingPanel = false,
+            isFloatingPanel = true,
         )
-        elevation = dp(8).toFloat()
-        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-        clipToOutline = true
         setPadding(dp(6), dp(4), dp(6), dp(4))
     }
 
@@ -428,7 +432,13 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     composerTopRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
 
     composerCardView.addView(composerExtrasRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-    dockContainer.addView(composerCardView, LinearLayout.LayoutParams(-1, -2))
+    val composerGlass = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 26).apply {
+        elevation = dp(8).toFloat()
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(composerCardView, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }
+    composerGlassContainer = composerGlass
+    dockContainer.addView(composerGlass, LinearLayout.LayoutParams(-1, -2))
     composerExpanded = false
     return dockContainer
 }
@@ -449,11 +459,12 @@ internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boo
     }
     (composerRightActions.parent as? android.view.ViewGroup)?.removeView(composerRightActions)
     if (target) {
+        composerGlassContainer?.setCornerRadiusDp(22)
         composerCardView.background = liquidGlassSurface(
             CockpitTheme.card,
             radiusDp = 22,
             borderColor = CockpitTheme.hairlineStrong,
-            isFloatingPanel = false,
+            isFloatingPanel = true,
         )
         composerCardView.setPadding(dp(12), dp(8), dp(10), dp(8))
         composerPlusCompact.visibility = View.GONE
@@ -461,11 +472,12 @@ internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boo
         composerExtrasRow.visibility = View.VISIBLE
         composerExtrasRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2))
     } else {
+        composerGlassContainer?.setCornerRadiusDp(26)
         composerCardView.background = liquidGlassSurface(
             CockpitTheme.card,
             radiusDp = 26,
             borderColor = CockpitTheme.glassComposerBorder,
-            isFloatingPanel = false,
+            isFloatingPanel = true,
         )
         composerCardView.setPadding(dp(6), dp(4), dp(6), dp(4))
         composerPlusCompact.visibility = View.VISIBLE
@@ -473,6 +485,7 @@ internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boo
         composerExtrasRow.visibility = View.GONE
         composerTopRow.addView(composerRightActions, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
     }
+    ui.post { invalidateGlassBackdrops() }
 }
 
 internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
