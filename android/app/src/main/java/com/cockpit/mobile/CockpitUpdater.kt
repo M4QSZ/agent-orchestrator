@@ -343,7 +343,7 @@ internal fun CockpitActivity.buildUpdateBanner(): LinearLayout {
 }
 
 internal fun CockpitActivity.renderUpdateBanner() {
-    if (!::updateBanner.isInitialized) return
+    if (!isUpdateBannerReady()) return
     val rel = CockpitUpdater.availableRelease
     if (rel == null) {
         updateBanner.visibility = View.GONE
