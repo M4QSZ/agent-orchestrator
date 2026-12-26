@@ -41,7 +41,7 @@
   .app{
     position:relative;z-index:1;
     display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;
-    max-width:780px;margin:0 auto;background:var(--bg);
+    background:var(--bg);
     transition:transform 260ms var(--ease-out),filter 260ms var(--ease-out);
   }
   body.has-wp{background:transparent}
@@ -210,7 +210,7 @@
   /* Chat transcript — full-bleed scroller under floating overlay bars */
   .feed{
     position:relative;flex:1;min-height:60px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;
-    padding:0 16px;
+    padding:0 calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
     scroll-padding-top:var(--top-chrome-h,64px);
     display:flex;flex-direction:column;
     scrollbar-color:var(--bd-strong) transparent;
@@ -294,7 +294,7 @@
   .a-prose p:last-child{margin-bottom:0}
   .a-prose h3,.a-prose h4{font-size:15.5px;font-weight:700;color:var(--fg);margin:10px 0 5px}
   .a-prose ul{list-style:none;display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
-  .a-prose li{display:flex;gap:7px;align-items:flex-start}
+  .a-prose li{display:flex;gap:7px;align-items:flex-start;min-width:0;max-width:100%}
   .a-prose li::before{content:"•";color:var(--mut);flex-shrink:0}
   .a-prose strong{font-weight:700;color:var(--fg)}
   .a-prose a,.u-bubble a{color:var(--sel);text-decoration:underline;text-underline-offset:2px}
@@ -844,6 +844,7 @@
 
 <div id="wpLayer" class="wp-layer" aria-hidden="true"></div>
 <div id="wpScrim" class="wp-scrim" aria-hidden="true"></div>
+<input id="wpInput" type="file" accept="image/*" class="sr-only">
 
 <dialog id="drawer" class="Drawer" tabindex="-1" aria-label="Conversaciones y ajustes" data-en-label="Conversations and settings">
   <div class="Drawer-scroller">
@@ -884,8 +885,7 @@
       <div class="drw-sec" data-en="Appearance & wallpaper">Apariencia y fondo</div>
       <select id="thm" class="drw-sel" aria-label="Apariencia" data-en-label="Appearance"></select>
       <div class="drw-wp-row">
-        <input id="wpInput" type="file" accept="image/*" class="sr-only">
-        <button id="wpPickBtn" type="button" class="mini-btn" style="flex:1;min-height:36px" data-en="Background photo">Foto de fondo</button>
+        <label for="wpInput" id="wpPickBtn" class="mini-btn" style="flex:1;min-height:36px;display:inline-flex;align-items:center;justify-content:center" data-en="Background photo">Foto de fondo</label>
         <button id="wpClearBtn" type="button" class="mini-btn hide" style="min-height:36px;color:var(--red)" data-en="Remove">Quitar</button>
       </div>
       <div class="drw-foot">
@@ -2449,7 +2449,6 @@ $("sessionFootBtn").onclick=()=>{ closeDrawer(); $("rightPanelDlg").showModal();
     reader.readAsDataURL(file);
   }
   try{ applyWp(localStorage.getItem(KEY)||""); }catch{}
-  $("wpPickBtn").onclick=()=>$("wpInput")?.click();
   $("wpClearBtn").onclick=()=>{ try{ localStorage.removeItem(KEY); }catch{} applyWp(""); showToast(tr("Foto de fondo eliminada","Background photo removed")); };
   $("wpInput").addEventListener("change",e=>{
     const file=e.target.files?.[0]; if(!file) return;

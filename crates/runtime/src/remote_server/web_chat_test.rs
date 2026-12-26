@@ -191,8 +191,13 @@ fn web_client_wallpaper_stacking_and_picker_invariants() {
         ".wp-layer and .wp-scrim must sit at z-index:0 under .app (z-index:1)"
     );
     assert!(
-        html.contains("id=\"wpInput\" type=\"file\" accept=\"image/*\" class=\"sr-only\""),
-        "wpInput must use .sr-only instead of display:none (.hide) for mobile Safari picker reliability"
+        html.contains("id=\"wpInput\" type=\"file\" accept=\"image/*\" class=\"sr-only\"")
+            && html.contains("<label for=\"wpInput\" id=\"wpPickBtn\""),
+        "wpInput must use .sr-only paired with native <label for=\"wpInput\"> for mobile Safari picker reliability"
+    );
+    assert!(
+        !html.contains("max-width:780px;margin:0 auto;background:var(--bg);"),
+        ".app must span full viewport width without left/right invisible sidebars"
     );
     assert!(
         html.contains("c.toDataURL(\"image/jpeg\",0.84)"),
