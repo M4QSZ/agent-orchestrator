@@ -70,26 +70,37 @@ impl AgentCockpitApp {
                 if is_dark { rgb(0xa1a1aa) } else { rgb(0x52525b) },
             )
         };
-        let section = |title: &'static str| {
-            div().pt_2().text_size(ui_px(11.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(muted).child(title)
-        };
-        let row = |label: &'static str, value: String| {
-            h_flex()
-                .gap_2()
-                .child(div().w(ui_px(64.)).flex_none().text_xs().text_color(muted).child(label))
-                .child(div().flex_1().min_w_0().truncate().text_xs().child(value))
-        };
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+        let run_id = session.run_id.clone();
         let step_skip = session.activity.len().saturating_sub(60);
         let step_total = session.activity.len().saturating_sub(step_skip);
         let theme_bg = cx.theme().background;
         let theme_fg = cx.theme().foreground;
-        let peer_sessions: Vec<_> = self
-            .delegated
-            .iter()
-            .filter(|s| s.thread_id == session.thread_id)
-            .cloned()
-            .collect();
+        let primary = cx.theme().primary;
+        let mut peer_map: HashMap<String, orchestrator_runtime::coordination::ActiveSession> =
+            HashMap::new();
+        for s in self.delegated.iter().chain(self.subagent_cache.values()) {
+            if s.thread_id == session.thread_id {
+                peer_map
+                    .entry(s.run_id.clone())
+                    .and_modify(|cur| {
+                        if s.heartbeat_at >= cur.heartbeat_at {
+                            *cur = s.clone();
+                        }
+                    })
+                    .or_insert_with(|| s.clone());
+            }
+        }
+        let mut peer_sessions: Vec<_> = peer_map.into_values().collect();
+        peer_sessions.sort_by(|a, b| {
+            a.started_at
+                .cmp(&b.started_at)
+                .then_with(|| a.run_id.cmp(&b.run_id))
+        });
         let theme_pal = crate::theme::current_palette();
+        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(theme_pal.ok);
+        let err_col: gpui::Hsla = gpui::rgb_to_hsla(theme_pal.err);
+        let row_hover = theme_pal.row_hover;
         let ws_root_norm = session
             .working_dir
             .to_string_lossy()
@@ -291,6 +302,9 @@ impl AgentCockpitApp {
         };
         let mod_files = dedup_subagent_files(&session.modified_files, &ws_root_norm);
         let rev_files = dedup_subagent_files(&session.active_files, &ws_root_norm);
+        let mod_count = mod_files.len();
+        let rev_count = rev_files.len();
+        let first_mod_file = mod_files.first().cloned();
         let mod_card = (!mod_files.is_empty()).then(|| {
             render_file_card(
                 crate::i18n::t("Modified files", "Archivos modificados"),
@@ -325,6 +339,129 @@ impl AgentCockpitApp {
                 }))
         };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
+        let short_model = session
+            .model
+            .rsplit('/')
+            .next()
+            .unwrap_or(&session.model)
+            .to_string();
+        let meta_strip = format!(
+            "{} · {} in / {} out · {}",
+            session.engine,
+            fmt_tokens(session.input_tokens),
+            fmt_tokens(session.output_tokens),
+            short_file_label(&session.working_dir.to_string_lossy()),
+        );
+
+        let prompt_key = format!("prompt:{run_id}");
+        let thinking_key = format!("thinking:{run_id}");
+        let activity_key = format!("activity:{run_id}");
+        let files_key = format!("files:{run_id}");
+        let prompt_expanded = self.subagent_expanded_sections.contains(&prompt_key);
+        let thinking_expanded = self.subagent_expanded_sections.contains(&thinking_key);
+        let activity_expanded = if running {
+            !self.subagent_expanded_sections.contains(&activity_key)
+        } else {
+            self.subagent_expanded_sections.contains(&activity_key)
+        };
+        let files_expanded = self.subagent_expanded_sections.contains(&files_key);
+
+        let full_prompt = if !session.prompt_text.trim().is_empty() {
+            orchestrator_runtime::coordination::clean_subagent_prompt(&session.prompt_text)
+        } else {
+            orchestrator_runtime::coordination::clean_subagent_title(&session.title)
+        };
+        let prompt_is_long = full_prompt.chars().count() > 800 || full_prompt.lines().count() > 14;
+        let displayed_prompt = if prompt_is_long && !prompt_expanded {
+            let head: String = full_prompt.chars().take(780).collect();
+            format!("{}…", head.trim_end())
+        } else {
+            full_prompt.clone()
+        };
+
+        let thinking_text = session.thinking_text.trim().to_string();
+        let has_thinking = !thinking_text.is_empty();
+        let thinking_preview = has_thinking.then(|| {
+            let compact: String = thinking_text.split_whitespace().collect::<Vec<_>>().join(" ");
+            clip_chars(&compact, 72)
+        });
+
+        let response_text = if !session.response_text.trim().is_empty() {
+            session.response_text.trim().to_string()
+        } else {
+            session
+                .result_preview
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string()
+        };
+        let cached_md = self
+            .subagent_md_cache
+            .get(&session.run_id)
+            .map(|(_, state)| state.clone());
+        let open_table_link = Self::chat_link_opener(cx);
+
+        let bubble_bg_opaque: gpui::Hsla =
+            if theme_pal.preset == crate::theme::ThemePreset::CockpitGraphite {
+                crate::hex_hsla(0x1c1c22, 1.0)
+            } else {
+                cx.theme().secondary
+            };
+        let user_bubble_bg = theme_pal.glass_user_bubble(bubble_bg_opaque, false);
+        let user_bubble_border = theme_pal.glass_border();
+
+        let activity_summary_line = if running {
+            session.activity.last().map(|act| {
+                let (verb, summary) = Self::split_activity_step(act);
+                match summary {
+                    Some(rest) if !rest.is_empty() => format!("{verb} · {}", clip_chars(&rest, 42)),
+                    _ => clip_chars(&verb, 48),
+                }
+            })
+        } else {
+            None
+        };
+        let steps_count_label = if is_en {
+            if session.activity.len() == 1 {
+                "1 step".to_string()
+            } else {
+                format!("{} steps", session.activity.len())
+            }
+        } else if session.activity.len() == 1 {
+            "1 paso".to_string()
+        } else {
+            format!("{} pasos", session.activity.len())
+        };
+
+        let files_summary_label = match (mod_count, rev_count) {
+            (m, r) if m > 0 && r > 0 => {
+                if is_en {
+                    format!("{m} edited · {r} reviewed")
+                } else {
+                    format!("{m} editados · {r} revisados")
+                }
+            }
+            (m, 0) if m > 0 => {
+                if is_en {
+                    format!("{m} edited")
+                } else if m == 1 {
+                    "1 archivo editado".to_string()
+                } else {
+                    format!("{m} archivos editados")
+                }
+            }
+            (0, r) if r > 0 => {
+                if is_en {
+                    format!("{r} reviewed")
+                } else if r == 1 {
+                    "1 archivo revisado".to_string()
+                } else {
+                    format!("{r} archivos revisados")
+                }
+            }
+            _ => String::new(),
+        };
 
         v_flex()
             .size_full()
@@ -335,16 +472,17 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .py_2p5()
+                    .py_2()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .child(
                         h_flex()
+                            .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .gap_2()
                             .items_center()
-                            .min_w_0()
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -365,10 +503,40 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(format!("{} · {}", crate::i18n::t("Subagent", "Subagente"), session.model)),
+                                    .child(format!(
+                                        "{} · {}",
+                                        crate::i18n::t("Subagent", "Subagente"),
+                                        short_model
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1p5()
+                                    .py(ui_px(1.5))
+                                    .rounded_full()
+                                    .bg(status_bg)
+                                    .when(running, |r| {
+                                        r.child(crate::usage_ring::orbital_arc(
+                                            "sub-panel-arc",
+                                            10.,
+                                            gpui::rgb_to_hsla(status_fg),
+                                            is_dark,
+                                        ))
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(9.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(status_fg)
+                                            .child(format!("{} · {}s", session.status, secs)),
+                                    ),
                             ),
                     )
                     .child(
@@ -379,7 +547,7 @@ impl AgentCockpitApp {
                             .child(
                                 Clipboard::new("subagent-report-copy")
                                     .xsmall()
-                                    .tooltip(crate::i18n::t("Copy subagent report", "Copiar reporte del subagente"))
+                                    .tooltip(crate::i18n::t("Copy subagent chat", "Copiar chat del subagente"))
                                     .value(format_subagent_session_report(session)),
                             )
                             .child(panel_close())
@@ -445,9 +613,24 @@ impl AgentCockpitApp {
                         })),
                 )
             })
-            .child({
-                let clean_title = orchestrator_runtime::coordination::clean_subagent_title(&session.title);
-                let result_preview = session.result_preview.clone();
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_3()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui_px(10.5))
+                            .text_color(muted)
+                            .child(meta_strip),
+                    ),
+            )
+            .child(
                 div()
                     .id("subagent-panel-scroll")
                     .flex_1()
@@ -459,127 +642,534 @@ impl AgentCockpitApp {
                             .w_full()
                             .min_w_0()
                             .p_3()
-                            .gap_2p5()
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_start()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme_fg)
-                                            .whitespace_normal()
-                                            .child(clean_title),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap_1()
-                                            .px_2()
-                                            .py(ui_px(2.))
-                                            .rounded_full()
-                                            .bg(status_bg)
-                                            .when(running, |r| {
-                                                r.child(crate::usage_ring::orbital_arc(
-                                                    "sub-panel-arc",
-                                                    11.,
-                                                    gpui::rgb_to_hsla(status_fg),
-                                                    is_dark,
-                                                ))
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(10.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(status_fg)
-                                                    .child(format!("{} · {}s", session.status, secs)),
-                                            ),
-                                    ),
-                            )
+                            .gap_3()
+                            // 1. User / Coordinator prompt bubble (right-aligned, matching main chat)
+                            .when(!displayed_prompt.is_empty(), |feed| {
+                                let p_key = prompt_key.clone();
+                                let prompt_copy = full_prompt.clone();
+                                feed.child(
+                                    v_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_end()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(10.))
+                                                        .text_color(muted)
+                                                        .child(crate::i18n::t("Prompt sent", "Prompt enviado")),
+                                                )
+                                                .child(
+                                                    Clipboard::new("sub-prompt-copy")
+                                                        .xsmall()
+                                                        .tooltip(crate::i18n::t("Copy prompt", "Copiar prompt"))
+                                                        .value(prompt_copy),
+                                                ),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .max_w(gpui::relative(0.92))
+                                                .min_w_0()
+                                                .px_3()
+                                                .py_2()
+                                                .gap_1()
+                                                .rounded(crate::theme::radius::surface())
+                                                .when(!cfg!(target_os = "windows"), |d| {
+                                                    d.rounded_smoothing_ios()
+                                                })
+                                                .border_1()
+                                                .border_color(user_bubble_border)
+                                                .bg(user_bubble_bg)
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .text_xs()
+                                                        .text_color(theme_fg)
+                                                        .whitespace_normal()
+                                                        .child(displayed_prompt),
+                                                )
+                                                .when(prompt_is_long, |b| {
+                                                    b.child(
+                                                        div()
+                                                            .id("sub-prompt-toggle")
+                                                            .cursor_pointer()
+                                                            .text_size(ui_px(10.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(primary)
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                if !this.subagent_expanded_sections.remove(&p_key) {
+                                                                    this.subagent_expanded_sections.insert(p_key.clone());
+                                                                }
+                                                                cx.notify();
+                                                            }))
+                                                            .child(if prompt_expanded {
+                                                                crate::i18n::t("Show less", "Ver menos")
+                                                            } else {
+                                                                crate::i18n::t("Show full prompt", "Ver prompt completo")
+                                                            }),
+                                                    )
+                                                }),
+                                        ),
+                                )
+                            })
+                            // 2. Subagent assistant turn (left-aligned)
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .flex_shrink_0()
-                                    .gap_1()
-                                    .px_2p5()
-                                    .py_2()
-                                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .bg(crate::theme::current_palette().glass_card_bg())
-                                    .child(row(crate::i18n::t("Engine", "Motor"), format!("{} · {}", session.engine, session.model)))
-                                    .child(row(
-                                        "Tokens",
-                                        format!(
-                                            "{} in / {} out",
-                                            fmt_tokens(session.input_tokens),
-                                            fmt_tokens(session.output_tokens)
-                                        ),
-                                    ))
-                                    .child(row(crate::i18n::t("Folder", "Carpeta"), short_file_label(&session.working_dir.to_string_lossy()))),
-                            )
-                            .child(section(crate::i18n::t("Live activity", "Actividad en vivo")))
-                            .when(session.activity.is_empty(), |c| {
-                                c.child(div().text_xs().text_color(muted).child(crate::i18n::t(
-                                    "No activity recorded yet.",
-                                    "Sin actividad registrada todavía.",
-                                )))
-                            })
-                            .when(!session.activity.is_empty(), |c| {
-                                c.child(
-                                    v_flex()
-                                        .w_full()
-                                        .flex_shrink_0()
-                                        .p_1p5()
-                                        .gap(ui_px(2.))
-                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                        .border_1()
-                                        .border_color(pal.hairline)
-                                        .bg(crate::theme::current_palette().glass_card_bg())
-                                        .children(session.activity.iter().skip(step_skip).enumerate().map(|(idx, a)| {
-                                            let is_last = idx + 1 == step_total;
-                                            let (label, summary) = Self::split_activity_step(a);
-                                            Self::render_unified_step_row(
-                                                step_skip + idx + 1,
-                                                running && is_last,
-                                                is_error && is_last,
-                                                label,
-                                                summary,
-                                                is_dark,
-                                                cx.theme().foreground,
-                                                muted,
-                                                cx.theme().primary,
+                                    .min_w_0()
+                                    .gap_2()
+                                    // Assistant header
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(crate::usage_ring::provider_mark_for_model(
+                                                sub_kind,
+                                                &session.model,
+                                                brand_rgb,
+                                                13.,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(theme_fg)
+                                                    .child(short_model),
+                                            ),
+                                    )
+                                    // Collapsible Thinking block
+                                    .when(has_thinking, |col| {
+                                        let t_key = thinking_key.clone();
+                                        col.child(
+                                            v_flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .when(thinking_expanded, |c| {
+                                                    c.rounded(crate::theme::radius::surface())
+                                                        .when(!cfg!(target_os = "windows"), |d| {
+                                                            d.rounded_smoothing_ios()
+                                                        })
+                                                        .border_1()
+                                                        .border_color(pal.hairline)
+                                                        .bg(theme_pal.glass_card_bg())
+                                                })
+                                                .child(
+                                                    h_flex()
+                                                        .id("sub-thinking-toggle")
+                                                        .w_full()
+                                                        .px_2()
+                                                        .py(ui_px(4.5))
+                                                        .rounded(crate::theme::radius::control())
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_2()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            if !this.subagent_expanded_sections.remove(&t_key) {
+                                                                this.subagent_expanded_sections.insert(t_key.clone());
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(
+                                                                    div()
+                                                                        .flex_shrink_0()
+                                                                        .text_size(ui_px(11.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .text_color(muted)
+                                                                        .child(crate::i18n::t("Thinking", "Razonamiento")),
+                                                                )
+                                                                .when(!thinking_expanded, |r| {
+                                                                    r.when_some(thinking_preview, |r, prev| {
+                                                                        r.child(
+                                                                            div()
+                                                                                .flex_1()
+                                                                                .min_w_0()
+                                                                                .truncate()
+                                                                                .text_size(ui_px(10.5))
+                                                                                .text_color(gpui::Hsla {
+                                                                                    alpha: 0.72,
+                                                                                    ..muted
+                                                                                })
+                                                                                .child(format!("· {prev}")),
+                                                                        )
+                                                                    })
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Icon::new(if thinking_expanded {
+                                                                LucideIconName::ChevronUp
+                                                            } else {
+                                                                LucideIconName::ChevronDown
+                                                            })
+                                                            .size(ui_px(12.))
+                                                            .text_color(muted),
+                                                        ),
+                                                )
+                                                .when(thinking_expanded, |c| {
+                                                    c.child(
+                                                        div()
+                                                            .id("sub-thinking-scroll")
+                                                            .w_full()
+                                                            .max_h(ui_px(220.))
+                                                            .overflow_y_scroll()
+                                                            .border_t_1()
+                                                            .border_color(pal.hairline)
+                                                            .px_2p5()
+                                                            .py_2()
+                                                            .text_size(ui_px(11.))
+                                                            .text_color(muted)
+                                                            .whitespace_normal()
+                                                            .child(thinking_text),
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    // Collapsible Activity / Tool steps row (compact by default)
+                                    .when(!session.activity.is_empty(), |col| {
+                                        let a_key = activity_key.clone();
+                                        col.child(
+                                            v_flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .when(activity_expanded, |c| {
+                                                    c.rounded(crate::theme::radius::surface())
+                                                        .when(!cfg!(target_os = "windows"), |d| {
+                                                            d.rounded_smoothing_ios()
+                                                        })
+                                                        .border_1()
+                                                        .border_color(pal.hairline)
+                                                        .bg(theme_pal.glass_card_bg())
+                                                })
+                                                .child(
+                                                    h_flex()
+                                                        .id("sub-activity-toggle")
+                                                        .w_full()
+                                                        .px_2()
+                                                        .py(ui_px(4.5))
+                                                        .rounded(crate::theme::radius::control())
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_2()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            if !this.subagent_expanded_sections.remove(&a_key) {
+                                                                this.subagent_expanded_sections.insert(a_key.clone());
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(if running {
+                                                                    crate::usage_ring::orbital_arc(
+                                                                        "sub-act-arc",
+                                                                        11.5,
+                                                                        primary,
+                                                                        is_dark,
+                                                                    )
+                                                                } else if is_error {
+                                                                    Icon::new(LucideIconName::Close)
+                                                                        .size(ui_px(11.))
+                                                                        .text_color(err_col)
+                                                                        .into_any_element()
+                                                                } else {
+                                                                    Icon::new(LucideIconName::Check)
+                                                                        .size(ui_px(11.))
+                                                                        .text_color(gpui::Hsla {
+                                                                            alpha: 0.78,
+                                                                            ..ok_col
+                                                                        })
+                                                                        .into_any_element()
+                                                                })
+                                                                .child(
+                                                                    div()
+                                                                        .flex_shrink_0()
+                                                                        .text_size(ui_px(11.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .text_color(if running { theme_fg } else { muted })
+                                                                        .child(steps_count_label),
+                                                                )
+                                                                .when_some(activity_summary_line, |r, line| {
+                                                                    r.child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .truncate()
+                                                                            .text_size(ui_px(10.5))
+                                                                            .text_color(muted)
+                                                                            .child(format!("· {line}")),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Icon::new(if activity_expanded {
+                                                                LucideIconName::ChevronUp
+                                                            } else {
+                                                                LucideIconName::ChevronDown
+                                                            })
+                                                            .size(ui_px(12.))
+                                                            .text_color(muted),
+                                                        ),
+                                                )
+                                                .when(activity_expanded, |c| {
+                                                    c.child(
+                                                        v_flex()
+                                                            .w_full()
+                                                            .border_t_1()
+                                                            .border_color(pal.hairline)
+                                                            .p_1p5()
+                                                            .gap(ui_px(2.))
+                                                            .children(
+                                                                session
+                                                                    .activity
+                                                                    .iter()
+                                                                    .skip(step_skip)
+                                                                    .enumerate()
+                                                                    .map(|(idx, a)| {
+                                                                        let is_last = idx + 1 == step_total;
+                                                                        let (label, summary) =
+                                                                            Self::split_activity_step(a);
+                                                                        Self::render_unified_step_row(
+                                                                            step_skip + idx + 1,
+                                                                            running && is_last,
+                                                                            is_error && is_last,
+                                                                            label,
+                                                                            summary,
+                                                                            is_dark,
+                                                                            theme_fg,
+                                                                            muted,
+                                                                            primary,
+                                                                        )
+                                                                    }),
+                                                            ),
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    // Main Assistant Chat Response (live streaming + final Markdown)
+                                    .child(if is_error && !response_text.is_empty() {
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .px_2p5()
+                                            .py_2()
+                                            .rounded(crate::theme::radius::surface())
+                                            .border_1()
+                                            .border_color(rgba(0xef444444))
+                                            .bg(rgba(0xef444412))
+                                            .text_xs()
+                                            .text_color(theme_fg)
+                                            .whitespace_normal()
+                                            .child(response_text)
+                                            .into_any_element()
+                                    } else if let Some(md_state) = cached_md {
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .overflow_x_hidden()
+                                            .child(
+                                                Self::chat_markdown_view(&md_state, cx)
+                                                    .text_size(ui_px(13.))
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .overflow_x_hidden()
+                                                    .style(Self::markdown_view_style(is_dark))
+                                                    .markdown_block_parser(
+                                                        crate::markdown_table::parse_cockpit_table,
+                                                    )
+                                                    .markdown_block_renderer(
+                                                        "cockpit-table",
+                                                        move |node, _, cx| {
+                                                            crate::markdown_table::render_cockpit_table(
+                                                                node,
+                                                                cx,
+                                                                open_table_link.clone(),
+                                                            )
+                                                        },
+                                                    )
+                                                    .selectable(true)
+                                                    .stream_fade(running && response_text.len() < 12_000)
+                                                    .code_block_actions(|block, _, _| {
+                                                        let code = block.code();
+                                                        let p = crate::theme::current_palette();
+                                                        div()
+                                                            .rounded(crate::theme::radius::control())
+                                                            .bg(p.glass_surface(p.popover, 0.90))
+                                                            .border_1()
+                                                            .border_color(p.glass_border())
+                                                            .child(
+                                                                Clipboard::new(
+                                                                    remote_view::element_key(
+                                                                        "sub-md-code-copy",
+                                                                        &code,
+                                                                    ),
+                                                                )
+                                                                .xsmall()
+                                                                .tooltip(crate::i18n::t(
+                                                                    "Copy block",
+                                                                    "Copiar bloque",
+                                                                ))
+                                                                .value(code),
+                                                            )
+                                                    }),
                                             )
-                                        })),
-                                )
-                            })
-                            .when_some(result_preview, |c, preview| {
-                                c.child(section(crate::i18n::t("Result", "Resultado"))).child(
-                                    div()
-                                        .w_full()
-                                        .flex_shrink_0()
-                                        .px_2p5()
-                                        .py_2()
-                                        .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                        .border_1()
-                                        .border_color(pal.hairline)
-                                        .bg(crate::theme::current_palette().glass_card_bg())
-                                        .text_xs()
-                                        .text_color(gpui::Hsla { alpha: 0.88, ..theme_fg })
-                                        .whitespace_normal()
-                                        .child(preview),
-                                )
-                            })
-                            .when_some(mod_card, |c, card| c.child(card))
-                            .when_some(rev_card, |c, card| c.child(card)),
-                    )
-            })
+                                            .into_any_element()
+                                    } else if !response_text.is_empty() {
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .text_size(ui_px(13.))
+                                            .text_color(theme_fg)
+                                            .whitespace_normal()
+                                            .child(response_text)
+                                            .into_any_element()
+                                    } else if running {
+                                        h_flex()
+                                            .w_full()
+                                            .py_1()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(crate::usage_ring::orbital_arc(
+                                                "sub-chat-wait-arc",
+                                                12.,
+                                                muted,
+                                                is_dark,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(crate::i18n::t(
+                                                        "Working on response…",
+                                                        "Trabajando en la respuesta…",
+                                                    )),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .w_full()
+                                            .py_1()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(crate::i18n::t(
+                                                "No text response recorded.",
+                                                "Sin respuesta textual registrada.",
+                                            ))
+                                            .into_any_element()
+                                    })
+                                    // Compact collapsible Files footer
+                                    .when(mod_count > 0 || rev_count > 0, |col| {
+                                        let f_key = files_key.clone();
+                                        let review_target = first_mod_file.clone();
+                                        col.child(
+                                            v_flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .gap_2()
+                                                .pt_1()
+                                                .child(
+                                                    h_flex()
+                                                        .id("sub-files-toggle")
+                                                        .w_full()
+                                                        .px_2()
+                                                        .py(ui_px(4.5))
+                                                        .rounded(crate::theme::radius::control())
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_2()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            if !this.subagent_expanded_sections.remove(&f_key) {
+                                                                this.subagent_expanded_sections.insert(f_key.clone());
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .child(
+                                                                    Icon::new(LucideIconName::FileText)
+                                                                        .size(ui_px(11.5))
+                                                                        .text_color(if mod_count > 0 {
+                                                                            ok_col
+                                                                        } else {
+                                                                            muted
+                                                                        }),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .min_w_0()
+                                                                        .truncate()
+                                                                        .text_size(ui_px(11.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .text_color(muted)
+                                                                        .child(files_summary_label),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_shrink_0()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .when(mod_count > 0, |r| {
+                                                                    r.child(
+                                                                        Button::new("sub-files-review-btn")
+                                                                            .xsmall()
+                                                                            .ghost()
+                                                                            .icon(LucideIconName::PanelRightOpen)
+                                                                            .label(crate::i18n::t("Review", "Revisar"))
+                                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                                cx.stop_propagation();
+                                                                                this.open_file_in_changes_panel(
+                                                                                    review_target.clone(),
+                                                                                    cx,
+                                                                                );
+                                                                            })),
+                                                                    )
+                                                                })
+                                                                .child(
+                                                                    Icon::new(if files_expanded {
+                                                                        LucideIconName::ChevronUp
+                                                                    } else {
+                                                                        LucideIconName::ChevronDown
+                                                                    })
+                                                                    .size(ui_px(12.))
+                                                                    .text_color(muted),
+                                                                ),
+                                                        ),
+                                                )
+                                                .when(files_expanded, |c| {
+                                                    c.when_some(mod_card, |c, card| c.child(card))
+                                                        .when_some(rev_card, |c, card| c.child(card))
+                                                }),
+                                        )
+                                    }),
+                            ),
+                    ),
+            )
     }
 
     pub(in crate::app) fn has_other_right_panel_open(&self) -> bool {
@@ -719,6 +1309,9 @@ mod tests {
             input_tokens: 0,
             output_tokens: 0,
             result_preview: None,
+            prompt_text: String::new(),
+            thinking_text: String::new(),
+            response_text: String::new(),
             started_at: 100,
             heartbeat_at: 105,
         }

@@ -127,18 +127,33 @@ pub(in crate::app) fn spawn_app_background_tasks(
             loop {
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
-                let (unfocused_idle_now, has_running_now) = weak_self
+                let (unfocused_idle_now, has_running_now, live_subagent_view) = weak_self
                     .read_with(cx, |this, _| {
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
-                        (!this.window_active && !running, running)
+                        let viewing_running_sub = this.right_panel_open
+                            && this.subagent_view.as_deref().is_some_and(|rid| {
+                                this.delegated
+                                    .iter()
+                                    .chain(this.subagent_cache.values())
+                                    .any(|s| {
+                                        s.run_id == rid
+                                            && !matches!(
+                                                s.status.as_str(),
+                                                "Listo" | "Interrumpido" | "Error"
+                                            )
+                                    })
+                            });
+                        (!this.window_active && !running, running, viewing_running_sub)
                     })
-                    .unwrap_or((false, false));
+                    .unwrap_or((false, false, false));
                 let delay = if agy_active {
                     std::time::Duration::from_millis(1200)
                 } else if hidden_now && !has_running_now {
                     std::time::Duration::from_secs(20)
                 } else if unfocused_idle_now {
                     std::time::Duration::from_secs(15)
+                } else if live_subagent_view {
+                    std::time::Duration::from_millis(600)
                 } else if fast_tick {
                     std::time::Duration::from_millis(2500)
                 } else {
@@ -283,8 +298,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if poll_child_procs {
                     last_child_proc_poll = std::time::Instant::now();
                 }
-                let delegated_interval = if has_running_threads {
-                    std::time::Duration::from_secs(3)
+                let delegated_interval = if live_subagent_view {
+                    std::time::Duration::from_millis(550)
+                } else if has_running_threads {
+                    std::time::Duration::from_secs(2)
                 } else {
                     std::time::Duration::from_secs(12)
                 };
@@ -504,6 +521,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                         a.run_id != b.run_id
                                             || a.status != b.status
                                             || a.activity.len() != b.activity.len()
+                                            || a.response_text.len() != b.response_text.len()
+                                            || a.thinking_text.len() != b.thinking_text.len()
+                                            || a.result_preview.as_deref() != b.result_preview.as_deref()
                                             || (subagent_panel_visible && a.heartbeat_at != b.heartbeat_at)
                                     });
                             if changed {
@@ -531,6 +551,24 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                     }
                                     this.subagent_cache
                                         .insert(session.run_id.clone(), session.clone());
+                                    let md_body = if !session.response_text.trim().is_empty() {
+                                        session.response_text.as_str()
+                                    } else {
+                                        session.result_preview.as_deref().unwrap_or("")
+                                    };
+                                    if !md_body.trim().is_empty() {
+                                        let needs_update = this
+                                            .subagent_md_cache
+                                            .get(&session.run_id)
+                                            .is_none_or(|(prev, _)| prev != md_body);
+                                        if needs_update {
+                                            let owned = md_body.to_string();
+                                            let md_entity =
+                                                cx.new(|cx| TextViewState::markdown(&owned, cx));
+                                            this.subagent_md_cache
+                                                .insert(session.run_id.clone(), (owned, md_entity));
+                                        }
+                                    }
                                     if !was_known
                                         && is_active_sub
                                         && !bg_throttled
@@ -561,6 +599,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                             || saved_ids.contains(k.as_str())
                                     });
                                     this.subagent_cache.shrink_to(64);
+                                    this.subagent_md_cache
+                                        .retain(|k, _| this.subagent_cache.contains_key(k));
+                                    this.subagent_md_cache.shrink_to(64);
                                 }
                             }
                             changed

@@ -20,9 +20,9 @@ pub use leases::{
 };
 pub use messaging::{mark_steer_seen, read_peer_messages, send_peer_message, take_steer_receipt};
 pub use sessions::{
-    active_sessions, begin, begin_with_pid, clean_subagent_title, conflict, context,
-    context_for_workspace, finish, finish_with_preview, heartbeat, observe, prune_stale_sessions,
-    recent_delegated_sessions, record_file_touch, session, sessions,
+    active_sessions, begin, begin_with_pid, clean_subagent_prompt, clean_subagent_title, conflict,
+    context, context_for_workspace, finish, finish_with_preview, heartbeat, observe,
+    prune_stale_sessions, recent_delegated_sessions, record_file_touch, session, sessions,
 };
 
 /// Registro persistido de una ejecución activa o reciente de un agente/subagente.
@@ -47,6 +47,12 @@ pub struct ActiveSession {
     pub output_tokens: u64,
     #[serde(default)]
     pub result_preview: Option<String>,
+    #[serde(default)]
+    pub prompt_text: String,
+    #[serde(default)]
+    pub thinking_text: String,
+    #[serde(default)]
+    pub response_text: String,
 }
 
 /// Bloqueo temporal exclusivo adquirido por `fs_patch` sobre un archivo normalizado.
