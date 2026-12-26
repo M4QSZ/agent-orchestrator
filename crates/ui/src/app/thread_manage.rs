@@ -1,6 +1,7 @@
 //! Gestión de hilos (renombrar, fijar, borrar, detener), autocompletado e importación.
 
 use super::*;
+use crate::app::state::PredictionIndexKey;
 
 use orchestrator_runtime::workspace_state::TodoItem;
 
@@ -1267,6 +1268,51 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    fn get_or_build_prediction_index(
+        &self,
+        key: PredictionIndexKey,
+        last_ai_markdown: &str,
+        modified_files: &[String],
+        analyzed_files: &[String],
+        has_error_turn: bool,
+        next_plan_step: Option<&str>,
+    ) -> std::sync::Arc<orchestrator_runtime::predictive::TurnPredictionIndex> {
+        if let Ok(guard) = self.prediction_index_cache.lock()
+            && let Some((cached_key, cached_idx)) = guard.as_ref()
+            && cached_key == &key
+        {
+            return cached_idx.clone();
+        }
+        let terminal_tail = self
+            .embedded_terminal
+            .as_ref()
+            .map(|t| t.filtered_tail_for_chat(30))
+            .unwrap_or_default();
+        let diff_files: Vec<String> = self
+            .diff_files
+            .iter()
+            .take(16)
+            .map(|d| d.path.clone())
+            .collect();
+        let input = orchestrator_runtime::predictive::TurnPredictionInput {
+            last_ai_markdown: last_ai_markdown.to_string(),
+            modified_files: modified_files.to_vec(),
+            diff_files,
+            analyzed_files: analyzed_files.to_vec(),
+            terminal_tail,
+            has_error_turn,
+            prefer_spanish_ui: self.ui_language != crate::i18n::UiLanguage::En,
+            next_plan_step: next_plan_step.map(str::to_string),
+        };
+        let built = std::sync::Arc::new(
+            orchestrator_runtime::predictive::TurnPredictionIndex::build(&input),
+        );
+        if let Ok(mut guard) = self.prediction_index_cache.lock() {
+            *guard = Some((key, built.clone()));
+        }
+        built
+    }
+
     /// Calcula una sugerencia inline ultra-rápida (`<0.5ms`, `$0`) para completar con `Tab`
     /// devolviendo `(sufijo, vino_de_curado)` para evitar lock-in de Stage (f) sobre tiers superiores.
     #[cfg(test)]
@@ -1448,6 +1494,38 @@ impl AgentCockpitApp {
         let next_plan_step = last_ai
             .and_then(|t| t.task_plan.as_ref())
             .and_then(first_unfinished_plan_step);
+        let term_rev = self
+            .embedded_terminal
+            .as_ref()
+            .map_or(0, |t| t.revision());
+        let pred_key = PredictionIndexKey {
+            thread_id: active_th.map(|t| t.id),
+            turn_count: active_th.map_or(0, |t| t.turns.len()),
+            last_ai_status: last_ai.map(|t| match t.status {
+                AgentStatus::Idle => 0,
+                AgentStatus::Thinking => 1,
+                AgentStatus::Waiting => 2,
+                AgentStatus::Completed => 3,
+                AgentStatus::Error => 4,
+            }),
+            last_ai_len: last_ai_text.len(),
+            modified_files_len: recent_mod_files.len(),
+            analyzed_files_len: recent_analyzed_files.len(),
+            has_error,
+            diff_seq: self.diff_seq,
+            terminal_rev: term_rev,
+            prefer_spanish_ui: self.ui_language != crate::i18n::UiLanguage::En,
+            next_plan_step: next_plan_step.clone(),
+            working_dir: self.working_dir.clone(),
+        };
+        let turn_index = self.get_or_build_prediction_index(
+            pred_key,
+            last_ai_text,
+            &recent_mod_files,
+            &recent_analyzed_files,
+            has_error,
+            next_plan_step.as_deref(),
+        );
         let is_non_dev_chat = self.simple_mode
             || active_th.is_some_and(|t| t.is_assistant_bot)
             || is_general_chat_dir(&self.working_dir);
@@ -1485,6 +1563,7 @@ impl AgentCockpitApp {
             thread_user_phrases: &thread_user_phrases,
             workspace_files: &workspace_files,
             contextual: &ctx,
+            turn_index: Some(turn_index.as_ref()),
         };
         let (cand, from_curated) = predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat);
         match cand {
@@ -2157,6 +2236,7 @@ struct GhostPredictionInput<'a> {
     thread_user_phrases: &'a [String],
     workspace_files: &'a [String],
     contextual: &'a ContextualAutocompleteInput<'a>,
+    turn_index: Option<&'a orchestrator_runtime::predictive::TurnPredictionIndex>,
 }
 
 fn is_file_action_cue_word(folded_word: &str) -> bool {
@@ -2292,6 +2372,18 @@ fn predict_ghost_suggestion_with_tier(
         if let Some((_, suffix)) = best_prefix {
             return (Some(suffix), false);
         }
+        // (1b) Plantillas con slots (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`) instanciadas desde TurnPredictionIndex.
+        if let Some(tidx) = input.turn_index
+            && let Some((_, suffix)) = orchestrator_runtime::predictive::match_template_for_draft(
+                &input.usage.templates,
+                trimmed,
+                tidx,
+                input.active_project_dir,
+                input.now_secs,
+            )
+        {
+            return (Some(suffix), false);
+        }
     }
 
     // (2a) Inyección contextual de archivo modificado/analizado tras preposición + espacio (`"en "`, `"in "`, `"revisa "`).
@@ -2347,9 +2439,19 @@ fn predict_ghost_suggestion_with_tier(
                         }
                     }
                 }
-                if !input.contextual.last_ai_markdown.is_empty() && last_word_chars >= 3 {
-                    for sym in extract_backtick_tokens(input.contextual.last_ai_markdown) {
-                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(&sym, last_word)
+                if last_word_chars >= 3 {
+                    let syms_cow: std::borrow::Cow<'_, [String]> =
+                        if let Some(tidx) = input.turn_index {
+                            std::borrow::Cow::Borrowed(&tidx.backtick_symbols)
+                        } else if !input.contextual.last_ai_markdown.is_empty() {
+                            std::borrow::Cow::Owned(extract_backtick_tokens(
+                                input.contextual.last_ai_markdown,
+                            ))
+                        } else {
+                            std::borrow::Cow::Borrowed(&[])
+                        };
+                    for sym in syms_cow.iter() {
+                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(sym, last_word)
                         {
                             let score = 270 - (sym.len().min(60) as i32);
                             if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
@@ -2446,12 +2548,22 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (7) Completado de palabra contextual (términos de la última respuesta IA + vocabulario ES/EN).
+    // (7) Completado de palabra contextual (TurnPredictionIndex zero-scan -> fallback markdown + vocab ES/EN).
     if !is_slash && !ends_with_space && last_word_chars >= 3 {
+        if let Some(tidx) = input.turn_index {
+            let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
+            if let Some(word_sfx) = tidx.complete_domain_word(&folded_last, last_word_chars) {
+                return (Some(word_sfx), false);
+            }
+        }
         if let Some(word_sfx) =
             orchestrator_runtime::autocomplete_usage::complete_word_in_context(
                 input.current_line,
-                input.contextual.last_ai_markdown,
+                if input.turn_index.is_some() {
+                    ""
+                } else {
+                    input.contextual.last_ai_markdown
+                },
                 input.contextual.prefer_spanish,
                 is_non_dev_chat,
             )
@@ -3092,6 +3204,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_a,
+            turn_index: None,
         });
         assert_eq!(got_a.as_deref(), Some(" errores y corre los tests"));
 
@@ -3109,6 +3222,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_b,
+            turn_index: None,
         });
         assert_eq!(got_b.as_deref(), Some("tocomplete.rs"));
 
@@ -3126,6 +3240,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_c,
+            turn_index: None,
         });
         assert_eq!(got_c.as_deref(), Some(" y corre los tests"));
 
@@ -3143,6 +3258,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_d,
+            turn_index: None,
         });
         assert_eq!(got_d.as_deref(), Some("el proyecto en release"));
 
@@ -3168,6 +3284,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_err,
+            turn_index: None,
         });
         assert_eq!(got_err.as_deref(), Some("egla los errores y verifica"));
 
@@ -3192,6 +3309,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_plan,
+            turn_index: None,
         });
         assert_eq!(got_plan.as_deref(), Some("lica los cambios"));
 
@@ -3223,6 +3341,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_q,
+            turn_index: None,
         });
         assert!(
             got_q.as_deref().is_some_and(|s| !s.contains("inertia")),
@@ -3252,6 +3371,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_file,
+            turn_index: None,
         });
         assert_eq!(got_file.as_deref(), Some("ota.rs"));
 
@@ -3277,6 +3397,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &ws_files,
             contextual: &ctx_mid,
+            turn_index: None,
         });
         assert_eq!(got_mid.as_deref(), Some("revises y arregles esto"));
     }
@@ -3343,6 +3464,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &[],
             contextual: &ctx_es_space,
+            turn_index: None,
         })
         .expect("cold-start ES after 1 word + space should suggest curated continuation");
         assert!(!got_es.starts_with(' '), "must not introduce double space: {got_es:?}");
@@ -3369,6 +3491,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &[],
             contextual: &ctx_en_part,
+            turn_index: None,
         })
         .expect("cold-start EN 2-char partial word should suggest curated continuation");
         assert!(got_en.starts_with("x "), "got: {got_en}");
@@ -3385,6 +3508,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &[],
             contextual: &ctx_es_space,
+            turn_index: None,
         })
         .expect("usage should override curated fallback");
         assert_eq!(got_override, "el parser custom de cockpit");
@@ -3459,6 +3583,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &[],
             contextual: &ctx_en_in_es,
+            turn_index: None,
         })
         .expect("English polite prefix must yield an English completion");
         assert!(
@@ -3488,6 +3613,7 @@ mod contextual_autocomplete_tests {
             thread_user_phrases: &[],
             workspace_files: &[],
             contextual: &ctx_es_in_en,
+            turn_index: None,
         })
         .expect("Spanish polite prefix must yield a Spanish completion");
         assert!(

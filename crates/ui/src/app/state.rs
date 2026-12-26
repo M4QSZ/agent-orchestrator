@@ -69,6 +69,22 @@ impl RightPanelMode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct PredictionIndexKey {
+    pub(in crate::app) thread_id: Option<ThreadId>,
+    pub(in crate::app) turn_count: usize,
+    pub(in crate::app) last_ai_status: Option<u8>,
+    pub(in crate::app) last_ai_len: usize,
+    pub(in crate::app) modified_files_len: usize,
+    pub(in crate::app) analyzed_files_len: usize,
+    pub(in crate::app) has_error: bool,
+    pub(in crate::app) diff_seq: u64,
+    pub(in crate::app) terminal_rev: u64,
+    pub(in crate::app) prefer_spanish_ui: bool,
+    pub(in crate::app) next_plan_step: Option<String>,
+    pub(in crate::app) working_dir: PathBuf,
+}
+
 pub struct AgentCockpitApp {
     pub(in crate::app) orchestrator: OrchestratorHandle,
     pub(in crate::app) threads: Vec<ChatThread>,
@@ -339,6 +355,12 @@ pub struct AgentCockpitApp {
     pub(in crate::app) last_ghost_text: String,
     pub(in crate::app) inline_ghost_from_curated: bool,
     pub(in crate::app) dismissed_ghost_prefix: Option<String>,
+    pub(in crate::app) prediction_index_cache: std::sync::Mutex<
+        Option<(
+            PredictionIndexKey,
+            std::sync::Arc<orchestrator_runtime::predictive::TurnPredictionIndex>,
+        )>,
+    >,
     pub(in crate::app) prompt_input: Entity<TextareaState>,
     pub(in crate::app) chat_list_state: gpui::ListState,
     pub(in crate::app) chat_list_key: Option<(ThreadId, usize)>,

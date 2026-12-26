@@ -97,3 +97,4 @@ pub mod project_config;
 pub mod whatsapp;
 pub mod autocomplete_usage;
 pub mod local_history;
+pub mod predictive;
