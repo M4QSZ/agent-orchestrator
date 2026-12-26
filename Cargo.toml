@@ -9,7 +9,7 @@ default-members = ["crates/ui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.206"
+version = "0.2.207"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
