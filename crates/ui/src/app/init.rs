@@ -1236,6 +1236,7 @@ impl AgentCockpitApp {
             inline_ghost_from_curated: false,
             dismissed_ghost_prefix: None,
             last_ghost_text: String::new(),
+            prediction_index_cache: std::sync::Mutex::new(None),
             prompt_input,
             chat_list_state: {
                 let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(280.));

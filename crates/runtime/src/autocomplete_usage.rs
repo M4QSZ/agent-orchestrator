@@ -17,9 +17,11 @@ use crate::workspace_state::atomic_write_bytes;
 const MAX_SLASH_ENTRIES: usize = 160;
 const MAX_FILE_ENTRIES: usize = 300;
 const MAX_PHRASE_ENTRIES: usize = 240;
-const MAX_BIGRAM_KEYS: usize = 512;
-const MAX_TRIGRAM_KEYS: usize = 512;
+const MAX_BIGRAM_KEYS: usize = 768;
+const MAX_TRIGRAM_KEYS: usize = 768;
 const MAX_NEXT_WORDS_PER_KEY: usize = 6;
+const MAX_ENTROPY_CHAIN_BITS: f32 = 1.85;
+const MIN_TOP1_PROB_CHAIN: f32 = 0.45;
 const MIN_PHRASE_CHARS: usize = 8;
 const MAX_PHRASE_CHARS: usize = 160;
 
@@ -59,6 +61,9 @@ pub struct AutocompleteUsage {
     pub next_word_bigrams: HashMap<String, Vec<NextWordEntry>>,
     #[serde(default)]
     pub next_word_trigrams: HashMap<String, Vec<NextWordEntry>>,
+    /// Plantillas parametrizadas con slots (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`) minadas de prompts repetidos.
+    #[serde(default)]
+    pub templates: HashMap<String, PhraseEntry>,
     /// Display spelling (preserving Spanish accents / capitalization) for folded bigram keys.
     #[serde(default)]
     pub bigram_display: HashMap<String, String>,
@@ -434,6 +439,11 @@ impl AutocompleteUsage {
                 && !contains_secret_or_pii(&entry.text)
                 && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
         });
+        self.templates.retain(|_, entry| {
+            !is_synthetic_internal_prompt(&entry.text)
+                && !contains_secret_or_pii(&entry.text)
+                && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
+        });
         for list in self.next_word_bigrams.values_mut() {
             list.retain(|e| {
                 !is_synthetic_ngram_fragment(&e.word)
@@ -555,7 +565,7 @@ impl AutocompleteUsage {
                 project_dir: project_dir.to_string(),
                 dismiss_count: 0,
             });
-            entry.text = clean;
+            entry.text = clean.clone();
             entry.count = entry.count.saturating_add(1);
             entry.last_used_secs = now_secs;
             entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
@@ -563,6 +573,28 @@ impl AutocompleteUsage {
                 entry.project_dir = project_dir.to_string();
             }
             prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+            if let Some(pattern) = crate::predictive::extract_template_pattern(&clean) {
+                let tkey = fold_spanish(&pattern);
+                let tent = self.templates.entry(tkey).or_insert(PhraseEntry {
+                    text: pattern.clone(),
+                    count: 0,
+                    last_used_secs: now_secs,
+                    project_dir: project_dir.to_string(),
+                    dismiss_count: 0,
+                });
+                tent.text = pattern;
+                tent.count = tent.count.saturating_add(1);
+                tent.last_used_secs = now_secs;
+                tent.dismiss_count = tent.dismiss_count.saturating_sub(1);
+                if !project_dir.is_empty() {
+                    tent.project_dir = project_dir.to_string();
+                }
+                prune_phrase_map(
+                    &mut self.templates,
+                    crate::predictive::MAX_TEMPLATE_ENTRIES,
+                    now_secs,
+                );
+            }
         }
         // Learn n-grams even from multi-line or >160-char prompts (capped at 600 chars, split on sentences).
         let body = raw_prompt.split("\n\n[Adjuntos:").next().unwrap_or(raw_prompt);
@@ -593,6 +625,12 @@ impl AutocompleteUsage {
         let key = fold_spanish(full.trim());
         if let Some(entry) = self.phrases.get_mut(&key) {
             entry.dismiss_count = entry.dismiss_count.saturating_add(1).min(12);
+        }
+        if let Some(pattern) = crate::predictive::extract_template_pattern(full.trim()) {
+            let tkey = fold_spanish(&pattern);
+            if let Some(entry) = self.templates.get_mut(&tkey) {
+                entry.dismiss_count = entry.dismiss_count.saturating_add(1).min(12);
+            }
         }
         if self.session_rejected.len() >= 128 {
             self.session_rejected.clear();
@@ -870,12 +908,12 @@ impl AutocompleteUsage {
             };
             let mut chain: Vec<String> = Vec::with_capacity(4);
             for step in 0..4 {
-                let Some((word, from_trigram, strong_bigram)) =
+                let Some((word, _from_trigram, strong)) =
                     self.pick_best_next_word(prev2.as_deref(), &prev1, None, now_secs)
                 else {
                     break;
                 };
-                if step > 0 && !from_trigram && !strong_bigram {
+                if step > 0 && !strong {
                     break;
                 }
                 let folded_w = fold_spanish(&word);
@@ -936,12 +974,12 @@ impl AutocompleteUsage {
                 let mut cur_prev1 = matched_key.to_string();
                 let mut rest: Vec<String> = Vec::with_capacity(3);
                 for step in 0..3 {
-                    let Some((word, from_trigram, strong_bigram)) =
+                    let Some((word, _from_trigram, strong)) =
                         self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
                     else {
                         break;
                     };
-                    if step > 0 && !from_trigram && !strong_bigram {
+                    if step > 0 && !strong {
                         break;
                     }
                     let folded_w = fold_spanish(&word);
@@ -981,12 +1019,12 @@ impl AutocompleteUsage {
             let mut cur_prev1 = first_folded;
             let mut rest: Vec<String> = Vec::with_capacity(3);
             for _ in 0..3 {
-                let Some((word, from_trigram, strong_bigram)) =
+                let Some((word, _from_trigram, strong)) =
                     self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
                 else {
                     break;
                 };
-                if !from_trigram && !strong_bigram {
+                if !strong {
                     break;
                 }
                 let folded_w = fold_spanish(&word);
@@ -1019,7 +1057,10 @@ impl AutocompleteUsage {
                 && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
                 && (best.count >= 2 || partial_prefix.is_some())
             {
-                let strong = best.count >= 2;
+                let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
+                let strong = best.count >= 2
+                    && entropy <= MAX_ENTROPY_CHAIN_BITS
+                    && top1_p >= MIN_TOP1_PROB_CHAIN;
                 return Some((best.word.clone(), true, strong));
             }
         }
@@ -1028,8 +1069,10 @@ impl AutocompleteUsage {
             && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
             && best.count >= 2
         {
-            let total: u32 = entries.iter().map(|e| e.count).sum();
-            let strong = best.count >= 2 && best.count.saturating_mul(2) >= total;
+            let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
+            let strong = best.count >= 2
+                && entropy <= MAX_ENTROPY_CHAIN_BITS
+                && top1_p >= MIN_TOP1_PROB_CHAIN;
             return Some((best.word.clone(), false, strong));
         }
         None
@@ -1702,6 +1745,31 @@ enum WordMatch {
     Exact,
     Prefix,
     Typo,
+}
+
+fn distribution_entropy_and_top1_prob(entries: &[NextWordEntry], best_count: u32) -> (f32, f32) {
+    let total: u32 = entries.iter().map(|e| e.count).sum();
+    if total == 0 {
+        return (f32::MAX, 0.0);
+    }
+    let total_f = total as f32;
+    let mut entropy = 0.0f32;
+    for e in entries {
+        if e.count > 0 {
+            let p = (e.count as f32) / total_f;
+            entropy -= p * p.log2();
+        }
+    }
+    let top1_p = (best_count as f32) / total_f;
+    (entropy, top1_p)
+}
+
+pub(crate) fn clean_word_token_pub(raw: &str) -> &str {
+    clean_word_token(raw)
+}
+
+pub(crate) fn is_stopword_pub(w: &str) -> bool {
+    is_stopword(w)
 }
 
 fn clean_word_token(raw: &str) -> &str {
