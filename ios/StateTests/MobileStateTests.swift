@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Cockpit
 
@@ -219,6 +220,23 @@ final class MobileStateTests: XCTestCase {
 
         let rc = ReplyChoices.cached("Que quieres hacer?\n1. Probar\n2. Subir")
         XCTAssertEqual(rc?.labels.count, 2)
+    }
+
+    func testLiveVoicePrefersHeadphoneOutput() {
+        XCTAssertTrue(LiveVoiceManager.prefersBluetoothOutput(for: [.bluetoothA2DP]))
+        XCTAssertTrue(LiveVoiceManager.prefersBluetoothOutput(for: [.bluetoothHFP]))
+        XCTAssertTrue(LiveVoiceManager.prefersBluetoothOutput(for: [.bluetoothLE]))
+        XCTAssertFalse(LiveVoiceManager.prefersBluetoothOutput(for: [.headphones]))
+        XCTAssertFalse(LiveVoiceManager.prefersBluetoothOutput(for: [.builtInSpeaker]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.headphones]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.bluetoothA2DP]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.bluetoothHFP]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.bluetoothLE]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.usbAudio]))
+        XCTAssertTrue(LiveVoiceManager.prefersHeadphoneOutput(for: [.builtInSpeaker, .headphones]))
+        XCTAssertFalse(LiveVoiceManager.prefersHeadphoneOutput(for: [.builtInSpeaker]))
+        XCTAssertFalse(LiveVoiceManager.prefersHeadphoneOutput(for: [.builtInReceiver]))
+        XCTAssertFalse(LiveVoiceManager.prefersHeadphoneOutput(for: []))
     }
 
     private func requireTestHost() throws {
