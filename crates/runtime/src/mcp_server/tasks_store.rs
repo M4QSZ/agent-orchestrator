@@ -103,6 +103,7 @@ fn bg_job_detail_json(job: &BackgroundDelegateJob) -> Value {
     json!({
         "ok": true,
         "task_id": job.task_id,
+        "run_id": job.run_id,
         "status": job.status,
         "engine": job.engine,
         "model": job.model,
@@ -319,6 +320,68 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
         .map(|arr| arr.iter().filter_map(value_as_task_id).collect())
         .unwrap_or_default();
     let wait_secs = args.get("wait_secs").and_then(Value::as_u64).unwrap_or(0);
+
+    if matches!(action.as_str(), "delegate_steer" | "steer_delegate" | "steer") {
+        if depth > 0 {
+            return err_text("Only the coordinator (depth 0) can steer delegated subagents.".into());
+        }
+        let target_id = req_id.map(str::trim).filter(|s| !s.is_empty());
+        let Some(target_id) = target_id else {
+            return err_text("Missing `id` (background delegate `bg-...` or subagent `run_id`).".into());
+        };
+        let msg = args
+            .get("message")
+            .or_else(|| args.get("body"))
+            .or_else(|| args.get("steer"))
+            .or_else(|| args.get("text"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(msg) = msg else {
+            return err_text("Missing `message` for `delegate_steer`.".into());
+        };
+        let (resolved_run_id, task_id_opt) = if let Some(job) = load_bg_delegate_job(target_id) {
+            if job.status != "running" {
+                return err_text(format!(
+                    "Background delegate `{target_id}` is already `{}` and can no longer be steered.",
+                    job.status
+                ));
+            }
+            match job.run_id {
+                Some(rid) if !rid.trim().is_empty() => (rid, Some(job.task_id)),
+                _ => {
+                    return err_text(format!(
+                        "Background delegate `{target_id}` has no recorded `run_id` for live steering."
+                    ));
+                }
+            }
+        } else if let Some(sess) = crate::coordination::session(target_id) {
+            if matches!(sess.status.as_str(), "Listo" | "Interrumpido" | "Error") {
+                return err_text(format!(
+                    "Subagent `{target_id}` is already `{}` and can no longer be steered.",
+                    sess.status
+                ));
+            }
+            (sess.run_id, None)
+        } else {
+            return err_text(format!("Running subagent `{target_id}` not found."));
+        };
+        return match crate::coordination::send_subagent_steer(&resolved_run_id, "coordinator", msg) {
+            Ok(steer) => ok_text(
+                json!({
+                    "ok": true,
+                    "action": "delegate_steer",
+                    "task_id": task_id_opt,
+                    "run_id": resolved_run_id,
+                    "steer_id": steer.id,
+                    "delivered_to_inbox": true,
+                    "hint": "Injected into the subagent's next MCP tool response.",
+                })
+                .to_string(),
+            ),
+            Err(e) => err_text(e),
+        };
+    }
 
     if matches!(
         action.as_str(),

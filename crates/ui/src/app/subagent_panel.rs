@@ -463,6 +463,23 @@ impl AgentCockpitApp {
             _ => String::new(),
         };
 
+        let token_badge_label = if session.input_tokens > 0 || session.output_tokens > 0 {
+            Some(format!(
+                "{} in / {} out",
+                fmt_tokens(session.input_tokens),
+                fmt_tokens(session.output_tokens),
+            ))
+        } else {
+            None
+        };
+        let header_meta_tip = meta_strip;
+        let steer_entries: Vec<orchestrator_runtime::coordination::SubagentSteer> = self
+            .subagent_steers
+            .get(&session.run_id)
+            .cloned()
+            .unwrap_or_default();
+        let has_peer_tabs = peer_sessions.len() > 1;
+
         v_flex()
             .size_full()
             .min_w_0()
@@ -473,16 +490,21 @@ impl AgentCockpitApp {
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .py_2()
+                    .when(!has_peer_tabs, |row| {
+                        row.border_b_1().border_color(pal.hairline)
+                    })
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         h_flex()
+                            .id("subagent-header-meta")
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .gap_2()
                             .items_center()
+                            .tooltip(move |w, cx| make_wrapped_tooltip(header_meta_tip.clone(), w, cx))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -554,7 +576,7 @@ impl AgentCockpitApp {
                             .map(Self::drawer_actions),
                     ),
             )
-            .when(peer_sessions.len() > 1, |panel| {
+            .when(has_peer_tabs, |panel| {
                 let sel_bd = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) });
                 let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
                 panel.child(
@@ -562,7 +584,9 @@ impl AgentCockpitApp {
                         .w_full()
                         .flex_shrink_0()
                         .px_2p5()
-                        .pb_1p5()
+                        .pb_2()
+                        .border_b_1()
+                        .border_color(pal.hairline)
                         .gap_1()
                         .flex_wrap()
                         .children(peer_sessions.iter().enumerate().map(|(ix, ps)| {
@@ -613,23 +637,6 @@ impl AgentCockpitApp {
                         })),
                 )
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px_3()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(pal.hairline)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(ui_px(10.5))
-                            .text_color(muted)
-                            .child(meta_strip),
-                    ),
-            )
             .child(
                 div()
                     .id("subagent-panel-scroll")
@@ -1166,10 +1173,192 @@ impl AgentCockpitApp {
                                                         .when_some(rev_card, |c, card| c.child(card))
                                                 }),
                                         )
+                                    })
+                                    // Subtle turn metadata badge (tokens) matching main chat
+                                    .when_some(token_badge_label, |col, tok_lbl| {
+                                        col.child(
+                                            h_flex()
+                                                .w_full()
+                                                .pt_0p5()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(10.))
+                                                        .text_color(gpui::Hsla {
+                                                            alpha: 0.72,
+                                                            ..muted
+                                                        })
+                                                        .child(tok_lbl),
+                                                ),
+                                        )
                                     }),
-                            ),
+                            )
+                            // Live steering notes sent by user or coordinator
+                            .when(!steer_entries.is_empty(), |feed| {
+                                feed.children(steer_entries.into_iter().enumerate().map(|(ix, st)| {
+                                    let is_user = st.from == "user";
+                                    let who = if is_user {
+                                        crate::i18n::t("You · Steer", "Tú · Guiar")
+                                    } else {
+                                        crate::i18n::t("Coordinator · Steer", "Coordinador · Guiar")
+                                    };
+                                    let receipt_label = if st.seen_at.is_some() {
+                                        crate::i18n::t("✓✓ Seen", "✓✓ Visto")
+                                    } else {
+                                        crate::i18n::t("Sent", "Enviado")
+                                    };
+                                    let receipt_col = if st.seen_at.is_some() { ok_col } else { muted };
+                                    v_flex()
+                                        .id(("sub-steer-msg", ix))
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_end()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(10.))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(muted)
+                                                        .child(who),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(9.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(receipt_col)
+                                                        .child(receipt_label),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .max_w(gpui::relative(0.92))
+                                                .min_w_0()
+                                                .px_3()
+                                                .py_1p5()
+                                                .rounded(crate::theme::radius::surface())
+                                                .when(!cfg!(target_os = "windows"), |d| {
+                                                    d.rounded_smoothing_ios()
+                                                })
+                                                .border_1()
+                                                .border_color(if is_user {
+                                                    user_bubble_border
+                                                } else {
+                                                    badge_border
+                                                })
+                                                .bg(if is_user {
+                                                    user_bubble_bg
+                                                } else {
+                                                    gpui::rgb_to_hsla(badge_bg)
+                                                })
+                                                .text_xs()
+                                                .text_color(theme_fg)
+                                                .whitespace_normal()
+                                                .child(st.body),
+                                        )
+                                }))
+                            }),
                     ),
             )
+            // Compact live steer / follow-up bar anchored at the bottom of the subagent thread
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .w_full()
+                    .px_2p5()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.subagent_steer_input).small()),
+                    )
+                    .child(
+                        Button::new("sub-steer-send-btn")
+                            .small()
+                            .when(running, |b| b.primary())
+                            .when(!running, |b| b.ghost())
+                            .icon(LucideIconName::Send)
+                            .label(if running {
+                                crate::i18n::t("Steer", "Guiar")
+                            } else {
+                                crate::i18n::t("Follow up", "Seguir")
+                            })
+                            .tooltip(if running {
+                                crate::i18n::t(
+                                    "Send a live course-correction to this running subagent",
+                                    "Enviar corrección en vivo a este subagente mientras trabaja",
+                                )
+                            } else {
+                                crate::i18n::t(
+                                    "Send a follow-up about this subagent to the main chat",
+                                    "Enviar seguimiento sobre este subagente al chat principal",
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.submit_subagent_steer_input(window, cx);
+                            })),
+                    ),
+            )
+    }
+
+    pub(in crate::app) fn submit_subagent_steer_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.subagent_steer_input.read(cx).value().to_string();
+        let text = raw.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(session) = self.active_subagent_session().cloned() else {
+            return;
+        };
+        let running = !matches!(session.status.as_str(), "Listo" | "Interrumpido" | "Error");
+        self.subagent_steer_input.update(cx, |s, cx| {
+            s.set_value(String::new(), window, cx);
+        });
+        if running {
+            match orchestrator_runtime::coordination::send_subagent_steer(
+                &session.run_id,
+                "user",
+                &text,
+            ) {
+                Ok(entry) => {
+                    self.subagent_steers
+                        .entry(session.run_id.clone())
+                        .or_default()
+                        .push(entry);
+                    cx.notify();
+                }
+                Err(err) => {
+                    self.prompt_opt_notice = Some(format!(
+                        "No se pudo enviar guía al subagente: {err}"
+                    ));
+                    cx.notify();
+                }
+            }
+        } else {
+            let short_model = session
+                .model
+                .rsplit('/')
+                .next()
+                .unwrap_or(&session.model);
+            let follow_up = format!("[Seguimiento · Subagente {short_model}]: {text}");
+            self.prompt_input.update(cx, |s, cx| {
+                s.set_value(follow_up, window, cx);
+            });
+            self.submit_prompt(false, window, cx);
+        }
     }
 
     pub(in crate::app) fn has_other_right_panel_open(&self) -> bool {

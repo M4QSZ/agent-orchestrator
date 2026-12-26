@@ -330,6 +330,12 @@ pub struct AgentCockpitApp {
     pub(in crate::app) subagent_cache: HashMap<String, orchestrator_runtime::coordination::ActiveSession>,
     /// Cached markdown render state for each sub-agent's live/final response text.
     pub(in crate::app) subagent_md_cache: HashMap<String, (String, Entity<TextViewState>)>,
+    /// Live steer notes sent to each sub-agent (cached from disk off-thread for zero-IO render).
+    pub(in crate::app) subagent_steers:
+        HashMap<String, Vec<orchestrator_runtime::coordination::SubagentSteer>>,
+    /// Compact bottom input in the sub-agent panel for live steering or follow-ups.
+    pub(in crate::app) subagent_steer_input: Entity<InputState>,
+    pub(in crate::app) _subagent_steer_sub: gpui::Subscription,
     /// Expanded disclosure sections inside the sub-agent chat panel (`prompt:<id>`, `thinking:<id>`, `activity:<id>`, `files:<id>`).
     pub(in crate::app) subagent_expanded_sections: HashSet<String>,
     /// Sub-agent shown in the right panel (run_id).
