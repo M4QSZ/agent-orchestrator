@@ -439,30 +439,6 @@ internal fun CockpitActivity.openChatsDrawer() {
                 }
             }
 
-            listContainer.addView(sectionHeader(uiText("Options", "Opciones")), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10); bottomMargin = dp(4) })
-            val keyRow = row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                setOnClickListener {
-                    closeAnimated { openLocalAiKeySheet(openAfterSave = false) }
-                }
-            }
-            keyRow.addView(iconView(CockpitIcon.KEYBOARD, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
-            keyRow.addView(text(uiText("Change API key", "Cambiar API key"), 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
-            listContainer.addView(keyRow, LinearLayout.LayoutParams(-1, -2))
-
-            if (node == null) {
-                val pcRow = row().apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(10), dp(9), dp(10), dp(9))
-                    setOnClickListener {
-                        closeAnimated { showNodes() }
-                    }
-                }
-                pcRow.addView(iconView(CockpitIcon.MONITOR, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
-                pcRow.addView(text(uiText("Connect a PC", "Conectar una PC"), 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
-                listContainer.addView(pcRow, LinearLayout.LayoutParams(-1, -2))
-            }
             return
         }
 
@@ -742,17 +718,6 @@ internal fun CockpitActivity.openChatsDrawer() {
                 nRow.addView(text(meta, 11, CockpitTheme.dim))
                 listContainer.addView(nRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
             }
-            val phoneRow = row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                background = cardDrawable(if (localAiMode) CockpitTheme.elevated else Color.TRANSPARENT, if (localAiMode) CockpitTheme.border else Color.TRANSPARENT, 11)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                setOnClickListener {
-                    closeAnimated { openLocalAiChat() }
-                }
-            }
-            phoneRow.addView(iconView(CockpitIcon.SPARKLES, 13, CockpitTheme.accent), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) })
-            phoneRow.addView(text(uiText("AI on your phone (no PC)", "IA en Teléfono (sin PC)"), 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
-            listContainer.addView(phoneRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         }
     }
 
@@ -770,48 +735,8 @@ internal fun CockpitActivity.openChatsDrawer() {
     val scroll = ScrollView(this).apply { addView(listContainer, LinearLayout.LayoutParams(-1, -2)) }
     panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
 
-    // Fila de actualización OTA directa (GitHub Releases)
-    val verName = CockpitUpdater.currentVersionName(this)
+    // Pie inferior limpio: píldora única del usuario que agrupa Cuenta, Apariencia, Actualizaciones y Opciones
     val avail = CockpitUpdater.availableRelease
-    val updateRow = row().apply {
-        gravity = Gravity.CENTER_VERTICAL
-        background = cardDrawable(
-            if (avail != null) CockpitTheme.activeBg else CockpitTheme.elevated,
-            if (avail != null) CockpitTheme.accentBorder else CockpitTheme.border,
-            18,
-        )
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        minimumHeight = dp(40)
-        setOnClickListener {
-            closeAnimated {
-                val rel = CockpitUpdater.availableRelease
-                if (rel != null) {
-                    CockpitUpdater.startDownloadAndInstall(this@openChatsDrawer, rel)
-                } else {
-                    CockpitUpdater.checkForUpdate(this@openChatsDrawer, manual = true)
-                }
-            }
-        }
-    }
-    updateRow.addView(
-        iconView(CockpitIcon.DOWNLOAD, 14, if (avail != null) CockpitTheme.primaryBg else CockpitTheme.muted),
-        LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) },
-    )
-    val updateText = if (avail != null) {
-        uiText("Update to ${avail.tag}", "Actualizar a ${avail.tag}")
-    } else {
-        uiText("Check for updates · v$verName", "Buscar actualizaciones · v$verName")
-    }
-    updateRow.addView(
-        text(updateText, 12, if (avail != null) CockpitTheme.ink else CockpitTheme.muted, bold = avail != null).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        },
-        LinearLayout.LayoutParams(0, -2, 1f),
-    )
-    panel.addView(updateRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-
-    // Pie inferior estilo Escritorio: píldora de Sesión/Perfil + acceso rápido a Personalización
     val footerRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(6), 0, 0)
@@ -821,20 +746,24 @@ internal fun CockpitActivity.openChatsDrawer() {
     val displayName = profileObj?.optString("display_name")?.takeIf { it.isNotBlank() }
         ?: email
         ?: uiText("Sign in", "Iniciar sesión")
-    val subText = if (email != null) {
-        uiText("Active session · Account", "Sesión activa · Cuenta")
-    } else {
-        uiText("Enter your Cockpit session", "Entrar a tu sesión Cockpit")
+    val subText = when {
+        avail != null -> uiText("Update ${avail.tag} available", "Actualización ${avail.tag} disponible")
+        email != null -> uiText("Account · Appearance · Updates", "Cuenta · Apariencia · Actualizaciones")
+        else -> uiText("Account · Appearance · Updates", "Cuenta · Apariencia · Actualizaciones")
     }
     val initialChar = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
     val sessionPill = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 24)
+        background = cardDrawable(
+            CockpitTheme.elevated,
+            if (avail != null) CockpitTheme.accentBorder else CockpitTheme.border,
+            24,
+        )
         setPadding(dp(10), dp(8), dp(12), dp(8))
-        minimumHeight = dp(48)
+        minimumHeight = dp(50)
         isFocusable = true
         setOnClickListener {
-            closeAnimated { showCloudAccountSheet() }
+            closeAnimated { openProfileMenuSheet() }
         }
     }
     val avatarCircle = row().apply {
@@ -852,27 +781,19 @@ internal fun CockpitActivity.openChatsDrawer() {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     })
-    sessionCol.addView(text(subText, 11, CockpitTheme.muted).apply {
+    sessionCol.addView(text(subText, 11, if (avail != null) CockpitTheme.accent else CockpitTheme.muted).apply {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     })
     sessionPill.addView(sessionCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-    sessionPill.addView(iconView(CockpitIcon.CHEVRON_RIGHT, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)))
-    footerRow.addView(sessionPill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-
-    val appearanceBtn = row().apply {
-        gravity = Gravity.CENTER
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 24)
-        minimumHeight = dp(48)
-        minimumWidth = dp(48)
-        isFocusable = true
-        contentDescription = uiText("Appearance and wallpaper", "Apariencia y fondo de pantalla")
-        addView(iconView(CockpitIcon.LAYERS, 18, CockpitTheme.ink), LinearLayout.LayoutParams(dp(18), dp(18)))
-        setOnClickListener {
-            closeAnimated { openThemePickerSheet() }
-        }
+    if (avail != null) {
+        sessionPill.addView(
+            View(this).apply { background = circle(CockpitTheme.accent) },
+            LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(6) },
+        )
     }
-    footerRow.addView(appearanceBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+    sessionPill.addView(iconView(CockpitIcon.CHEVRON_RIGHT, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)))
+    footerRow.addView(sessionPill, LinearLayout.LayoutParams(-1, -2))
     panel.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
 
     val panelLp = android.widget.FrameLayout.LayoutParams(panelW, -1, Gravity.START)
@@ -923,6 +844,138 @@ internal fun CockpitActivity.openChatsDrawer() {
                 applyDrawerProgress(f)
             }
             start()
+        }
+    }
+}
+
+/**
+ * Menú consolidado al pulsar el nombre/perfil en la parte inferior del panel izquierdo:
+ * agrupa Cuenta, Apariencia/Fondo, Actualizaciones, Equipos e IA local en un solo lugar.
+ */
+internal fun CockpitActivity.openProfileMenuSheet() {
+    val email = cloudSessionEmail()
+    val profileObj = snapshot.optJSONObject("user_profile")
+    val displayName = profileObj?.optString("display_name")?.takeIf { it.isNotBlank() }
+        ?: email
+        ?: uiText("Cockpit profile", "Perfil Cockpit")
+    val verName = CockpitUpdater.currentVersionName(this)
+    val avail = CockpitUpdater.availableRelease
+
+    showSheet(
+        displayName,
+        email ?: uiText("Account, appearance & updates", "Cuenta, apariencia y actualizaciones"),
+    ) { dialog, body ->
+        body.addView(
+            sheetOptionCard(
+                title = uiText("Cockpit account", "Sesión Cockpit"),
+                subtitle = email ?: uiText("Sign in to connect your PCs without QR", "Inicia sesión para conectar tus PCs sin QR"),
+                badgeText = if (email != null) uiText("ACTIVE", "ACTIVA") else null,
+                badgeFg = CockpitTheme.connectedGreen,
+                badgeBg = CockpitTheme.greenTint,
+                leadingIcon = CockpitIcon.USER,
+            ) {
+                dialog.dismiss()
+                showCloudAccountSheet()
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        )
+
+        body.addView(
+            sheetOptionCard(
+                title = uiText("Appearance & wallpaper", "Apariencia y fondo de pantalla"),
+                subtitle = "${CockpitTheme.currentSpec.name} · " + if (hasWallpaper()) {
+                    uiText("Wallpaper active", "Fondo activo")
+                } else {
+                    uiText("Theme, glass & reading", "Tema, cristal y lectura")
+                },
+                leadingIcon = CockpitIcon.LAYERS,
+            ) {
+                dialog.dismiss()
+                openThemePickerSheet()
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        )
+
+        body.addView(
+            sheetOptionCard(
+                title = if (avail != null) {
+                    uiText("Update to ${avail.tag}", "Actualizar a ${avail.tag}")
+                } else {
+                    uiText("Check for updates", "Buscar actualizaciones")
+                },
+                subtitle = if (avail != null) {
+                    uiText("Installed: v$verName · Tap to install", "Instalada: v$verName · Toca para instalar")
+                } else {
+                    uiText("Installed version: v$verName", "Versión instalada: v$verName")
+                },
+                selectedItem = avail != null,
+                badgeText = if (avail != null) avail.tag else "v$verName",
+                badgeFg = if (avail != null) CockpitTheme.primaryFg else CockpitTheme.muted,
+                badgeBg = if (avail != null) CockpitTheme.primaryBg else CockpitTheme.elevated,
+                leadingIcon = CockpitIcon.DOWNLOAD,
+            ) {
+                dialog.dismiss()
+                val rel = CockpitUpdater.availableRelease
+                if (rel != null) {
+                    CockpitUpdater.startDownloadAndInstall(this@openProfileMenuSheet, rel)
+                } else {
+                    CockpitUpdater.checkForUpdate(this@openProfileMenuSheet, manual = true)
+                }
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        )
+
+        val currentPcLabel = node?.let { cleanMobileDeviceName(it.host.ifBlank { runCatching { URI(it.url).host }.getOrDefault("PC") }) }
+        body.addView(
+            sheetOptionCard(
+                title = uiText("Devices & PCs", "Equipos y PCs"),
+                subtitle = currentPcLabel ?: uiText("Connect or pair a PC", "Conectar o emparejar una PC"),
+                badgeText = if (isConnected && !localAiMode) uiText("ONLINE", "EN LÍNEA") else null,
+                badgeFg = CockpitTheme.connectedGreen,
+                badgeBg = CockpitTheme.greenTint,
+                leadingIcon = CockpitIcon.MONITOR,
+            ) {
+                dialog.dismiss()
+                showNodes()
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        )
+
+        if (localAiMode) {
+            body.addView(
+                sheetOptionCard(
+                    title = uiText("Change local AI API key", "Cambiar API key de IA local"),
+                    subtitle = uiText("Configure your on-device API key", "Configurar tu clave API en el teléfono"),
+                    leadingIcon = CockpitIcon.KEYBOARD,
+                ) {
+                    dialog.dismiss()
+                    openLocalAiKeySheet(openAfterSave = false)
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+            )
+            body.addView(
+                sheetOptionCard(
+                    title = if (node != null) uiText("Back to my PC", "Volver a mi PC") else uiText("Exit local AI", "Salir de IA local"),
+                    subtitle = uiText("Return to connected PC chats", "Volver a los chats de tu PC"),
+                    leadingIcon = CockpitIcon.ARROW_LEFT,
+                ) {
+                    dialog.dismiss()
+                    exitLocalAiMode()
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+        } else {
+            body.addView(
+                sheetOptionCard(
+                    title = uiText("AI on your phone (no PC)", "IA en Teléfono (sin PC)"),
+                    subtitle = uiText("Chat directly from your phone without a PC", "Chatea directo desde el teléfono sin PC"),
+                    leadingIcon = CockpitIcon.SPARKLES,
+                ) {
+                    dialog.dismiss()
+                    openLocalAiChat()
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
         }
     }
 }

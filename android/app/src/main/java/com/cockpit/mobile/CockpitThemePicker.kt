@@ -248,6 +248,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
 
         // 2b. Foto de fondo (Wallpaper) estilo Escritorio
         val wpSet = hasWallpaper()
+        val wpCustom = hasCustomWallpaper()
         val wpCard = column().apply {
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -269,8 +270,11 @@ internal fun CockpitActivity.openThemePickerSheet() {
         val wpInfo = column()
         wpInfo.addView(text(uiText("Background photo", "Foto de fondo"), 14, CockpitTheme.ink, bold = true))
         wpInfo.addView(text(
-            if (wpSet) uiText("Custom wallpaper active", "Fondo personalizado activo")
-            else uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit"),
+            when {
+                wpCustom -> uiText("Custom wallpaper active", "Fondo personalizado activo")
+                wpSet -> uiText("Synced from Cockpit Desktop", "Sincronizado desde Cockpit Desktop")
+                else -> uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit")
+            },
             11,
             CockpitTheme.muted,
         ))
@@ -279,7 +283,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
         val wpActions = row().apply { gravity = Gravity.CENTER_VERTICAL }
         wpActions.addView(
             pillButton(
-                if (wpSet) uiText("Change photo", "Cambiar foto") else uiText("Choose photo", "Elegir foto"),
+                if (wpCustom) uiText("Change photo", "Cambiar foto") else uiText("Choose photo", "Elegir foto"),
                 CockpitTheme.ink,
                 CockpitTheme.elevated,
                 CockpitTheme.border,
@@ -289,9 +293,9 @@ internal fun CockpitActivity.openThemePickerSheet() {
                 dialog.dismiss()
                 openWallpaperPicker()
             },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { if (wpSet) rightMargin = dp(8) },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { if (wpCustom) rightMargin = dp(8) },
         )
-        if (wpSet) {
+        if (wpCustom) {
             wpActions.addView(
                 pillButton(
                     uiText("Remove", "Quitar"),

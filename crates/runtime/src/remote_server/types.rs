@@ -175,6 +175,7 @@ pub(super) struct State {
     pub(super) action_wake_rx: flume::Receiver<()>,
     pub(super) recent: VecDeque<AgentId>,
     pub(super) mesh_replay: crate::mesh_crypto::ReplayCache,
+    pub(super) wallpaper_path: Option<std::path::PathBuf>,
 }
 
 impl State {

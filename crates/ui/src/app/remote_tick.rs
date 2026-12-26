@@ -454,6 +454,8 @@ impl AgentCockpitApp {
         self.theme_high_contrast.hash(&mut h);
         self.theme_glass.hash(&mut h);
         self.theme_glass_opacity_pct.hash(&mut h);
+        self.theme_wallpaper_revision.hash(&mut h);
+        self.theme_wallpaper_path.is_some().hash(&mut h);
         self.ui_language.code().hash(&mut h);
         self.open_projects.len().hash(&mut h);
         self.working_dir.hash(&mut h);
@@ -1114,6 +1116,12 @@ impl AgentCockpitApp {
                     let theme_high_contrast = self.theme_high_contrast;
                     let theme_glass = self.theme_glass;
                     let theme_glass_opacity_pct = self.theme_glass_opacity_pct;
+                    let theme_wallpaper_path = self.theme_wallpaper_path.clone().filter(|p| p.is_file());
+                    let theme_wallpaper_rev = if theme_wallpaper_path.is_some() {
+                        self.theme_wallpaper_revision.max(1)
+                    } else {
+                        0
+                    };
                     let user_profile = self.user_profile.clone();
                     let supabase_url = self.cloud_config.url.clone();
                     let supabase_key = self.cloud_config.publishable_key.clone();
@@ -1330,6 +1338,7 @@ impl AgentCockpitApp {
                                     "high_contrast": theme_high_contrast,
                                     "glass": theme_glass,
                                     "glass_opacity_pct": theme_glass_opacity_pct,
+                                    "wallpaper_rev": theme_wallpaper_rev,
                                 },
                                 "user_profile": {
                                     "display_name": prof_name,
@@ -1348,6 +1357,7 @@ impl AgentCockpitApp {
                                 "usage": usage_tips,
                                 "pending_approvals": pending_approvals,
                             });
+                            remote_bg.set_wallpaper_path(theme_wallpaper_path);
                             remote_bg.publish(payload);
                         })
                         .detach();

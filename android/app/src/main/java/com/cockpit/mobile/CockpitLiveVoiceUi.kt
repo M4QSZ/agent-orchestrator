@@ -138,21 +138,25 @@ internal fun CockpitActivity.toggleLiveVoiceFromAdaptiveButton() {
     mgr.start()
 }
 
-internal fun CockpitActivity.buildDictationStrip(): LinearLayout {
-    dictationStrip = row().apply {
+internal fun CockpitActivity.buildDictationStrip(): View {
+    val stripRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = cardDrawable(CockpitTheme.card, CockpitTheme.dangerRed, 16)
+        background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 16,
+            borderColor = CockpitTheme.dangerRed,
+            isFloatingPanel = true,
+        )
         setPadding(dp(12), dp(7), dp(10), dp(7))
-        visibility = View.GONE
     }
     dictationDot = View(this).apply { background = circle(CockpitTheme.dangerRed) }
-    dictationStrip.addView(dictationDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
+    stripRow.addView(dictationDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
     dictationLabel = text(uiText("Listening for dictation…", "Escuchando dictado…"), 12, CockpitTheme.ink, bold = true).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    dictationStrip.addView(dictationLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+    stripRow.addView(dictationLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
 
     val bars = row().apply { gravity = Gravity.CENTER_VERTICAL }
     dictationBars = List(4) { idx ->
@@ -162,14 +166,20 @@ internal fun CockpitActivity.buildDictationStrip(): LinearLayout {
             bars.addView(v, LinearLayout.LayoutParams(dp(3), dp(6 + (idx % 2) * 4)).apply { rightMargin = dp(3) })
         }
     }
-    dictationStrip.addView(bars, LinearLayout.LayoutParams(-2, dp(16)).apply { rightMargin = dp(8) })
+    stripRow.addView(bars, LinearLayout.LayoutParams(-2, dp(16)).apply { rightMargin = dp(8) })
 
     val donePill = text(uiText("Ready", "Listo"), 11, CockpitTheme.dangerRed, bold = true).apply {
         background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 10)
         setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { inlineDictation?.stop() }
     }
-    dictationStrip.addView(donePill, LinearLayout.LayoutParams(-2, -2))
+    stripRow.addView(donePill, LinearLayout.LayoutParams(-2, -2))
+    dictationStrip = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 16).apply {
+        elevation = dp(6).toFloat()
+        visibility = View.GONE
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(stripRow, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }
     return dictationStrip
 }
 
@@ -196,10 +206,14 @@ internal fun CockpitActivity.renderDictationStrip() {
     }
 }
 
-internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
-    liveVoiceHud = column().apply {
-        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 18)
-        visibility = View.GONE
+internal fun CockpitActivity.buildLiveVoiceHud(): View {
+    val hudCol = column().apply {
+        background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 18,
+            borderColor = CockpitTheme.glassComposerBorder,
+            isFloatingPanel = true,
+        )
     }
 
     val header = row().apply {
@@ -275,10 +289,10 @@ internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
     controls.addView(lvEndBtn, LinearLayout.LayoutParams(-2, dp(28)))
 
     header.addView(controls, LinearLayout.LayoutParams(-2, -2))
-    liveVoiceHud.addView(header, LinearLayout.LayoutParams(-1, -2))
+    hudCol.addView(header, LinearLayout.LayoutParams(-1, -2))
 
     lvDivider = divider()
-    liveVoiceHud.addView(lvDivider)
+    hudCol.addView(lvDivider)
 
     lvBodyWrap = column().apply { setPadding(dp(13), dp(9), dp(13), dp(10)) }
     lvTranscriptScroll = object : ScrollView(this) {
@@ -305,7 +319,13 @@ internal fun CockpitActivity.buildLiveVoiceHud(): LinearLayout {
     lvPttChip.addView(lvPttLabel, LinearLayout.LayoutParams(-2, -2))
     lvBodyWrap.addView(lvPttChip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
-    liveVoiceHud.addView(lvBodyWrap, LinearLayout.LayoutParams(-1, -2))
+    hudCol.addView(lvBodyWrap, LinearLayout.LayoutParams(-1, -2))
+    liveVoiceHud = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 18).apply {
+        elevation = dp(6).toFloat()
+        visibility = View.GONE
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(hudCol, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }
     return liveVoiceHud
 }
 

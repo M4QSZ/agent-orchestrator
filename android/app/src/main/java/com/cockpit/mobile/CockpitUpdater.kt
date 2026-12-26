@@ -305,8 +305,8 @@ internal object CockpitUpdater {
     }
 }
 
-internal fun CockpitActivity.buildUpdateBanner(): LinearLayout {
-    updateBanner = row().apply {
+internal fun CockpitActivity.buildUpdateBanner(): View {
+    val bannerRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
         background = liquidGlassSurface(
             CockpitTheme.card,
@@ -314,9 +314,7 @@ internal fun CockpitActivity.buildUpdateBanner(): LinearLayout {
             borderColor = CockpitTheme.accentBorder,
             isFloatingPanel = true,
         )
-        elevation = dp(6).toFloat()
         setPadding(dp(12), dp(8), dp(8), dp(8))
-        visibility = View.GONE
     }
     updateBannerLabel = text("", 12, CockpitTheme.ink, bold = true).apply {
         maxLines = 1
@@ -335,10 +333,16 @@ internal fun CockpitActivity.buildUpdateBanner(): LinearLayout {
     }.apply {
         contentDescription = uiText("Dismiss update", "Ocultar actualización")
     }
-    updateBanner.addView(iconView(CockpitIcon.DOWNLOAD, 14, CockpitTheme.primaryBg), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
-    updateBanner.addView(updateBannerLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-    updateBanner.addView(updateBannerBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
-    updateBanner.addView(closeBtn, LinearLayout.LayoutParams(dp(28), dp(28)))
+    bannerRow.addView(iconView(CockpitIcon.DOWNLOAD, 14, CockpitTheme.primaryBg), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
+    bannerRow.addView(updateBannerLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+    bannerRow.addView(updateBannerBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
+    bannerRow.addView(closeBtn, LinearLayout.LayoutParams(dp(28), dp(28)))
+    updateBanner = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 20).apply {
+        elevation = dp(6).toFloat()
+        visibility = View.GONE
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(bannerRow, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }
     return updateBanner
 }
 

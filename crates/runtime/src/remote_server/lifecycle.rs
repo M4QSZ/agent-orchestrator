@@ -203,6 +203,7 @@ impl Remote {
             action_wake_rx,
             recent: load("remote_receipts.json").unwrap_or_default(),
             mesh_replay: crate::mesh_crypto::ReplayCache::default(),
+            wallpaper_path: None,
         })));
         let server = remote.clone();
         std::thread::Builder::new()
@@ -479,6 +480,11 @@ impl Remote {
         let now = chrono::Utc::now().timestamp();
         let state = self.lock_state();
         state.devices.iter().any(|d| d.expires_at > now) || state.pairing.is_some()
+    }
+
+    /// Actualiza la ruta del fondo de pantalla activo en Desktop para sincronizarlo vía `/v1/wallpaper`.
+    pub fn set_wallpaper_path(&self, path: Option<std::path::PathBuf>) {
+        self.lock_state().wallpaper_path = path;
     }
 
     /// Publica un nuevo snapshot JSON (redactando secretos) solo si su contenido cambió.
