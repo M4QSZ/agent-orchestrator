@@ -325,7 +325,43 @@ struct SidebarDrawerView: View {
             ? uiText("Active session · Account", "Sesión activa · Cuenta")
             : uiText("Enter your Cockpit session", "Entrar a tu sesión Cockpit")
         let initial = String(profileName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
-        return HStack(spacing: 8) {
+        return VStack(spacing: 6) {
+            Button {
+                if store.availableUpdate != nil {
+                    store.showDrawer = false
+                    store.installAvailableUpdate()
+                } else {
+                    Task { await store.checkForUpdates(manual: true) }
+                }
+            } label: {
+                let avail = store.availableUpdate
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(avail != nil ? CockpitTheme.accent : CockpitTheme.muted)
+                    Text(
+                        avail != nil
+                            ? uiText("Update to \(avail!.tag)", "Actualizar a \(avail!.tag)")
+                            : uiText("Check for updates · v\(CockpitUpdater.currentVersion)", "Buscar actualizaciones · v\(CockpitUpdater.currentVersion)")
+                    )
+                    .font(.caption.weight(avail != nil ? .bold : .medium))
+                    .foregroundColor(avail != nil ? CockpitTheme.ink : CockpitTheme.muted)
+                    .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 38)
+                .background(avail != nil ? CockpitTheme.activeBg : CockpitTheme.elevated)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(avail != nil ? CockpitTheme.accent : CockpitTheme.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 8) {
             Button {
                 store.showDrawer = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -385,6 +421,7 @@ struct SidebarDrawerView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(uiText("Appearance", "Apariencia"))
+            }
         }
     }
 

@@ -62,6 +62,17 @@ class CockpitActivity : Activity() {
 
     // Contenedor raíz para desenfoque GPU y profundidad en vivo al abrir paneles Liquid Glass
     internal var rootContentView: View? = null
+    internal var glassBackdropHost: View? = null
+    internal var composerGlassContainer: LiquidGlassBlurContainer? = null
+    internal var topBarGlassContainer: LiquidGlassBlurContainer? = null
+    internal lateinit var updateBanner: LinearLayout
+    internal lateinit var updateBannerLabel: TextView
+    internal lateinit var updateBannerBtn: TextView
+
+    internal fun invalidateGlassBackdrops() {
+        composerGlassContainer?.invalidateBackdrop()
+        topBarGlassContainer?.invalidateBackdrop()
+    }
 
     // Barra superior
     internal lateinit var topBar: LinearLayout
@@ -296,6 +307,7 @@ class CockpitActivity : Activity() {
         liveVoiceManager?.snapshot?.let { renderLiveVoiceHud(it) }
         handleCloudAuthIntent(intent)
         handleOpenThreadIntent(intent)
+        ui.postDelayed({ CockpitUpdater.checkForUpdate(this, manual = false) }, 1800L)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -674,6 +686,10 @@ class CockpitActivity : Activity() {
         }.apply { setBackgroundColor(CockpitTheme.bg) }
         if (::companion.isInitialized) companion.stop()
 
+        val backdropHost = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(CockpitTheme.bg)
+        }
+        glassBackdropHost = backdropHost
         val wpImg = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
@@ -681,11 +697,11 @@ class CockpitActivity : Activity() {
         val wpScrim = View(this).apply { visibility = View.GONE }
         wallpaperBgView = wpImg
         wallpaperScrimView = wpScrim
-        root.addView(wpImg, android.widget.FrameLayout.LayoutParams(-1, -1))
-        root.addView(wpScrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        backdropHost.addView(wpImg, android.widget.FrameLayout.LayoutParams(-1, -1))
+        backdropHost.addView(wpScrim, android.widget.FrameLayout.LayoutParams(-1, -1))
         applyWallpaperToRoot()
 
-        root.addView(buildPairingView(), android.widget.FrameLayout.LayoutParams(-1, -1))
+        backdropHost.addView(buildPairingView(), android.widget.FrameLayout.LayoutParams(-1, -1))
 
         messages = column().apply {
             setPadding(dp(16), dp(6), dp(16), dp(18))
@@ -733,7 +749,8 @@ class CockpitActivity : Activity() {
             setPadding(0, dp(64), 0, dp(128))
             addView(messages)
         }
-        root.addView(chatScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
+        backdropHost.addView(chatScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
+        root.addView(backdropHost, android.widget.FrameLayout.LayoutParams(-1, -1))
 
         val topOverlay = buildTopBar()
         root.addView(topOverlay, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -768,10 +785,20 @@ class CockpitActivity : Activity() {
                 scrollTopBtn.layoutParams = lp
             }
         }
-        topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncOverlayInsets() }
-        dockContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncOverlayInsets() }
+        topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncOverlayInsets()
+            invalidateGlassBackdrops()
+        }
+        dockContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncOverlayInsets()
+            invalidateGlassBackdrops()
+        }
+        messages.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            invalidateGlassBackdrops()
+        }
 
         chatScroll.viewTreeObserver.addOnScrollChangedListener {
+            invalidateGlassBackdrops()
             if (chatScroll.visibility != View.VISIBLE) return@addOnScrollChangedListener
             val childH = messages.height
             val maxScroll = (childH + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
@@ -927,6 +954,8 @@ class CockpitActivity : Activity() {
     override fun onStart() {
         super.onStart()
         CockpitBgWatcherService.stop(this)
+        CockpitUpdater.resumePendingInstallIfReady(this)
+        renderUpdateBanner()
         refreshSession.start()
         refresh()
     }

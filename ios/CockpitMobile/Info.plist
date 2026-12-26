@@ -76,6 +76,11 @@
     <array>
         <string>fetch</string>
     </array>
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>sidestore</string>
+        <string>altstore</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

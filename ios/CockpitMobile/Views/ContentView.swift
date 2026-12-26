@@ -92,6 +92,9 @@ struct ContentView: View {
                             VStack(spacing: 0) {
                                 VStack(spacing: 0) {
                                     topBar(isLandscape: isLandscape)
+                                    if let rel = store.availableUpdate {
+                                        updateBanner(rel)
+                                    }
                                     if hasRunStrip {
                                         runningChatsStrip
                                     }
@@ -432,15 +435,15 @@ struct ContentView: View {
             let shape = Capsule(style: .continuous)
             if CockpitTheme.glassEnabled {
                 let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
-                let cardAlpha = isDark ? (0.58 + norm * 0.34) : (0.68 + norm * 0.26)
+                let cardAlpha = isDark ? (0.36 + norm * 0.34) : (0.44 + norm * 0.30)
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(CockpitTheme.card.opacity(min(0.94, cardAlpha)))
+                    shape.fill(.regularMaterial)
+                    shape.fill(CockpitTheme.card.opacity(min(0.82, cardAlpha)))
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(isDark ? 0.14 : 0.45),
-                                Color.white.opacity(isDark ? 0.03 : 0.10),
+                                Color.white.opacity(isDark ? 0.16 : 0.48),
+                                Color.white.opacity(isDark ? 0.04 : 0.12),
                                 .clear
                             ],
                             startPoint: .top,
@@ -468,6 +471,63 @@ struct ContentView: View {
         )
         .padding(.horizontal, 12)
         .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    private func updateBanner(_ release: AppUpdateRelease) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(CockpitTheme.accent)
+            Text(uiText("Cockpit \(release.tag) available", "Cockpit \(release.tag) disponible"))
+                .font(.caption.weight(.bold))
+                .foregroundColor(CockpitTheme.ink)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                store.installAvailableUpdate()
+            } label: {
+                Text(uiText("Update", "Actualizar"))
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(CockpitTheme.primaryFg)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(CockpitTheme.primaryBg)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            Button {
+                store.dismissAvailableUpdate()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(CockpitTheme.muted)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(uiText("Dismiss update", "Ocultar actualización"))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            if CockpitTheme.glassEnabled {
+                ZStack {
+                    shape.fill(.regularMaterial)
+                    shape.fill(CockpitTheme.card.opacity(CockpitTheme.isDark ? 0.52 : 0.62))
+                }
+            } else {
+                shape.fill(CockpitTheme.card)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(CockpitTheme.accent.opacity(0.65), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(CockpitTheme.isDark ? 0.24 : 0.08), radius: 10, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
         .padding(.bottom, 4)
     }
 

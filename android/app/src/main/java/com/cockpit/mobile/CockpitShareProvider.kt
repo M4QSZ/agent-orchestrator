@@ -94,6 +94,7 @@ class CockpitShareProvider : ContentProvider() {
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
             else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase()) ?: "application/octet-stream"
         }
 
@@ -120,5 +121,22 @@ class CockpitShareProvider : ContentProvider() {
                 .build()
             return outFile to uri
         }
+
+        fun prepareApkFile(context: Context, suggestedName: String): File {
+            val dir = File(context.cacheDir, SHARED_DIR).apply { mkdirs() }
+            dir.listFiles()?.filter { it.name.endsWith(".apk") || it.name.endsWith(".apk.part") }
+                ?.forEach { runCatching { it.delete() } }
+            val safeName = suggestedName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trim('_')
+                .ifBlank { "Cockpit-android.apk" }
+            return File(dir, safeName)
+        }
+
+        fun contentUriForFile(context: Context, file: File): Uri = Uri.Builder()
+            .scheme("content")
+            .authority(authority(context))
+            .appendPath(file.name)
+            .build()
     }
 }
