@@ -428,7 +428,7 @@ class CockpitActivity : Activity() {
         }
     }
 
-    internal fun clearWallpaper() {
+    internal fun clearCustomWallpaper() {
         runCatching { wallpaperFile().delete() }
         applyWallpaperToRoot()
         showNotice(uiText("Background photo removed", "Foto de fondo eliminada"))
