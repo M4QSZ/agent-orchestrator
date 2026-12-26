@@ -40,6 +40,9 @@ pub struct Prompt {
     /// Rellenado por el servidor según el dispositivo emparejado (`Some("desktop")`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Rutas de archivos/imágenes subidos previamente vía `/v1/upload` dentro de `attachments/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 impl Prompt {

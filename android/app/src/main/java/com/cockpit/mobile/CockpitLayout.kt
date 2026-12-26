@@ -278,13 +278,21 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         setPadding(dp(6), dp(4), dp(6), dp(4))
     }
 
+    composerAttachRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(2), dp(4), dp(4))
+    }
+    composerAttachScroll = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        visibility = View.GONE
+        addView(composerAttachRow, LinearLayout.LayoutParams(-2, -2))
+    }
+    composerCardView.addView(composerAttachScroll, LinearLayout.LayoutParams(-1, -2))
+
     composerPlusCompact = iconCircleButton(CockpitIcon.PLUS, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) {
-        setComposerExpanded(true, animate = true)
-        input.requestFocus()
-        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-        imm?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        openAttachSheet()
     }.apply {
-        contentDescription = uiText("Open chat options", "Abrir opciones del chat")
+        contentDescription = uiText("Attach photo or file", "Adjuntar foto o archivo")
     }
 
     input = EditText(this).apply {
@@ -302,7 +310,7 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
                 setComposerExpanded(true, animate = true)
             } else {
                 ui.postDelayed({
-                    if (!input.hasFocus() && input.text.isNullOrBlank() && !dictationRecording && liveVoiceManager?.snapshot?.isActive != true) {
+                    if (!input.hasFocus() && input.text.isNullOrBlank() && pendingAttachments.isEmpty() && !dictationRecording && liveVoiceManager?.snapshot?.isActive != true) {
                         setComposerExpanded(false, animate = true)
                     }
                 }, 120L)
@@ -337,9 +345,9 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     val leftControls = row().apply { gravity = Gravity.CENTER_VERTICAL }
 
     val expandedPlusBtn = iconCircleButton(CockpitIcon.PLUS, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) {
-        openAiControlSheet()
+        openAttachSheet()
     }.apply {
-        contentDescription = uiText("AI and chat options", "Opciones de IA y chat")
+        contentDescription = uiText("Attach photo or file", "Adjuntar foto o archivo")
     }
     leftControls.addView(expandedPlusBtn, LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(2) })
 

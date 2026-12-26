@@ -1,5 +1,7 @@
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Compositor flotante inferior en paridad 1:1 con Desktop y Android (`CockpitLayout.kt` / `CockpitActivity.kt`):
 /// - Panel acoplado de Voz en Vivo y tira de dictado inline sobre el compositor con transiciones suaves.
@@ -19,6 +21,9 @@ struct ComposerDockView: View {
     @ObservedObject var voice: VoiceDictationManager
     @ObservedObject var liveVoice: LiveVoiceManager
     @State private var predictiveSuggestions: [ComposerSuggestion] = []
+    @State private var showPhotoPicker = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    @State private var showFileImporter = false
     let isLandscape: Bool
     @Binding var isExpanded: Bool
 
@@ -58,7 +63,7 @@ struct ComposerDockView: View {
     }
 
     private var hasText: Bool {
-        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.pendingAttachments.isEmpty
     }
 
     private var suggestionContextKey: String {
@@ -144,21 +149,43 @@ struct ComposerDockView: View {
             let expandedNow = effectiveExpanded
             let cornerR: CGFloat = expandedNow ? 22 : 26
             VStack(spacing: expandedNow ? 4 : 0) {
+                if !store.pendingAttachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(store.pendingAttachments) { att in
+                                HStack(spacing: 5) {
+                                    Text(att.name)
+                                        .font(.caption)
+                                        .foregroundColor(CockpitTheme.ink)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .frame(maxWidth: 150)
+                                    Button {
+                                        store.removePendingAttachment(att.id)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundColor(CockpitTheme.muted)
+                                            .frame(width: 20, height: 20)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(uiText("Remove attachment", "Quitar adjunto"))
+                                }
+                                .padding(.leading, 10)
+                                .padding(.trailing, 5)
+                                .padding(.vertical, 4)
+                                .background(CockpitTheme.elevated)
+                                .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                                .clipShape(Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
+                    }
+                }
                 HStack(spacing: 4) {
                     if !expandedNow {
-                        Button {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
-                                isExpanded = true
-                                editingMessage = true
-                            }
-                        } label: {
-                            CockpitDuotoneIcon(glyph: .plus, size: 17, color: CockpitTheme.muted)
-                                .frame(width: 34, height: 34)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(uiText("Open chat options", "Abrir opciones del chat"))
+                        attachPlusMenu(iconSize: 17, frameSize: 44)
                     }
 
                     TextField(placeholder, text: $draft.text,
@@ -189,20 +216,7 @@ struct ComposerDockView: View {
                     HStack(spacing: 2) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 4) {
-                                Button {
-                                    if store.localAiMode {
-                                        store.showLocalAiControlSheet = true
-                                    } else {
-                                        store.showAiControlsSheet = true
-                                    }
-                                } label: {
-                                    CockpitDuotoneIcon(glyph: .plus, size: 15, color: CockpitTheme.muted)
-                                        .frame(width: 32, height: 32)
-                                        .frame(minWidth: 36, minHeight: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(uiText("AI and chat options", "Opciones de IA y chat"))
+                                attachPlusMenu(iconSize: 15, frameSize: 36)
 
                                 Button {
                                     if store.localAiMode {
@@ -354,6 +368,33 @@ struct ComposerDockView: View {
         }
         .onChange(of: voice.isRecording) { recording in
             if recording { announceStatus(uiText("Listening for dictation", "Escuchando dictado")) }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickedPhotos, maxSelectionCount: 6, matching: .images)
+        .onChange(of: pickedPhotos) { items in
+            guard !items.isEmpty else { return }
+            let selected = items
+            pickedPhotos = []
+            Task {
+                for (idx, item) in selected.enumerated() {
+                    if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                        await MainActor.run {
+                            store.addPendingAttachment(name: "photo_\(Int(Date().timeIntervalSince1970))_\(idx + 1).jpg", data: data)
+                            isExpanded = true
+                        }
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls.prefix(6) {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), !data.isEmpty {
+                    store.addPendingAttachment(name: url.lastPathComponent, data: data)
+                    isExpanded = true
+                }
+            }
         }
         .onChange(of: liveVoice.spokenStatus) { status in
             if !store.showDrawer { announceStatus(status) }
@@ -547,5 +588,37 @@ struct ComposerDockView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(uiText("Start Live Voice", "Iniciar Voz en Vivo"))
         }
+    }
+
+    @ViewBuilder
+    private func attachPlusMenu(iconSize: CGFloat, frameSize: CGFloat) -> some View {
+        Menu {
+            Button {
+                showPhotoPicker = true
+            } label: {
+                Label(uiText("Photos & images", "Fotos e imágenes"), systemImage: "photo.on.rectangle")
+            }
+            Button {
+                showFileImporter = true
+            } label: {
+                Label(uiText("Files & documents", "Archivos y documentos"), systemImage: "paperclip")
+            }
+            Divider()
+            Button {
+                if store.localAiMode {
+                    store.showLocalAiControlSheet = true
+                } else {
+                    store.showAiControlsSheet = true
+                }
+            } label: {
+                Label(uiText("AI model & pace", "Modelo y ritmo de IA"), systemImage: "sparkles")
+            }
+        } label: {
+            CockpitDuotoneIcon(glyph: .plus, size: iconSize, color: CockpitTheme.muted)
+                .frame(width: max(32, frameSize - 8), height: max(32, frameSize - 8))
+                .frame(minWidth: frameSize, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(uiText("Attach photo or file", "Adjuntar foto o archivo"))
     }
 }

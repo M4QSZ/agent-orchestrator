@@ -1623,7 +1623,34 @@ impl AgentCockpitApp {
                     }
                     self.processed_remote_prompt_ids.push_back(prompt.id);
                     let clean_prompt = strip_remote_source_prefix(&prompt.text).1.to_owned();
-                    self.dispatch_turn_in_thread(Some(prompt.thread), clean_prompt, model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);
+                    let remote_attachments: Vec<AttachmentItem> = prompt
+                        .attachments
+                        .into_iter()
+                        .map(|raw| {
+                            let path = std::path::PathBuf::from(&raw);
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "archivo".to_string());
+                            let ext = path
+                                .extension()
+                                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                                .unwrap_or_default();
+                            let is_image = matches!(
+                                ext.as_str(),
+                                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "heif"
+                            );
+                            let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                            AttachmentItem {
+                                path,
+                                name,
+                                is_image,
+                                size_bytes,
+                                compressed: false,
+                            }
+                        })
+                        .collect();
+                    self.dispatch_turn_in_thread(Some(prompt.thread), clean_prompt, model, kind, kind_slot(kind), remote_attachments, effort, Some(hint.into()), cx);
                     deferred.insert(prompt.thread);
                     self.remote_profile = None;
                     handled_any = true;

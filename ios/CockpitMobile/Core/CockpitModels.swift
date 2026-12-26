@@ -234,6 +234,12 @@ struct RemoteCloudAuthConfig: Equatable {
     let supabaseKey: String
 }
 
+struct PendingAttachment: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+    let data: Data
+}
+
 struct OutboxPrompt: Codable, Equatable {
     let id: String
     let thread: String
@@ -242,6 +248,27 @@ struct OutboxPrompt: Codable, Equatable {
     let model: String?
     let effort: String?
     let profile: String?
+    let attachments: [String]?
+
+    init(
+        id: String,
+        thread: String,
+        text: String,
+        project: String?,
+        model: String?,
+        effort: String?,
+        profile: String?,
+        attachments: [String]? = nil
+    ) {
+        self.id = id
+        self.thread = thread
+        self.text = text
+        self.project = project
+        self.model = model
+        self.effort = effort
+        self.profile = profile
+        self.attachments = attachments
+    }
 
     func toJSONObject() -> [String: Any] {
         var obj: [String: Any] = ["id": id, "thread": thread, "text": text]
@@ -249,6 +276,7 @@ struct OutboxPrompt: Codable, Equatable {
         if let model, !model.isEmpty { obj["model"] = model }
         if let effort, !effort.isEmpty, effort != "auto" { obj["effort"] = effort }
         if let profile, !profile.isEmpty, profile != "SafeReadOnly" { obj["profile"] = profile }
+        if let attachments, !attachments.isEmpty { obj["attachments"] = attachments }
         return obj
     }
 }
