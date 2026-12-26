@@ -220,6 +220,91 @@ pub(super) fn session_path(id: &str) -> PathBuf {
         .join(format!("{id}.json"))
 }
 
+fn cancel_marker_path(id: &str) -> PathBuf {
+    app_data_dir()
+        .join("active_sessions")
+        .join(format!("{id}.cancel"))
+}
+
+/// Returns `true` while a session has not reached a terminal status.
+pub fn is_session_running(session: &ActiveSession) -> bool {
+    !matches!(
+        session.status.as_str(),
+        "Listo" | "Interrumpido" | "Error"
+    )
+}
+
+/// Writes a cross-process cancel marker so `wait_delegated_child` terminates promptly.
+pub fn request_cancel(id: &str) {
+    if id.trim().is_empty() {
+        return;
+    }
+    let _ = atomic_write_bytes(&cancel_marker_path(id), b"1");
+}
+
+/// Checks whether external cancellation was requested for `id`.
+pub fn is_cancel_requested(id: &str) -> bool {
+    !id.trim().is_empty() && cancel_marker_path(id).is_file()
+}
+
+/// Removes the cancel marker once the session has finalized.
+pub fn clear_cancel_marker(id: &str) {
+    if !id.trim().is_empty() {
+        let _ = std::fs::remove_file(cancel_marker_path(id));
+    }
+}
+
+/// Cancels a single running session: writes its cancel marker, terminates its process tree
+/// if running in another process, and marks it `"Interrumpido"` immediately.
+pub fn cancel_session(run_id: &str, reason: &str) -> bool {
+    let Some(sess) = read(run_id) else {
+        return false;
+    };
+    if !is_session_running(&sess) {
+        clear_cancel_marker(run_id);
+        return false;
+    }
+    request_cancel(run_id);
+    if sess.pid != 0 && sess.pid != std::process::id() {
+        let _ = crate::resource_guard::kill_pid_tree(sess.pid);
+        crate::resource_guard::reap_agent_pgid(sess.pid);
+    }
+    let msg = if reason.trim().is_empty() {
+        "Detenido por el usuario"
+    } else {
+        reason.trim()
+    };
+    // Keep the `.cancel` marker on disk so the owning `wait_delegated_child` loop still
+    // observes cancellation and never overwrites `"Interrumpido"` with `"Listo"`.
+    finish_with_preview_inner(run_id, false, Some(msg.to_string()), false);
+    true
+}
+
+/// Cancels all running delegated subagents belonging to `thread_id` and/or `parent_run_id`.
+pub fn cancel_delegated_sessions_for_thread(
+    thread_id: Option<&str>,
+    parent_run_id: Option<&str>,
+    reason: &str,
+) -> Vec<String> {
+    let tid = thread_id.map(str::trim).filter(|s| !s.is_empty());
+    let prun = parent_run_id.map(str::trim).filter(|s| !s.is_empty());
+    if tid.is_none() && prun.is_none() {
+        return Vec::new();
+    }
+    let mut cancelled = Vec::new();
+    for s in sessions() {
+        if s.parent_run.is_none() || !is_session_running(&s) {
+            continue;
+        }
+        let matches_parent = prun.is_some_and(|p| s.parent_run.as_deref() == Some(p));
+        let matches_thread = tid.is_some_and(|t| s.thread_id == t);
+        if (matches_parent || matches_thread) && cancel_session(&s.run_id, reason) {
+            cancelled.push(s.run_id);
+        }
+    }
+    cancelled
+}
+
 fn save(session: &ActiveSession) {
     if let Ok(bytes) = serde_json::to_vec(session) {
         let _ = atomic_write_bytes(&session_path(&session.run_id), &bytes);
@@ -454,7 +539,7 @@ pub fn prune_stale_sessions(max_age_secs: u64) {
         .flatten()
     {
         let p = entry.path();
-        if p.extension().is_some_and(|x| x == "json")
+        if p.extension().is_some_and(|x| x == "json" || x == "cancel")
             && entry
                 .metadata()
                 .and_then(|m| m.modified())
@@ -519,6 +604,17 @@ pub fn finish(id: &str, success: bool) {
 
 /// Marca una sesión como finalizada guardando un resumen opcional del resultado (máx. 600 chars).
 pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
+    finish_with_preview_inner(id, success, preview, true);
+}
+
+fn finish_with_preview_inner(
+    id: &str,
+    success: bool,
+    preview: Option<String>,
+    clear_marker: bool,
+) {
+    let was_cancelled = is_cancel_requested(id);
+    let effective_success = success && !was_cancelled;
     let removed = LIVE_SESSIONS
         .lock()
         .ok()
@@ -527,7 +623,12 @@ pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
     if let Some(mut session) = removed.or_else(|| read_file(&session_path(id))) {
         let tid = session.thread_id.clone();
         session.heartbeat_at = chrono::Utc::now().timestamp();
-        session.status = if success { "Listo" } else { "Interrumpido" }.into();
+        session.status = if effective_success {
+            "Listo"
+        } else {
+            "Interrumpido"
+        }
+        .into();
         if let Some(p) = preview
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -542,6 +643,9 @@ pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
         if !tid.is_empty() {
             release_all_locks_for_thread(&tid);
         }
+    }
+    if was_cancelled && clear_marker {
+        clear_cancel_marker(id);
     }
 }
 

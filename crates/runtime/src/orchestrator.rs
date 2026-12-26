@@ -314,6 +314,14 @@ impl OrchestratorRuntime {
                             } else {
                                 cancelled_pending.lock().await.insert(agent_id);
                             }
+                            let parent_run = agent_id.to_string();
+                            tokio::task::spawn_blocking(move || {
+                                let _ = crate::coordination::cancel_delegated_sessions_for_thread(
+                                    None,
+                                    Some(&parent_run),
+                                    "Detenido al parar el agente principal",
+                                );
+                            });
                             let _ = event_tx.send(RuntimeEvent::Agent(
                                 AgentEvent::StatusChanged {
                                     agent_id,

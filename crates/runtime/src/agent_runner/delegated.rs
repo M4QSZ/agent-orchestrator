@@ -95,7 +95,9 @@ pub(super) fn wait_delegated_child(
         match child.try_wait() {
             Ok(Some(st)) => break st.code(),
             Ok(None) => {
-                if degenerate_abort.load(Ordering::Relaxed) {
+                if degenerate_abort.load(Ordering::Relaxed)
+                    || crate::coordination::is_cancel_requested(run_id)
+                {
                     crate::resource_guard::kill_process_tree(child);
                     break None;
                 }
