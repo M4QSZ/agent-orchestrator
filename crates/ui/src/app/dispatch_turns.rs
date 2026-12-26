@@ -199,7 +199,28 @@ impl AgentCockpitApp {
         if !is_synthetic_prompt {
             self.turn_verify_auto_retries.remove(&thread_id);
             let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();
-            self.autocomplete_usage.record_phrase(&user_prompt, &proj_str);
+            use orchestrator_runtime::predictive::EntityKind;
+            let mut known_repos = Vec::new();
+            let mut known_skills = Vec::new();
+            let mut known_bridges = Vec::new();
+            let mut known_branches = Vec::new();
+            for ent in &self.workspace_entity_index.entities {
+                match ent.kind {
+                    EntityKind::Repo | EntityKind::Project => known_repos.push(ent.id.clone()),
+                    EntityKind::Skill => known_skills.push(ent.id.clone()),
+                    EntityKind::Bridge => known_bridges.push(ent.id.clone()),
+                    EntityKind::Branch => known_branches.push(ent.id.clone()),
+                    _ => {}
+                }
+            }
+            self.autocomplete_usage.record_phrase_with_known(
+                &user_prompt,
+                &proj_str,
+                &known_repos,
+                &known_skills,
+                &known_bridges,
+                &known_branches,
+            );
             for tok in user_prompt.split_whitespace().take(32) {
                 let cleaned = tok.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
                 if let Some(cmd) = cleaned.strip_prefix('/')

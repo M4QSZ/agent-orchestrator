@@ -1686,7 +1686,7 @@ impl AgentCockpitApp {
         &self,
         key: PredictionIndexKey,
         last_ai_markdown: &str,
-        extra_ai_markdowns: Vec<String>,
+        active_th: Option<&ChatThread>,
         modified_files: &[String],
         analyzed_files: &[String],
         has_error_turn: bool,
@@ -1698,6 +1698,24 @@ impl AgentCockpitApp {
         {
             return cached_idx.clone();
         }
+        let extra_ai_markdowns: Vec<String> = active_th
+            .map(|th| {
+                th.turns
+                    .iter()
+                    .rev()
+                    .filter(|t| !t.is_user)
+                    .skip(1)
+                    .take(3)
+                    .map(|t| {
+                        t.frozen_markdown
+                            .as_deref()
+                            .unwrap_or(t.markdown_text.as_str())
+                            .to_string()
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let terminal_tail = self
             .embedded_terminal
             .as_ref()
@@ -1852,24 +1870,6 @@ impl AgentCockpitApp {
         let last_ai_text: &str = last_ai
             .map(|t| t.frozen_markdown.as_deref().unwrap_or(t.markdown_text.as_str()))
             .unwrap_or("");
-        let extra_ai_markdowns: Vec<String> = active_th
-            .map(|th| {
-                th.turns
-                    .iter()
-                    .rev()
-                    .filter(|t| !t.is_user)
-                    .skip(1)
-                    .take(3)
-                    .map(|t| {
-                        t.frozen_markdown
-                            .as_deref()
-                            .unwrap_or(t.markdown_text.as_str())
-                            .to_string()
-                    })
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
         let mut recent_mod_files: Vec<String> = Vec::new();
         let mut recent_analyzed_files: Vec<String> = Vec::new();
         if let Some(th) = active_th {
@@ -1991,7 +1991,7 @@ impl AgentCockpitApp {
         let turn_index = self.get_or_build_prediction_index(
             pred_key,
             last_ai_text,
-            extra_ai_markdowns,
+            active_th,
             &recent_mod_files,
             &recent_analyzed_files,
             has_error,
@@ -2071,6 +2071,15 @@ impl AgentCockpitApp {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
         };
+        let cur_line = current
+            .get(..clamp_char_boundary(&current, cursor))
+            .unwrap_or(&current)
+            .rsplit('\n')
+            .next()
+            .unwrap_or(&current)
+            .trim_start();
+        self.autocomplete_usage.record_accept(cur_line, &suffix, false);
+        self.autocomplete_usage.save_async();
         let (next, next_cursor) = apply_inline_ghost_full(&current, cursor, &suffix);
         self.last_ghost_text = next.clone();
         self.dismissed_ghost_prefix = None;
@@ -2095,7 +2104,19 @@ impl AgentCockpitApp {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
         };
+        let cur_line = current
+            .get(..clamp_char_boundary(&current, cursor))
+            .unwrap_or(&current)
+            .rsplit('\n')
+            .next()
+            .unwrap_or(&current)
+            .trim_start();
         let (next, next_cursor, rest) = apply_inline_ghost_word(&current, cursor, &suffix);
+        let accepted_len = suffix.len().saturating_sub(rest.len());
+        let accepted_chunk = &suffix[..accepted_len];
+        self.autocomplete_usage
+            .record_accept(cur_line, accepted_chunk, true);
+        self.autocomplete_usage.save_async();
         self.last_ghost_text = next.clone();
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
@@ -3172,10 +3193,14 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
-    // (6) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`).
+    // (6) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`, consciente del proyecto).
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
-        && let Some(markov) = input.usage.predict_next_phrase(trimmed, input.now_secs)
+        && let Some(markov) = input.usage.predict_next_phrase_in_project(
+            trimmed,
+            input.active_project_dir,
+            input.now_secs,
+        )
         && !markov.trim().is_empty()
     {
         candidates.push((310, markov, false));
