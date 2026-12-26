@@ -946,8 +946,52 @@ impl AgentCockpitApp {
         if let Some((tid, dir)) = stopped_tid {
             self.long_run_retry_counts.remove(&tid);
             let _ = orchestrator_runtime::long_run::stop_run(&dir, &tid.to_string());
+            let tid_str = tid.to_string();
+            let run_id_str = run_id.to_string();
+            let now = chrono::Utc::now().timestamp();
+            for s in self
+                .delegated
+                .iter_mut()
+                .chain(self.subagent_cache.values_mut())
+            {
+                let matches = s.parent_run.as_deref() == Some(run_id_str.as_str())
+                    || (s.parent_run.is_some() && s.thread_id == tid_str);
+                if matches && orchestrator_runtime::coordination::is_session_running(s) {
+                    s.status = "Interrumpido".into();
+                    s.heartbeat_at = now;
+                }
+            }
+            std::thread::spawn(move || {
+                let _ = orchestrator_runtime::coordination::cancel_delegated_sessions_for_thread(
+                    Some(&tid_str),
+                    Some(&run_id_str),
+                    "Detenido al parar el agente principal",
+                );
+            });
         }
         self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn stop_subagent_session(&mut self, run_id: &str, cx: &mut Context<Self>) {
+        let now = chrono::Utc::now().timestamp();
+        for s in self
+            .delegated
+            .iter_mut()
+            .chain(self.subagent_cache.values_mut())
+        {
+            if s.run_id == run_id && orchestrator_runtime::coordination::is_session_running(s) {
+                s.status = "Interrumpido".into();
+                s.heartbeat_at = now;
+            }
+        }
+        let rid = run_id.to_string();
+        std::thread::spawn(move || {
+            let _ = orchestrator_runtime::coordination::cancel_session(
+                &rid,
+                "Detenido por el usuario",
+            );
+        });
         cx.notify();
     }
 
@@ -3182,13 +3226,22 @@ fn predict_ghost_suggestion_with_tier(
         }
     }
 
+    // Detectar idioma del borrador actual para no mezclar ES/EN cuando el usuario escribe en otro idioma que la UI.
+    let draft_prefer_es = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
+        trimmed,
+        "",
+        input.contextual.prefer_spanish,
+    );
+
     // (5) Continuación por similitud / ancla (hábitos repetidos `count >= 2` o mismo proyecto <24h).
     if !is_slash && (trimmed_chars >= 3 || (has_space && last_word_chars >= 2)) {
         if let Some((raw_sc, suffix)) = input.usage.suggest_similar_phrase(
             trimmed,
             input.active_project_dir,
             input.now_secs,
-        ) {
+        ) && !(draft_prefer_es
+            && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&suffix))
+        {
             candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
         }
         if !input.thread_user_phrases.is_empty() {
@@ -3203,6 +3256,8 @@ fn predict_ghost_suggestion_with_tier(
                     trimmed,
                     &thread_scored,
                 )
+                && !(draft_prefer_es
+                    && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&suffix))
             {
                 candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
             }
@@ -3218,57 +3273,11 @@ fn predict_ghost_suggestion_with_tier(
             input.now_secs,
         )
         && !markov.trim().is_empty()
+        && !(draft_prefer_es
+            && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&markov))
     {
         candidates.push((310, markov, false));
     }
-
-    // Detectar idioma del borrador actual para no mezclar ES/EN cuando el usuario escribe en otro idioma que la UI.
-    let draft_prefer_es = {
-        let mut es_hits = 0i32;
-        let mut en_hits = 0i32;
-        for tok in trimmed.split_whitespace().take(6) {
-            let has_es_char = tok.chars().any(|c| {
-                matches!(
-                    c,
-                    '¿' | '¡' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ'
-                        | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ü' | 'Ñ'
-                )
-            });
-            let clean_tok = tok.trim_start_matches(|c: char| {
-                matches!(c, '¿' | '¡' | '(' | '[' | '{' | '"' | '\'' | '«' | '“' | '‘')
-            });
-            let low = clean_tok.to_lowercase();
-            let f = orchestrator_runtime::autocomplete_usage::fold_spanish(&low);
-            if has_es_char
-                || matches!(
-                    f.as_str(),
-                    "el" | "la" | "los" | "las" | "lo" | "te" | "le" | "nos" | "yo"
-                        | "esta" | "estan" | "estoy" | "estaba" | "este"
-                        | "sigue" | "por" | "que" | "para" | "sin" | "con" | "ya" | "tu" | "no"
-                        | "revisa" | "arregla" | "corrige" | "corre" | "compila" | "ha" | "han" | "hemos"
-                )
-            {
-                es_hits += 1;
-            }
-            if matches!(
-                low.as_str(),
-                "the" | "is" | "are" | "am" | "was" | "were" | "been" | "have" | "had"
-                    | "it" | "she" | "this" | "that" | "can" | "could" | "should" | "would"
-                    | "will" | "must" | "does" | "did" | "doesn't" | "didn't" | "to" | "without"
-                    | "before" | "after" | "why" | "how" | "what" | "tell" | "show" | "let"
-                    | "fix" | "run" | "review" | "check"
-            ) {
-                en_hits += 1;
-            }
-        }
-        if en_hits > es_hits {
-            false
-        } else if es_hits > en_hits {
-            true
-        } else {
-            input.contextual.prefer_spanish
-        }
-    };
 
     // (6b) Inflexión verbal activa ES/EN (`está corr` -> `iendo`, `is run` -> `ning`, `ha rot` -> `o`).
     if !is_slash && !ends_with_space && last_word_chars >= 2 {
@@ -3320,7 +3329,14 @@ fn predict_ghost_suggestion_with_tier(
             if let Some(word_sfx) =
                 tidx.complete_domain_word_contextual(prev2, prev1, &folded_last, last_word_chars)
             {
-                candidates.push((265, word_sfx, false));
+                let full_candidate = format!("{last_word}{word_sfx}");
+                if !(draft_prefer_es
+                    && orchestrator_runtime::autocomplete_usage::is_likely_english_only_word(
+                        &full_candidate,
+                    ))
+                {
+                    candidates.push((265, word_sfx, false));
+                }
             }
         }
         if let Some(word_sfx) =
@@ -3340,6 +3356,7 @@ fn predict_ghost_suggestion_with_tier(
     }
 
     // (8b) N-gramas base embebidos ES/EN (cold-start natural desde el día 1, no bloqueado por `suppress_canned_mid_sentence`).
+    // Las continuaciones multi-palabra (frase por delante) superan ligeramente al completado de 1 sola palabra (265).
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
         && let Some(base_pred) = orchestrator_runtime::predictive::predict_base_ngram(
@@ -3347,7 +3364,8 @@ fn predict_ghost_suggestion_with_tier(
             draft_prefer_es,
         )
     {
-        candidates.push((240, base_pred, false));
+        let base_score = if base_pred.contains(' ') { 270 } else { 240 };
+        candidates.push((base_score, base_pred, false));
     }
 
     // (9) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1`.

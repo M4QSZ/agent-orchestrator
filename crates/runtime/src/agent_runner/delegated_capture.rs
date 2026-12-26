@@ -346,7 +346,14 @@ pub(super) fn finalize_delegated_result(
             output.push_str(&format!("\n[Error: {e}]"));
         }
     }
-    if degenerate_aborted {
+    let user_cancelled = crate::coordination::is_cancel_requested(&agent_id.to_string());
+    if user_cancelled {
+        if output.trim().is_empty() {
+            output = "[Subagente detenido por el usuario]".to_string();
+        } else {
+            output.push_str("\n[Subagente detenido por el usuario]");
+        }
+    } else if degenerate_aborted {
         output.push_str("\n[Subagente detenido por bucle repetitivo de salida]");
     } else if timed_out {
         if output.trim().is_empty() {
@@ -438,7 +445,7 @@ pub(super) fn finalize_delegated_result(
 
     crate::coordination::finish_with_preview(
         &agent_id.to_string(),
-        exit_code == Some(0) && !timed_out,
+        exit_code == Some(0) && !timed_out && !user_cancelled,
         (!output.trim().is_empty()).then(|| output.clone()),
     );
     DelegatedResult {

@@ -23,9 +23,11 @@ pub use messaging::{
     send_peer_message, send_subagent_steer, subagent_steer_inbox_key, take_steer_receipt,
 };
 pub use sessions::{
-    active_sessions, begin, begin_with_pid, clean_subagent_prompt, clean_subagent_title, conflict,
-    context, context_for_workspace, finish, finish_with_preview, heartbeat, observe,
-    prune_stale_sessions, recent_delegated_sessions, record_file_touch, session, sessions,
+    active_sessions, begin, begin_with_pid, cancel_delegated_sessions_for_thread, cancel_session,
+    clean_subagent_prompt, clean_subagent_title, clear_cancel_marker, conflict, context,
+    context_for_workspace, finish, finish_with_preview, heartbeat, is_cancel_requested,
+    is_session_running, observe, prune_stale_sessions, recent_delegated_sessions,
+    record_file_touch, request_cancel, session, sessions,
 };
 
 /// Registro persistido de una ejecución activa o reciente de un agente/subagente.

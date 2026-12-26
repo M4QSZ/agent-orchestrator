@@ -183,3 +183,51 @@ fn subagent_steer_roundtrip_tracks_user_and_coordinator_and_seen_receipts() {
             .join(format!("subagent_{run_id}.steers.json")),
     );
 }
+
+#[test]
+fn cancel_delegated_sessions_marks_interrupted_and_blocks_success_overwrite() {
+    use orchestrator_core::{AgentId, AgentKind, AgentLaunchSpec};
+
+    let tid_a = format!("thread-cancel-a-{}", AgentId::new());
+    let tid_b = format!("thread-cancel-b-{}", AgentId::new());
+    let parent_run = AgentId::new().to_string();
+
+    let mut sub_match = AgentLaunchSpec::new(AgentKind::CodexCli, "worker a", PathBuf::from("."));
+    sub_match.env.push(("COCKPIT_THREAD_ID".into(), tid_a.clone()));
+    sub_match.env.push(("COCKPIT_PARENT_RUN".into(), parent_run.clone()));
+
+    let mut sub_other = AgentLaunchSpec::new(AgentKind::CodexCli, "worker b", PathBuf::from("."));
+    sub_other.env.push(("COCKPIT_THREAD_ID".into(), tid_b.clone()));
+    sub_other.env.push(("COCKPIT_PARENT_RUN".into(), AgentId::new().to_string()));
+
+    let sub_match_id = sub_match.id.to_string();
+    let sub_other_id = sub_other.id.to_string();
+
+    // Use pid=0 so the test does not attempt to signal any OS process.
+    begin_with_pid(&sub_match, 0);
+    begin_with_pid(&sub_other, 0);
+
+    let cancelled = cancel_delegated_sessions_for_thread(
+        Some(&tid_a),
+        Some(&parent_run),
+        "Detenido al parar el agente principal",
+    );
+    assert_eq!(cancelled, vec![sub_match_id.clone()]);
+    assert!(is_cancel_requested(&sub_match_id));
+    assert!(!is_cancel_requested(&sub_other_id));
+
+    let s_match = session(&sub_match_id).expect("matched subagent session");
+    assert_eq!(s_match.status, "Interrumpido");
+    let s_other = session(&sub_other_id).expect("other subagent session");
+    assert_eq!(s_other.status, "Trabajando");
+
+    // Owning worker finalizing with success=true must stay Interrumpido and clear the marker.
+    finish_with_preview(&sub_match_id, true, Some("late output".into()));
+    assert!(!is_cancel_requested(&sub_match_id));
+    let s_after = session(&sub_match_id).expect("subagent session after finalize");
+    assert_eq!(s_after.status, "Interrumpido");
+
+    finish(&sub_other_id, true);
+    let _ = std::fs::remove_file(sessions::session_path(&sub_match_id));
+    let _ = std::fs::remove_file(sessions::session_path(&sub_other_id));
+}

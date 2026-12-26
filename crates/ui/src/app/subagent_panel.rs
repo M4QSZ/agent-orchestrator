@@ -566,6 +566,23 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_1()
+                            .when(running, |row| {
+                                let stop_rid = run_id.clone();
+                                row.child(
+                                    Button::new("subagent-panel-stop")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(
+                                            Icon::new(LucideIconName::Square)
+                                                .size(ui_px(11.))
+                                                .text_color(rgb(0xef4444)),
+                                        )
+                                        .tooltip(crate::i18n::t("Stop subagent", "Detener subagente"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.stop_subagent_session(&stop_rid, cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 Clipboard::new("subagent-report-copy")
                                     .xsmall()
