@@ -49,8 +49,8 @@ impl AgentCockpitApp {
                                     } else {
                                         crate::i18n::tr(
                                             lang,
-                                            "ATTACH FILE OR CONTEXT",
-                                            "ADJUNTAR ARCHIVO O CONTEXTO",
+                                            "ATTACH FILE, ENTITY OR CONTEXT",
+                                            "ADJUNTAR ARCHIVO, ENTIDAD O CONTEXTO",
                                         )
                                         .to_string()
                                     },
@@ -67,15 +67,36 @@ impl AgentCockpitApp {
                                 }),
                         )
                         .children(list.into_iter().enumerate().map(|(ix, entry)| {
-                            let rel = entry.rel_path.clone();
-                            let rel_for_click = rel.clone();
+                            use orchestrator_runtime::predictive::EntityKind;
+                            let token_for_click = entry.insert_token.clone();
+                            let display = entry.display.clone();
+                            let detail_text = if entry.detail.is_empty() {
+                                None
+                            } else {
+                                Some(entry.detail.chars().take(56).collect::<String>())
+                            };
+                            let badge = entry.badge.clone();
                             let is_sel = ix == sel;
-                            let (icon, badge) = match rel.as_str() {
-                                "diff" => (LucideIconName::GitCompare, "git diff"),
-                                "errors" => (LucideIconName::Bug, crate::i18n::tr(lang, "errors", "errores")),
-                                "last" => (LucideIconName::Sparkles, crate::i18n::tr(lang, "last turn", "último turno")),
-                                _ if entry.is_dir => (LucideIconName::Folder, crate::i18n::tr(lang, "folder", "carpeta")),
-                                _ => (LucideIconName::FileText, crate::i18n::tr(lang, "file", "archivo")),
+                            let icon = match entry.kind {
+                                AtItemKind::VirtualDiff => LucideIconName::GitCompare,
+                                AtItemKind::VirtualErrors => LucideIconName::Bug,
+                                AtItemKind::VirtualLast => LucideIconName::Sparkles,
+                                AtItemKind::Dir => LucideIconName::Folder,
+                                AtItemKind::File => LucideIconName::FileText,
+                                AtItemKind::Entity(ek) => match ek {
+                                    EntityKind::Repo => LucideIconName::FolderOpen,
+                                    EntityKind::Project => LucideIconName::Folder,
+                                    EntityKind::Skill => LucideIconName::Sparkles,
+                                    EntityKind::Branch => LucideIconName::GitCompare,
+                                    EntityKind::Bridge => LucideIconName::Plug,
+                                    EntityKind::Model => LucideIconName::Bot,
+                                    EntityKind::Preset => LucideIconName::SlidersHorizontal,
+                                    EntityKind::Thread => LucideIconName::MessageSquare,
+                                    EntityKind::Peer => LucideIconName::Monitor,
+                                    EntityKind::Symbol => LucideIconName::Hash,
+                                    EntityKind::Directory => LucideIconName::Folder,
+                                    EntityKind::Command => LucideIconName::Terminal,
+                                },
                             };
                             div()
                                 .id(("ac-at", ix))
@@ -88,7 +109,7 @@ impl AgentCockpitApp {
                                 .when(!is_sel, |d| d.hover(move |s| s.bg(row_hover)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.apply_autocomplete_token(
-                                        format!("@{rel_for_click}"),
+                                        token_for_click.clone(),
                                         window,
                                         cx,
                                     );
@@ -111,8 +132,8 @@ impl AgentCockpitApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .flex_1()
-                                                        .min_w_0()
+                                                        .flex_shrink_0()
+                                                        .max_w(ui_px(260.))
                                                         .truncate()
                                                         .text_xs()
                                                         .font_weight(if is_sel {
@@ -125,8 +146,19 @@ impl AgentCockpitApp {
                                                         } else {
                                                             gpui::Hsla { alpha: 0.88, ..fg }
                                                         })
-                                                        .child(format!("@{rel}")),
-                                                ),
+                                                        .child(display),
+                                                )
+                                                .when_some(detail_text, |row, det| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_size(ui_px(10.5))
+                                                            .text_color(muted)
+                                                            .child(det),
+                                                    )
+                                                }),
                                         )
                                         .child(
                                             h_flex()

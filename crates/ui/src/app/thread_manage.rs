@@ -982,18 +982,352 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    pub(in crate::app) fn rebuild_workspace_entity_index(&mut self) {
+        use orchestrator_runtime::predictive::{EntityKind, MentionEntity, WorkspaceEntityIndex};
+
+        let mut raw: Vec<MentionEntity> = Vec::new();
+        let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
+
+        // 1. Open projects
+        for proj in &self.open_projects {
+            if is_general_chat_dir(proj) {
+                continue;
+            }
+            let path_s = proj.to_string_lossy().to_string();
+            let folder = short_file_label(&path_s);
+            if folder.is_empty() {
+                continue;
+            }
+            let boost = if self.pinned_projects.contains(proj) { 48 } else { 36 };
+            raw.push(MentionEntity {
+                kind: EntityKind::Project,
+                id: folder.clone(),
+                label: folder,
+                detail: compact_display_dir(&path_s),
+                path_or_ref: path_s,
+                aliases: Vec::new(),
+                boost,
+            });
+        }
+
+        // 2. Nested repos
+        for repo in &self.nested_repos {
+            let full_s = repo.to_string_lossy().to_string();
+            let folder = short_file_label(&full_s);
+            if folder.is_empty() {
+                continue;
+            }
+            let rel_path = repo
+                .strip_prefix(&self.working_dir)
+                .ok()
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| folder.clone());
+            let mut aliases = Vec::new();
+            if !rel_path.eq_ignore_ascii_case(&folder) {
+                aliases.push(rel_path.clone());
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Repo,
+                id: folder,
+                label: rel_path,
+                detail: "repo".to_string(),
+                path_or_ref: full_s,
+                aliases,
+                boost: 42,
+            });
+        }
+
+        // 3. Workspace crates / packages
+        raw.extend(self.workspace_crates.iter().cloned());
+
+        // 4. Skills
+        for s in &self.skills {
+            if s.name.trim().is_empty() {
+                continue;
+            }
+            let slash_bonus = self.autocomplete_usage.slash_bonus(&s.name, now_secs).clamp(0, 30);
+            raw.push(MentionEntity {
+                kind: EntityKind::Skill,
+                id: s.name.clone(),
+                label: s.name.clone(),
+                detail: s.description.clone(),
+                path_or_ref: s.path.to_string_lossy().to_string(),
+                aliases: s.triggers.clone(),
+                boost: 28 + slash_bonus,
+            });
+        }
+
+        // 5. Git branches
+        for b in &self.git_publish_branches {
+            let trimmed = b.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Branch,
+                id: trimmed.to_string(),
+                label: trimmed.to_string(),
+                detail: "git branch".to_string(),
+                path_or_ref: trimmed.to_string(),
+                aliases: Vec::new(),
+                boost: 24,
+            });
+        }
+        let cur_branch = self.git_publish_branch.trim();
+        if !cur_branch.is_empty()
+            && !self
+                .git_publish_branches
+                .iter()
+                .any(|b| b.trim().eq_ignore_ascii_case(cur_branch))
+        {
+            raw.push(MentionEntity {
+                kind: EntityKind::Branch,
+                id: cur_branch.to_string(),
+                label: cur_branch.to_string(),
+                detail: "git branch".to_string(),
+                path_or_ref: cur_branch.to_string(),
+                aliases: Vec::new(),
+                boost: 26,
+            });
+        }
+
+        // 6. MCP Bridges (catalog + custom)
+        for b in bridges::CATALOG {
+            let mut aliases = Vec::new();
+            if !b.name.eq_ignore_ascii_case(b.id) {
+                aliases.push(b.name.to_string());
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Bridge,
+                id: b.id.to_string(),
+                label: b.name.to_string(),
+                detail: format!("{} · {}", b.category, b.command),
+                path_or_ref: b.id.to_string(),
+                aliases,
+                boost: 22,
+            });
+        }
+        for cb in &self.custom_bridges {
+            if cb.id.trim().is_empty() {
+                continue;
+            }
+            let mut aliases = Vec::new();
+            if !cb.name.is_empty() && !cb.name.eq_ignore_ascii_case(&cb.id) {
+                aliases.push(cb.name.clone());
+            }
+            let detail = if !cb.description.trim().is_empty() {
+                cb.description.clone()
+            } else {
+                cb.command_or_url.clone()
+            };
+            raw.push(MentionEntity {
+                kind: EntityKind::Bridge,
+                id: cb.id.clone(),
+                label: if cb.name.is_empty() { cb.id.clone() } else { cb.name.clone() },
+                detail,
+                path_or_ref: cb.id.clone(),
+                aliases,
+                boost: 22,
+            });
+        }
+
+        // 7. Models
+        for m in self.available_models_cached().iter() {
+            if m.id.trim().is_empty() {
+                continue;
+            }
+            let mut aliases = Vec::new();
+            if let Some((_, short_id)) = m.id.rsplit_once('/')
+                && !short_id.is_empty()
+                && !short_id.eq_ignore_ascii_case(&m.id)
+            {
+                aliases.push(short_id.to_string());
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Model,
+                id: m.id.clone(),
+                label: m.label.clone(),
+                detail: m.hint.clone(),
+                path_or_ref: m.id.clone(),
+                aliases,
+                boost: 16,
+            });
+        }
+
+        // 8. Presets
+        for p in orchestrator_runtime::presets::list_presets(Some(&self.working_dir), None) {
+            if p.id.trim().is_empty() {
+                continue;
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Preset,
+                id: p.id.clone(),
+                label: p.name.clone(),
+                detail: p.description.clone(),
+                path_or_ref: p.id.clone(),
+                aliases: Vec::new(),
+                boost: 18,
+            });
+        }
+
+        // 9. Recent threads (up to 20 non-archived, non-trashed)
+        for th in self
+            .threads
+            .iter()
+            .filter(|t| !t.archived && !t.is_trashed())
+            .take(20)
+        {
+            let full_id = th.id.to_string();
+            let short_id: String = full_id.chars().take(8).collect();
+            let proj_folder = short_file_label(&th.working_dir.to_string_lossy());
+            raw.push(MentionEntity {
+                kind: EntityKind::Thread,
+                id: short_id,
+                label: th.title.clone(),
+                detail: proj_folder,
+                path_or_ref: full_id,
+                aliases: Vec::new(),
+                boost: 14,
+            });
+        }
+
+        // 10. Configured remote peers
+        for peer in &self.peers.peers {
+            let peer_id = if !peer.label.trim().is_empty() {
+                peer.label.trim().to_string()
+            } else {
+                peer.id.clone()
+            };
+            if peer_id.is_empty() {
+                continue;
+            }
+            let mut aliases = Vec::new();
+            if !peer.id.is_empty() && !peer.id.eq_ignore_ascii_case(&peer_id) {
+                aliases.push(peer.id.clone());
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Peer,
+                id: peer_id.clone(),
+                label: if peer.label.is_empty() { peer_id } else { peer.label.clone() },
+                detail: peer.origin.clone(),
+                path_or_ref: peer.id.clone(),
+                aliases,
+                boost: 20,
+            });
+        }
+
+        // 11. Recent symbols
+        raw.extend(self.workspace_recent_symbols.iter().cloned());
+
+        // 12. Top workspace directories (up to 40 depth <= 2 dirs)
+        let mut dir_count = 0usize;
+        for e in &self.workspace_entries {
+            if !e.is_dir || e.rel_path == "./" {
+                continue;
+            }
+            let norm = e.rel_path.replace('\\', "/").trim_end_matches('/').to_string();
+            if norm.is_empty() || norm == "." || norm.matches('/').count() > 1 {
+                continue;
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Directory,
+                id: norm.clone(),
+                label: norm.clone(),
+                detail: "dir".to_string(),
+                path_or_ref: norm,
+                aliases: Vec::new(),
+                boost: 12,
+            });
+            dir_count += 1;
+            if dir_count >= 40 {
+                break;
+            }
+        }
+
+        // Deduplicate by (kind, lowercase id), retaining the highest boost.
+        let mut dedup: Vec<MentionEntity> = Vec::with_capacity(raw.len());
+        let mut idx_map: HashMap<(EntityKind, String), usize> = HashMap::new();
+        for ent in raw {
+            let key = (ent.kind, ent.id.to_ascii_lowercase());
+            if let Some(&pos) = idx_map.get(&key) {
+                if ent.boost > dedup[pos].boost {
+                    dedup[pos] = ent;
+                }
+            } else {
+                idx_map.insert(key, dedup.len());
+                dedup.push(ent);
+            }
+        }
+
+        self.workspace_entity_index = std::sync::Arc::new(WorkspaceEntityIndex {
+            entities: dedup,
+            repo_commands: self.workspace_repo_commands.clone(),
+        });
+    }
+
     pub(in crate::app) fn refresh_workspace_entries(&mut self, cx: &mut Context<Self>) {
         let dir = self.working_dir.clone();
+        let mut recent_files_for_syms: Vec<String> = Vec::new();
+        let mut seen_rf: HashSet<String> = HashSet::new();
+        if let Some(th) = self.active_thread_ref() {
+            for turn in th.turns.iter().rev().filter(|t| !t.is_user).take(4) {
+                for mf in &turn.modified_files {
+                    let norm = mf.path.replace('\\', "/");
+                    if !norm.is_empty() && seen_rf.insert(norm.to_ascii_lowercase()) {
+                        recent_files_for_syms.push(norm);
+                    }
+                }
+                for af in &turn.analyzed_files {
+                    let norm = af.replace('\\', "/");
+                    if !norm.is_empty() && seen_rf.insert(norm.to_ascii_lowercase()) {
+                        recent_files_for_syms.push(norm);
+                    }
+                }
+            }
+        }
+        for df in &self.diff_files {
+            let norm = df.path.replace('\\', "/");
+            if !norm.is_empty() && seen_rf.insert(norm.to_ascii_lowercase()) {
+                recent_files_for_syms.push(norm);
+            }
+        }
+        recent_files_for_syms.truncate(12);
+
+        let target_dir = dir.clone();
         cx.spawn(async move |weak, cx| {
-            let (entries, skills_list) = cx
+            let (entries, skills_list, nested_repos, workspace_crates, repo_commands, recent_syms) = cx
                 .background_executor()
                 .spawn(async move {
-                    (scan_workspace_entries(&dir), skills::discover_skills(&dir))
+                    use orchestrator_runtime::predictive::WorkspaceEntityIndex;
+                    let entries = scan_workspace_entries(&dir);
+                    let skills_list = skills::discover_skills(&dir);
+                    let nested_repos = detect_nested_repos(&dir);
+                    let workspace_crates = WorkspaceEntityIndex::detect_workspace_crates(&dir);
+                    let repo_commands = WorkspaceEntityIndex::detect_repo_commands(&dir);
+                    let recent_syms =
+                        WorkspaceEntityIndex::extract_recent_symbols(&dir, &recent_files_for_syms, 12);
+                    (
+                        entries,
+                        skills_list,
+                        nested_repos,
+                        workspace_crates,
+                        repo_commands,
+                        recent_syms,
+                    )
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if this.working_dir != target_dir {
+                    return;
+                }
                 this.workspace_entries = entries;
                 this.skills = skills_list;
+                this.nested_repos = nested_repos;
+                this.workspace_crates = workspace_crates;
+                this.workspace_repo_commands = repo_commands;
+                this.workspace_recent_symbols = recent_syms;
+                this.rebuild_workspace_entity_index();
                 if this.autocomplete.is_some() {
                     this.refresh_autocomplete(cx);
                 }
@@ -1012,6 +1346,9 @@ impl AgentCockpitApp {
         if let Some((start, end, query)) = extract_trigger_at_cursor(&text, cursor, '@') {
             if self.workspace_entries.is_empty() {
                 self.refresh_workspace_entries(cx);
+            }
+            if self.workspace_entity_index.entities.is_empty() {
+                self.rebuild_workspace_entity_index();
             }
             let recent_files: HashSet<String> = self
                 .active_thread_ref()
@@ -1034,9 +1371,30 @@ impl AgentCockpitApp {
                 })
                 .unwrap_or_default();
 
+            let lang = self.ui_language;
             let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let in_general = is_general_chat_dir(&self.working_dir);
-            let mut scored: Vec<(i32, WorkspaceEntry)> = Vec::new();
+            let mut scored: Vec<(i32, AtAutocompleteItem)> = Vec::new();
+            let entity_to_at_item = |ent: orchestrator_runtime::predictive::MentionEntity| {
+                let token = ent.kind.at_insert_token(&ent.id);
+                let detail = if !ent.label.is_empty() && !ent.label.eq_ignore_ascii_case(&ent.id) {
+                    if ent.detail.is_empty() {
+                        ent.label.clone()
+                    } else {
+                        format!("{} · {}", ent.label, ent.detail)
+                    }
+                } else {
+                    ent.detail.clone()
+                };
+                AtAutocompleteItem {
+                    display: token.clone(),
+                    insert_token: token,
+                    detail,
+                    badge: ent.kind.prefix_tag().to_string(),
+                    kind: AtItemKind::Entity(ent.kind),
+                }
+            };
+
             // `@path/file.rs#symbol` precision symbol completion powered by `code_intel::symbol_ranges_for_file`.
             if let Some((file_part, sym_query)) = query.split_once('#')
                 && !file_part.trim().is_empty()
@@ -1065,33 +1423,68 @@ impl AgentCockpitApp {
                             continue;
                         }
                         if let Some(sc) = fuzzy_match_score(sym_query, ident) {
+                            let tok = format!("@{rel_norm}#{ident}");
                             scored.push((
                                 sc + 120,
-                                WorkspaceEntry {
-                                    rel_path: format!("{rel_norm}#{ident}"),
-                                    is_dir: false,
+                                AtAutocompleteItem {
+                                    display: tok.clone(),
+                                    insert_token: tok,
+                                    detail: rel_norm.to_string(),
+                                    badge: "sym".to_string(),
+                                    kind: AtItemKind::Entity(
+                                        orchestrator_runtime::predictive::EntityKind::Symbol,
+                                    ),
                                 },
                             ));
                         }
                     }
                 }
             }
-            if scored.is_empty() && !query.contains('#') {
-                let virtuals: &[&str] = if in_general {
-                    &["errors", "last"]
+
+            if scored.is_empty() && is_prefixed_at_entity_query(&query) {
+                for (sc, ent) in self.workspace_entity_index.search_at_entities(&query, 12) {
+                    scored.push((sc + 140, entity_to_at_item(ent)));
+                }
+            } else if scored.is_empty() && !query.contains('#') {
+                let virtuals: &[(&str, AtItemKind, &str)] = if in_general {
+                    &[
+                        ("errors", AtItemKind::VirtualErrors, crate::i18n::tr(lang, "errors", "errores")),
+                        ("last", AtItemKind::VirtualLast, crate::i18n::tr(lang, "last turn", "último turno")),
+                    ]
                 } else {
-                    &["diff", "errors", "last"]
+                    &[
+                        ("diff", AtItemKind::VirtualDiff, "git diff"),
+                        ("errors", AtItemKind::VirtualErrors, crate::i18n::tr(lang, "errors", "errores")),
+                        ("last", AtItemKind::VirtualLast, crate::i18n::tr(lang, "last turn", "último turno")),
+                    ]
                 };
-                for &virt in virtuals {
+                for &(virt, kind, badge) in virtuals {
                     if let Some(sc) = fuzzy_match_score(&query, virt) {
                         let bonus = self.autocomplete_usage.file_bonus(virt, now_secs);
+                        let tok = format!("@{virt}");
                         scored.push((
-                            sc + bonus + if query.is_empty() { 10 } else { 45 },
-                            WorkspaceEntry {
-                                rel_path: virt.to_string(),
-                                is_dir: false,
+                            sc + bonus + if query.is_empty() { 45 } else { 55 },
+                            AtAutocompleteItem {
+                                display: tok.clone(),
+                                insert_token: tok,
+                                detail: String::new(),
+                                badge: badge.to_string(),
+                                kind,
                             },
                         ));
+                    }
+                }
+                let ent_limit = if query.is_empty() { 5 } else { 12 };
+                for (sc, ent) in self.workspace_entity_index.search_at_entities(&query, ent_limit) {
+                    let adj = if query.is_empty() { sc.min(90) } else { sc };
+                    scored.push((adj, entity_to_at_item(ent)));
+                }
+                if query.chars().count() >= 2 {
+                    for (sc, ent) in self
+                        .workspace_entity_index
+                        .search_at_entities(&format!("#{query}"), 4)
+                    {
+                        scored.push((sc - 8, entity_to_at_item(ent)));
                     }
                 }
                 for e in &self.workspace_entries {
@@ -1101,17 +1494,38 @@ impl AgentCockpitApp {
                             sc += 65;
                         }
                         sc += self.autocomplete_usage.file_bonus(&norm, now_secs);
-                        scored.push((sc, e.clone()));
+                        let tok = format!("@{}", e.rel_path);
+                        let (kind, badge) = if e.is_dir {
+                            (AtItemKind::Dir, crate::i18n::tr(lang, "folder", "carpeta"))
+                        } else {
+                            (AtItemKind::File, crate::i18n::tr(lang, "file", "archivo"))
+                        };
+                        scored.push((
+                            sc,
+                            AtAutocompleteItem {
+                                display: tok.clone(),
+                                insert_token: tok,
+                                detail: String::new(),
+                                badge: badge.to_string(),
+                                kind,
+                            },
+                        ));
                     }
                 }
             }
             scored.sort_by(|a, b| {
                 b.0.cmp(&a.0)
-                    .then_with(|| a.1.rel_path.len().cmp(&b.1.rel_path.len()))
-                    .then_with(|| a.1.rel_path.cmp(&b.1.rel_path))
+                    .then_with(|| a.1.display.len().cmp(&b.1.display.len()))
+                    .then_with(|| a.1.display.cmp(&b.1.display))
             });
-            let items: Vec<WorkspaceEntry> = scored.into_iter().take(10).map(|(_, e)| e).collect();
-            if !in_general && items.iter().any(|e| e.rel_path == "diff") {
+            let mut seen_toks = HashSet::<String>::new();
+            let items: Vec<AtAutocompleteItem> = scored
+                .into_iter()
+                .filter(|(_, item)| seen_toks.insert(item.insert_token.to_ascii_lowercase()))
+                .take(12)
+                .map(|(_, item)| item)
+                .collect();
+            if !in_general && items.iter().any(|e| e.kind == AtItemKind::VirtualDiff) {
                 let dir = self.working_dir.clone();
                 let stale = self
                     .cached_git_diff_stat
@@ -1230,7 +1644,7 @@ impl AgentCockpitApp {
         let token = match self.autocomplete.as_ref() {
             Some(AutocompleteKind::AtFiles { selected_ix, items, .. }) => items
                 .get((*selected_ix).min(items.len().saturating_sub(1)))
-                .map(|e| format!("@{}", e.rel_path)),
+                .map(|e| e.insert_token.clone()),
             Some(AutocompleteKind::SlashSkills { selected_ix, items, .. }) => items
                 .get((*selected_ix).min(items.len().saturating_sub(1)))
                 .map(|s| format!("/{}", s.name)),
@@ -1272,6 +1686,7 @@ impl AgentCockpitApp {
         &self,
         key: PredictionIndexKey,
         last_ai_markdown: &str,
+        extra_ai_markdowns: Vec<String>,
         modified_files: &[String],
         analyzed_files: &[String],
         has_error_turn: bool,
@@ -1294,6 +1709,25 @@ impl AgentCockpitApp {
             .take(16)
             .map(|d| d.path.clone())
             .collect();
+
+        use orchestrator_runtime::predictive::EntityKind;
+        let mut repo_names = Vec::new();
+        let mut skill_names = Vec::new();
+        let mut branch_names = Vec::new();
+        let mut bridge_names = Vec::new();
+        let mut model_names = Vec::new();
+        for ent in &self.workspace_entity_index.entities {
+            match ent.kind {
+                EntityKind::Repo | EntityKind::Project => repo_names.push(ent.id.clone()),
+                EntityKind::Skill => skill_names.push(ent.id.clone()),
+                EntityKind::Branch => branch_names.push(ent.id.clone()),
+                EntityKind::Bridge => bridge_names.push(ent.id.clone()),
+                EntityKind::Model => model_names.push(ent.id.clone()),
+                _ => {}
+            }
+        }
+        let repo_commands = self.workspace_entity_index.repo_commands.clone();
+
         let input = orchestrator_runtime::predictive::TurnPredictionInput {
             last_ai_markdown: last_ai_markdown.to_string(),
             modified_files: modified_files.to_vec(),
@@ -1303,6 +1737,13 @@ impl AgentCockpitApp {
             has_error_turn,
             prefer_spanish_ui: self.ui_language != crate::i18n::UiLanguage::En,
             next_plan_step: next_plan_step.map(str::to_string),
+            extra_ai_markdowns,
+            repo_names,
+            skill_names,
+            branch_names,
+            bridge_names,
+            model_names,
+            repo_commands,
         };
         let built = std::sync::Arc::new(
             orchestrator_runtime::predictive::TurnPredictionIndex::build(&input),
@@ -1346,51 +1787,61 @@ impl AgentCockpitApp {
             return (None, false);
         }
 
-        // 1. Argumentos frecuentes de comandos `/slash` (ES + EN, insensible a mayúsculas).
-        const SLASH_ARGS: &[(&str, &[&str])] = &[
-            ("/effort ", &["low", "medium", "high", "xhigh", "max", "auto"]),
-            ("/goal ", &["--no-ask ", "--verify \"cargo test\" ", "--max 20 ", "status", "stop"]),
-            ("/compact ", &["nuevo", "new", "ia", "ai"]),
-            ("/juego ", &["on", "off"]),
-            ("/game ", &["on", "off"]),
-            ("/memoria ", &["guardar ", "buscar ", "listar", "borrar "]),
-            ("/memory ", &["save ", "search ", "list", "delete "]),
-            ("/nota ", &["listar", "leer ", "titulo :: "]),
-            ("/note ", &["list", "read ", "title :: "]),
-            ("/recordar ", &["15 ", "30 ", "60 ", "listar", "hecho "]),
-            ("/remind ", &["15 ", "30 ", "60 ", "list", "done "]),
-            ("/agenda ", &["7", "agregar ", "hoy", "add ", "today"]),
-            ("/undo ", &["confirmar", "confirm", "editar", "edit"]),
-            ("/sync-skills ", &["push", "pull", "status"]),
-            ("/recover ", &["24", "72", "168"]),
-            ("/verify-play ", &["UI y consola sin errores", "UI and console zero errors", "perf y memoria"]),
-            ("/plan ", &["arquitectura y pasos", "step-by-step architecture"]),
-        ];
-        for &(prefix, options) in SLASH_ARGS {
-            if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
-                for &opt in options {
-                    if let Some(suffix) = strip_prefix_case_insensitive_suffix(opt, rest) {
-                        return (Some(suffix), false);
+        // 1. Argumentos frecuentes y dinámicos de comandos `/slash` (ES + EN, insensible a mayúsculas).
+        if trimmed.starts_with('/') {
+            let skill_names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
+            let presets_owned =
+                orchestrator_runtime::presets::list_presets(Some(&self.working_dir), None);
+            let preset_ids: Vec<&str> = presets_owned.iter().map(|p| p.id.as_str()).collect();
+            let mut recent_for_citar: Vec<String> = Vec::new();
+            if let Some(th) = self.active_thread_ref() {
+                for turn in th.turns.iter().rev().filter(|t| !t.is_user).take(3) {
+                    for mf in &turn.modified_files {
+                        let norm = mf.path.replace('\\', "/");
+                        if !norm.is_empty() && !recent_for_citar.contains(&norm) {
+                            recent_for_citar.push(norm);
+                        }
                     }
                 }
-                return (None, false);
             }
-        }
-        if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/model ")
-            .or_else(|| strip_prefix_case_insensitive(trimmed, "/modelo "))
-        {
-            if !rest.is_empty() {
-                for m in self.available_models_cached().iter() {
-                    let cand = m.id.as_str();
-                    if let Some(suffix) = strip_prefix_case_insensitive_suffix(cand, rest) {
-                        return (Some(suffix), false);
-                    }
-                    if let Some((_, short)) = cand.rsplit_once('/')
-                        && let Some(suffix) = strip_prefix_case_insensitive_suffix(short, rest)
-                    {
-                        return (Some(suffix), false);
-                    }
+            for df in &self.diff_files {
+                let norm = df.path.replace('\\', "/");
+                if !norm.is_empty() && !recent_for_citar.contains(&norm) {
+                    recent_for_citar.push(norm);
                 }
+            }
+            for e in self.workspace_entries.iter().filter(|e| !e.is_dir).take(64) {
+                let norm = e.rel_path.replace('\\', "/");
+                if !norm.is_empty() && !recent_for_citar.contains(&norm) {
+                    recent_for_citar.push(norm);
+                }
+            }
+            let recent_file_refs: Vec<&str> =
+                recent_for_citar.iter().map(String::as_str).collect();
+            let peer_names: Vec<&str> = self
+                .peers
+                .peers
+                .iter()
+                .map(|p| {
+                    if !p.label.trim().is_empty() {
+                        p.label.trim()
+                    } else {
+                        p.id.as_str()
+                    }
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            let models_rc = self.available_models_cached();
+            let model_ids: Vec<&str> = models_rc.iter().map(|m| m.id.as_str()).collect();
+            if let Some(suffix) = complete_slash_ghost_arg(
+                trimmed,
+                &skill_names,
+                &preset_ids,
+                &recent_file_refs,
+                &peer_names,
+                &model_ids,
+            ) {
+                return (Some(suffix), false);
             }
             return (None, false);
         }
@@ -1401,6 +1852,24 @@ impl AgentCockpitApp {
         let last_ai_text: &str = last_ai
             .map(|t| t.frozen_markdown.as_deref().unwrap_or(t.markdown_text.as_str()))
             .unwrap_or("");
+        let extra_ai_markdowns: Vec<String> = active_th
+            .map(|th| {
+                th.turns
+                    .iter()
+                    .rev()
+                    .filter(|t| !t.is_user)
+                    .skip(1)
+                    .take(3)
+                    .map(|t| {
+                        t.frozen_markdown
+                            .as_deref()
+                            .unwrap_or(t.markdown_text.as_str())
+                            .to_string()
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut recent_mod_files: Vec<String> = Vec::new();
         let mut recent_analyzed_files: Vec<String> = Vec::new();
         if let Some(th) = active_th {
@@ -1517,10 +1986,12 @@ impl AgentCockpitApp {
             prefer_spanish_ui: self.ui_language != crate::i18n::UiLanguage::En,
             next_plan_step: next_plan_step.clone(),
             working_dir: self.working_dir.clone(),
+            entity_count: self.workspace_entity_index.entities.len(),
         };
         let turn_index = self.get_or_build_prediction_index(
             pred_key,
             last_ai_text,
+            extra_ai_markdowns,
             &recent_mod_files,
             &recent_analyzed_files,
             has_error,
@@ -1547,7 +2018,7 @@ impl AgentCockpitApp {
             prefer_spanish,
             has_ai_turn: last_ai.is_some(),
             last_ai_markdown: last_ai_text,
-            has_error,
+            has_error: has_error || turn_index.has_error,
             next_plan_step: next_plan_step.as_deref(),
             modified_files: &recent_mod_files,
             analyzed_files: &recent_analyzed_files,
@@ -1564,14 +2035,9 @@ impl AgentCockpitApp {
             workspace_files: &workspace_files,
             contextual: &ctx,
             turn_index: Some(turn_index.as_ref()),
+            entity_index: Some(self.workspace_entity_index.as_ref()),
         };
-        let (cand, from_curated) = predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat);
-        match cand {
-            Some(suffix) if self.autocomplete_usage.is_suggestion_suppressed(trimmed, &suffix) => {
-                (None, false)
-            }
-            other => (other, from_curated),
-        }
+        predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat)
     }
 
     fn set_composer_text_and_cursor(
@@ -2227,6 +2693,173 @@ fn extract_reply_questions_and_options(markdown: &str, es_bonus: i32, en_bonus: 
     out
 }
 
+fn is_prefixed_at_entity_query(query: &str) -> bool {
+    let q = query.trim();
+    if q.starts_with('#') {
+        return true;
+    }
+    let Some((prefix, _)) = q.split_once(':') else {
+        return false;
+    };
+    let folded = orchestrator_runtime::autocomplete_usage::fold_spanish(prefix);
+    matches!(
+        folded.as_str(),
+        "repo"
+            | "proj"
+            | "proyecto"
+            | "skill"
+            | "branch"
+            | "rama"
+            | "mcp"
+            | "bridge"
+            | "chat"
+            | "hilo"
+            | "model"
+            | "modelo"
+            | "preset"
+            | "peer"
+            | "equipo"
+            | "dir"
+            | "cmd"
+            | "sym"
+    )
+}
+
+fn complete_slash_ghost_arg(
+    trimmed: &str,
+    skill_names: &[&str],
+    preset_ids: &[&str],
+    recent_files: &[&str],
+    peer_names: &[&str],
+    model_ids: &[&str],
+) -> Option<String> {
+    // 1. Dynamic subcommand completions (checked before static table so `/skill pin ` wins over `/skill `).
+    for prefix in [
+        "/skill pin ",
+        "/skill unpin ",
+        "/skill mute ",
+        "/skill unmute ",
+    ] {
+        if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
+            for &name in skill_names {
+                if let Some(suffix) = strip_prefix_case_insensitive_suffix(name, rest) {
+                    return Some(suffix);
+                }
+            }
+            return None;
+        }
+    }
+
+    if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/preset ") {
+        for &pid in preset_ids {
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(pid, rest) {
+                return Some(suffix);
+            }
+        }
+        for &opt in &["list", "clear"] {
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(opt, rest) {
+                return Some(suffix);
+            }
+        }
+        return None;
+    }
+
+    if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/citar ") {
+        for &rel in recent_files {
+            let base = rel.rsplit('/').next().unwrap_or(rel);
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, rest) {
+                return Some(suffix);
+            }
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(rel, rest) {
+                return Some(suffix);
+            }
+        }
+        return None;
+    }
+
+    if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/offload ") {
+        for &peer in peer_names {
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(peer, rest) {
+                return Some(suffix);
+            }
+        }
+        for &opt in &["cargo test", "cargo build --release", "status"] {
+            if let Some(suffix) = strip_prefix_case_insensitive_suffix(opt, rest) {
+                return Some(suffix);
+            }
+        }
+        return None;
+    }
+
+    if let Some(rest) = strip_prefix_case_insensitive(trimmed, "/model ")
+        .or_else(|| strip_prefix_case_insensitive(trimmed, "/modelo "))
+    {
+        if !rest.is_empty() {
+            for &cand in model_ids {
+                if let Some(suffix) = strip_prefix_case_insensitive_suffix(cand, rest) {
+                    return Some(suffix);
+                }
+                if let Some((_, short)) = cand.rsplit_once('/')
+                    && let Some(suffix) = strip_prefix_case_insensitive_suffix(short, rest)
+                {
+                    return Some(suffix);
+                }
+            }
+        }
+        return None;
+    }
+
+    // 2. Static table of frequent `/slash` arguments (ES + EN).
+    const SLASH_ARGS: &[(&str, &[&str])] = &[
+        ("/effort ", &["low", "medium", "high", "xhigh", "max", "auto"]),
+        ("/goal ", &["--no-ask ", "--verify \"cargo test\" ", "--max 20 ", "status", "stop"]),
+        ("/compact ", &["nuevo", "new", "ia", "ai"]),
+        ("/juego ", &["on", "off"]),
+        ("/game ", &["on", "off"]),
+        ("/memoria ", &["guardar ", "buscar ", "listar", "borrar "]),
+        ("/memory ", &["save ", "search ", "list", "delete "]),
+        ("/nota ", &["listar", "leer ", "titulo :: "]),
+        ("/note ", &["list", "read ", "title :: "]),
+        ("/recordar ", &["15 ", "30 ", "60 ", "listar", "hecho "]),
+        ("/remind ", &["15 ", "30 ", "60 ", "list", "done "]),
+        ("/agenda ", &["7", "agregar ", "hoy", "add ", "today"]),
+        ("/undo ", &["confirmar", "confirm", "editar", "edit"]),
+        ("/sync-skills ", &["push", "pull", "status"]),
+        ("/recover ", &["24", "72", "168"]),
+        ("/verify-play ", &["UI y consola sin errores", "UI and console zero errors", "perf y memoria"]),
+        ("/plan ", &["arquitectura y pasos", "step-by-step architecture"]),
+        ("/skill ", &["pin ", "unpin ", "mute ", "unmute ", "list", "crear ", "create "]),
+        ("/pin ", &["regla: ", "siempre ", "nunca ", "rule: ", "always ", "never "]),
+        ("/unpin ", &["all", "todo"]),
+        ("/learn ", &["siempre ", "nunca ", "usa ", "always ", "never ", "use "]),
+        ("/fork ", &["2", "3", "en paralelo"]),
+        ("/sound ", &["on", "off", "pack ", "volume ", "test"]),
+        ("/trust ", &["on", "off", "status"]),
+        ("/colab ", &["status", "connect", "gpu", "run ", "disconnect"]),
+        ("/canva ", &["presets", "scaffold ", "audit", "resize ", "rebrand ", "sales-kit"]),
+        ("/whatsapp ", &["status", "send ", "connect", "qr"]),
+        ("/spec ", &["arquitectura y criterios de aceptación", "architecture and acceptance criteria"]),
+        ("/research ", &["profundo sobre ", "deep dive into ", "comparativa de "]),
+        ("/cli ", &["list", "run ", "install "]),
+        ("/preview ", &["open", "refresh", "close", "cdp"]),
+        ("/publish ", &["draft", "pr", "push", "status"]),
+        ("/diff ", &["review", "split", "all", "staged"]),
+        ("/radar ", &["diff", "risk", "all"]),
+        ("/compare ", &["blind ", "models ", "A vs B"]),
+    ];
+    for &(prefix, options) in SLASH_ARGS {
+        if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
+            for &opt in options {
+                if let Some(suffix) = strip_prefix_case_insensitive_suffix(opt, rest) {
+                    return Some(suffix);
+                }
+            }
+            return None;
+        }
+    }
+    None
+}
+
 struct GhostPredictionInput<'a> {
     current_line: &'a str,
     trimmed: &'a str,
@@ -2237,6 +2870,7 @@ struct GhostPredictionInput<'a> {
     workspace_files: &'a [String],
     contextual: &'a ContextualAutocompleteInput<'a>,
     turn_index: Option<&'a orchestrator_runtime::predictive::TurnPredictionIndex>,
+    entity_index: Option<&'a orchestrator_runtime::predictive::WorkspaceEntityIndex>,
 }
 
 fn is_file_action_cue_word(folded_word: &str) -> bool {
@@ -2274,8 +2908,8 @@ fn predict_ghost_suggestion_pipeline(input: &GhostPredictionInput<'_>) -> Option
     predict_ghost_suggestion_with_tier(input, false).0
 }
 
-/// Sugiere el archivo recién modificado/analizado al terminar en una preposición/verbo de archivo
-/// seguido de espacio (ej. `"arregla el bug en "` -> `"ota.rs y corre los tests"`).
+/// Sugiere el archivo recién modificado/diff/analizado al terminar en una preposición/verbo de archivo
+/// seguido de espacio (ej. `"arregla el bug en "` -> `"ota.rs"`).
 fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<String> {
     if !input.current_line.ends_with(char::is_whitespace) || input.trimmed.starts_with('/') {
         return None;
@@ -2287,19 +2921,26 @@ fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<Str
     if !is_file_prep {
         return None;
     }
+    let draft_low = input.trimmed.to_ascii_lowercase();
     let first_file = input
         .contextual
         .modified_files
-        .first()
-        .or_else(|| input.contextual.analyzed_files.first())?;
-    let fname = first_file.rsplit('/').next().unwrap_or(first_file);
-    if fname.len() < 3 {
-        return None;
-    }
-    let draft_low = input.trimmed.to_ascii_lowercase();
-    if draft_low.contains(&fname.to_ascii_lowercase()) {
-        return None;
-    }
+        .iter()
+        .chain(
+            input
+                .turn_index
+                .into_iter()
+                .flat_map(|t| t.recent_files.iter()),
+        )
+        .chain(input.contextual.analyzed_files.iter())
+        .find_map(|path| {
+            let fname = path.rsplit('/').next().unwrap_or(path);
+            if fname.len() >= 3 && !draft_low.contains(&fname.to_ascii_lowercase()) {
+                Some(fname)
+            } else {
+                None
+            }
+        })?;
     // Only inject after generic prepositions ("en", "in", "de", "of", "for", "on", "into") when the draft
     // mentions an edit/review/bug/code intent so normal prose isn't hijacked by filenames.
     let generic_prep = matches!(
@@ -2319,7 +2960,7 @@ fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<Str
             return None;
         }
     }
-    Some(fname.to_string())
+    Some(first_file.to_string())
 }
 
 fn predict_ghost_suggestion_with_tier(
@@ -2341,16 +2982,22 @@ fn predict_ghost_suggestion_with_tier(
         .unwrap_or("");
     let last_word_chars = last_word.chars().count();
 
+    // Unified scored candidate pool: `(score, suffix, from_curated)`.
+    // Allows suppressed #1 candidates to fall back cleanly to the next-best candidate.
+    let mut candidates: Vec<(i32, String, bool)> = Vec::new();
+
     // (1) Prefijo exacto/sin tildes desde hábitos repetidos (`count >= 2`) + historial del hilo actual.
     if !is_slash && trimmed_chars >= 3 {
         let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
-        let mut best_prefix: Option<(i32, String)> = input.usage.best_phrase_match_min_count(
+        if let Some((raw_sc, suffix)) = input.usage.best_phrase_match_min_count(
             &folded_query,
             trimmed_chars,
             input.active_project_dir,
             input.now_secs,
             2,
-        );
+        ) {
+            candidates.push((520 + raw_sc.clamp(0, 180), suffix, false));
+        }
         for (ix, phrase) in input.thread_user_phrases.iter().enumerate() {
             let p_chars = phrase.chars().count();
             if p_chars <= trimmed_chars + 2 {
@@ -2361,20 +3008,14 @@ fn predict_ghost_suggestion_with_tier(
                 continue;
             }
             let suffix: String = phrase.chars().skip(trimmed_chars).collect();
-            if suffix.is_empty() {
-                continue;
-            }
-            let score = 260 - (ix as i32 * 8);
-            if best_prefix.as_ref().is_none_or(|(b, _)| score > *b) {
-                best_prefix = Some((score, suffix));
+            if !suffix.is_empty() {
+                let score = 560 - (ix as i32 * 8).min(80);
+                candidates.push((score, suffix, false));
             }
         }
-        if let Some((_, suffix)) = best_prefix {
-            return (Some(suffix), false);
-        }
-        // (1b) Plantillas con slots (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`) instanciadas desde TurnPredictionIndex.
+        // (1b) Plantillas con slots (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`, `{REPO}`, `{SKILL}`, ...)
         if let Some(tidx) = input.turn_index
-            && let Some((_, suffix)) = orchestrator_runtime::predictive::match_template_for_draft(
+            && let Some((raw_sc, suffix)) = orchestrator_runtime::predictive::match_template_for_draft(
                 &input.usage.templates,
                 trimmed,
                 tidx,
@@ -2382,19 +3023,34 @@ fn predict_ghost_suggestion_with_tier(
                 input.now_secs,
             )
         {
-            return (Some(suffix), false);
+            candidates.push((500 + raw_sc.clamp(0, 180), suffix, false));
         }
     }
 
-    // (2a) Inyección contextual de archivo modificado/analizado tras preposición + espacio (`"en "`, `"in "`, `"revisa "`).
+    // (2) Entity-aware inline completion (repos, projects, skills, branches, bridges, models, presets,
+    //     threads, peers, symbols, dirs).
+    if !is_slash
+        && let Some(eidx) = input.entity_index
+        && let Some((raw_sc, suffix)) =
+            eidx.suggest_inline_entity(input.current_line, trimmed, last_word, ends_with_space)
+    {
+        let mapped = if raw_sc >= 265 {
+            465 + (raw_sc - 260).clamp(0, 140)
+        } else {
+            375 + (raw_sc - 220).clamp(0, 110)
+        };
+        candidates.push((mapped, suffix, false));
+    }
+
+    // (3a) Inyección contextual de archivo modificado/diff/analizado tras preposición + espacio.
     if !is_slash
         && !is_non_dev_chat
         && let Some(file_sfx) = suggest_trailing_context_file(input)
     {
-        return (Some(file_sfx), false);
+        candidates.push((460, file_sfx, false));
     }
 
-    // (2b) Completado de palabra parcial + archivos contextuales del turno / backticks / workspace.
+    // (3b) Completado de palabra parcial + archivos contextuales del turno / diff / backticks / workspace.
     if !last_word.is_empty() && !last_word.starts_with('/') && !last_word.starts_with('@') {
         let has_prev_words = trimmed.len() > last_word.len();
         let prev_word_folded = if has_prev_words {
@@ -2414,31 +3070,28 @@ fn predict_ghost_suggestion_with_tier(
         let min_tok_chars = if is_file_cue { 2 } else { 3 };
 
         if last_word_chars >= min_tok_chars {
-            let mut best_tok: Option<(i32, String)> = None;
+            let mut tok_cands: Vec<(i32, String)> = Vec::new();
             if has_prev_words || looks_like_file_token {
-                for (is_mod, list) in [
-                    (true, input.contextual.modified_files),
-                    (false, input.contextual.analyzed_files),
-                ] {
-                    let base_bonus = if is_mod { 300 } else { 260 };
+                let mut push_file_list = |base_bonus: i32, list: &[String]| {
                     for rel in list {
                         let base = rel.rsplit('/').next().unwrap_or(rel);
-                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word)
-                        {
+                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
                             let score = base_bonus - (base.len().min(60) as i32);
-                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
-                                best_tok = Some((score, suffix));
-                            }
+                            tok_cands.push((score, suffix));
                         } else if let Some(suffix) =
                             strip_prefix_case_insensitive_suffix(rel, last_word)
                         {
                             let score = (base_bonus - 20) - (rel.len().min(100) as i32);
-                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
-                                best_tok = Some((score, suffix));
-                            }
+                            tok_cands.push((score, suffix));
                         }
                     }
+                };
+                push_file_list(300, input.contextual.modified_files);
+                if let Some(tidx) = input.turn_index {
+                    push_file_list(280, &tidx.recent_files);
                 }
+                push_file_list(260, input.contextual.analyzed_files);
+
                 if last_word_chars >= 3 {
                     let syms_cow: std::borrow::Cow<'_, [String]> =
                         if let Some(tidx) = input.turn_index {
@@ -2451,12 +3104,9 @@ fn predict_ghost_suggestion_with_tier(
                             std::borrow::Cow::Borrowed(&[])
                         };
                     for sym in syms_cow.iter() {
-                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(sym, last_word)
-                        {
+                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(sym, last_word) {
                             let score = 270 - (sym.len().min(60) as i32);
-                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
-                                best_tok = Some((score, suffix));
-                            }
+                            tok_cands.push((score, suffix));
                         }
                     }
                 }
@@ -2468,41 +3118,42 @@ fn predict_ghost_suggestion_with_tier(
                     let base = rel.rsplit('/').next().unwrap_or(rel);
                     if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
                         let score = 210 + freq - (base.len().min(80) as i32);
-                        if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
-                            best_tok = Some((score, suffix));
-                        }
+                        tok_cands.push((score, suffix));
                     } else if let Some(suffix) =
                         strip_prefix_case_insensitive_suffix(rel, last_word)
                     {
                         let score = 190 + freq - (rel.len().min(120) as i32);
-                        if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
-                            best_tok = Some((score, suffix));
-                        }
+                        tok_cands.push((score, suffix));
                     }
                 }
             }
 
-            if let Some((_, suffix)) = best_tok {
-                return (Some(suffix), false);
+            tok_cands.sort_by(|a, b| b.0.cmp(&a.0));
+            for (raw_sc, suffix) in tok_cands.into_iter().take(4) {
+                candidates.push((320 + raw_sc.clamp(0, 220), suffix, false));
             }
         }
     }
 
-    // (3) Respuesta contextual directa al turno vivo del asistente (preguntas, errores, archivos tocados, plan)
-    //     — priorizada por encima de frases antiguas difusas o n-gramas débiles cuando hay un turno IA activo.
-    if input.contextual.has_ai_turn
-        && let Some(contextual) = build_contextual_ghost_suggestion(input.contextual)
-    {
-        return (Some(contextual), false);
+    // (4) Respuesta contextual directa al turno vivo del asistente (preguntas, errores, archivos tocados, plan).
+    if input.contextual.has_ai_turn {
+        for (raw_sc, suffix) in build_contextual_ghost_candidates(input.contextual, input.turn_index)
+            .into_iter()
+            .take(4)
+        {
+            candidates.push((180 + raw_sc, suffix, false));
+        }
     }
 
-    // (4) Continuación por similitud / ancla (solo hábitos repetidos `count >= 2` o mismo proyecto <24h).
+    // (5) Continuación por similitud / ancla (hábitos repetidos `count >= 2` o mismo proyecto <24h).
     if !is_slash && (trimmed_chars >= 3 || (has_space && last_word_chars >= 2)) {
-        let mut best_sim = input.usage.suggest_similar_phrase(
+        if let Some((raw_sc, suffix)) = input.usage.suggest_similar_phrase(
             trimmed,
             input.active_project_dir,
             input.now_secs,
-        );
+        ) {
+            candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
+        }
         if !input.thread_user_phrases.is_empty() {
             let thread_scored: Vec<(String, i32)> = input
                 .thread_user_phrases
@@ -2510,50 +3161,46 @@ fn predict_ghost_suggestion_with_tier(
                 .enumerate()
                 .map(|(ix, p)| (p.clone(), 110 - (ix as i32 * 6)))
                 .collect();
-            if let Some((sc, sfx)) =
+            if let Some((raw_sc, suffix)) =
                 orchestrator_runtime::autocomplete_usage::suggest_similar_in_phrases(
                     trimmed,
                     &thread_scored,
                 )
-                && best_sim.as_ref().is_none_or(|(b, _)| sc > *b)
             {
-                best_sim = Some((sc, sfx));
+                candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
             }
         }
-        if let Some((_, suffix)) = best_sim {
-            return (Some(suffix), false);
-        }
     }
 
-    // (5) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`).
-    if !is_slash && (ends_with_space || last_word_chars >= 2) {
-        if let Some(markov) = input.usage.predict_next_phrase(trimmed, input.now_secs)
-            && !markov.trim().is_empty()
-        {
-            return (Some(markov), false);
-        }
+    // (6) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`).
+    if !is_slash
+        && (ends_with_space || last_word_chars >= 2)
+        && let Some(markov) = input.usage.predict_next_phrase(trimmed, input.now_secs)
+        && !markov.trim().is_empty()
+    {
+        candidates.push((310, markov, false));
     }
 
-    // (6) Predictor bilingüe (ES + EN) de cláusulas y colocaciones a mitad o inicio de oración.
-    if !is_slash && (ends_with_space || last_word_chars >= 2) {
-        if let Some(mid_clause) =
+    // (7) Predictor bilingüe (ES + EN) de cláusulas y colocaciones a mitad o inicio de oración.
+    if !is_slash
+        && (ends_with_space || last_word_chars >= 2)
+        && let Some(mid_clause) =
             orchestrator_runtime::autocomplete_usage::suggest_bilingual_continuation(
                 input.current_line,
                 input.contextual.last_ai_markdown,
                 input.contextual.prefer_spanish,
                 is_non_dev_chat,
             )
-        {
-            return (Some(mid_clause), false);
-        }
+    {
+        candidates.push((280, mid_clause, false));
     }
 
-    // (7) Completado de palabra contextual (TurnPredictionIndex zero-scan -> fallback markdown + vocab ES/EN).
+    // (8) Completado de palabra contextual (TurnPredictionIndex zero-scan -> fallback markdown + vocab ES/EN).
     if !is_slash && !ends_with_space && last_word_chars >= 3 {
         if let Some(tidx) = input.turn_index {
             let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
             if let Some(word_sfx) = tidx.complete_domain_word(&folded_last, last_word_chars) {
-                return (Some(word_sfx), false);
+                candidates.push((265, word_sfx, false));
             }
         }
         if let Some(word_sfx) =
@@ -2568,30 +3215,33 @@ fn predict_ghost_suggestion_with_tier(
                 is_non_dev_chat,
             )
         {
-            return (Some(word_sfx), false);
+            candidates.push((255, word_sfx, false));
         }
     }
 
-    // (8) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1` del mismo proyecto.
-    if !input.contextual.has_ai_turn
-        && let Some(contextual) = build_contextual_ghost_suggestion(input.contextual)
-    {
-        return (Some(contextual), false);
+    // (9) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1`.
+    if !input.contextual.has_ai_turn {
+        for (raw_sc, suffix) in build_contextual_ghost_candidates(input.contextual, input.turn_index)
+            .into_iter()
+            .take(3)
+        {
+            candidates.push((60 + raw_sc, suffix, false));
+        }
     }
     if !is_slash && trimmed_chars >= 3 {
         let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
-        if let Some((_, suffix)) = input.usage.best_phrase_match_min_count(
+        if let Some((raw_sc, suffix)) = input.usage.best_phrase_match_min_count(
             &folded_query,
             trimmed_chars,
             input.active_project_dir,
             input.now_secs,
             1,
         ) {
-            return (Some(suffix), false);
+            candidates.push((220 + raw_sc.clamp(0, 60), suffix, false));
         }
     }
 
-    // (9) Diccionario curado compacto ES/EN (cold start).
+    // (10) Diccionario curado compacto ES/EN (cold start).
     // Silence > generic slop: once the user has rich personal history (>= 12 phrases), suppress
     // mid-sentence cold-start curated guesses unless the user is at the start of a prompt.
     let suppress_canned_mid_sentence =
@@ -2608,7 +3258,18 @@ fn predict_ghost_suggestion_with_tier(
                 input.contextual.prefer_spanish,
             )
         };
-        return (curated, true);
+        if let Some(sfx) = curated {
+            candidates.push((150, sfx, true));
+        }
+    }
+
+    // Rank descending by score, preferring non-curated on ties, and skip suppressed candidates
+    // so a dismissed #1 cleanly yields to the next-best candidate.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    for (_, suffix, from_curated) in candidates {
+        if !suffix.is_empty() && !input.usage.is_suggestion_suppressed(trimmed, &suffix) {
+            return (Some(suffix), from_curated);
+        }
     }
 
     (None, false)
@@ -2741,12 +3402,91 @@ fn apply_inline_ghost_word(current: &str, cursor: usize, suffix: &str) -> (Strin
     (next, next_cursor, rest.to_string())
 }
 
+#[cfg(test)]
 fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> Option<String> {
-    let trimmed_chars = ctx.trimmed.chars().count();
-    if trimmed_chars < 2 {
+    build_contextual_ghost_candidates(ctx, None)
+        .into_iter()
+        .next()
+        .map(|(_, suffix)| suffix)
+}
+
+fn strip_short_lead_in(trimmed: &str) -> Option<&str> {
+    const LEAD_INS: &[&str] = &[
+        "por favor, ",
+        "por favor ",
+        "please, ",
+        "please ",
+        "ahora, ",
+        "ahora ",
+        "oye, ",
+        "oye ",
+        "hey, ",
+        "hey ",
+        "now, ",
+        "now ",
+        "y ",
+    ];
+    for &prefix in LEAD_INS {
+        if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
+            let rest = rest.trim_start();
+            if rest.chars().count() >= 2 {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
+fn match_contextual_phrase_suffix(
+    phrase: &str,
+    folded_query: &str,
+    query_chars: usize,
+    prior_user_folded: &HashSet<String>,
+) -> Option<String> {
+    let folded_phrase = orchestrator_runtime::autocomplete_usage::fold_spanish(phrase);
+    if prior_user_folded.contains(&folded_phrase) {
         return None;
     }
+    if folded_phrase.starts_with(folded_query) && phrase.chars().count() > query_chars + 1 {
+        let sfx: String = phrase.chars().skip(query_chars).collect();
+        if !sfx.is_empty() {
+            return Some(sfx);
+        }
+    } else if let Some(comma_idx) = phrase.find(", ")
+        && comma_idx <= 6
+    {
+        let mut comma_less = String::with_capacity(phrase.len() - 1);
+        comma_less.push_str(&phrase[..comma_idx]);
+        comma_less.push_str(&phrase[comma_idx + 1..]);
+        let folded_less = orchestrator_runtime::autocomplete_usage::fold_spanish(&comma_less);
+        if !prior_user_folded.contains(&folded_less)
+            && folded_less.starts_with(folded_query)
+            && comma_less.chars().count() > query_chars + 1
+        {
+            let sfx: String = comma_less.chars().skip(query_chars).collect();
+            if !sfx.is_empty() {
+                return Some(sfx);
+            }
+        }
+    }
+    None
+}
+
+fn build_contextual_ghost_candidates(
+    ctx: &ContextualAutocompleteInput<'_>,
+    turn_index: Option<&orchestrator_runtime::predictive::TurnPredictionIndex>,
+) -> Vec<(i32, String)> {
+    let trimmed_chars = ctx.trimmed.chars().count();
+    if trimmed_chars < 2 {
+        return Vec::new();
+    }
     let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(ctx.trimmed);
+    let lead_in_query: Option<(String, usize)> = strip_short_lead_in(ctx.trimmed).map(|rest| {
+        (
+            orchestrator_runtime::autocomplete_usage::fold_spanish(rest),
+            rest.chars().count(),
+        )
+    });
 
     // Language bias: prioritize the user's current draft language (EN vs ES), then last reply, then UI language.
     // Sample a bounded window of `last_ai_markdown` (head 2KB + tail 4KB) to avoid cloning 100KB replies per keystroke.
@@ -2774,11 +3514,43 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
 
     if ctx.has_ai_turn {
         // 1. Direct reply candidates derived from assistant's questions & offered options.
-        candidates.extend(extract_reply_questions_and_options(
-            ctx.last_ai_markdown,
-            es_bonus,
-            en_bonus,
-        ));
+        //    Reuse pre-computed `TurnPredictionIndex::reply_questions` when available (zero re-parse).
+        if let Some(tidx) = turn_index {
+            if !tidx.reply_questions.is_empty() {
+                let has_numbered = tidx
+                    .reply_questions
+                    .iter()
+                    .any(|(_, r)| r.starts_with("opción 1:") || r.starts_with("option 1:"));
+                candidates.extend(tidx.reply_questions.iter().cloned());
+                if has_numbered {
+                    candidates.push((258 + es_bonus, "vamos con la opción 1".into()));
+                    candidates.push((256 + es_bonus, "vamos con la opción 2".into()));
+                    candidates.push((255 + es_bonus, "aplica ambas opciones".into()));
+                    candidates.push((258 + en_bonus, "go with option 1".into()));
+                    candidates.push((256 + en_bonus, "go with option 2".into()));
+                    candidates.push((255 + en_bonus, "apply both options".into()));
+                }
+                candidates.push((252 + es_bonus, "sí, hazlo por favor".into()));
+                candidates.push((250 + es_bonus, "sí, adelante y verifica".into()));
+                candidates.push((248 + es_bonus, "no, mejor ".into()));
+                candidates.push((252 + en_bonus, "yes, go ahead".into()));
+                candidates.push((250 + en_bonus, "yes, apply it and verify".into()));
+                candidates.push((248 + en_bonus, "no, instead ".into()));
+            } else if ai_sample.contains('?') {
+                candidates.push((252 + es_bonus, "sí, hazlo por favor".into()));
+                candidates.push((250 + es_bonus, "sí, adelante y verifica".into()));
+                candidates.push((248 + es_bonus, "no, mejor ".into()));
+                candidates.push((252 + en_bonus, "yes, go ahead".into()));
+                candidates.push((250 + en_bonus, "yes, apply it and verify".into()));
+                candidates.push((248 + en_bonus, "no, instead ".into()));
+            }
+        } else {
+            candidates.extend(extract_reply_questions_and_options(
+                ctx.last_ai_markdown,
+                es_bonus,
+                en_bonus,
+            ));
+        }
 
         // 1b. Proposed plan / options confirmation.
         let proposed_plan = [
@@ -2799,7 +3571,8 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
             candidates.push((254 + en_bonus, "yes, apply the changes".into()));
         }
 
-        // 2. Error recovery follow-ups (explicit error turn OR build/test failure text in reply).
+        // 2. Error recovery follow-ups (explicit error turn, terminal build/test failure via
+        //    `TurnPredictionIndex::has_error`, OR failure text in reply).
         let ai_mentions_error = [
             "error[e",
             "test result: failed",
@@ -2812,7 +3585,7 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
         ]
         .iter()
         .any(|kw| ai_low.contains(kw));
-        if ctx.has_error || ai_mentions_error {
+        if ctx.has_error || turn_index.is_some_and(|t| t.has_error) || ai_mentions_error {
             for p in [
                 "corrige este error y vuelve a verificar",
                 "arregla los errores y verifica",
@@ -2843,8 +3616,13 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
             candidates.push((230 + en_bonus, "finish the remaining steps".into()));
         }
 
-        // 4. Modified files in the active chat.
-        if let Some(first_mod) = ctx.modified_files.first() {
+        // 4. Modified / diff files in the active chat.
+        let primary_mod = ctx
+            .modified_files
+            .first()
+            .map(String::as_str)
+            .or_else(|| turn_index.and_then(|t| t.recent_files.first().map(String::as_str)));
+        if let Some(first_mod) = primary_mod {
             let fname = first_mod.rsplit('/').next().unwrap_or(first_mod);
             for p in [
                 format!("revisa los cambios en {fname}"),
@@ -3015,51 +3793,31 @@ fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> O
     } else {
         0
     };
-    let mut best: Option<(i32, String)> = None;
+    let mut matched: Vec<(i32, String)> = Vec::new();
     for (score, phrase) in candidates {
         if score < min_score_for_len {
             continue;
         }
-        let folded_phrase = orchestrator_runtime::autocomplete_usage::fold_spanish(&phrase);
-        // Never suggest a prompt the user already sent in this chat.
-        if ctx.prior_user_folded.contains(&folded_phrase) {
-            continue;
-        }
-        // Match exact accent-folded prefix first; also allow natural comma-less chat typing
-        // (e.g., user types "si ", "yes ", or "no " against "sí, ..." / "yes, ..." / "no, ...").
-        let matched_suffix: Option<String> = if folded_phrase.starts_with(&folded_query)
-            && phrase.chars().count() > trimmed_chars + 1
+        if let Some(sfx) =
+            match_contextual_phrase_suffix(&phrase, &folded_query, trimmed_chars, ctx.prior_user_folded)
         {
-            Some(phrase.chars().skip(trimmed_chars).collect())
-        } else if let Some(comma_idx) = phrase.find(", ")
-            && comma_idx <= 6
+            matched.push((score, sfx));
+        } else if let Some((ref lead_folded, lead_chars)) = lead_in_query
+            && (lead_chars >= 3 || score >= 240)
+            && let Some(sfx) = match_contextual_phrase_suffix(
+                &phrase,
+                lead_folded,
+                lead_chars,
+                ctx.prior_user_folded,
+            )
         {
-            let mut comma_less = String::with_capacity(phrase.len() - 1);
-            comma_less.push_str(&phrase[..comma_idx]);
-            comma_less.push_str(&phrase[comma_idx + 1..]);
-            let folded_less = orchestrator_runtime::autocomplete_usage::fold_spanish(&comma_less);
-            if !ctx.prior_user_folded.contains(&folded_less)
-                && folded_less.starts_with(&folded_query)
-                && comma_less.chars().count() > trimmed_chars + 1
-            {
-                Some(comma_less.chars().skip(trimmed_chars).collect())
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let Some(suffix) = matched_suffix else {
-            continue;
-        };
-        if suffix.is_empty() {
-            continue;
-        }
-        if best.as_ref().is_none_or(|(b, _)| score > *b) {
-            best = Some((score, suffix));
+            matched.push((score - 4, sfx));
         }
     }
-    best.map(|(_, suffix)| suffix)
+    matched.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen_sfx = HashSet::<String>::new();
+    matched.retain(|(_, sfx)| seen_sfx.insert(sfx.to_ascii_lowercase()));
+    matched
 }
 
 #[cfg(test)]
@@ -3205,6 +3963,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_a,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_a.as_deref(), Some(" errores y corre los tests"));
 
@@ -3223,6 +3982,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_b,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_b.as_deref(), Some("tocomplete.rs"));
 
@@ -3241,6 +4001,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_c,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_c.as_deref(), Some(" y corre los tests"));
 
@@ -3259,6 +4020,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_d,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_d.as_deref(), Some("el proyecto en release"));
 
@@ -3285,6 +4047,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_err,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_err.as_deref(), Some("egla los errores y verifica"));
 
@@ -3310,6 +4073,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_plan,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_plan.as_deref(), Some("lica los cambios"));
 
@@ -3342,6 +4106,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_q,
             turn_index: None,
+            entity_index: None,
         });
         assert!(
             got_q.as_deref().is_some_and(|s| !s.contains("inertia")),
@@ -3372,6 +4137,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_file,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_file.as_deref(), Some("ota.rs"));
 
@@ -3398,6 +4164,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &ws_files,
             contextual: &ctx_mid,
             turn_index: None,
+            entity_index: None,
         });
         assert_eq!(got_mid.as_deref(), Some("revises y arregles esto"));
     }
@@ -3465,6 +4232,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &[],
             contextual: &ctx_es_space,
             turn_index: None,
+            entity_index: None,
         })
         .expect("cold-start ES after 1 word + space should suggest curated continuation");
         assert!(!got_es.starts_with(' '), "must not introduce double space: {got_es:?}");
@@ -3492,6 +4260,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &[],
             contextual: &ctx_en_part,
             turn_index: None,
+            entity_index: None,
         })
         .expect("cold-start EN 2-char partial word should suggest curated continuation");
         assert!(got_en.starts_with("x "), "got: {got_en}");
@@ -3509,6 +4278,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &[],
             contextual: &ctx_es_space,
             turn_index: None,
+            entity_index: None,
         })
         .expect("usage should override curated fallback");
         assert_eq!(got_override, "el parser custom de cockpit");
@@ -3584,6 +4354,7 @@ mod contextual_autocomplete_tests {
             workspace_files: &[],
             contextual: &ctx_en_in_es,
             turn_index: None,
+            entity_index: None,
         })
         .expect("English polite prefix must yield an English completion");
         assert!(
@@ -3614,11 +4385,243 @@ mod contextual_autocomplete_tests {
             workspace_files: &[],
             contextual: &ctx_es_in_en,
             turn_index: None,
+            entity_index: None,
         })
         .expect("Spanish polite prefix must yield a Spanish completion");
         assert!(
             got_es.contains("cambio") || got_es.contains("test") || got_es.contains("error") || got_es.contains("código"),
             "expected Spanish completion for Spanish draft, got: {got_es:?}"
+        );
+    }
+
+    #[test]
+    fn inline_ghost_predicts_repos_projects_skills_branches_and_bridges_cue_and_freeform() {
+        use orchestrator_runtime::predictive::{EntityKind, MentionEntity, WorkspaceEntityIndex};
+
+        let now = 1_800_000_000u64;
+        let empty_usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+        let empty_prior = HashSet::new();
+        let entity_index = WorkspaceEntityIndex {
+            entities: vec![
+                MentionEntity {
+                    kind: EntityKind::Repo,
+                    id: "orchestrator-runtime".into(),
+                    label: "orchestrator-runtime".into(),
+                    detail: "crate · crates/runtime".into(),
+                    path_or_ref: "crates/runtime".into(),
+                    aliases: vec!["runtime".into()],
+                    boost: 42,
+                },
+                MentionEntity {
+                    kind: EntityKind::Project,
+                    id: "inertia-engine".into(),
+                    label: "inertia-engine".into(),
+                    detail: "~/dev/inertia-engine".into(),
+                    path_or_ref: "/dev/inertia-engine".into(),
+                    aliases: vec![],
+                    boost: 48,
+                },
+                MentionEntity {
+                    kind: EntityKind::Skill,
+                    id: "caveman".into(),
+                    label: "caveman".into(),
+                    detail: "Terse caveman voice".into(),
+                    path_or_ref: "caveman".into(),
+                    aliases: vec!["brief".into()],
+                    boost: 38,
+                },
+                MentionEntity {
+                    kind: EntityKind::Branch,
+                    id: "feat/predictive-ui".into(),
+                    label: "feat/predictive-ui".into(),
+                    detail: "git branch".into(),
+                    path_or_ref: "feat/predictive-ui".into(),
+                    aliases: vec![],
+                    boost: 24,
+                },
+                MentionEntity {
+                    kind: EntityKind::Bridge,
+                    id: "roblox-studio".into(),
+                    label: "Roblox Studio".into(),
+                    detail: "Code & 3D · StudioMCP".into(),
+                    path_or_ref: "roblox-studio".into(),
+                    aliases: vec!["Roblox Studio".into()],
+                    boost: 22,
+                },
+            ],
+            repo_commands: vec!["cargo test -p orchestrator-ui".into()],
+        };
+
+        let run = |line: &str| {
+            let ctx = ContextualAutocompleteInput {
+                trimmed: line.trim_start(),
+                prefer_spanish: true,
+                has_ai_turn: false,
+                last_ai_markdown: "",
+                has_error: false,
+                next_plan_step: None,
+                modified_files: &[],
+                analyzed_files: &[],
+                project_label: Some("cockpit"),
+                prior_user_folded: &empty_prior,
+            };
+            predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+                current_line: line,
+                trimmed: line.trim_start(),
+                usage: &empty_usage,
+                active_project_dir: "/proj/cockpit",
+                now_secs: now,
+                thread_user_phrases: &[],
+                workspace_files: &[],
+                contextual: &ctx,
+                turn_index: None,
+                entity_index: Some(&entity_index),
+            })
+        };
+
+        // Cue-based entity suggestions (pinned Project boost=48 vs Repo boost=42)
+        assert_eq!(run("en el proyecto ").as_deref(), Some("inertia-engine"));
+        assert_eq!(run("en el repo orch").as_deref(), Some("estrator-runtime"));
+        assert_eq!(run("usa la skill ").as_deref(), Some("caveman"));
+        assert_eq!(run("en la rama ").as_deref(), Some("feat/predictive-ui"));
+        assert_eq!(run("activa el mcp ").as_deref(), Some("roblox-studio"));
+
+        // Free-form distinctive entity completion (without explicit cue)
+        assert_eq!(run("revisa orchestrator-r").as_deref(), Some("untime"));
+        assert_eq!(run("abre inertia-e").as_deref(), Some("ngine"));
+        assert_eq!(run("modo cave").as_deref(), Some("man"));
+        assert_eq!(run("conecta roblox-st").as_deref(), Some("udio"));
+    }
+
+    #[test]
+    fn dynamic_slash_skill_pin_and_preset_ghost_completion() {
+        let skills = ["caveman", "token-saver", "plan-first"];
+        let presets = ["audit-free", "hard-arch", "roblox-playtest"];
+        let files = ["crates/ui/src/app/thread_manage.rs", "crates/ui/src/app/state.rs"];
+        let peers = ["Workstation-RTX", "MacBook-Pro"];
+        let models = ["anthropic/claude-sonnet-5-5", "opencode/big-pickle"];
+
+        // Dynamic `/skill pin ` / `/skill unpin ` / `/skill mute `
+        assert_eq!(
+            complete_slash_ghost_arg("/skill pin ", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("caveman")
+        );
+        assert_eq!(
+            complete_slash_ghost_arg("/skill pin tok", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("en-saver")
+        );
+        assert_eq!(
+            complete_slash_ghost_arg("/skill mute pl", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("an-first")
+        );
+
+        // Dynamic `/preset `
+        assert_eq!(
+            complete_slash_ghost_arg("/preset ", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("audit-free")
+        );
+        assert_eq!(
+            complete_slash_ghost_arg("/preset rob", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("lox-playtest")
+        );
+
+        // Dynamic `/citar ` and `/offload `
+        assert_eq!(
+            complete_slash_ghost_arg("/citar thr", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("ead_manage.rs")
+        );
+        assert_eq!(
+            complete_slash_ghost_arg("/offload mac", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("Book-Pro")
+        );
+
+        // Expanded static slash commands
+        assert_eq!(
+            complete_slash_ghost_arg("/canva sc", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("affold ")
+        );
+        assert_eq!(
+            complete_slash_ghost_arg("/skill p", &skills, &presets, &files, &peers, &models)
+                .as_deref(),
+            Some("in ")
+        );
+    }
+
+    #[test]
+    fn suppressed_top_candidate_falls_back_cleanly_to_next_best_scored_candidate() {
+        let now = 1_800_000_000u64;
+        let mut usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+        // Record a repeated #1 habit that beats contextual follow-up.
+        for _ in 0..3 {
+            usage.record_phrase_at("corrige el parser custom de cockpit", "/proj/app", now - 10);
+        }
+        let empty_prior = HashSet::new();
+        let turn_idx = orchestrator_runtime::predictive::TurnPredictionIndex::build(
+            &orchestrator_runtime::predictive::TurnPredictionInput {
+                last_ai_markdown: "Intenté compilar el módulo.".into(),
+                terminal_tail: "error[E0425]: cannot find value `foo`".into(),
+                diff_files: vec!["crates/ui/src/app/state.rs".into()],
+                prefer_spanish_ui: true,
+                ..Default::default()
+            },
+        );
+        let ctx = ContextualAutocompleteInput {
+            trimmed: "corr",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "Intenté compilar el módulo.",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+
+        // Before dismissal: personal habit #1 wins.
+        let top = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "corr",
+            trimmed: "corr",
+            usage: &usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx,
+            turn_index: Some(&turn_idx),
+            entity_index: None,
+        });
+        assert_eq!(top.as_deref(), Some("ige el parser custom de cockpit"));
+
+        // Dismiss #1 twice to trigger suppression -> must fall back cleanly to #2 (terminal-error contextual)!
+        usage.record_dismiss("corr", "ige el parser custom de cockpit");
+        usage.record_dismiss("corr", "ige el parser custom de cockpit");
+        assert!(usage.is_suggestion_suppressed("corr", "ige el parser custom de cockpit"));
+
+        let fallback = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: "corr",
+            trimmed: "corr",
+            usage: &usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx,
+            turn_index: Some(&turn_idx),
+            entity_index: None,
+        });
+        assert_eq!(
+            fallback.as_deref(),
+            Some("ige este error y vuelve a verificar"),
+            "suppressed #1 must fall back to #2 terminal-error contextual candidate"
         );
     }
 }

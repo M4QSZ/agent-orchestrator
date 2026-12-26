@@ -672,7 +672,7 @@ impl AutocompleteUsage {
     /// Aprende transiciones de palabras (bigramas y trigramas) respetando límites de oración
     /// y manteniendo límites estrictos de memoria (`MAX_BIGRAM_KEYS` / `MAX_TRIGRAM_KEYS` × `MAX_NEXT_WORDS_PER_KEY`).
     fn learn_ngrams(&mut self, clean_text: &str, now_secs: u64) {
-        for segment in clean_text.split(['\n', '.', '!', '?', ';']) {
+        for segment in split_sentences_preserving_dots(clean_text) {
             let seg = segment.trim();
             if seg.is_empty() || seg.starts_with('/') || is_synthetic_internal_prompt(seg) {
                 continue;
@@ -1498,6 +1498,52 @@ fn match_mid_clause_table(
     best
 }
 
+/// Returns `true` if a `.` at byte offset `dot_idx` is a real sentence/clause boundary
+/// (at end-of-string or followed by whitespace), preserving internal dots in filenames
+/// and versions like `composer.rs`, `Cargo.toml`, or `v0.2.199`.
+fn is_sentence_dot_boundary(text: &str, dot_idx: usize) -> bool {
+    text[dot_idx + 1..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace)
+}
+
+/// Splits text into sentences on `\n`, `!`, `?`, `;`, and `.` only when `.` is a real sentence boundary.
+fn split_sentences_preserving_dots(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let is_boundary = match ch {
+            '\n' | '!' | '?' | ';' => true,
+            '.' => is_sentence_dot_boundary(text, idx),
+            _ => false,
+        };
+        if is_boundary {
+            out.push(&text[start..idx]);
+            start = idx + ch.len_utf8();
+        }
+    }
+    if start <= text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+/// Returns the active trailing clause after `\n`, `!`, `?`, `;`, `,`, or a sentence-boundary `.`.
+fn trailing_clause_preserving_dots(draft: &str) -> &str {
+    for (idx, ch) in draft.char_indices().rev() {
+        let is_boundary = match ch {
+            '\n' | '!' | '?' | ';' | ',' => true,
+            '.' => is_sentence_dot_boundary(draft, idx),
+            _ => false,
+        };
+        if is_boundary {
+            return &draft[idx + ch.len_utf8()..];
+        }
+    }
+    draft
+}
+
 /// Predictor bilingüe (ES + EN) de cláusulas y colocaciones tanto al inicio como a mitad de oración.
 pub fn suggest_bilingual_continuation(
     draft: &str,
@@ -1510,12 +1556,8 @@ pub fn suggest_bilingual_continuation(
         return None;
     }
     let ends_with_space = draft.ends_with(char::is_whitespace);
-    // Focus on the active trailing clause after sentence/clause punctuation.
-    let clause = draft
-        .rsplit(['\n', '.', '!', '?', ';', ','])
-        .next()
-        .unwrap_or(draft)
-        .trim_start();
+    // Focus on the active trailing clause after sentence/clause punctuation without splitting filenames.
+    let clause = trailing_clause_preserving_dots(draft).trim_start();
     if clause.is_empty() {
         return None;
     }
@@ -2655,5 +2697,36 @@ mod tests {
         let w_en = complete_word_in_context("check the perf", "", true, false)
             .expect("curated EN vocabulary auto-detected");
         assert_eq!(w_en, "ormance");
+    }
+
+    #[test]
+    fn sentence_splitting_preserves_dotted_filenames_and_versions() {
+        let mut usage = AutocompleteUsage::default();
+        let now = 1_700_000_000u64;
+        usage.record_phrase_at("revisa composer.rs y corre cargo test", "/work/cockpit", now);
+
+        let revisa_next = usage
+            .next_word_bigrams
+            .get("revisa")
+            .expect("bigram entry for 'revisa'");
+        assert!(
+            revisa_next.iter().any(|e| e.word == "composer.rs"),
+            "expected 'composer.rs' after 'revisa', got: {:?}",
+            revisa_next
+        );
+        assert!(
+            usage
+                .next_word_trigrams
+                .get("revisa composer.rs")
+                .is_some_and(|list| list.iter().any(|e| e.word == "y")),
+            "expected trigram 'revisa composer.rs' -> 'y'"
+        );
+        assert!(
+            !usage.next_word_bigrams.contains_key("rs"),
+            "'rs' must not be learned as a standalone sentence-start key"
+        );
+
+        let cont = suggest_bilingual_continuation("arregla ota.rs lo antes ", "", true, false);
+        assert_eq!(cont.as_deref(), Some("posible"));
     }
 }

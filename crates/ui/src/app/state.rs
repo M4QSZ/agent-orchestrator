@@ -83,6 +83,7 @@ pub(in crate::app) struct PredictionIndexKey {
     pub(in crate::app) prefer_spanish_ui: bool,
     pub(in crate::app) next_plan_step: Option<String>,
     pub(in crate::app) working_dir: PathBuf,
+    pub(in crate::app) entity_count: usize,
 }
 
 pub struct AgentCockpitApp {
@@ -350,6 +351,13 @@ pub struct AgentCockpitApp {
     pub(in crate::app) diff_review_error: Option<String>,
     pub(in crate::app) working_dir: PathBuf,
     pub(in crate::app) workspace_entries: Vec<WorkspaceEntry>,
+    pub(in crate::app) workspace_entity_index:
+        std::sync::Arc<orchestrator_runtime::predictive::WorkspaceEntityIndex>,
+    pub(in crate::app) nested_repos: Vec<PathBuf>,
+    pub(in crate::app) workspace_repo_commands: Vec<String>,
+    pub(in crate::app) workspace_crates: Vec<orchestrator_runtime::predictive::MentionEntity>,
+    pub(in crate::app) workspace_recent_symbols:
+        Vec<orchestrator_runtime::predictive::MentionEntity>,
     pub(in crate::app) autocomplete: Option<AutocompleteKind>,
     pub(in crate::app) inline_ghost_suggestion: Option<String>,
     pub(in crate::app) last_ghost_text: String,

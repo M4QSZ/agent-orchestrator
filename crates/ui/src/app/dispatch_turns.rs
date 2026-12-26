@@ -387,6 +387,383 @@ impl AgentCockpitApp {
                     smart_mention_blocks.push(format!("[Contexto @last · archivos modificados]\n{last_mods}"));
                 }
             }
+
+            // Expand smart entity mentions: @repo/@proj/@proyecto, @skill, @branch/@rama,
+            // @mcp/@bridge, @chat/@hilo, and @#<symbol> with pure in-memory + bounded file reads.
+            const SMART_MENTION_BUDGET: usize = 6000;
+            let total_chars = std::cell::Cell::new(
+                smart_mention_blocks
+                    .iter()
+                    .map(|b| b.chars().count())
+                    .sum::<usize>(),
+            );
+            let mut seen_mentions: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let strip_ci_prefix = |s: &str, prefix: &str| -> Option<String> {
+                if s.len() >= prefix.len()
+                    && s.is_char_boundary(prefix.len())
+                    && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+                {
+                    let rest = s[prefix.len()..].trim();
+                    if rest.is_empty() {
+                        None
+                    } else {
+                        Some(rest.to_string())
+                    }
+                } else {
+                    None
+                }
+            };
+            let mut push_smart_block = |block: String| {
+                let remaining = SMART_MENTION_BUDGET.saturating_sub(total_chars.get());
+                if remaining < 40 || block.is_empty() {
+                    return;
+                }
+                let final_block = if block.chars().count() > remaining {
+                    clip_chars(&block, remaining)
+                } else {
+                    block
+                };
+                total_chars.set(total_chars.get() + final_block.chars().count());
+                smart_mention_blocks.push(final_block);
+            };
+            let is_skipped_dir = |name: &str| {
+                matches!(name, ".git" | "target" | "node_modules" | "dist" | "build")
+            };
+
+            for raw_tok in user_prompt.split_whitespace().take(48) {
+                if total_chars.get() >= SMART_MENTION_BUDGET {
+                    break;
+                }
+                let tok = raw_tok.trim_matches(|c: char| matches!(c, ',' | '.' | ':' | ';' | ')' | '('));
+                if !tok.starts_with('@') {
+                    continue;
+                }
+
+                // 1. @repo:<name> / @proj:<name> / @proyecto:<name>
+                if let Some(name) = strip_ci_prefix(tok, "@repo:")
+                    .or_else(|| strip_ci_prefix(tok, "@proj:"))
+                    .or_else(|| strip_ci_prefix(tok, "@proyecto:"))
+                {
+                    let key = format!("repo:{}", name.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    let name_low = name.to_ascii_lowercase();
+                    let suffix_needle = format!("/{name_low}");
+                    let mut found_dir: Option<PathBuf> = self
+                        .open_projects
+                        .iter()
+                        .find(|p| {
+                            let fname_match = p
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.eq_ignore_ascii_case(&name));
+                            if fname_match {
+                                return true;
+                            }
+                            let norm = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                            norm == name_low || norm.ends_with(&suffix_needle)
+                        })
+                        .cloned();
+
+                    if found_dir.is_none() && proj_dir.is_dir() {
+                        if let Ok(rd1) = std::fs::read_dir(&proj_dir) {
+                            let mut sub_l1 = Vec::new();
+                            for entry in rd1.flatten().take(64) {
+                                let p = entry.path();
+                                if !p.is_dir() {
+                                    continue;
+                                }
+                                let fname = entry.file_name().to_string_lossy().into_owned();
+                                if is_skipped_dir(&fname) {
+                                    continue;
+                                }
+                                if fname.eq_ignore_ascii_case(&name) {
+                                    found_dir = Some(p);
+                                    break;
+                                }
+                                sub_l1.push(p);
+                            }
+                            if found_dir.is_none() {
+                                'depth2: for dir1 in sub_l1.into_iter().take(24) {
+                                    if let Ok(rd2) = std::fs::read_dir(&dir1) {
+                                        for entry in rd2.flatten().take(48) {
+                                            let p = entry.path();
+                                            if !p.is_dir() {
+                                                continue;
+                                            }
+                                            let fname = entry.file_name().to_string_lossy().into_owned();
+                                            if is_skipped_dir(&fname) {
+                                                continue;
+                                            }
+                                            if fname.eq_ignore_ascii_case(&name) {
+                                                found_dir = Some(p);
+                                                break 'depth2;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(dir) = found_dir {
+                        let mut entries = Vec::new();
+                        if let Ok(rd) = std::fs::read_dir(&dir) {
+                            for entry in rd.flatten() {
+                                let fname = entry.file_name().to_string_lossy().into_owned();
+                                if is_skipped_dir(&fname) {
+                                    continue;
+                                }
+                                entries.push(fname);
+                                if entries.len() >= 25 {
+                                    break;
+                                }
+                            }
+                        }
+                        entries.sort();
+                        let listing = if entries.is_empty() {
+                            "(vacío)".to_string()
+                        } else {
+                            entries.join(", ")
+                        };
+                        push_smart_block(format!(
+                            "[Contexto @repo:{name}]\nRuta: {}\nContenido: {listing}",
+                            dir.display()
+                        ));
+                    }
+                    continue;
+                }
+
+                // 2. @skill:<name>
+                if let Some(name) = strip_ci_prefix(tok, "@skill:") {
+                    let key = format!("skill:{}", name.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    if let Some(s) = self.skills.iter().find(|s| s.name.eq_ignore_ascii_case(&name)) {
+                        push_smart_block(format!(
+                            "[Contexto @skill:{}]\nDescripción: {}\nUsa la skill '{}' vía cockpit_use_skill(name:\"{}\").",
+                            s.name, s.description, s.name, s.name
+                        ));
+                    }
+                    continue;
+                }
+
+                // 3. @branch:<name> / @rama:<name>
+                if let Some(name) = strip_ci_prefix(tok, "@branch:")
+                    .or_else(|| strip_ci_prefix(tok, "@rama:"))
+                {
+                    let key = format!("branch:{}", name.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    let current = if !self.git_publish_branch.is_empty() {
+                        format!(" (rama actual: {})", self.git_publish_branch)
+                    } else {
+                        String::new()
+                    };
+                    push_smart_block(format!(
+                        "[Contexto @branch:{name}]\nRama Git referenciada: {name}{current}"
+                    ));
+                    continue;
+                }
+
+                // 4. @mcp:<id> / @bridge:<id>
+                if let Some(id) = strip_ci_prefix(tok, "@mcp:")
+                    .or_else(|| strip_ci_prefix(tok, "@bridge:"))
+                {
+                    let key = format!("mcp:{}", id.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    if let Some(b) = bridges::CATALOG
+                        .iter()
+                        .find(|b| b.id.eq_ignore_ascii_case(&id) || b.name.eq_ignore_ascii_case(&id))
+                    {
+                        let enabled = self.bridge_state.get(b.id).is_some_and(|st| st.enabled);
+                        let estado = if enabled { "activo" } else { "inactivo" };
+                        push_smart_block(format!(
+                            "[Contexto @mcp:{}]\nPuente MCP: {} ({}) · estado: {estado}",
+                            b.id, b.name, b.id
+                        ));
+                    } else if let Some(c) = self
+                        .custom_bridges
+                        .iter()
+                        .find(|c| c.name.eq_ignore_ascii_case(&id) || c.id.eq_ignore_ascii_case(&id))
+                    {
+                        let estado = if c.enabled { "activo" } else { "inactivo" };
+                        push_smart_block(format!(
+                            "[Contexto @mcp:{}]\nPuente MCP: {} ({}) · estado: {estado}",
+                            c.id, c.name, c.id
+                        ));
+                    }
+                    continue;
+                }
+
+                // 5. @chat:<ref> / @hilo:<ref>
+                if let Some(r) = strip_ci_prefix(tok, "@chat:")
+                    .or_else(|| strip_ci_prefix(tok, "@hilo:"))
+                {
+                    let key = format!("chat:{}", r.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    let r_low = r.to_ascii_lowercase();
+                    let found = self
+                        .threads
+                        .iter()
+                        .find(|t| {
+                            t.id != thread_id
+                                && !t.is_trashed()
+                                && (t.id.to_string().to_ascii_lowercase().starts_with(&r_low)
+                                    || t.title.to_ascii_lowercase().contains(&r_low))
+                        });
+                    if let Some(t) = found {
+                        let mut snippets: Vec<String> = t
+                            .turns
+                            .iter()
+                            .rev()
+                            .filter_map(|tu| {
+                                let raw = if tu.is_user {
+                                    tu.user_text.trim()
+                                } else {
+                                    tu.markdown_text.trim()
+                                };
+                                if raw.is_empty() {
+                                    None
+                                } else {
+                                    let who = if tu.is_user { "Usuario" } else { "Asistente" };
+                                    Some(format!("{who}: {}", clip_chars(raw, 280)))
+                                }
+                            })
+                            .take(2)
+                            .collect();
+                        snippets.reverse();
+                        if !snippets.is_empty() {
+                            push_smart_block(format!(
+                                "[Contexto @chat:{}]\n{}",
+                                t.title,
+                                snippets.join("\n")
+                            ));
+                        }
+                    }
+                    continue;
+                }
+
+                // 6. @#<symbol>
+                if let Some(sym) = strip_ci_prefix(tok, "@#") {
+                    let key = format!("sym:{}", sym.to_ascii_lowercase());
+                    if !seen_mentions.insert(key) {
+                        continue;
+                    }
+                    let sym_low = sym.to_ascii_lowercase();
+                    let mut candidates: Vec<PathBuf> = Vec::new();
+                    let mut seen_paths: std::collections::HashSet<PathBuf> =
+                        std::collections::HashSet::new();
+                    let mut push_cand = |raw: &str| -> bool {
+                        if candidates.len() >= 16 {
+                            return false;
+                        }
+                        if raw.trim().is_empty() {
+                            return true;
+                        }
+                        let p = Path::new(raw);
+                        let full = if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            proj_dir.join(p)
+                        };
+                        if !orchestrator_runtime::code_intel::is_skeleton_supported(&full) {
+                            return true;
+                        }
+                        if seen_paths.insert(full.clone()) && full.is_file() {
+                            candidates.push(full);
+                        }
+                        candidates.len() < 16
+                    };
+                    for df in &self.diff_files {
+                        if !push_cand(&df.path) {
+                            break;
+                        }
+                    }
+                    'turns: for tu in self.threads[t_ix].turns.iter().rev() {
+                        for mf in &tu.modified_files {
+                            if !push_cand(&mf.path) {
+                                break 'turns;
+                            }
+                        }
+                        for af in &tu.analyzed_files {
+                            if !push_cand(af) {
+                                break 'turns;
+                            }
+                        }
+                    }
+
+                    let mut matched_block: Option<String> = None;
+                    let mut substring_fallback: Option<(PathBuf, String, usize, usize)> = None;
+                    'files: for path in &candidates {
+                        if std::fs::metadata(path).is_ok_and(|m| m.len() > 512 * 1024) {
+                            continue;
+                        }
+                        let Ok(source) = std::fs::read_to_string(path) else {
+                            continue;
+                        };
+                        let spans = orchestrator_runtime::code_intel::symbol_ranges_for_file(path, &source);
+                        for sp in spans {
+                            let is_exact = sp
+                                .signature
+                                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                                .any(|ident| ident.eq_ignore_ascii_case(&sym));
+                            if is_exact {
+                                let start = sp.start_line.max(1);
+                                let end = sp.end_line.min(start.saturating_add(79));
+                                let slice = source
+                                    .lines()
+                                    .skip(start.saturating_sub(1))
+                                    .take(end.saturating_sub(start).saturating_add(1))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let rel = path
+                                    .strip_prefix(&proj_dir)
+                                    .unwrap_or(path)
+                                    .display()
+                                    .to_string()
+                                    .replace('\\', "/");
+                                matched_block = Some(format!(
+                                    "[Contexto @#{sym} · {rel}:L{start}-L{end}]\n```\n{slice}\n```"
+                                ));
+                                break 'files;
+                            } else if substring_fallback.is_none()
+                                && sp.signature.to_ascii_lowercase().contains(&sym_low)
+                            {
+                                let start = sp.start_line.max(1);
+                                let end = sp.end_line.min(start.saturating_add(79));
+                                let slice = source
+                                    .lines()
+                                    .skip(start.saturating_sub(1))
+                                    .take(end.saturating_sub(start).saturating_add(1))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                substring_fallback = Some((path.clone(), slice, start, end));
+                            }
+                        }
+                    }
+                    if let Some(block) = matched_block {
+                        push_smart_block(block);
+                    } else if let Some((path, slice, start, end)) = substring_fallback {
+                        let rel = path
+                            .strip_prefix(&proj_dir)
+                            .unwrap_or(&path)
+                            .display()
+                            .to_string()
+                            .replace('\\', "/");
+                        push_smart_block(format!(
+                            "[Contexto @#{sym} · {rel}:L{start}-L{end}]\n```\n{slice}\n```"
+                        ));
+                    }
+                }
+            }
         }
 
         let (TurnContext { resume_id: native_resume, mut capsule, rebase }, pending_ctx_io) =

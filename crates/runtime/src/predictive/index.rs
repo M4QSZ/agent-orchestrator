@@ -4,15 +4,29 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::autocomplete_usage::{clean_word_token_pub, fold_spanish, is_stopword_pub};
 
-const MAX_BACKTICK_SYMBOLS: usize = 32;
+const MAX_BACKTICK_SYMBOLS: usize = 48;
 const MAX_DOMAIN_WORDS: usize = 96;
 const MAX_RECENT_FILES: usize = 24;
 const MAX_REPLY_QUESTIONS: usize = 16;
+const MAX_ENTITY_NAMES: usize = 24;
+const MAX_EXTRA_TURNS: usize = 3;
+
+const PYTHON_EXCEPTIONS: &[&str] = &[
+    "TypeError",
+    "NameError",
+    "AttributeError",
+    "ImportError",
+    "KeyError",
+    "ValueError",
+];
 
 /// Entrada liviana y clonable (sin referencias al hilo GPUI) para construir el índice en background.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TurnPredictionInput {
     pub last_ai_markdown: String,
     pub modified_files: Vec<String>,
@@ -22,6 +36,20 @@ pub struct TurnPredictionInput {
     pub has_error_turn: bool,
     pub prefer_spanish_ui: bool,
     pub next_plan_step: Option<String>,
+    #[serde(default)]
+    pub extra_ai_markdowns: Vec<String>,
+    #[serde(default)]
+    pub repo_names: Vec<String>,
+    #[serde(default)]
+    pub skill_names: Vec<String>,
+    #[serde(default)]
+    pub branch_names: Vec<String>,
+    #[serde(default)]
+    pub bridge_names: Vec<String>,
+    #[serde(default)]
+    pub model_names: Vec<String>,
+    #[serde(default)]
+    pub repo_commands: Vec<String>,
 }
 
 /// Snapshot inmutable pre-calculado por turno para lookups O(1)/O(len) en Stage 0.
@@ -43,6 +71,12 @@ pub struct TurnPredictionIndex {
     pub prefer_spanish_reply: bool,
     pub next_plan_step: Option<String>,
     pub thread_has_ai_turn: bool,
+    pub repo_names: Vec<String>,
+    pub skill_names: Vec<String>,
+    pub branch_names: Vec<String>,
+    pub bridge_names: Vec<String>,
+    pub model_names: Vec<String>,
+    pub repo_commands: Vec<String>,
 }
 
 fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
@@ -53,11 +87,34 @@ fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
     idx
 }
 
-fn extract_backtick_tokens(markdown: &str) -> Vec<String> {
+fn dedup_capped(items: &[String], max_items: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    for raw in items {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_ascii_lowercase()) {
+            out.push(trimmed.to_string());
+            if out.len() >= max_items {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn collect_backtick_tokens_into(
+    markdown: &str,
+    out: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
     let mut in_fence = false;
     for line in markdown.lines() {
+        if out.len() >= MAX_BACKTICK_SYMBOLS {
+            return;
+        }
         if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
             continue;
@@ -84,18 +141,29 @@ fn extract_backtick_tokens(markdown: &str) -> Vec<String> {
                 {
                     out.push(tok.to_string());
                     if out.len() >= MAX_BACKTICK_SYMBOLS {
-                        return out;
+                        return;
                     }
                 }
             }
             let _ = parts.next();
         }
     }
+}
+
+fn extract_backtick_tokens_multi(primary: &str, extras: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    collect_backtick_tokens_into(primary, &mut out, &mut seen);
+    for extra in extras.iter().take(MAX_EXTRA_TURNS) {
+        if out.len() >= MAX_BACKTICK_SYMBOLS {
+            break;
+        }
+        collect_backtick_tokens_into(extra, &mut out, &mut seen);
+    }
     out
 }
 
-fn extract_domain_words(sample: &str) -> Vec<(String, String, u32)> {
-    let mut counts: HashMap<String, (u32, String)> = HashMap::new();
+fn accumulate_domain_words(sample: &str, counts: &mut HashMap<String, (u32, String)>, weight: u32) {
     for tok in sample.split_whitespace() {
         let w = clean_word_token_pub(tok);
         let w_chars = w.chars().count();
@@ -110,11 +178,28 @@ fn extract_domain_words(sample: &str) -> Vec<(String, String, u32)> {
         let entry = counts
             .entry(fw)
             .or_insert_with(|| (0, lower_display.clone()));
-        entry.0 += 1;
+        entry.0 += weight;
         // Prefiere grafía con tildes/ñ si aparece en la conversación.
         if lower_display.chars().any(|c| !c.is_ascii()) {
             entry.1 = lower_display;
         }
+    }
+}
+
+fn extract_domain_words_multi(primary_sample: &str, extras: &[String]) -> Vec<(String, String, u32)> {
+    let mut counts: HashMap<String, (u32, String)> = HashMap::new();
+    accumulate_domain_words(primary_sample, &mut counts, 2);
+    for extra in extras.iter().take(MAX_EXTRA_TURNS) {
+        if extra.is_empty() {
+            continue;
+        }
+        let slice = if extra.len() <= 2_048 {
+            extra.as_str()
+        } else {
+            let start = clamp_char_boundary(extra, extra.len() - 2_048);
+            &extra[start..]
+        };
+        accumulate_domain_words(slice, &mut counts, 1);
     }
     let mut list: Vec<(String, String, u32)> = counts
         .into_iter()
@@ -125,26 +210,70 @@ fn extract_domain_words(sample: &str) -> Vec<(String, String, u32)> {
     list
 }
 
+fn is_ident_boundary(bytes: &[u8], start: usize, end: usize) -> bool {
+    let prev_ok =
+        start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+    let next_ok =
+        end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+    prev_ok && next_ok
+}
+
 fn extract_error_code(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
-    let mut last: Option<String> = None;
-    let mut i = 0usize;
-    while i + 5 <= bytes.len() {
-        if bytes[i] == b'E'
-            && bytes[i + 1].is_ascii_digit()
-            && bytes[i + 2].is_ascii_digit()
-            && bytes[i + 3].is_ascii_digit()
-            && bytes[i + 4].is_ascii_digit()
+    let mut best: Option<(usize, String)> = None;
+
+    let mut consider = |pos: usize, code: String| {
+        if best
+            .as_ref()
+            .is_none_or(|(p, c)| pos > *p || (pos == *p && code.len() > c.len()))
         {
-            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            let next_ok = i + 5 == bytes.len() || !bytes[i + 5].is_ascii_alphanumeric();
-            if prev_ok && next_ok {
-                last = Some(text[i..i + 5].to_string());
+            best = Some((pos, code));
+        }
+    };
+
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Rust `E0425`
+        if i + 5 <= bytes.len()
+            && bytes[i] == b'E'
+            && bytes[i + 1..i + 5].iter().all(u8::is_ascii_digit)
+            && is_ident_boundary(bytes, i, i + 5)
+        {
+            consider(i, text[i..i + 5].to_string());
+        }
+        // TypeScript `TS2304` / `TS18048` and C# `CS0103`
+        if i + 6 <= bytes.len()
+            && ((bytes[i] == b'T' && bytes[i + 1] == b'S')
+                || (bytes[i] == b'C' && bytes[i + 1] == b'S'))
+            && bytes[i + 2..i + 6].iter().all(u8::is_ascii_digit)
+        {
+            let is_ts = bytes[i] == b'T';
+            let end = if is_ts && i + 7 <= bytes.len() && bytes[i + 6].is_ascii_digit() {
+                i + 7
+            } else {
+                i + 6
+            };
+            if is_ident_boundary(bytes, i, end) {
+                consider(i, text[i..end].to_string());
             }
         }
         i += 1;
     }
-    last
+
+    // Python exception names (`TypeError`, `NameError`, `AttributeError`, `ImportError`, `KeyError`, `ValueError`).
+    for &exc in PYTHON_EXCEPTIONS {
+        let mut search_from = 0usize;
+        while let Some(rel) = text[search_from..].find(exc) {
+            let pos = search_from + rel;
+            let end = pos + exc.len();
+            if is_ident_boundary(bytes, pos, end) {
+                consider(pos, exc.to_string());
+            }
+            search_from = end;
+        }
+    }
+
+    best.map(|(_, code)| code)
 }
 
 fn extract_error_summary(text: &str) -> Option<String> {
@@ -153,11 +282,16 @@ fn extract_error_summary(text: &str) -> Option<String> {
         let low = t.to_ascii_lowercase();
         if low.starts_with("error[e")
             || low.starts_with("error:")
+            || low.contains("error ts")
+            || low.contains("error cs")
             || low.contains("test result: failed")
             || low.contains("compilation failed")
             || low.contains("build failed")
             || low.contains("panicked at")
             || low.contains("traceback")
+            || PYTHON_EXCEPTIONS
+                .iter()
+                .any(|exc| t.starts_with(exc) && t[exc.len()..].starts_with(':'))
         {
             let capped_end = clamp_char_boundary(t, 120);
             return Some(t[..capped_end].to_string());
@@ -166,31 +300,112 @@ fn extract_error_summary(text: &str) -> Option<String> {
     None
 }
 
-fn extract_last_cmd(text: &str) -> Option<String> {
+fn find_last_cmd_occurrence(low_text: &str, needle_low: &str) -> Option<usize> {
+    if needle_low.is_empty() {
+        return None;
+    }
+    let bytes = low_text.as_bytes();
+    let mut search_end = low_text.len();
+    while let Some(pos) = low_text[..search_end].rfind(needle_low) {
+        let end = pos + needle_low.len();
+        let prev_ok = pos == 0 || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+        let next_ok = end == bytes.len()
+            || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-');
+        if prev_ok && next_ok {
+            return Some(pos);
+        }
+        if pos == 0 {
+            break;
+        }
+        search_end = pos;
+    }
+    None
+}
+
+fn extract_last_cmd(text: &str, repo_commands: &[String]) -> Option<String> {
     const KNOWN_CMDS: &[&str] = &[
         "cargo test",
         "cargo check",
         "cargo build",
         "cargo clippy",
+        "cargo run",
+        "cargo fmt",
         "npm run build",
         "npm run test",
         "npm test",
         "pnpm test",
+        "pnpm build",
+        "yarn test",
+        "bun test",
+        "bun run",
+        "uv run",
         "pytest",
+        "docker compose",
+        "gh pr",
+        "rojo",
+        "lune",
+        "gradle",
+        "xcodebuild",
         "git status",
         "git diff",
         "git push",
     ];
     let low = text.to_ascii_lowercase();
-    let mut best: Option<(usize, &'static str)> = None;
+    let mut best: Option<(usize, String)> = None;
+
     for &cmd in KNOWN_CMDS {
-        if let Some(pos) = low.rfind(cmd)
-            && best.as_ref().is_none_or(|(p, _)| pos > *p)
+        if let Some(pos) = find_last_cmd_occurrence(&low, cmd)
+            && best
+                .as_ref()
+                .is_none_or(|(p, c)| pos > *p || (pos == *p && cmd.len() > c.len()))
         {
-            best = Some((pos, cmd));
+            best = Some((pos, cmd.to_string()));
         }
     }
-    best.map(|(_, cmd)| cmd.to_string())
+    for cmd in repo_commands {
+        let trimmed = cmd.trim();
+        if trimmed.len() < 3 {
+            continue;
+        }
+        let cmd_low = trimmed.to_ascii_lowercase();
+        if let Some(pos) = find_last_cmd_occurrence(&low, &cmd_low)
+            && best
+                .as_ref()
+                .is_none_or(|(p, c)| pos > *p || (pos == *p && trimmed.len() > c.len()))
+        {
+            best = Some((pos, trimmed.to_string()));
+        }
+    }
+    best.map(|(_, cmd)| cmd)
+}
+
+fn is_error_like_token(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() == 5 && b[0] == b'E' && b[1..].iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    if (b.len() == 6 || b.len() == 7)
+        && b[0] == b'T'
+        && b[1] == b'S'
+        && b[2..].iter().all(u8::is_ascii_digit)
+    {
+        return true;
+    }
+    if b.len() == 6 && b[0] == b'C' && b[1] == b'S' && b[2..].iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    PYTHON_EXCEPTIONS.contains(&s)
+}
+
+fn is_valid_code_symbol(s: &str) -> bool {
+    if s.len() < 6 || s.contains('/') || s.contains('.') || is_error_like_token(s) {
+        return false;
+    }
+    let has_underscore = s.contains('_');
+    let has_path_sep = s.contains("::");
+    let has_camel =
+        s.chars().skip(1).any(char::is_uppercase) && s.chars().any(char::is_lowercase);
+    has_underscore || has_path_sep || has_camel
 }
 
 fn clean_md_inline(raw: &str) -> String {
@@ -334,7 +549,9 @@ impl TurnPredictionIndex {
     /// Construye un índice inmutable en un solo pase (apto para ejecutar en thread background).
     pub fn build(input: &TurnPredictionInput) -> Self {
         let ai_md = input.last_ai_markdown.as_str();
-        let thread_has_ai_turn = !ai_md.is_empty() || input.has_error_turn;
+        let thread_has_ai_turn = !ai_md.is_empty()
+            || input.extra_ai_markdowns.iter().any(|m| !m.is_empty())
+            || input.has_error_turn;
 
         // Ventana acotada (últimos 6 KB para vocabulario y tail).
         let word_sample = if ai_md.len() <= 6_144 {
@@ -373,8 +590,15 @@ impl TurnPredictionIndex {
             }
         }
 
-        let backtick_symbols = extract_backtick_tokens(ai_md);
-        let domain_words = extract_domain_words(word_sample);
+        let repo_names = dedup_capped(&input.repo_names, MAX_ENTITY_NAMES);
+        let skill_names = dedup_capped(&input.skill_names, MAX_ENTITY_NAMES);
+        let branch_names = dedup_capped(&input.branch_names, MAX_ENTITY_NAMES);
+        let bridge_names = dedup_capped(&input.bridge_names, MAX_ENTITY_NAMES);
+        let model_names = dedup_capped(&input.model_names, MAX_ENTITY_NAMES);
+        let repo_commands = dedup_capped(&input.repo_commands, MAX_ENTITY_NAMES);
+
+        let backtick_symbols = extract_backtick_tokens_multi(ai_md, &input.extra_ai_markdowns);
+        let domain_words = extract_domain_words_multi(word_sample, &input.extra_ai_markdowns);
         let reply_questions = extract_reply_questions(word_sample, prefer_spanish_reply);
 
         let term_err = extract_error_summary(&input.terminal_tail);
@@ -384,8 +608,8 @@ impl TurnPredictionIndex {
             .or_else(|| extract_error_code(word_sample));
         let has_error = input.has_error_turn || last_error_summary.is_some();
 
-        let last_cmd = extract_last_cmd(&input.terminal_tail)
-            .or_else(|| extract_last_cmd(word_sample));
+        let last_cmd = extract_last_cmd(&input.terminal_tail, &repo_commands)
+            .or_else(|| extract_last_cmd(word_sample, &repo_commands));
 
         Self {
             backtick_symbols,
@@ -399,6 +623,12 @@ impl TurnPredictionIndex {
             prefer_spanish_reply,
             next_plan_step: input.next_plan_step.clone(),
             thread_has_ai_turn,
+            repo_names,
+            skill_names,
+            branch_names,
+            bridge_names,
+            model_names,
+            repo_commands,
         }
     }
 
@@ -409,24 +639,65 @@ impl TurnPredictionIndex {
             .map(|p| p.rsplit('/').next().unwrap_or(p.as_str()))
     }
 
-    /// Símbolo más relevante (`snake_case`/`camelCase`/`path::sym`, `len >= 6`, no códigos `E0425`).
+    /// Lista deduplicada de nombres cortos (`basename`) de hasta `limit` archivos recientes.
+    pub fn candidate_file_labels(&self, limit: usize) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for path in &self.recent_files {
+            if out.len() >= limit {
+                break;
+            }
+            let base = path.rsplit('/').next().unwrap_or(path.as_str());
+            if !base.is_empty() && seen.insert(base.to_ascii_lowercase()) {
+                out.push(base);
+            }
+        }
+        out
+    }
+
+    /// Símbolo más relevante (`snake_case`/`camelCase`/`path::sym`, `len >= 6`, no códigos de error).
     pub fn primary_symbol(&self) -> Option<&str> {
-        self.backtick_symbols.iter().find_map(|s| {
-            if s.len() < 6 || s.contains('/') || s.contains('.') {
-                return None;
+        self.backtick_symbols
+            .iter()
+            .find_map(|s| is_valid_code_symbol(s).then_some(s.as_str()))
+    }
+
+    /// Hasta `limit` símbolos de código relevantes del turno actual y turnos recientes.
+    pub fn candidate_symbols(&self, limit: usize) -> Vec<&str> {
+        self.backtick_symbols
+            .iter()
+            .filter(|s| is_valid_code_symbol(s))
+            .map(String::as_str)
+            .take(limit)
+            .collect()
+    }
+
+    /// Hasta `limit` comandos candidatos (`last_cmd` -> `repo_commands` -> fallback `cargo test` en Rust).
+    pub fn candidate_commands(&self, limit: usize) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        if let Some(cmd) = self.last_cmd.as_deref()
+            && seen.insert(cmd.to_ascii_lowercase())
+        {
+            out.push(cmd);
+        }
+        for cmd in &self.repo_commands {
+            if out.len() >= limit {
+                break;
             }
-            let b = s.as_bytes();
-            let is_err_code =
-                b.len() == 5 && b[0] == b'E' && b[1..].iter().all(u8::is_ascii_digit);
-            if is_err_code {
-                return None;
+            if seen.insert(cmd.to_ascii_lowercase()) {
+                out.push(cmd.as_str());
             }
-            let has_underscore = s.contains('_');
-            let has_path_sep = s.contains("::");
-            let has_camel =
-                s.chars().skip(1).any(char::is_uppercase) && s.chars().any(char::is_lowercase);
-            (has_underscore || has_path_sep || has_camel).then_some(s.as_str())
-        })
+        }
+        if out.is_empty()
+            && self
+                .primary_file_label()
+                .is_some_and(|f| f.ends_with(".rs") || f.ends_with(".toml"))
+        {
+            out.push("cargo test");
+        }
+        out.truncate(limit);
+        out
     }
 
     /// Busca la palabra de dominio más frecuente que comience por `folded_prefix` (zero-scan de markdown).
@@ -461,6 +732,7 @@ mod tests {
             has_error_turn: false,
             prefer_spanish_ui: true,
             next_plan_step: Some("Ejecutar pruebas".into()),
+            ..Default::default()
         };
 
         let idx = TurnPredictionIndex::build(&input);
@@ -472,5 +744,49 @@ mod tests {
         assert!(idx.has_error);
         assert_eq!(idx.complete_domain_word("tele", 4).as_deref(), Some("metría"));
         assert!(!idx.reply_questions.is_empty());
+    }
+
+    #[test]
+    fn extracts_multi_turn_symbols_multilang_errors_and_repo_commands() {
+        let idx = TurnPredictionIndex::build(&TurnPredictionInput {
+            last_ai_markdown: "Listo el cambio en `current_handler`.".into(),
+            extra_ai_markdowns: vec![
+                "En el turno previo revisamos `prior_turn_symbol` y arquitectura hexagonal.".into(),
+            ],
+            terminal_tail: "running bun test\nerror TS2304: Cannot find name 'Widget'".into(),
+            repo_names: vec!["orchestrator-runtime".into()],
+            skill_names: vec!["caveman".into()],
+            branch_names: vec!["feat/predictive".into()],
+            bridge_names: vec!["roblox-studio".into()],
+            model_names: vec!["claude-sonnet-5-5".into()],
+            repo_commands: vec!["cargo test -p orchestrator-runtime".into()],
+            ..Default::default()
+        });
+
+        assert!(idx.backtick_symbols.iter().any(|s| s == "prior_turn_symbol"));
+        assert_eq!(idx.complete_domain_word("hexa", 4).as_deref(), Some("gonal"));
+        assert_eq!(idx.last_error_code.as_deref(), Some("TS2304"));
+        assert_eq!(idx.last_cmd.as_deref(), Some("bun test"));
+        assert_eq!(idx.repo_names, vec!["orchestrator-runtime"]);
+        assert_eq!(idx.skill_names, vec!["caveman"]);
+        assert_eq!(idx.branch_names, vec!["feat/predictive"]);
+        assert_eq!(idx.bridge_names, vec!["roblox-studio"]);
+        assert_eq!(idx.model_names, vec!["claude-sonnet-5-5"]);
+
+        // C# and Python exceptions
+        assert_eq!(
+            extract_error_code("Assets/Player.cs(12,5): error CS0103: name does not exist").as_deref(),
+            Some("CS0103")
+        );
+        assert_eq!(
+            extract_error_code("Traceback (most recent call last):\nAttributeError: 'NoneType'").as_deref(),
+            Some("AttributeError")
+        );
+        // Custom repo command wins over shorter built-in command at same offset
+        let custom = vec!["cargo test -p orchestrator-runtime".to_string()];
+        assert_eq!(
+            extract_last_cmd("exec: cargo test -p orchestrator-runtime", &custom).as_deref(),
+            Some("cargo test -p orchestrator-runtime")
+        );
     }
 }

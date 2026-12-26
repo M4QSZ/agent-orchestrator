@@ -1045,10 +1045,10 @@ impl AgentCockpitApp {
             && !suppressed_by_esc
             && text_snap.len() <= 2_048
         {
-            let prev_trimmed_chars = self.last_ghost_text.trim_start().chars().count();
-            let should_recompute_upgrade = self.inline_ghost_from_curated
-                && prev_trimmed_chars < 3
-                && trimmed_draft.chars().count() >= 3;
+            let added_whitespace = text_snap
+                .strip_prefix(&self.last_ghost_text)
+                .is_some_and(|added| !added.is_empty() && added.chars().any(char::is_whitespace));
+            let should_recompute_upgrade = added_whitespace || self.inline_ghost_from_curated;
             if !should_recompute_upgrade
                 && let Some(current_ghost) = self.inline_ghost_suggestion.as_deref()
                 && let Some(trimmed_rest) = crate::app::thread_manage::advance_inline_ghost_on_typing(

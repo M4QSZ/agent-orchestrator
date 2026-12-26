@@ -1231,6 +1231,13 @@ impl AgentCockpitApp {
             diff_review_error: None,
             working_dir,
             workspace_entries,
+            workspace_entity_index: std::sync::Arc::new(
+                orchestrator_runtime::predictive::WorkspaceEntityIndex::default(),
+            ),
+            nested_repos: Vec::new(),
+            workspace_repo_commands: Vec::new(),
+            workspace_crates: Vec::new(),
+            workspace_recent_symbols: Vec::new(),
             autocomplete: None,
             inline_ghost_suggestion: None,
             inline_ghost_from_curated: false,
@@ -1545,6 +1552,9 @@ impl AgentCockpitApp {
             let (
                 entries,
                 skills_list,
+                nested_repos,
+                workspace_crates,
+                workspace_repo_commands,
                 pinned,
                 timers,
                 claude_profiles,
@@ -1559,6 +1569,9 @@ impl AgentCockpitApp {
                 .spawn(async move {
                     let entries = scan_workspace_entries(&bg_dir);
                     let skills_list = skills::discover_skills(&bg_dir);
+                    let nested_repos = detect_nested_repos(&bg_dir);
+                    let workspace_crates = orchestrator_runtime::predictive::WorkspaceEntityIndex::detect_workspace_crates(&bg_dir);
+                    let workspace_repo_commands = orchestrator_runtime::predictive::WorkspaceEntityIndex::detect_repo_commands(&bg_dir);
                     let mut pinned: HashSet<PathBuf> = HashSet::new();
                     for p in pinned_project_candidates {
                         if orchestrator_runtime::project_config::load_project_config(&p).pinned {
@@ -1590,6 +1603,9 @@ impl AgentCockpitApp {
                     (
                         entries,
                         skills_list,
+                        nested_repos,
+                        workspace_crates,
+                        workspace_repo_commands,
                         pinned,
                         timers,
                         claude_profiles,
@@ -1608,8 +1624,12 @@ impl AgentCockpitApp {
                     if this.skills.is_empty() {
                         this.skills = skills_list;
                     }
+                    this.nested_repos = nested_repos;
+                    this.workspace_crates = workspace_crates;
+                    this.workspace_repo_commands = workspace_repo_commands;
                 }
                 this.pinned_projects.extend(pinned);
+                this.rebuild_workspace_entity_index();
                 if this.agent_timers.is_empty() {
                     this.agent_timers = timers;
                 }
