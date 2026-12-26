@@ -799,6 +799,12 @@ class CockpitActivity : Activity() {
             invalidateGlassBackdrops()
         }
 
+        val restoreBarsOnScrollIdle = Runnable {
+            if (started && !isFinishing && !isDestroyed && navBarsHidden) {
+                updateNavBarsHidden(false)
+            }
+        }
+
         chatScroll.viewTreeObserver.addOnScrollChangedListener {
             invalidateGlassBackdrops()
             if (chatScroll.visibility != View.VISIBLE) return@addOnScrollChangedListener
@@ -815,6 +821,7 @@ class CockpitActivity : Activity() {
             val dy = y - lastChatScrollY
             lastChatScrollY = y
             if (maxScroll < dp(72) || y <= dp(12) || maxScroll - y <= dp(24)) {
+                ui.removeCallbacks(restoreBarsOnScrollIdle)
                 chatScrollAccum = 0
                 updateNavBarsHidden(false)
                 return@addOnScrollChangedListener
@@ -823,6 +830,10 @@ class CockpitActivity : Activity() {
             if (chatScrollAccum >= dp(22)) {
                 chatScrollAccum = 0
                 updateNavBarsHidden(true)
+            }
+            if (navBarsHidden || kotlin.math.abs(dy) > 0) {
+                ui.removeCallbacks(restoreBarsOnScrollIdle)
+                ui.postDelayed(restoreBarsOnScrollIdle, 550L)
             }
         }
 
