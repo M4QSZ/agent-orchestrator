@@ -64,6 +64,20 @@ internal class LiquidGlassBlurContainer(
         }
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // BackdropBlurLayer reports 0 for non-EXACTLY specs so it never inflates
+        // WRAP_CONTENT parents (e.g. topBar / composer dock) to full screen height.
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (blurLayer.visibility != View.GONE) {
+            val w = (measuredWidth - paddingLeft - paddingRight).coerceAtLeast(0)
+            val h = (measuredHeight - paddingTop - paddingBottom).coerceAtLeast(0)
+            blurLayer.measure(
+                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+            )
+        }
+    }
+
     private class BackdropBlurLayer(
         context: Context,
         private val backdropSourceProvider: () -> View?,
@@ -83,6 +97,20 @@ internal class LiquidGlassBlurContainer(
         init {
             setWillNotDraw(false)
             applyBlurEffect()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
+                MeasureSpec.getSize(widthMeasureSpec)
+            } else {
+                0
+            }
+            val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+                MeasureSpec.getSize(heightMeasureSpec)
+            } else {
+                0
+            }
+            setMeasuredDimension(w, h)
         }
 
         fun applyBlurEffect() {
