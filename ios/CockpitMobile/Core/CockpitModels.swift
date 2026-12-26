@@ -216,6 +216,19 @@ struct RemoteThemeState: Equatable {
     var glassOpacityPct: Int = 55
 }
 
+struct RemoteSpaceItem: Identifiable, Equatable {
+    let id: String
+    let spaceId: Int?
+    let name: String
+    let icon: String
+    let mode: String
+}
+
+struct RemoteUserProfile: Equatable {
+    let displayName: String
+    let accountEmail: String
+}
+
 struct RemoteCloudAuthConfig: Equatable {
     let supabaseUrl: String
     let supabaseKey: String

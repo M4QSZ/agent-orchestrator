@@ -18,7 +18,7 @@ import android.widget.ScrollView
 
 internal fun CockpitActivity.buildTopBar(): LinearLayout {
     topBar = column().apply {
-        setBackgroundColor(CockpitTheme.bg)
+        setBackgroundColor(Color.TRANSPARENT)
         setPadding(dp(10), dp(10), dp(12), dp(8))
     }
     val topRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
@@ -73,43 +73,30 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     titleCol.addView(titleRow, LinearLayout.LayoutParams(-1, -2))
     topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
 
-    headerNewChatBtn = row().apply {
-        gravity = Gravity.CENTER
-        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
-        addView(iconView(CockpitIcon.PLUS, 19, CockpitTheme.ink), LinearLayout.LayoutParams(dp(19), dp(19)))
-        setOnClickListener {
-            if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+    rightPanelIcon = iconView(CockpitIcon.PANEL_RIGHT_CLOSED, 19, CockpitTheme.ink)
+    rightPanelDot = View(this).apply {
+        background = circle(CockpitTheme.connectedGreen)
+        visibility = View.GONE
+    }
+    val rightPanelWrap = android.widget.FrameLayout(this).apply {
+        val iconLp = android.widget.FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        addView(rightPanelIcon, iconLp)
+        val dotLp = android.widget.FrameLayout.LayoutParams(dp(7), dp(7), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(9)
+            rightMargin = dp(8)
         }
+        addView(rightPanelDot, dotLp)
     }
-    topRow.addView(headerNewChatBtn, LinearLayout.LayoutParams(dp(42), dp(44)).apply { rightMargin = dp(2) })
-
-    headerDiffBtn = row().apply {
+    rightPanelBtn = row().apply {
         gravity = Gravity.CENTER
-        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
-        visibility = View.GONE
-        addView(iconView(CockpitIcon.PANEL_RIGHT_CLOSED, 18, CockpitTheme.muted), LinearLayout.LayoutParams(dp(18), dp(18)))
-        setOnClickListener { showActiveModifiedFilesSheet() }
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 20)
+        isFocusable = true
+        addView(rightPanelWrap, LinearLayout.LayoutParams(dp(44), dp(44)))
+        setOnClickListener { openRightDrawer() }
     }
-    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(42), dp(44)).apply { rightMargin = dp(2) })
-
-    deviceTransportIcon = iconView(CockpitIcon.WIFI, 18, CockpitTheme.muted)
-    devicePillLabel = text("", 12, CockpitTheme.muted).apply {
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        visibility = View.GONE
-    }
-    devicePill = row().apply {
-        gravity = Gravity.CENTER
-        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 18)
-        addView(deviceTransportIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
-        addView(devicePillLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
-        setOnClickListener { if (localAiMode) exitLocalAiMode() else showNodes() }
-    }
-    topRow.addView(devicePill, LinearLayout.LayoutParams(dp(48), dp(48)))
+    topRow.addView(rightPanelBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
     menuBtn.contentDescription = uiText("Open menu", "Abrir menú")
-    headerNewChatBtn.contentDescription = uiText("New chat", "Nuevo chat")
-    headerDiffBtn.contentDescription = uiText("Modified files", "Archivos modificados")
-    devicePill.contentDescription = uiText("Connection and devices", "Conexión y equipos")
+    rightPanelBtn.contentDescription = uiText("Open right panel", "Abrir panel derecho")
     topBar.addView(topRow)
 
     runningStripRow = row().apply {
@@ -241,7 +228,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
 
 internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     dockContainer = column().apply {
-        setBackgroundColor(CockpitTheme.dockBg)
+        setBackgroundColor(Color.TRANSPARENT)
         setPadding(dp(12), dp(6), dp(12), dp(12))
     }
     dockContainer.addView(
@@ -471,22 +458,23 @@ internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
         gravity = Gravity.CENTER
         background = liquidGlassSurface(
             CockpitTheme.card,
-            radiusDp = 20,
+            radiusDp = 22,
             borderColor = CockpitTheme.glassComposerBorder,
             isFloatingPanel = true,
         )
         elevation = dp(8).toFloat()
-        setPadding(dp(10), dp(8), dp(12), dp(8))
+        setPadding(dp(12), dp(8), dp(14), dp(8))
         alpha = 0f
         translationY = dp(14).toFloat()
         visibility = View.GONE
-        contentDescription = uiText("Back to start of conversation", "Volver al inicio de la conversación")
-        addView(iconView(CockpitIcon.ARROW_UP, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(5) })
-        addView(text(uiText("Start", "Inicio"), 12, CockpitTheme.ink, bold = true))
+        contentDescription = uiText("Jump to latest messages", "Ir a lo más nuevo")
+        addView(iconView(CockpitIcon.ARROW_DOWN, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(5) })
+        addView(text(uiText("Latest", "Lo más nuevo"), 12, CockpitTheme.ink, bold = true))
         setOnClickListener {
             ignoreChatScrollUntilMs = android.os.SystemClock.uptimeMillis() + 650L
             updateNavBarsHidden(false)
-            chatScroll.smoothScrollTo(0, 0)
+            val targetY = (messages.height + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
+            chatScroll.smoothScrollTo(0, targetY)
         }
     }
     return scrollTopBtn

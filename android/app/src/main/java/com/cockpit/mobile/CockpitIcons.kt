@@ -32,7 +32,9 @@ enum class CockpitIcon {
     SLIDERS,
     STOP,
     ARROW_UP,
+    ARROW_DOWN,
     ARROW_LEFT,
+    USER,
     CHEVRON_DOWN,
     CHEVRON_UP,
     CHEVRON_RIGHT,
@@ -378,6 +380,16 @@ object CockpitIcons {
                         }
                         canvas.drawPath(p, strokePaint)
                     }
+                    CockpitIcon.ARROW_DOWN -> {
+                        strokePaint.strokeWidth = strokeWidthDp * 1.08f
+                        canvas.drawLine(12f, 5f, 12f, 18.5f, strokePaint)
+                        val p = Path().apply {
+                            moveTo(6.5f, 13.5f)
+                            lineTo(12f, 19f)
+                            lineTo(17.5f, 13.5f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
                     CockpitIcon.ARROW_LEFT -> {
                         strokePaint.strokeWidth = strokeWidthDp * 1.08f
                         canvas.drawLine(19f, 12f, 5.5f, 12f, strokePaint)
@@ -387,6 +399,17 @@ object CockpitIcons {
                             lineTo(10.5f, 17.5f)
                         }
                         canvas.drawPath(p, strokePaint)
+                    }
+                    CockpitIcon.USER -> {
+                        canvas.drawCircle(12f, 8.2f, 3.6f, duotonePaint)
+                        canvas.drawCircle(12f, 8.2f, 3.6f, strokePaint)
+                        val body = Path().apply {
+                            moveTo(4.8f, 19.6f)
+                            quadTo(4.8f, 14.5f, 12f, 14.5f)
+                            quadTo(19.2f, 14.5f, 19.2f, 19.6f)
+                        }
+                        canvas.drawPath(body, duotonePaint)
+                        canvas.drawPath(body, strokePaint)
                     }
                     CockpitIcon.CHEVRON_DOWN -> {
                         strokePaint.strokeWidth = strokeWidthDp * 1.1f

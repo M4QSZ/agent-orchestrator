@@ -246,6 +246,71 @@ internal fun CockpitActivity.openThemePickerSheet() {
         }
         body.addView(monoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
+        // 2b. Foto de fondo (Wallpaper) estilo Escritorio
+        val wpSet = hasWallpaper()
+        val wpCard = column().apply {
+            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val wpTop = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val wpThumb = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 8)
+            clipToOutline = true
+            val bmp = loadWallpaperBitmap(maxDim = 256)
+            if (bmp != null) {
+                setImageBitmap(bmp)
+            } else {
+                scaleType = android.widget.ImageView.ScaleType.CENTER
+                setImageDrawable(CockpitIcons.drawable(CockpitIcon.IMAGE, dp(16), CockpitTheme.muted))
+            }
+        }
+        wpTop.addView(wpThumb, LinearLayout.LayoutParams(dp(44), dp(28)).apply { rightMargin = dp(10) })
+        val wpInfo = column()
+        wpInfo.addView(text(uiText("Background photo", "Foto de fondo"), 14, CockpitTheme.ink, bold = true))
+        wpInfo.addView(text(
+            if (wpSet) uiText("Custom wallpaper active", "Fondo personalizado activo")
+            else uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit"),
+            11,
+            CockpitTheme.muted,
+        ))
+        wpTop.addView(wpInfo, LinearLayout.LayoutParams(0, -2, 1f))
+        wpCard.addView(wpTop, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val wpActions = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        wpActions.addView(
+            pillButton(
+                if (wpSet) uiText("Change photo", "Cambiar foto") else uiText("Choose photo", "Elegir foto"),
+                CockpitTheme.ink,
+                CockpitTheme.elevated,
+                CockpitTheme.border,
+                13,
+                bold = true,
+            ) {
+                dialog.dismiss()
+                openWallpaperPicker()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { if (wpSet) rightMargin = dp(8) },
+        )
+        if (wpSet) {
+            wpActions.addView(
+                pillButton(
+                    uiText("Remove", "Quitar"),
+                    CockpitTheme.dangerRed,
+                    CockpitTheme.dangerTint,
+                    CockpitTheme.dangerRed,
+                    13,
+                    bold = true,
+                ) {
+                    clearWallpaper()
+                    dialog.dismiss()
+                    openThemePickerSheet()
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+        }
+        wpCard.addView(wpActions, LinearLayout.LayoutParams(-1, -2))
+        body.addView(wpCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
         // 3. Las 23 paletas agrupadas en las 5 categorías exactas de Desktop
         val tabs = row()
         val collections = column()

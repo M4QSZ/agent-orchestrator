@@ -44,13 +44,17 @@
     max-width:780px;margin:0 auto;background:var(--bg);
     transition:transform 260ms var(--ease-out),filter 260ms var(--ease-out);
   }
+  .app.has-wp{background:transparent}
+  .wp-layer{position:fixed;inset:0;z-index:-2;background-size:cover;background-position:center;pointer-events:none;display:none}
+  .wp-scrim{position:fixed;inset:0;z-index:-1;background:var(--bg);opacity:.54;pointer-events:none;display:none}
+  body.has-wp .wp-layer,body.has-wp .wp-scrim{display:block}
   body.drawer-glass-active .app{transform:scale(.984);filter:blur(10px)}
 
-  /* Floating Top Chrome (Top bar + In-progress strip + Banners) — auto-hides on scroll with zero layout shift */
+  /* Floating Top Chrome (Top bar + In-progress strip + Banners) — transparent full-bleed Liquid Glass */
   .top-chrome{
     position:absolute;top:0;left:0;right:0;z-index:20;
     display:flex;flex-direction:column;
-    background:linear-gradient(180deg,var(--bg) 72%,transparent 100%);
+    background:transparent;
     transition:transform 240ms var(--ease-out),opacity 200ms ease-out;
     will-change:transform;
   }
@@ -216,8 +220,8 @@
   }
   .scroll-top-stick{
     position:sticky;bottom:calc(var(--dock-h,74px) + 14px + env(safe-area-inset-bottom));
-    align-self:flex-end;height:0;overflow:visible;z-index:15;pointer-events:none;
-    display:flex;justify-content:flex-end;align-items:flex-end;
+    align-self:center;height:0;overflow:visible;z-index:15;pointer-events:none;
+    display:flex;justify-content:center;align-items:flex-end;
     transition:bottom 240ms var(--ease-out);
   }
   .app.bars-hidden .scroll-top-stick{
@@ -226,7 +230,7 @@
   .scroll-top-btn{
     pointer-events:auto;
     display:inline-flex;align-items:center;gap:5px;min-height:38px;min-width:38px;
-    padding:0 12px 0 10px;border-radius:999px;
+    padding:0 14px 0 11px;border-radius:999px;
     border:1px solid var(--glass-comp-rim);
     background:var(--glass-comp);background-image:var(--glass-sheen);
     backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);
@@ -236,12 +240,7 @@
     transition:visibility 220ms,opacity 220ms ease-out,translate 220ms var(--ease-out);
   }
   .scroll-top-btn svg{width:15px;height:15px;flex-shrink:0}
-  .feed.scrolled .scroll-top-btn{visibility:visible;opacity:1;translate:0 0}
-  @supports (container-type: scroll-state){
-    @container scroll-state(scrollable: top){
-      .scroll-top-btn{visibility:visible;opacity:1;translate:0 0}
-    }
-  }
+  .feed.away-bottom .scroll-top-btn{visibility:visible;opacity:1;translate:0 0}
   .empty-chat{
     margin:auto;display:flex;flex-direction:column;align-items:center;text-align:center;
     padding:48px 20px;gap:8px;
@@ -380,10 +379,10 @@
     background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:13px;
   }
 
-  /* Floating Liquid Glass composer dock — collapsed single-row capsule until clicked, auto-hides on scroll */
+  /* Floating Liquid Glass composer dock — transparent wrapper so chat/wallpaper flow underneath */
   .dock{
     position:absolute;bottom:0;left:0;right:0;z-index:20;
-    background:linear-gradient(0deg,var(--bg) 52%,transparent 100%);
+    background:transparent;
     padding:6px 12px calc(12px + env(safe-area-inset-bottom));
     transition:transform 240ms var(--ease-out),opacity 200ms ease-out;
     will-change:transform;
@@ -503,6 +502,37 @@
   .drw-top{display:flex;align-items:center;gap:4px}
   .drw-brand{display:flex;align-items:center;gap:9px;flex:1;font-size:17px;font-weight:700;color:var(--fg)}
   .drw-brand svg{width:20px;height:20px}
+  .drw-spaces{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+  .drw-space-pill{
+    min-height:32px;min-width:0;padding:0 12px;border-radius:999px;border:1px solid var(--bd);
+    background:var(--elev);color:var(--fg);font-size:12px;font-weight:600;cursor:pointer;flex-shrink:0;
+  }
+  .drw-space-pill.active{background:var(--pri);color:var(--pri-fg);border-color:var(--pri)}
+  .drw-primary-row{display:flex;align-items:center;gap:6px}
+  .drw-new-chat{
+    flex:1;min-width:0;min-height:44px;padding:0 13px;border-radius:22px;border:1px solid var(--bd);
+    background:var(--elev);color:var(--fg);display:flex;align-items:center;gap:8px;
+    font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;
+  }
+  .drw-new-chat svg{width:16px;height:16px;flex-shrink:0}
+  .drw-drafts-btn{
+    min-height:44px;min-width:44px;padding:0 12px;border-radius:22px;border:1px solid var(--bd);
+    background:var(--elev);color:var(--fg);display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    font-size:12px;font-weight:700;cursor:pointer;flex-shrink:0;
+  }
+  .drw-drafts-btn svg{width:15px;height:15px}
+  .drw-session-pill{
+    display:flex;align-items:center;gap:9px;padding:8px 10px;min-height:48px;border-radius:24px;
+    border:1px solid var(--bd);background:var(--elev);color:var(--fg);width:100%;cursor:pointer;text-align:left;
+  }
+  .drw-avatar{
+    width:30px;height:30px;border-radius:50%;background:var(--card);border:1px solid var(--bd);
+    display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;flex-shrink:0;
+  }
+  .drw-wp-row{display:flex;align-items:center;gap:6px}
+  .rp-dot{position:absolute;top:10px;right:9px;width:7px;height:7px;border-radius:50%;background:var(--amb)}
+  .rp-dot.ok{background:var(--sel)}
+  .icon-btn.rp{position:relative}
   .drw-run-tag{font-size:11px;font-weight:600;color:var(--amb);flex-shrink:0}
   .drw-assistants{display:flex;flex-direction:column;gap:6px}
   .drw-asst-card{
@@ -749,6 +779,8 @@
   <symbol id="ic-mic" viewBox="0 0 24 24"><rect x="8.2" y="3" width="7.6" height="11.5" rx="3.8" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.9"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M5.5 11.8a6.5 6.5 0 0 0 13 0M12 18.3V21M8.8 21h6.4"/></symbol>
   <symbol id="ic-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" d="M3.8 10.2v3.6M7.9 7.2v9.6M12 3.75v16.5M16.1 7.2v9.6M20.2 10.2v3.6"/></symbol>
   <symbol id="ic-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m-5.5 5.5L12 5l5.5 5.5"/></symbol>
+  <symbol id="ic-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-5.5-5.5L12 19l5.5-5.5"/></symbol>
+  <symbol id="ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.6" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.9"/><path fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4.8 19.6c0-3.8 3.2-5.1 7.2-5.1s7.2 1.3 7.2 5.1"/></symbol>
   <symbol id="ic-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></symbol>
   <symbol id="ic-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.9"/><polygon points="15.6,8.4 13.5,13.5 8.4,15.6 10.5,10.5" fill="currentColor" fill-opacity=".3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
   <symbol id="ic-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
@@ -774,34 +806,76 @@
   <symbol id="ic-brand-openrouter" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z"/></symbol>
 </svg>
 
+<div id="wpLayer" class="wp-layer" aria-hidden="true"></div>
+<div id="wpScrim" class="wp-scrim" aria-hidden="true"></div>
+
 <dialog id="drawer" class="Drawer" tabindex="-1" aria-label="Conversaciones y ajustes" data-en-label="Conversations and settings">
   <div class="Drawer-scroller">
     <nav class="Drawer-sheet">
       <div class="drw-top">
         <div class="drw-brand"><svg viewBox="0 0 64 64"><use href="#ic-logo"/></svg><span>Cockpit</span></div>
-        <button id="newChatBtn" type="button" class="icon-btn" title="Nuevo chat" data-en-title="New chat" aria-label="Nuevo chat" data-en-label="New chat">
-          <svg class="ic" style="width:19px;height:19px"><use href="#ic-plus"/></svg>
+        <button id="drawerSearchToggle" type="button" class="icon-btn sm" title="Buscar chats" data-en-title="Search chats" aria-label="Buscar chats" data-en-label="Search chats">
+          <svg class="ic" style="width:18px;height:18px"><use href="#ic-search"/></svg>
         </button>
         <button id="drawerClose" type="button" class="icon-btn sm" aria-label="Ocultar panel" data-en-label="Hide sidebar">
           <svg class="ic" style="width:19px;height:19px"><use href="#ic-panel-left-open"/></svg>
         </button>
       </div>
-      <div id="drawerAssistants" class="drw-assistants hide"></div>
-      <div class="drw-search">
+      <div id="drawerSpaces" class="drw-spaces" role="tablist" aria-label="Espacios" data-en-label="Spaces"></div>
+      <div class="drw-primary-row">
+        <button id="newChatBtn" type="button" class="drw-new-chat">
+          <svg><use href="#ic-plus"/></svg>
+          <span data-en="New chat">Nuevo chat</span>
+        </button>
+        <button id="draftsBtn" type="button" class="drw-drafts-btn" title="Borradores" data-en-title="Drafts" aria-label="Borradores" data-en-label="Drafts">
+          <svg><use href="#ic-pencil"/></svg>
+        </button>
+      </div>
+      <div id="drawerSearchWrap" class="drw-search hide">
         <svg><use href="#ic-search"/></svg>
         <input id="drawerSearch" type="search" placeholder="Buscar chats…" data-en-placeholder="Search chats…" aria-label="Buscar chats" data-en-label="Search chats">
       </div>
+      <div id="drawerAssistants" class="drw-assistants hide"></div>
       <div id="drawerRunningSec" class="drw-sec hide" data-en="In progress">En proceso</div>
       <div id="drawerRunning" class="drw-list hide"></div>
       <div class="drw-sec" data-en="Conversations">Conversaciones</div>
       <div id="drawerThreads" class="drw-list"></div>
-      <div class="drw-sec" data-en="Appearance">Apariencia</div>
+      <div class="drw-sec" data-en="Appearance & wallpaper">Apariencia y fondo</div>
       <select id="thm" class="drw-sel" aria-label="Apariencia" data-en-label="Appearance"></select>
+      <div class="drw-wp-row">
+        <input id="wpInput" type="file" accept="image/*" class="hide">
+        <button id="wpPickBtn" type="button" class="mini-btn" style="flex:1;min-height:36px" data-en="Background photo">Foto de fondo</button>
+        <button id="wpClearBtn" type="button" class="mini-btn hide" style="min-height:36px;color:var(--red)" data-en="Remove">Quitar</button>
+      </div>
       <div class="drw-foot">
-        <button id="bellBtn" type="button" class="drw-item"><span data-en="Browser notifications">Notificaciones del navegador</span></button>
-        <button id="out" type="button" class="drw-item" style="color:var(--red)"><span data-en="Disconnect PC">Desconectar PC</span></button>
+        <button id="sessionFootBtn" type="button" class="drw-session-pill">
+          <span id="sessionAvatar" class="drw-avatar"><svg style="width:14px;height:14px"><use href="#ic-user"/></svg></span>
+          <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+            <strong id="sessionName" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-en="Cockpit session">Sesión Cockpit</strong>
+            <span id="sessionSub" style="font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-en="Connected PC & account">PC conectada y cuenta</span>
+          </span>
+          <svg style="width:13px;height:13px;color:var(--mut)"><use href="#ic-chev-r"/></svg>
+        </button>
       </div>
     </nav>
+  </div>
+</dialog>
+
+<dialog id="rightPanelDlg" class="modal-dlg" closedby="any" aria-label="Panel derecho" data-en-label="Right panel">
+  <div class="dlg-hdr">
+    <div>
+      <div class="dlg-title" data-en="Chat & device">Chat y equipo</div>
+      <div id="rpStatusMeta" class="dlg-meta" data-en="Connected">Conectado</div>
+    </div>
+    <button id="rpCloseBtn" type="button" class="icon-btn sm" aria-label="Cerrar panel derecho" data-en-label="Close right panel">
+      <svg class="ic"><use href="#ic-close"/></svg>
+    </button>
+  </div>
+  <div class="dlg-body">
+    <button id="diffBtn" type="button" class="drw-item"><svg><use href="#ic-diff"/></svg><span data-en="Diff & modified files">Diff y archivos modificados</span></button>
+    <button id="newChatTopBtn" type="button" class="drw-item"><svg><use href="#ic-plus"/></svg><span data-en="New chat">Nuevo chat</span></button>
+    <button id="bellBtn" type="button" class="drw-item"><span data-en="Browser notifications">Notificaciones del navegador</span></button>
+    <button id="out" type="button" class="drw-item" style="color:var(--red)"><span data-en="Disconnect PC">Desconectar PC</span></button>
   </div>
 </dialog>
 
@@ -825,14 +899,9 @@
           </button>
         </div>
       </div>
-      <button id="newChatTopBtn" type="button" class="icon-btn" title="Nuevo chat" data-en-title="New chat" aria-label="Nuevo chat" data-en-label="New chat">
-        <svg class="ic" style="width:19px;height:19px"><use href="#ic-plus"/></svg>
-      </button>
-      <button id="diffBtn" type="button" class="icon-btn sm" title="Ver cambios Git (Diff)" data-en-title="View Git changes (diff)" aria-haspopup="dialog" aria-controls="diffDialog" aria-label="Cambios Git" data-en-label="Git changes">
-        <svg class="ic" style="width:18px;height:18px"><use href="#ic-panel-right-closed"/></svg>
-      </button>
-      <button id="transportBtn" type="button" class="icon-btn tr" title="Estado de conexión" data-en-title="Connection status" aria-label="Conexión" data-en-label="Connection">
-        <svg id="transportSvg" class="ic" style="width:18px;height:18px"><use href="#ic-wifi"/></svg>
+      <button id="transportBtn" type="button" class="icon-btn rp" title="Panel derecho" data-en-title="Right panel" aria-label="Abrir panel derecho" data-en-label="Open right panel">
+        <svg id="transportSvg" class="ic" style="width:19px;height:19px"><use href="#ic-panel-right-closed"/></svg>
+        <span id="rpDot" class="rp-dot hide" aria-hidden="true"></span>
       </button>
     </header>
 
@@ -877,9 +946,9 @@
     <div id="feedTopSentinel" class="scroll-sentinel" aria-hidden="true"></div>
     <div id="feedList" class="feed-list"></div>
     <div class="scroll-top-stick">
-      <button id="scrollTopBtn" type="button" class="scroll-top-btn" aria-label="Volver al inicio de la conversación" data-en-label="Back to start of conversation" title="Volver al inicio" data-en-title="Back to start">
-        <svg><use href="#ic-up"/></svg>
-        <span data-en="Start">Inicio</span>
+      <button id="scrollTopBtn" type="button" class="scroll-top-btn" aria-label="Ir a lo más nuevo" data-en-label="Jump to latest messages" title="Ir a lo más nuevo" data-en-title="Jump to latest">
+        <svg><use href="#ic-down"/></svg>
+        <span data-en="Latest">Lo más nuevo</span>
       </button>
     </div>
   </section>
@@ -2215,12 +2284,50 @@ $("diffDialog").addEventListener("close",()=>{
   $("diffBody").replaceChildren();
   if(pendingToast){ const p=pendingToast; pendingToast=null; showToast(p.msg,p.tone); }
 });
-$("diffBtn").onclick=()=>{ $("diffDialog").showModal(); loadDiff(); };
+$("diffBtn").onclick=()=>{ closeTopLayer($("rightPanelDlg")); $("diffDialog").showModal(); loadDiff(); };
 $("diffRefresh").onclick=()=>loadDiff();
 $("newChatBtn").onclick=startNewChat;
-$("newChatTopBtn").onclick=startNewChat;
+$("newChatTopBtn").onclick=()=>{ closeTopLayer($("rightPanelDlg")); startNewChat(); };
 $("petTopBtn").onclick=()=>{ const c=currentThread(); if(c) togglePetWalk(c); };
-$("transportBtn").onclick=openDrawer;
+$("transportBtn").onclick=()=>{
+  const m=$("rpStatusMeta");
+  if(m) m.textContent=$("sub")?.textContent||tr("Conectado","Connected");
+  $("rightPanelDlg").showModal();
+};
+$("rpCloseBtn").onclick=()=>closeTopLayer($("rightPanelDlg"));
+$("drawerSearchToggle").onclick=()=>{
+  const w=$("drawerSearchWrap");
+  if(!w) return;
+  const open=w.classList.toggle("hide")===false;
+  if(open){ $("drawerSearch")?.focus(); } else { drawerSearchQuery=""; if($("drawerSearch")) $("drawerSearch").value=""; render(); }
+};
+$("draftsBtn").onclick=()=>showToast(tr("El borrador actual se guarda automáticamente en el campo de mensaje.","Your current draft is auto-saved in the composer."));
+$("sessionFootBtn").onclick=()=>{ closeDrawer(); $("rightPanelDlg").showModal(); };
+(function initWallpaperWeb(){
+  const KEY="cockpit_web_wallpaper_v1";
+  function applyWp(dataUrl){
+    const has=Boolean(dataUrl);
+    document.body.classList.toggle("has-wp",has);
+    $("appShell")?.classList.toggle("has-wp",has);
+    if($("wpLayer")) $("wpLayer").style.backgroundImage=has?`url(${dataUrl})`:"";
+    $("wpClearBtn")?.classList.toggle("hide",!has);
+  }
+  try{ applyWp(localStorage.getItem(KEY)||""); }catch{}
+  $("wpPickBtn").onclick=()=>$("wpInput")?.click();
+  $("wpClearBtn").onclick=()=>{ try{ localStorage.removeItem(KEY); }catch{} applyWp(""); showToast(tr("Foto de fondo eliminada","Background photo removed")); };
+  $("wpInput").addEventListener("change",e=>{
+    const file=e.target.files?.[0]; if(!file) return;
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const url=String(reader.result||"");
+      try{ localStorage.setItem(KEY,url); }catch{}
+      applyWp(url);
+      showToast(tr("Foto de fondo actualizada","Background photo updated"));
+    };
+    reader.readAsDataURL(file);
+    e.target.value="";
+  });
+})();
 $("aiPill").onclick=openDrawer;
 $("micBtn").onclick=()=>showToast(tr("El dictado está disponible en las apps de Android e iOS.","Dictation is available in the Android and iOS apps."));
 $("bellBtn").onclick=()=>{
@@ -2339,22 +2446,14 @@ $("txt").addEventListener("keydown",e=>{
   submit(false);
 });
 
-/* Scroll auto-hide top/bottom navbars + Back-to-start button (modern-web-guidance) */
+/* Scroll auto-hide top/bottom navbars + Jump-to-latest centered button */
 (function initFeedScrollUx(){
-  const f=$("feed"), topBtn=$("scrollTopBtn"), sentinel=$("feedTopSentinel");
-  if(!f || !topBtn) return;
-  const supportsScrollState=CSS.supports("container-type","scroll-state");
-  if(!supportsScrollState && sentinel && typeof IntersectionObserver==="function"){
-    const io=new IntersectionObserver(entries=>{
-      const entry=entries.at(-1);
-      if(entry) f.classList.toggle("scrolled",!entry.isIntersecting && f.scrollTop>48);
-    },{root:f});
-    io.observe(sentinel);
-  }
+  const f=$("feed"), botBtn=$("scrollTopBtn");
+  if(!f || !botBtn) return;
   f.addEventListener("scroll",()=>{
     const maxScroll=Math.max(0,f.scrollHeight-f.clientHeight);
     const y=Math.max(0,Math.min(f.scrollTop,maxScroll));
-    if(!supportsScrollState) f.classList.toggle("scrolled",y>80);
+    f.classList.toggle("away-bottom",(maxScroll-y)>140);
     if(performance.now()<ignoreFeedScrollUntil){ lastFeedScrollY=y; scrollHideAccum=0; return; }
     const dy=y-lastFeedScrollY;
     lastFeedScrollY=y;
@@ -2377,14 +2476,14 @@ $("txt").addEventListener("keydown",e=>{
       setComposerExpanded(false);
     }
   });
-  topBtn.addEventListener("click",()=>{
+  botBtn.addEventListener("click",()=>{
     ignoreFeedScrollUntil=performance.now()+650;
     setBarsHidden(false);
     const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    f.scrollTo({top:0,behavior:reduce?"auto":"smooth"});
+    f.scrollTo({top:f.scrollHeight,behavior:reduce?"auto":"smooth"});
   });
-  topBtn.addEventListener("focusout",e=>{
-    if(!e.relatedTarget && getComputedStyle(topBtn).visibility==="hidden"){
+  botBtn.addEventListener("focusout",e=>{
+    if(!e.relatedTarget && getComputedStyle(botBtn).visibility==="hidden"){
       f.focus({preventScroll:true});
     }
   });
@@ -2456,6 +2555,37 @@ function checkTransitions(threads){
 }
 
 function renderThreads(threads){
+  const spBox=$("drawerSpaces");
+  if(spBox){
+    const spaces=(Array.isArray(state?.spaces) && state.spaces.length)?state.spaces:[
+      {id:null,name:"Chat",mode:"chat"},
+      {id:null,name:tr("Trabajo","Work"),mode:"work"},
+      {id:null,name:tr("Código","Code"),mode:"code"},
+      {id:null,name:tr("Estudio","Study"),mode:"study"},
+    ];
+    const activeSid=state?.active_space_id;
+    spBox.replaceChildren();
+    spaces.forEach(sp=>{
+      const btn=document.createElement("button");
+      btn.type="button";
+      const on=sp.id!=null && activeSid!=null ? sp.id===activeSid : false;
+      btn.className="drw-space-pill"+(on?" active":"");
+      btn.textContent=sp.name;
+      btn.onclick=async ()=>{
+        const body={mode:sp.mode||"chat"};
+        if(sp.id!=null) body.space_id=sp.id;
+        try{ await api("/v1/space",body); await poll(true); }catch{}
+      };
+      spBox.appendChild(btn);
+    });
+  }
+  const prof=state?.user_profile;
+  if(prof){
+    const nm=prof.display_name||prof.account_email||tr("Sesión Cockpit","Cockpit session");
+    if($("sessionName")) $("sessionName").textContent=nm;
+    if($("sessionSub")) $("sessionSub").textContent=prof.account_email||tr("PC conectada","Connected PC");
+    if($("sessionAvatar") && nm) $("sessionAvatar").textContent=nm.trim().charAt(0).toUpperCase();
+  }
   const q=drawerSearchQuery.trim().toLowerCase();
   const assistants=threads.filter(t=>Boolean(t.assistant)).sort((a,b)=>(Number(a.assistant_order)||0)-(Number(b.assistant_order)||0));
   const asstBox=$("drawerAssistants");

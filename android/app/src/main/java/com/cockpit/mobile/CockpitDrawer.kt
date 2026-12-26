@@ -198,19 +198,32 @@ internal fun CockpitActivity.openChatsDrawer() {
         LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
     )
 
-    val newChatDrawerBtn = row().apply {
+    var searchVisible = false
+    lateinit var searchBoxView: View
+    val searchToggleBtn = row().apply {
         gravity = Gravity.CENTER
         background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 17)
         isFocusable = true
-        contentDescription = uiText("New chat", "Nuevo chat")
-        addView(iconView(CockpitIcon.PLUS, 19, CockpitTheme.ink), LinearLayout.LayoutParams(dp(19), dp(19)))
+        contentDescription = uiText("Search chats", "Buscar chats")
+        addView(iconView(CockpitIcon.SEARCH, 18, CockpitTheme.muted), LinearLayout.LayoutParams(dp(18), dp(18)))
         setOnClickListener {
-            closeAnimated {
-                if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+            searchVisible = !searchVisible
+            searchBoxView.visibility = if (searchVisible) View.VISIBLE else View.GONE
+            if (searchVisible) {
+                (searchBoxView as? ViewGroup)?.let { vg ->
+                    for (i in 0 until vg.childCount) {
+                        val c = vg.getChildAt(i)
+                        if (c is android.widget.EditText) {
+                            c.requestFocus()
+                            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                            imm?.showSoftInput(c, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                        }
+                    }
+                }
             }
         }
     }
-    top.addView(newChatDrawerBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(2) })
+    top.addView(searchToggleBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(2) })
 
     val closeFullBtn = row().apply {
         gravity = Gravity.CENTER
@@ -221,7 +234,35 @@ internal fun CockpitActivity.openChatsDrawer() {
         setOnClickListener { closeAnimated(null) }
     }
     top.addView(closeFullBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
-    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+    // Barra superior deslizable de Modos/Espacios (Chat · Work · Code · Study) como Escritorio
+    val spacesRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    val spacesScroll = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(spacesRow, LinearLayout.LayoutParams(-2, -2))
+    }
+    val spacesList = availableSpaces()
+    val snapActiveSpaceId = if (snapshot.has("active_space_id")) snapshot.optLong("active_space_id") else activeSpaceId
+    for (sp in spacesList) {
+        val isActiveSp = if (sp.id != null && snapActiveSpaceId != null) sp.id == snapActiveSpaceId else sp.modeKey == activeSpaceKey
+        val spPill = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardDrawable(
+                if (isActiveSp) CockpitTheme.primaryBg else CockpitTheme.elevated,
+                if (isActiveSp) CockpitTheme.primaryBg else CockpitTheme.border,
+                16,
+            )
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            isFocusable = true
+            addView(text(sp.name, 12, if (isActiveSp) CockpitTheme.primaryFg else CockpitTheme.ink, bold = isActiveSp))
+            setOnClickListener {
+                closeAnimated { switchSpace(sp) }
+            }
+        }
+        spacesRow.addView(spPill, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
+    }
+    panel.addView(spacesScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
     val listContainer = column()
     val chats = threads()
@@ -232,28 +273,51 @@ internal fun CockpitActivity.openChatsDrawer() {
     var currentSearchQuery = ""
 
     var draftsOpen = false
+    lateinit var draftsBadgeText: android.widget.TextView
+    val primaryActionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    val newChatPill = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 22)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        minimumHeight = dp(44)
+        isFocusable = true
+        addView(iconView(CockpitIcon.PLUS, 16, CockpitTheme.ink), LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(9) })
+        addView(text(uiText("New chat", "Nuevo chat"), 14, CockpitTheme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        setOnClickListener {
+            closeAnimated {
+                if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+            }
+        }
+    }
+    primaryActionRow.addView(newChatPill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+    val draftsCountInit = chatDrafts.visible().size
+    draftsBadgeText = text(draftsCountInit.toString(), 12, if (draftsCountInit > 0) CockpitTheme.accent else CockpitTheme.muted, bold = true).apply {
+        visibility = if (draftsCountInit > 0) View.VISIBLE else View.GONE
+    }
+    val draftsBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 22)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        minimumHeight = dp(44)
+        isFocusable = true
+        contentDescription = uiText("Drafts", "Borradores")
+        addView(iconView(CockpitIcon.PENCIL, 15, if (draftsCountInit > 0) CockpitTheme.accent else CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)))
+        addView(draftsBadgeText, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(5) })
+    }
+    primaryActionRow.addView(draftsBtn, LinearLayout.LayoutParams(-2, -2))
+    panel.addView(primaryActionRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
     fun populateDrawer(query: String) {
         currentSearchQuery = query
         listContainer.removeAllViews()
         val q = query.trim().lowercase()
         val drafts = chatDrafts.visible()
-        val draftButton = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 22)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setOnClickListener {
-                draftsOpen = !draftsOpen
-                populateDrawer(query)
-            }
-        }
-        draftButton.addView(iconView(CockpitIcon.PENCIL, 15, CockpitTheme.ink),
-            LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(9) })
-        draftButton.addView(text(uiText("Drafts", "Borradores"), 14, CockpitTheme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-        draftButton.addView(text(drafts.size.toString(), 13, CockpitTheme.muted))
-        listContainer.addView(draftButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        draftsBadgeText.text = drafts.size.toString()
+        draftsBadgeText.visibility = if (drafts.isNotEmpty()) View.VISIBLE else View.GONE
         if (draftsOpen) {
             val local = loadLocalChats()
-            if (drafts.isEmpty()) listContainer.addView(text(uiText("No drafts", "No tienes borradores"), 12, CockpitTheme.muted))
+            if (drafts.isEmpty()) listContainer.addView(text(uiText("No drafts", "No tienes borradores"), 12, CockpitTheme.muted).apply { setPadding(dp(10), dp(4), dp(10), dp(8)) })
             for (draft in drafts) {
                 val thread = draft.getString("thread")
                 val offline = draft.getString("server") == "local"
@@ -704,74 +768,83 @@ internal fun CockpitActivity.openChatsDrawer() {
         }
     }
 
-    val searchBox = searchField(uiText("Search chats…", "Buscar chats…")) { populateDrawer(it) }
-    panel.addView(searchBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    draftsBtn.setOnClickListener {
+        draftsOpen = !draftsOpen
+        populateDrawer(currentSearchQuery)
+    }
+
+    searchBoxView = searchField(uiText("Search chats…", "Buscar chats…")) { populateDrawer(it) }.apply {
+        visibility = View.GONE
+    }
+    panel.addView(searchBoxView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     populateDrawer("")
 
     val scroll = ScrollView(this).apply { addView(listContainer, LinearLayout.LayoutParams(-1, -2)) }
     panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
 
-    val themeSpec = CockpitTheme.currentSpec
-    val themeRow = row().apply {
+    // Pie inferior estilo Escritorio: píldora de Sesión/Perfil + acceso rápido a Personalización
+    val footerRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 11)
-        setPadding(dp(10), dp(9), dp(10), dp(9))
+        setPadding(0, dp(6), 0, 0)
+    }
+    val email = cloudSessionEmail()
+    val profileObj = snapshot.optJSONObject("user_profile")
+    val displayName = profileObj?.optString("display_name")?.takeIf { it.isNotBlank() }
+        ?: email
+        ?: uiText("Sign in", "Iniciar sesión")
+    val subText = if (email != null) {
+        uiText("Active session · Account", "Sesión activa · Cuenta")
+    } else {
+        uiText("Enter your Cockpit session", "Entrar a tu sesión Cockpit")
+    }
+    val initialChar = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+    val sessionPill = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 24)
+        setPadding(dp(10), dp(8), dp(12), dp(8))
+        minimumHeight = dp(48)
+        isFocusable = true
+        setOnClickListener {
+            closeAnimated { showCloudAccountSheet() }
+        }
+    }
+    val avatarCircle = row().apply {
+        gravity = Gravity.CENTER
+        background = circle(CockpitTheme.activeBg)
+        if (email != null) {
+            addView(text(initialChar, 13, CockpitTheme.ink, bold = true))
+        } else {
+            addView(iconView(CockpitIcon.USER, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)))
+        }
+    }
+    sessionPill.addView(avatarCircle, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(9) })
+    val sessionCol = column()
+    sessionCol.addView(text(displayName, 13, CockpitTheme.ink, bold = true).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    })
+    sessionCol.addView(text(subText, 11, CockpitTheme.muted).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    })
+    sessionPill.addView(sessionCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+    sessionPill.addView(iconView(CockpitIcon.CHEVRON_RIGHT, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)))
+    footerRow.addView(sessionPill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+
+    val appearanceBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 24)
+        minimumHeight = dp(48)
+        minimumWidth = dp(48)
+        isFocusable = true
+        contentDescription = uiText("Appearance and wallpaper", "Apariencia y fondo de pantalla")
+        addView(iconView(CockpitIcon.LAYERS, 18, CockpitTheme.ink), LinearLayout.LayoutParams(dp(18), dp(18)))
         setOnClickListener {
             closeAnimated { openThemePickerSheet() }
         }
     }
-    val swatchMini = row().apply { gravity = Gravity.CENTER_VERTICAL }
-    for (col in listOf(themeSpec.bg, themeSpec.card, CockpitTheme.primaryBg)) {
-        swatchMini.addView(
-            View(this).apply { background = cardDrawable(col, CockpitTheme.border, 4) },
-            LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(3) },
-        )
-    }
-    themeRow.addView(swatchMini, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(7) })
-    val themeCol = column()
-    themeCol.addView(text((if (MobileLanguage.english) "Appearance · ${themeSpec.shortName}" else "Apariencia · ${themeSpec.shortName}"), 13, CockpitTheme.ink).apply {
-        typeface = Typeface.DEFAULT_BOLD
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-    })
-    themeCol.addView(text(
-        if (themeSyncWithDesktop) (if (MobileLanguage.english) "${CockpitTheme.presets.size} palettes · Synced with PC" else "${CockpitTheme.presets.size} paletas · Igualada con PC") else (if (MobileLanguage.english) "${CockpitTheme.presets.size} palettes · Manual" else "${CockpitTheme.presets.size} paletas · Manual"),
-        11,
-        CockpitTheme.muted,
-    ))
-    themeRow.addView(themeCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-    themeRow.addView(iconView(CockpitIcon.CHEVRON_RIGHT, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)))
-    panel.addView(themeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-    val footer = row().apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(4), dp(6), dp(4), dp(4))
-        setOnClickListener {
-            closeAnimated {
-                proMode = !proMode
-                store.put("mobile_pro_mode", if (proMode) "1" else "0")
-                visibleTranscript = ""
-                updateLayoutForConnection()
-                renderState()
-                this@openChatsDrawer.showNotice(if (proMode) uiText("Developer mode enabled", "Modo Programador activado") else uiText("Simple mode enabled", "Modo Sencillo activado"))
-            }
-        }
-    }
-    val modeCol = column()
-    modeCol.addView(text(if (proMode) uiText("Developer", "Programador") else uiText("Simple", "Sencillo"), 13, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
-    modeCol.addView(text(if (proMode) uiText("Technical controls", "Controles técnicos") else uiText("Simple interface", "Interfaz limpia"), 11, CockpitTheme.muted))
-    footer.addView(modeCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-
-    val toggleTrack = row().apply {
-        gravity = if (proMode) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
-        background = cardDrawable(if (proMode) CockpitTheme.primaryBg else CockpitTheme.elevated, if (proMode) CockpitTheme.primaryBg else CockpitTheme.hairlineStrong, 12)
-        setPadding(dp(3), dp(3), dp(3), dp(3))
-        addView(View(this@openChatsDrawer).apply {
-            background = circle(if (proMode) CockpitTheme.primaryFg else CockpitTheme.muted)
-        }, LinearLayout.LayoutParams(dp(16), dp(16)))
-    }
-    footer.addView(toggleTrack, LinearLayout.LayoutParams(dp(38), dp(22)))
-    panel.addView(footer, LinearLayout.LayoutParams(-1, -2))
+    footerRow.addView(appearanceBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+    panel.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
 
     val panelLp = android.widget.FrameLayout.LayoutParams(panelW, -1, Gravity.START)
     outer.addView(panel, panelLp)

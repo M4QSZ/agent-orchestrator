@@ -82,7 +82,8 @@ internal fun CockpitActivity.renderState() {
         val mf = turns.optJSONObject(i)?.optJSONArray("modified_files")
         if (mf != null && mf.length() > 0) { hasAnyDiffs = true; break }
     }
-    headerDiffBtn.visibility = if (hasAnyDiffs) View.VISIBLE else View.GONE
+    hasActiveDiffs = hasAnyDiffs
+    updateTransportIndicator()
 
     if (isRunningStripReady()) {
         val runningAll = list.filter { it.optBoolean("running") || it.optInt("queued", 0) > 0 }
