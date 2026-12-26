@@ -104,8 +104,18 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let float_pal = floating_palette(is_dark);
-        let surface = modal_surface_bg(is_dark);
         let pal = crate::theme::current_palette();
+        let glass_active = pal.glass && !pal.high_contrast;
+        let surface = if glass_active {
+            pal.glass_panel_card_bg()
+        } else {
+            modal_surface_bg(is_dark)
+        };
+        let notice_bg = if glass_active {
+            pal.glass_panel_card_bg()
+        } else {
+            float_pal.pill_bg
+        };
         let add_col = gpui::rgb_to_hsla(pal.ok);
         let del_col = gpui::rgb_to_hsla(pal.err);
         let dir = self
@@ -309,7 +319,7 @@ impl AgentCockpitApp {
                         .rounded(crate::theme::radius::control())
                         .border_1()
                         .border_color(float_pal.hairline)
-                        .bg(float_pal.pill_bg)
+                        .bg(notice_bg)
                         .text_xs()
                         .text_color(fg)
                         .child(note),

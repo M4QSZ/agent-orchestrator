@@ -116,7 +116,19 @@ impl AgentCockpitApp {
 
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
-        let drawer_bg = crate::theme::current_palette().glass_hub_modal_bg();
+        let theme_pal = crate::theme::current_palette();
+        let glass_active = theme_pal.glass && !theme_pal.high_contrast;
+        let drawer_bg = theme_pal.glass_hub_modal_bg();
+        let surface_bg = if glass_active {
+            theme_pal.glass_panel_card_bg()
+        } else {
+            modal_surface_bg(is_dark)
+        };
+        let notice_bg = if glass_active {
+            theme_pal.glass_panel_card_bg()
+        } else {
+            pal.pill_bg
+        };
         let row_hover = pal.row_hover;
 
         Some(
@@ -131,6 +143,7 @@ impl AgentCockpitApp {
                 .max_w(ui_px(460.))
                 .rounded(crate::theme::radius::panel())
                 .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                .when(glass_active, |d| d.backdrop_blur(px(18.)))
                 .bg(drawer_bg)
                 .border_1()
                 .border_color(pal.border)
@@ -355,7 +368,7 @@ impl AgentCockpitApp {
                             .px_2p5()
                             .py_1p5()
                             .rounded(crate::theme::radius::control())
-                            .bg(pal.pill_bg)
+                            .bg(notice_bg)
                             .border_1()
                             .border_color(pal.hairline)
                             .text_xs()
@@ -378,7 +391,7 @@ impl AgentCockpitApp {
                         .overflow_y_scroll()
                         .p_2p5()
                         .rounded(crate::theme::radius::control())
-                        .bg(modal_surface_bg(is_dark))
+                        .bg(surface_bg)
                         .border_1()
                         .border_color(pal.hairline)
                         .text_size(ui_px(11.))

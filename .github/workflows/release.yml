@@ -70,7 +70,7 @@ jobs:
 
   build-linux:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +100,18 @@ jobs:
 
       - name: Build release binary
         run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
+
+      - name: Verify Linux GLIBC compatibility
+        run: |
+          for bin in target/release/orchestrator-ui target/release/cockpit-mcp target/release/cockpit-exec; do
+            echo "Checking GLIBC versions in $bin:"
+            max_glibc=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
+            echo "  Max GLIBC required: ${max_glibc:-none}"
+            if objdump -T "$bin" | grep -qE 'GLIBC_(2\.(4[0-9]|[5-9][0-9])|[3-9]\.)'; then
+              echo "ERROR: $bin requires GLIBC >= 2.40 (breaks Ubuntu 24.04 / Mint 22)!"
+              exit 1
+            fi
+          done
 
       - name: Package Cockpit tarball (Linux)
         run: |

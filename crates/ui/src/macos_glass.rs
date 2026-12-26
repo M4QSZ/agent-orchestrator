@@ -113,7 +113,17 @@ pub(crate) fn apply_window_glass(
             window.is_window_active(),
         );
     }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (glass_opacity_pct, is_dark, bg_hex);
+        window.set_background_appearance(if glass {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        apply_x11_blur_behind(window, glass);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows"), not(target_os = "linux")))]
     {
         let _ = (glass_opacity_pct, is_dark, bg_hex);
         window.set_background_appearance(if glass {
@@ -122,6 +132,53 @@ pub(crate) fn apply_window_glass(
             WindowBackgroundAppearance::Opaque
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_x11_blur_behind(window: &gpui::Window, glass: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let xid: u32 = match handle.as_raw() {
+        RawWindowHandle::Xcb(h) => h.window.get(),
+        RawWindowHandle::Xlib(h) => match u32::try_from(h.window) {
+            Ok(id) if id != 0 => id,
+            _ => return,
+        },
+        _ => return,
+    };
+
+    let Ok((conn, _)) = x11rb::connect(None) else {
+        return;
+    };
+    let Ok(atom_cookie) = conn.intern_atom(false, b"_KDE_NET_WM_BLUR_BEHIND_REGION") else {
+        return;
+    };
+    let Ok(atom_reply) = atom_cookie.reply() else {
+        return;
+    };
+    let blur_atom = atom_reply.atom;
+
+    if glass {
+        // Empty 0-element CARDINAL(32) array requests full-window blur from X11 compositors
+        // such as picom and KWin.
+        let _ = conn.change_property(
+            PropMode::REPLACE,
+            xid,
+            blur_atom,
+            AtomEnum::CARDINAL,
+            32,
+            0,
+            &[],
+        );
+    } else {
+        let _ = conn.delete_property(xid, blur_atom);
+    }
+    let _ = conn.flush();
 }
 
 /// Synchronizes the native per-panel `NSGlassEffectView` frames and backdrop cutout holes.
