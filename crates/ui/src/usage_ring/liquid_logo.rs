@@ -38,12 +38,15 @@ struct LiquidSpec {
 }
 
 impl LiquidSpec {
-    fn effective_pct(self) -> Option<f32> {
+    fn has_fluid_surface(self) -> bool {
+        let moving = |p: f32| {
+            let c = p.clamp(0.0, 100.0);
+            c > 0.5 && c < 99.5
+        };
         match (self.daily_5h, self.weekly) {
-            (Some(d), Some(w)) => Some(d.min(w).clamp(0.0, 100.0)),
-            (Some(d), None) => Some(d.clamp(0.0, 100.0)),
-            (None, Some(w)) => Some(w.clamp(0.0, 100.0)),
-            (None, None) => None,
+            (Some(d), Some(w)) => moving(d) || moving(w),
+            (Some(p), None) | (None, Some(p)) => moving(p),
+            (None, None) => false,
         }
     }
 }
@@ -51,7 +54,8 @@ impl LiquidSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct LiquidCacheKey {
     pixels: u32,
-    pct_q: Option<u16>,
+    daily_5h_q: Option<u16>,
+    weekly_q: Option<u16>,
     phase_step: u8,
     hovered: bool,
     fg: u32,
@@ -77,6 +81,32 @@ fn ts_color(c: gpui::Rgba) -> tiny_skia::Color {
     .unwrap_or(tiny_skia::Color::TRANSPARENT)
 }
 
+fn build_top_stroke_path() -> tiny_skia::Path {
+    let mut pb = tiny_skia::PathBuilder::new();
+    // Trazo superior (cuota de horas / 5h): M8 8 H44 L56 20 H20 V36 L8 24 Z (y ∈ [8, 36])
+    pb.move_to(8.0, 8.0);
+    pb.line_to(44.0, 8.0);
+    pb.line_to(56.0, 20.0);
+    pb.line_to(20.0, 20.0);
+    pb.line_to(20.0, 36.0);
+    pb.line_to(8.0, 24.0);
+    pb.close();
+    pb.finish().expect("valid cockpit top stroke path")
+}
+
+fn build_bottom_stroke_path() -> tiny_skia::Path {
+    let mut pb = tiny_skia::PathBuilder::new();
+    // Trazo inferior (cuota de días / 7d): M56 56 H20 L8 44 H44 V28 L56 40 Z (y ∈ [28, 56])
+    pb.move_to(56.0, 56.0);
+    pb.line_to(20.0, 56.0);
+    pb.line_to(8.0, 44.0);
+    pb.line_to(44.0, 44.0);
+    pb.line_to(44.0, 28.0);
+    pb.line_to(56.0, 40.0);
+    pb.close();
+    pb.finish().expect("valid cockpit bottom stroke path")
+}
+
 fn build_cockpit_mark_path() -> tiny_skia::Path {
     let mut pb = tiny_skia::PathBuilder::new();
     // Trazo superior: M8 8 H44 L56 20 H20 V36 L8 24 Z
@@ -100,7 +130,13 @@ fn build_cockpit_mark_path() -> tiny_skia::Path {
     pb.finish().expect("valid cockpit mark path")
 }
 
-fn build_wave_path(level_y: f32, amplitude: f32, phase_rad: f32, tilt: f32) -> tiny_skia::Path {
+fn build_wave_path(
+    level_y: f32,
+    bottom_y: f32,
+    amplitude: f32,
+    phase_rad: f32,
+    tilt: f32,
+) -> tiny_skia::Path {
     let mut pb = tiny_skia::PathBuilder::new();
     let samples = 24usize;
     let x_start = 4.0_f32;
@@ -116,15 +152,99 @@ fn build_wave_path(level_y: f32, amplitude: f32, phase_rad: f32, tilt: f32) -> t
             pb.line_to(x, y);
         }
     }
-    pb.line_to(x_end, 64.0);
-    pb.line_to(x_start, 64.0);
+    pb.line_to(x_end, bottom_y + 8.0);
+    pb.line_to(x_start, bottom_y + 8.0);
     pb.close();
     pb.finish().expect("valid liquid wave path")
 }
 
-/// Rasteriza el isotipo de Cockpit con relleno líquido animado (2 capas de ola) dentro de su silueta.
+#[allow(clippy::too_many_arguments)]
+fn paint_liquid_in_path(
+    pixmap: &mut tiny_skia::Pixmap,
+    clip_path: &tiny_skia::Path,
+    y_top: f32,
+    y_bottom: f32,
+    raw_pct: f32,
+    phase_rad: f32,
+    slosh: f32,
+    transform: tiny_skia::Transform,
+    fg: gpui::Rgba,
+    warn: gpui::Rgba,
+    err: gpui::Rgba,
+) {
+    let clamped = raw_pct.clamp(0.0, 100.0);
+    if clamped <= 0.0 {
+        return;
+    }
+
+    let pixels = pixmap.width();
+    let mut mask = tiny_skia::Mask::new(pixels, pixels).expect("valid liquid logo mask");
+    mask.fill_path(clip_path, tiny_skia::FillRule::Winding, true, transform);
+
+    let base_ink = if clamped < 15.0 {
+        err
+    } else if clamped < 30.0 {
+        warn
+    } else {
+        fg
+    };
+
+    let span = (y_bottom - y_top).max(1.0);
+    let span_scale = (span / 48.0).clamp(0.65, 1.0);
+    let frac = clamped / 100.0;
+    let level_y = y_bottom - frac * span;
+    // Atenuamos la amplitud en los extremos (0% y 100%) para que vacío/lleno sean limpios.
+    let edge_damp = (frac * 5.0).min(1.0) * ((1.0 - frac) * 5.0).min(1.0);
+    let amp_front = (2.4 + slosh * 1.8) * span_scale * edge_damp;
+    let amp_back = (1.9 + slosh * 1.3) * span_scale * edge_damp;
+    let tilt = slosh * 3.4 * span_scale * edge_damp * phase_rad.sin();
+
+    if amp_back > 0.05 {
+        let back_wave = build_wave_path(
+            level_y - 0.6 * span_scale * edge_damp,
+            y_bottom,
+            amp_back,
+            -phase_rad + 1.9,
+            -tilt * 0.6,
+        );
+        let mut back_paint = tiny_skia::Paint::default();
+        back_paint.anti_alias = true;
+        back_paint.set_color(ts_color(gpui::Rgba {
+            alpha: 0.42,
+            ..base_ink
+        }));
+        pixmap.fill_path(
+            &back_wave,
+            &back_paint,
+            tiny_skia::FillRule::Winding,
+            transform,
+            Some(&mask),
+        );
+    }
+
+    let front_wave = build_wave_path(level_y, y_bottom, amp_front, phase_rad, tilt);
+    let mut front_paint = tiny_skia::Paint::default();
+    front_paint.anti_alias = true;
+    front_paint.set_color(ts_color(gpui::Rgba {
+        alpha: 0.96,
+        ..base_ink
+    }));
+    pixmap.fill_path(
+        &front_wave,
+        &front_paint,
+        tiny_skia::FillRule::Winding,
+        transform,
+        Some(&mask),
+    );
+}
+
+/// Rasteriza el isotipo de Cockpit con relleno líquido animado:
+/// - Con dos cuotas (`daily_5h` y `weekly`): trazo superior = horas (`5h`), trazo inferior = días (`7d`).
+/// - Con una sola cuota: el isotipo completo se llena como un único nivel líquido.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rasterize_liquid_logo_image(
-    pct: Option<f32>,
+    daily_5h: Option<f32>,
+    weekly: Option<f32>,
     phase_norm: f32,
     slosh: f32,
     pixels: u32,
@@ -136,13 +256,14 @@ pub(super) fn rasterize_liquid_logo_image(
     let scale = pixels as f32 / 64.0;
     let transform = tiny_skia::Transform::from_scale(scale, scale);
     let mark_path = build_cockpit_mark_path();
+    let has_any = daily_5h.is_some() || weekly.is_some();
 
     let mut pixmap = tiny_skia::Pixmap::new(pixels, pixels).expect("valid liquid logo pixmap");
 
     // 1. Silueta base (track translúcido para que el logo siempre se distinga entero).
     let mut track_paint = tiny_skia::Paint::default();
     track_paint.anti_alias = true;
-    let track_alpha = if pct.is_some() { 0.20 } else { 0.28 };
+    let track_alpha = if has_any { 0.20 } else { 0.28 };
     track_paint.set_color(ts_color(gpui::Rgba {
         alpha: track_alpha,
         ..fg
@@ -155,68 +276,58 @@ pub(super) fn rasterize_liquid_logo_image(
         None,
     );
 
-    // 2. Relleno líquido recortado con máscara antialias de la propia silueta.
-    if let Some(raw_pct) = pct {
-        let clamped = raw_pct.clamp(0.0, 100.0);
-        if clamped > 0.0 {
-            let mut mask = tiny_skia::Mask::new(pixels, pixels).expect("valid liquid logo mask");
-            mask.fill_path(&mark_path, tiny_skia::FillRule::Winding, true, transform);
-
-            let base_ink = if clamped < 15.0 {
-                err
-            } else if clamped < 30.0 {
-                warn
-            } else {
-                fg
-            };
-
-            // Rango vertical del logo: y ∈ [8.0 (100%), 56.0 (0%)].
-            let frac = clamped / 100.0;
-            let level_y = 56.0 - frac * 48.0;
-            // Atenuamos la amplitud en los extremos (0% y 100%) para que vacío/lleno sean limpios.
-            let edge_damp = (frac * 5.0).min(1.0) * ((1.0 - frac) * 5.0).min(1.0);
-            let amp_front = (2.4 + slosh * 1.8) * edge_damp;
-            let amp_back = (1.9 + slosh * 1.3) * edge_damp;
-            let phase_rad = phase_norm * std::f32::consts::TAU;
-            let tilt = slosh * 3.4 * edge_damp * phase_rad.sin();
-
-            if amp_back > 0.05 {
-                let back_wave = build_wave_path(
-                    level_y - 0.6 * edge_damp,
-                    amp_back,
-                    -phase_rad + 1.9,
-                    -tilt * 0.6,
-                );
-                let mut back_paint = tiny_skia::Paint::default();
-                back_paint.anti_alias = true;
-                back_paint.set_color(ts_color(gpui::Rgba {
-                    alpha: 0.42,
-                    ..base_ink
-                }));
-                pixmap.fill_path(
-                    &back_wave,
-                    &back_paint,
-                    tiny_skia::FillRule::Winding,
-                    transform,
-                    Some(&mask),
-                );
-            }
-
-            let front_wave = build_wave_path(level_y, amp_front, phase_rad, tilt);
-            let mut front_paint = tiny_skia::Paint::default();
-            front_paint.anti_alias = true;
-            front_paint.set_color(ts_color(gpui::Rgba {
-                alpha: 0.96,
-                ..base_ink
-            }));
-            pixmap.fill_path(
-                &front_wave,
-                &front_paint,
-                tiny_skia::FillRule::Winding,
+    // 2. Relleno líquido recortado con máscara antialias.
+    let phase_rad = phase_norm * std::f32::consts::TAU;
+    match (daily_5h, weekly) {
+        (Some(d), Some(w)) => {
+            // Trazo superior = horas (5h), y ∈ [8.0, 36.0].
+            let top_path = build_top_stroke_path();
+            paint_liquid_in_path(
+                &mut pixmap,
+                &top_path,
+                8.0,
+                36.0,
+                d,
+                phase_rad,
+                slosh,
                 transform,
-                Some(&mask),
+                fg,
+                warn,
+                err,
+            );
+            // Trazo inferior = días (7d), y ∈ [28.0, 56.0] (desfase ligero para ola orgánica).
+            let bottom_path = build_bottom_stroke_path();
+            paint_liquid_in_path(
+                &mut pixmap,
+                &bottom_path,
+                28.0,
+                56.0,
+                w,
+                phase_rad + 1.15,
+                slosh,
+                transform,
+                fg,
+                warn,
+                err,
             );
         }
+        (Some(single), None) | (None, Some(single)) => {
+            // Una sola cuota: llena el isotipo completo de abajo hacia arriba (y ∈ [8.0, 56.0]).
+            paint_liquid_in_path(
+                &mut pixmap,
+                &mark_path,
+                8.0,
+                56.0,
+                single,
+                phase_rad,
+                slosh,
+                transform,
+                fg,
+                warn,
+                err,
+            );
+        }
+        (None, None) => {}
     }
 
     let w = pixmap.width();
@@ -263,8 +374,7 @@ impl Drop for LiquidLogoView {
 impl Render for LiquidLogoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spec = self.spec.get();
-        let pct = spec.effective_pct();
-        let has_fluid_surface = pct.is_some_and(|p| p > 0.5 && p < 99.5);
+        let has_fluid_surface = spec.has_fluid_surface();
         let paused = !has_fluid_surface
             || !window.is_window_active()
             || cx.reduce_motion()
@@ -287,6 +397,8 @@ impl Render for LiquidLogoView {
         let phase_norm = phase_step as f32 / WAVE_LOOP_FRAMES as f32;
         let slosh = if hovered { 1.0 } else { 0.0 };
         let size = spec.size;
+        let daily_5h = spec.daily_5h;
+        let weekly = spec.weekly;
 
         div()
             .id(("cockpit-liquid-quota-inner", self.id as usize))
@@ -307,10 +419,11 @@ impl Render for LiquidLogoView {
                             * window.scale_factor())
                         .round()
                         .clamp(12.0, 128.0) as u32;
-                        let pct_q = pct.map(|p| (p * 2.0).round() as u16);
+                        let quant = |p: Option<f32>| p.map(|v| (v.clamp(0.0, 100.0) * 2.0).round() as u16);
                         let key = LiquidCacheKey {
                             pixels: px_side,
-                            pct_q,
+                            daily_5h_q: quant(daily_5h),
+                            weekly_q: quant(weekly),
                             phase_step,
                             hovered,
                             fg: rgba_to_u32(pal.fg),
@@ -319,7 +432,8 @@ impl Render for LiquidLogoView {
                         };
                         cached_liquid_image(key, || {
                             rasterize_liquid_logo_image(
-                                pct,
+                                daily_5h,
+                                weekly,
                                 phase_norm,
                                 slosh,
                                 px_side,
@@ -437,7 +551,9 @@ impl Element for LiquidLogoElement {
     }
 }
 
-/// Isotipo de Cockpit con nivel líquido animado según la cuota disponible (`min(5h, 7d)`).
+/// Isotipo de Cockpit con nivel líquido animado:
+/// - Con `5h` y `7d`: trazo superior = horas (`5h`), trazo inferior = días (`7d`).
+/// - Con una sola cuota: todo el isotipo se llena como un solo contenedor.
 pub fn cockpit_liquid_quota(
     id: impl Into<ElementId>,
     daily_5h_remaining: Option<f32>,
