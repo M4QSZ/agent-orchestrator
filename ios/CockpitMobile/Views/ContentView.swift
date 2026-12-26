@@ -83,7 +83,7 @@ struct ContentView: View {
                         ZStack {
                             ChatView(
                                 playingThread: playingThread,
-                                topInset: hasRunStrip ? 104 : 62,
+                                topInset: hasRunStrip ? 112 : 70,
                                 bottomInset: composerExpanded ? 148 : 112,
                                 navBarsHidden: $navBarsHidden,
                                 composerExpanded: $composerExpanded
@@ -404,8 +404,50 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(uiText("Open right panel", "Abrir panel derecho"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background {
+            let isDark = CockpitTheme.currentSpec.isDark
+            let shape = Capsule(style: .continuous)
+            if CockpitTheme.glassEnabled {
+                let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
+                let cardAlpha = isDark ? (0.58 + norm * 0.34) : (0.68 + norm * 0.26)
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(CockpitTheme.card.opacity(min(0.94, cardAlpha)))
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.14 : 0.45),
+                                Color.white.opacity(isDark ? 0.03 : 0.10),
+                                .clear
+                            ],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.52)
+                        )
+                    )
+                }
+            } else {
+                shape.fill(CockpitTheme.card)
+            }
+        }
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(
+                    CockpitTheme.glassEnabled ? CockpitTheme.glassComposerBorder : CockpitTheme.border,
+                    lineWidth: 1
+                )
+        )
+        .clipShape(Capsule(style: .continuous))
+        .shadow(
+            color: Color.black.opacity(CockpitTheme.currentSpec.isDark ? 0.28 : 0.10),
+            radius: 14,
+            x: 0,
+            y: 5
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 
     private var runningChatsStrip: some View {

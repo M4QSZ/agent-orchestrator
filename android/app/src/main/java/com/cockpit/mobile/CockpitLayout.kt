@@ -19,9 +19,23 @@ import android.widget.ScrollView
 internal fun CockpitActivity.buildTopBar(): LinearLayout {
     topBar = column().apply {
         setBackgroundColor(Color.TRANSPARENT)
-        setPadding(dp(10), dp(10), dp(12), dp(8))
+        clipToPadding = false
+        clipChildren = false
+        setPadding(dp(12), dp(8), dp(12), dp(6))
     }
-    val topRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    val topRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = liquidGlassSurface(
+            CockpitTheme.card,
+            radiusDp = 26,
+            borderColor = CockpitTheme.glassComposerBorder,
+            isFloatingPanel = false,
+        )
+        elevation = dp(8).toFloat()
+        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        clipToOutline = true
+        setPadding(dp(6), dp(4), dp(6), dp(4))
+    }
 
     menuBtnIcon = iconView(CockpitIcon.PANEL_LEFT_CLOSED, 20, CockpitTheme.ink)
     menuBtn = row().apply {
@@ -97,7 +111,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
     topRow.addView(rightPanelBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
     menuBtn.contentDescription = uiText("Open menu", "Abrir menú")
     rightPanelBtn.contentDescription = uiText("Open right panel", "Abrir panel derecho")
-    topBar.addView(topRow)
+    topBar.addView(topRow, LinearLayout.LayoutParams(-1, -2))
 
     runningStripRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
