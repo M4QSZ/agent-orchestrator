@@ -17,6 +17,8 @@ use crate::workspace_state::atomic_write_bytes;
 const MAX_SLASH_ENTRIES: usize = 160;
 const MAX_FILE_ENTRIES: usize = 300;
 const MAX_PHRASE_ENTRIES: usize = 240;
+const MAX_PHRASE_STAGING_ENTRIES: usize = 64;
+const MAX_SHORT_ONE_OFF_PHRASE_CHARS: usize = 88;
 const MAX_BIGRAM_KEYS: usize = 768;
 const MAX_TRIGRAM_KEYS: usize = 768;
 const MAX_NEXT_WORDS_PER_KEY: usize = 6;
@@ -57,6 +59,10 @@ pub struct AutocompleteUsage {
     pub files: HashMap<String, UsageEntry>,
     #[serde(default)]
     pub phrases: HashMap<String, PhraseEntry>,
+    /// Buffer efímero de admisión (W-TinyLFU, TTL 48h) para frases largas `count == 1` (>88 chars)
+    /// y sub-cláusulas: solo se promueven a `phrases` si se repiten (`count >= 2`).
+    #[serde(default)]
+    pub phrase_staging: HashMap<String, PhraseEntry>,
     #[serde(default)]
     pub next_word_bigrams: HashMap<String, Vec<NextWordEntry>>,
     #[serde(default)]
@@ -138,6 +144,10 @@ pub fn is_synthetic_internal_prompt(raw: &str) -> bool {
         "Analiza las imágenes o archivos adjuntos.",
         "Analiza las imagenes o archivos adjuntos.",
         "Analyze the attached images",
+        "Corte/interrupción previa",
+        "Corte/interrupcion previa",
+        "Actúa como un **",
+        "Actua como un **",
     ];
     prefixes.iter().any(|p| {
         trimmed.len() >= p.len()
@@ -434,20 +444,53 @@ impl AutocompleteUsage {
     pub fn sanitize_loaded(&mut self) {
         let now = now_unix_secs();
         let stale_one_off_cutoff = now.saturating_sub(86_400 * 7);
+        let stale_long_one_off_cutoff = now.saturating_sub(86_400 * 2);
         self.phrases.retain(|_, entry| {
+            let too_long_stale = entry.count == 1
+                && entry.text.chars().count() > MAX_SHORT_ONE_OFF_PHRASE_CHARS
+                && entry.last_used_secs < stale_long_one_off_cutoff;
             !is_synthetic_internal_prompt(&entry.text)
                 && !contains_secret_or_pii(&entry.text)
+                && !too_long_stale
                 && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
+        });
+        self.phrase_staging.retain(|_, entry| {
+            !is_synthetic_internal_prompt(&entry.text)
+                && !contains_secret_or_pii(&entry.text)
+                && entry.last_used_secs >= stale_long_one_off_cutoff
         });
         self.templates.retain(|_, entry| {
             !is_synthetic_internal_prompt(&entry.text)
                 && !contains_secret_or_pii(&entry.text)
                 && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
         });
+        // Backfill de plantillas desde `phrases` ya existentes si `templates` está vacío.
+        if self.templates.is_empty() && !self.phrases.is_empty() {
+            for entry in self.phrases.values() {
+                if let Some(pattern) = crate::predictive::extract_template_pattern(&entry.text) {
+                    let tkey = fold_spanish(&pattern);
+                    let tent = self.templates.entry(tkey).or_insert(PhraseEntry {
+                        text: pattern.clone(),
+                        count: 0,
+                        last_used_secs: entry.last_used_secs,
+                        project_dir: entry.project_dir.clone(),
+                        dismiss_count: 0,
+                    });
+                    tent.count = tent.count.saturating_add(entry.count);
+                    tent.last_used_secs = tent.last_used_secs.max(entry.last_used_secs);
+                }
+            }
+            prune_phrase_map(
+                &mut self.templates,
+                crate::predictive::MAX_TEMPLATE_ENTRIES,
+                now,
+            );
+        }
         for list in self.next_word_bigrams.values_mut() {
             list.retain(|e| {
                 !is_synthetic_ngram_fragment(&e.word)
                     && !contains_secret_or_pii(&e.word)
+                    && !crate::predictive::is_likely_typo(&e.word, e.count)
                     && (e.count >= 2 || e.last_used_secs >= stale_one_off_cutoff)
             });
         }
@@ -457,13 +500,14 @@ impl AutocompleteUsage {
             list.retain(|e| {
                 !is_synthetic_ngram_fragment(&e.word)
                     && !contains_secret_or_pii(&e.word)
+                    && !crate::predictive::is_likely_typo(&e.word, e.count)
                     && (e.count >= 2 || e.last_used_secs >= stale_one_off_cutoff)
             });
         }
         self.next_word_trigrams
             .retain(|k, list| !list.is_empty() && !is_synthetic_ngram_fragment(k));
         self.bigram_display.retain(|k, v| {
-            if is_synthetic_ngram_fragment(k) {
+            if is_synthetic_ngram_fragment(k) || crate::predictive::is_likely_typo(v, 1) {
                 return false;
             }
             let is_all_upper = v.chars().any(char::is_alphabetic)
@@ -558,21 +602,83 @@ impl AutocompleteUsage {
         }
         if let Some(clean) = extract_clean_phrase(raw_prompt) {
             let key = fold_spanish(&clean);
-            let entry = self.phrases.entry(key).or_insert(PhraseEntry {
-                text: clean.clone(),
-                count: 0,
-                last_used_secs: now_secs,
-                project_dir: project_dir.to_string(),
-                dismiss_count: 0,
-            });
-            entry.text = clean.clone();
-            entry.count = entry.count.saturating_add(1);
-            entry.last_used_secs = now_secs;
-            entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
-            if !project_dir.is_empty() {
-                entry.project_dir = project_dir.to_string();
+            let is_long_prompt = clean.chars().count() > MAX_SHORT_ONE_OFF_PHRASE_CHARS;
+            if is_long_prompt && !self.phrases.contains_key(&key) {
+                // Admisión 2-etapas (W-TinyLFU): frases largas (>88 chars) esperan en `phrase_staging`
+                // hasta repetirse (`count >= 2`) antes de ocupar un slot en `phrases`.
+                let promoted = if let Some(mut staged) = self.phrase_staging.remove(&key) {
+                    staged.text = clean.clone();
+                    staged.count = staged.count.saturating_add(1);
+                    staged.last_used_secs = now_secs;
+                    if !project_dir.is_empty() {
+                        staged.project_dir = project_dir.to_string();
+                    }
+                    Some(staged)
+                } else {
+                    self.phrase_staging.insert(
+                        key.clone(),
+                        PhraseEntry {
+                            text: clean.clone(),
+                            count: 1,
+                            last_used_secs: now_secs,
+                            project_dir: project_dir.to_string(),
+                            dismiss_count: 0,
+                        },
+                    );
+                    prune_phrase_map(&mut self.phrase_staging, MAX_PHRASE_STAGING_ENTRIES, now_secs);
+                    None
+                };
+                if let Some(promoted_entry) = promoted {
+                    self.phrases.insert(key, promoted_entry);
+                    prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+                }
+                // Extraer sub-cláusulas cortas reutilizables del prompt largo hacia `phrase_staging`
+                // (o promoverlas a `phrases` si ya aparecieron antes).
+                for clause in crate::predictive::extract_reusable_clauses(&clean) {
+                    let ckey = fold_spanish(&clause);
+                    if let Some(existing) = self.phrases.get_mut(&ckey) {
+                        existing.count = existing.count.saturating_add(1);
+                        existing.last_used_secs = now_secs;
+                    } else if let Some(mut staged) = self.phrase_staging.remove(&ckey) {
+                        staged.count = staged.count.saturating_add(1);
+                        staged.last_used_secs = now_secs;
+                        self.phrases.insert(ckey, staged);
+                        prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+                    } else {
+                        self.phrase_staging.insert(
+                            ckey,
+                            PhraseEntry {
+                                text: clause,
+                                count: 1,
+                                last_used_secs: now_secs,
+                                project_dir: project_dir.to_string(),
+                                dismiss_count: 0,
+                            },
+                        );
+                        prune_phrase_map(
+                            &mut self.phrase_staging,
+                            MAX_PHRASE_STAGING_ENTRIES,
+                            now_secs,
+                        );
+                    }
+                }
+            } else {
+                let entry = self.phrases.entry(key).or_insert(PhraseEntry {
+                    text: clean.clone(),
+                    count: 0,
+                    last_used_secs: now_secs,
+                    project_dir: project_dir.to_string(),
+                    dismiss_count: 0,
+                });
+                entry.text = clean.clone();
+                entry.count = entry.count.saturating_add(1);
+                entry.last_used_secs = now_secs;
+                entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
+                if !project_dir.is_empty() {
+                    entry.project_dir = project_dir.to_string();
+                }
+                prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
             }
-            prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
             if let Some(pattern) = crate::predictive::extract_template_pattern(&clean) {
                 let tkey = fold_spanish(&pattern);
                 let tent = self.templates.entry(tkey).or_insert(PhraseEntry {
@@ -679,38 +785,57 @@ impl AutocompleteUsage {
             }
             let words: Vec<WordSpan<'_>> = extract_word_spans(seg)
                 .into_iter()
-                .filter(|w| is_valid_ngram_word(w.raw))
+                .filter(|w| is_valid_ngram_word(w.raw) && !crate::predictive::is_likely_typo(w.raw, 1))
                 .collect();
             if words.len() < 2 {
                 continue;
             }
-            for w in &words {
+            let keys: Vec<String> = words
+                .iter()
+                .map(|w| crate::predictive::ngram_key_spanish(w.raw))
+                .collect();
+            for (w, key) in words.iter().zip(keys.iter()) {
                 let is_all_upper = w.raw.chars().any(char::is_alphabetic)
                     && w.raw.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
                 let safe_display = if is_all_upper && !is_known_short_acronym(&w.folded) {
-                    w.folded.clone()
+                    key.clone()
                 } else {
                     w.raw.to_string()
                 };
-                let entry = self
-                    .bigram_display
-                    .entry(w.folded.clone())
-                    .or_insert_with(|| safe_display.clone());
-                if !is_all_upper {
-                    *entry = w.raw.to_string();
+                if safe_display != *key {
+                    let entry = self
+                        .bigram_display
+                        .entry(key.clone())
+                        .or_insert_with(|| safe_display.clone());
+                    if !is_all_upper {
+                        *entry = w.raw.to_string();
+                    }
                 }
             }
-            for pair in words.windows(2) {
+            for i in 0..words.len().saturating_sub(1) {
+                if crate::predictive::spanish_grammar_score(None, words[i].raw, words[i + 1].raw)
+                    <= -100
+                {
+                    continue;
+                }
                 upsert_next_word(
                     &mut self.next_word_bigrams,
-                    pair[0].folded.clone(),
-                    pair[1].raw,
+                    keys[i].clone(),
+                    words[i + 1].raw,
                     now_secs,
                 );
             }
-            for triple in words.windows(3) {
-                let key = format!("{} {}", triple[0].folded, triple[1].folded);
-                upsert_next_word(&mut self.next_word_trigrams, key, triple[2].raw, now_secs);
+            for i in 0..words.len().saturating_sub(2) {
+                if crate::predictive::spanish_grammar_score(
+                    Some(words[i].raw),
+                    words[i + 1].raw,
+                    words[i + 2].raw,
+                ) <= -100
+                {
+                    continue;
+                }
+                let key = format!("{} {}", keys[i], keys[i + 1]);
+                upsert_next_word(&mut self.next_word_trigrams, key, words[i + 2].raw, now_secs);
             }
         }
         prune_ngram_map(&mut self.next_word_bigrams, MAX_BIGRAM_KEYS, now_secs);
@@ -900,9 +1025,11 @@ impl AutocompleteUsage {
         }
 
         if ends_with_space {
-            let mut prev1 = spans.last()?.folded.clone();
+            let mut prev1 = crate::predictive::ngram_key_spanish(spans.last()?.raw);
             let mut prev2 = if spans.len() >= 2 {
-                Some(spans[spans.len() - 2].folded.clone())
+                Some(crate::predictive::ngram_key_spanish(
+                    spans[spans.len() - 2].raw,
+                ))
             } else {
                 None
             };
@@ -917,12 +1044,13 @@ impl AutocompleteUsage {
                     break;
                 }
                 let folded_w = fold_spanish(&word);
-                if !used_folded.insert(folded_w.clone()) {
+                if !used_folded.insert(folded_w) {
                     break;
                 }
+                let next_key = crate::predictive::ngram_key_spanish(&word);
                 chain.push(word);
                 prev2 = Some(prev1);
-                prev1 = folded_w;
+                prev1 = next_key;
             }
             (!chain.is_empty()).then(|| chain.join(" "))
         } else {
@@ -996,9 +1124,11 @@ impl AutocompleteUsage {
                     Some(format!("{word_suffix} {}", rest.join(" ")))
                 };
             }
-            let prev1 = spans[spans.len() - 2].folded.clone();
+            let prev1 = crate::predictive::ngram_key_spanish(spans[spans.len() - 2].raw);
             let prev2 = if spans.len() >= 3 {
-                Some(spans[spans.len() - 3].folded.clone())
+                Some(crate::predictive::ngram_key_spanish(
+                    spans[spans.len() - 3].raw,
+                ))
             } else {
                 None
             };
@@ -1013,10 +1143,10 @@ impl AutocompleteUsage {
                 return None;
             }
             let first_folded = fold_spanish(&first_word);
-            used_folded.insert(first_folded.clone());
+            used_folded.insert(first_folded);
 
             let mut cur_prev2 = Some(prev1);
-            let mut cur_prev1 = first_folded;
+            let mut cur_prev1 = crate::predictive::ngram_key_spanish(&first_word);
             let mut rest: Vec<String> = Vec::with_capacity(3);
             for _ in 0..3 {
                 let Some((word, _from_trigram, strong)) =
@@ -1028,12 +1158,13 @@ impl AutocompleteUsage {
                     break;
                 }
                 let folded_w = fold_spanish(&word);
-                if !used_folded.insert(folded_w.clone()) {
+                if !used_folded.insert(folded_w) {
                     break;
                 }
+                let next_key = crate::predictive::ngram_key_spanish(&word);
                 rest.push(word);
                 cur_prev2 = Some(cur_prev1);
-                cur_prev1 = folded_w;
+                cur_prev1 = next_key;
             }
             if rest.is_empty() {
                 Some(word_suffix)
@@ -1050,11 +1181,18 @@ impl AutocompleteUsage {
         partial_prefix: Option<(&str, usize)>,
         now_secs: u64,
     ) -> Option<(String, bool, bool)> {
-        // 1. Trigram lookup first (require >= 2 occurrences unless completing a typed partial prefix).
+        // 1. Trigram lookup first (preserve Spanish diacritics; fallback to folded key for legacy data).
         if let Some(p2) = prev2 {
             let tri_key = format!("{p2} {prev1}");
-            if let Some(entries) = self.next_word_trigrams.get(&tri_key)
-                && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
+            let entries_opt = self.next_word_trigrams.get(&tri_key).or_else(|| {
+                let folded = format!("{} {}", fold_spanish(p2), fold_spanish(prev1));
+                (folded != tri_key)
+                    .then(|| self.next_word_trigrams.get(&folded))
+                    .flatten()
+            });
+            if let Some(entries) = entries_opt
+                && let Some(best) =
+                    best_entry_matching(entries, Some(p2), prev1, partial_prefix, now_secs)
                 && (best.count >= 2 || partial_prefix.is_some())
             {
                 let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
@@ -1065,8 +1203,15 @@ impl AutocompleteUsage {
             }
         }
         // 2. Backoff to bigram lookup (require >= 2 occurrences so one-off typos/rants never chain).
-        if let Some(entries) = self.next_word_bigrams.get(prev1)
-            && let Some(best) = best_entry_matching(entries, partial_prefix, now_secs)
+        let bi_entries_opt = self.next_word_bigrams.get(prev1).or_else(|| {
+            let folded = fold_spanish(prev1);
+            (folded != prev1)
+                .then(|| self.next_word_bigrams.get(&folded))
+                .flatten()
+        });
+        if let Some(entries) = bi_entries_opt
+            && let Some(best) =
+                best_entry_matching(entries, prev2, prev1, partial_prefix, now_secs)
             && best.count >= 2
         {
             let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
@@ -1584,69 +1729,76 @@ pub fn suggest_bilingual_continuation(
 }
 
 const VOCAB_ES: &[&str] = &[
-    "actualización", "actualizador", "actualizar", "animación", "aplicación", "archivo",
-    "archivos", "arquitectura", "arreglar", "auditoría", "autenticación", "autocompletado",
-    "automático", "batería", "búsqueda", "cambios", "carpeta", "caché", "código",
-    "compatibilidad", "compilación", "compilar", "componente", "componentes", "comprobar",
-    "configuración", "conexión", "consola", "consumo", "contexto", "continuar", "corregir",
-    "creación", "depuración", "depurar", "dependencias", "descarga", "desarrollo", "diseño",
-    "dispositivo", "documentación", "ejecución", "ejecutar", "elemento", "eliminar", "entrada",
-    "entorno", "errores", "escritorio", "espaciado", "estructura", "evaluación", "experiencia",
-    "explicación", "explicar", "extensión", "funcionalidad", "funcionamiento", "generación",
-    "herramienta", "herramientas", "historial", "idioma", "implementación", "implementar",
-    "información", "inicialización", "instalación", "instalador", "integración", "interfaz",
-    "latencia", "limpieza", "memoria", "mensaje", "mensajes", "migración", "módulo",
-    "navegación", "notificación", "optimización", "optimizar", "pantalla", "parámetro",
-    "pendiente", "permisos", "persistencia", "plantilla", "precisión", "predicción",
-    "predictivo", "preferencias", "problema", "problemas", "proceso", "procesos", "proyecto",
-    "pruebas", "publicar", "redacción", "refactorización", "refactorizar", "regresión",
-    "regresiones", "rendimiento", "repositorio", "respuesta", "resultado", "revisión",
-    "revisar", "seguridad", "selección", "servidor", "sesión", "sesiones", "siguiente",
-    "sincronización", "sistema", "solución", "sugerencia", "sugerencias", "teclado",
-    "telemetría", "terminal", "transición", "usuario", "validación", "velocidad",
-    "verificación", "verificar", "versión", "visualización",
+    "actualización", "actualizaciones", "actualizador", "actualizar", "animación", "aplicación",
+    "aplicaciones", "archivo", "archivos", "arquitectura", "arreglar", "arregles", "auditoría",
+    "autenticación", "autocompletado", "automático", "automática", "batería", "búsqueda", "cambio",
+    "cambios", "carpeta", "carpetas", "caché", "código", "compatibilidad", "compilación",
+    "compilar", "compile", "componente", "componentes", "comprobar", "configuración", "conexión",
+    "conexiones", "consola", "consumo", "contexto", "continuar", "corregir", "corrijas",
+    "creación", "depuración", "depurar", "dependencia", "dependencias", "descarga", "desarrollo",
+    "diseño", "dispositivo", "dispositivos", "documentación", "ejecución", "ejecutar", "ejecutes",
+    "elemento", "elementos", "eliminar", "entrada", "entorno", "error", "errores", "escritorio",
+    "espaciado", "estructura", "evaluación", "experiencia", "explicación", "explicar", "extensión",
+    "extensiones", "funcionalidad", "funcionamiento", "funcione", "generación", "herramienta",
+    "herramientas", "historial", "idioma", "implementación", "implementar", "información",
+    "inicialización", "instalación", "instalador", "integración", "interfaz", "interfaces",
+    "latencia", "limpieza", "memoria", "mensaje", "mensajes", "migración", "módulo", "módulos",
+    "navegación", "notificación", "optimización", "optimizar", "pantalla", "pantallas", "parámetro",
+    "parámetros", "pendiente", "pendientes", "permisos", "persistencia", "plantilla", "plantillas",
+    "precisión", "predicción", "predictivo", "preferencias", "problema", "problemas", "proceso",
+    "procesos", "proyecto", "proyectos", "prueba", "pruebas", "publicar", "redacción",
+    "refactorización", "refactorizar", "regresión", "regresiones", "rendimiento", "repositorio",
+    "repositorios", "respuesta", "respuestas", "resultado", "resultados", "revisión", "revisar",
+    "revises", "seguridad", "selección", "servidor", "servidores", "sesión", "sesiones",
+    "siguiente", "sincronización", "sistema", "sistemas", "solución", "soluciones", "sugerencia",
+    "sugerencias", "teclado", "telemetría", "terminal", "transición", "usuario", "usuarios",
+    "validación", "velocidad", "verificación", "verificar", "verifiques", "versión", "versiones",
+    "visualización",
 ];
 
 const VOCAB_EN: &[&str] = &[
     "accessibility", "algorithm", "alignment", "animation", "application", "architecture",
     "argument", "assistant", "asynchronous", "authentication", "autocomplete", "automatic",
-    "background", "battery", "benchmark", "breakpoint", "browser", "building", "caching",
-    "callback", "cancellation", "changes", "cleanup", "clipboard", "command", "commit",
-    "compatibility", "compilation", "compile", "component", "components", "compression",
-    "concurrency", "configuration", "connection", "console", "container", "context",
-    "continue", "controller", "coverage", "database", "debugging", "default", "dependency",
-    "dependencies", "deployment", "description", "desktop", "detection", "development",
-    "diagnostics", "dictionary", "directory", "disabled", "dispatch", "display",
-    "documentation", "download", "dropdown", "duplicate", "editing", "efficiency", "element",
-    "enabled", "encoding", "endpoint", "environment", "error", "evaluation", "example",
-    "exception", "execution", "experience", "explanation", "extension", "fallback", "feature",
-    "feedback", "filtering", "formatting", "framework", "function", "functionality",
-    "generation", "handling", "hardware", "highlight", "history", "identifier", "implementation",
-    "implement", "improvement", "improvements", "indexing", "indicator", "inference",
-    "initialization", "installation", "installer", "integration", "interface", "interval",
-    "investigation", "keyboard", "language", "latency", "layout", "library", "lifecycle",
-    "logging", "markdown", "matching", "memory", "message", "messages", "metadata",
-    "migration", "minimal", "mobile", "module", "monitor", "navigation", "network",
-    "notification", "optimization", "optimize", "orchestrator", "output", "overlay",
-    "package", "packaging", "padding", "parallel", "parameter", "parsing", "password",
-    "pattern", "pending", "performance", "permission", "permissions", "persistence",
-    "pipeline", "platform", "platforms", "polling", "prediction", "predictive", "preference",
-    "preferences", "preview", "priority", "problem", "process", "processes", "profile",
-    "progress", "project", "protocol", "provider", "publish", "quality", "queue",
-    "readability", "recovery", "refactor", "refactoring", "reference", "regression",
-    "regressions", "release", "reliability", "rendering", "repository", "request",
-    "resolution", "resource", "resources", "response", "responsiveness", "restart", "result",
-    "results", "review", "routing", "runtime", "sandbox", "schedule", "schema", "screenshot",
-    "scrolling", "search", "security", "selection", "semantic", "sequence", "server",
-    "session", "sessions", "settings", "shortcut", "sidebar", "signature", "skeleton",
-    "snapshot", "solution", "sorting", "spacing", "stability", "staging", "startup",
-    "statement", "storage", "streaming", "structure", "suggestion", "suggestions", "summary",
-    "summarize", "support", "synchronization", "synchronous", "telemetry", "template",
-    "terminal", "testing", "threading", "throttle", "timeout", "timestamp", "token",
-    "tokens", "toolbar", "tooltip", "tracking", "transaction", "transition", "translation",
-    "transport", "trigger", "typing", "update", "updater", "updating", "upgrade", "upload",
-    "usage", "validation", "variable", "verification", "verify", "version", "viewport",
-    "visibility", "warning", "warnings", "window", "windows", "workflow", "workspace",
+    "background", "battery", "benchmark", "branch", "branches", "breaking", "breakpoint",
+    "browser", "build", "building", "caching", "callback", "cancellation", "change", "changes",
+    "check", "checking", "cleanup", "clipboard", "command", "commit", "commits", "compatibility",
+    "compilation", "compile", "compiling", "component", "components", "compression", "concurrency",
+    "configuration", "connection", "console", "container", "context", "continue", "controller",
+    "coverage", "database", "debugging", "default", "dependency", "dependencies", "deployment",
+    "description", "desktop", "detection", "development", "diagnostics", "dictionary", "directory",
+    "disabled", "dispatch", "display", "documentation", "download", "dropdown", "duplicate",
+    "editing", "efficiency", "element", "enabled", "encoding", "endpoint", "endpoints",
+    "environment", "error", "errors", "evaluation", "example", "exception", "execution",
+    "experience", "explanation", "extension", "failing", "fallback", "feature", "features",
+    "feedback", "file", "files", "filtering", "fixing", "formatting", "framework", "function",
+    "functions", "functionality", "generation", "handling", "hardware", "highlight", "history",
+    "identifier", "implementation", "implement", "implementing", "improvement", "improvements",
+    "indexing", "indicator", "inference", "initialization", "installation", "installer",
+    "integration", "interface", "interval", "investigation", "issue", "issues", "keyboard",
+    "language", "latency", "layout", "library", "lifecycle", "loading", "logging", "markdown",
+    "matching", "memory", "message", "messages", "metadata", "migration", "minimal", "mobile",
+    "module", "modules", "monitor", "navigation", "network", "notification", "optimization",
+    "optimize", "optimizing", "orchestrator", "output", "overlay", "package", "packages",
+    "packaging", "padding", "parallel", "parameter", "parsing", "password", "pattern", "pending",
+    "performance", "permission", "permissions", "persistence", "pipeline", "platform", "platforms",
+    "polling", "prediction", "predictive", "preference", "preferences", "preview", "priority",
+    "problem", "process", "processes", "profile", "progress", "project", "projects", "protocol",
+    "provider", "publish", "pushing", "quality", "queue", "readability", "recovery", "refactor",
+    "refactoring", "reference", "regression", "regressions", "release", "reliability", "rendering",
+    "repository", "request", "resolution", "resource", "resources", "response", "responsiveness",
+    "restart", "result", "results", "review", "reviewing", "routing", "running", "runtime",
+    "sandbox", "saving", "schedule", "schema", "screenshot", "script", "scripts", "scrolling",
+    "search", "searching", "security", "selection", "semantic", "sequence", "server", "servers",
+    "session", "sessions", "settings", "shortcut", "sidebar", "signature", "skeleton", "snapshot",
+    "solution", "sorting", "spacing", "stability", "staging", "startup", "statement", "storage",
+    "streaming", "structure", "suggestion", "suggestions", "summary", "summarize", "support",
+    "synchronization", "synchronous", "telemetry", "template", "templates", "terminal", "test",
+    "testing", "tests", "thread", "threading", "threads", "throttle", "timeout", "timestamp",
+    "token", "tokens", "toolbar", "tooltip", "tracking", "transaction", "transition", "translation",
+    "transport", "trigger", "typing", "update", "updater", "updates", "updating", "upgrade",
+    "upload", "usage", "user", "users", "validation", "variable", "variables", "verification",
+    "verify", "verifying", "version", "viewport", "visibility", "warning", "warnings", "window",
+    "windows", "workflow", "working", "workspace",
 ];
 
 /// Completa la palabra parcial final (>= 3 caracteres alfabéticos) a mitad de frase usando:
@@ -1685,6 +1837,18 @@ pub fn complete_word_in_context(
         return None;
     }
     let folded_last = fold_spanish(clean_last);
+    // Extraer palabras previas (`prev2`, `prev1`) para aplicar concordancia gramatical española.
+    let prior_words: Vec<&str> = draft[..draft.len().saturating_sub(last_raw.len())]
+        .split_whitespace()
+        .map(clean_word_token)
+        .filter(|w| !w.is_empty())
+        .collect();
+    let prev1 = prior_words.last().copied().unwrap_or("");
+    let prev2 = if prior_words.len() >= 2 {
+        Some(prior_words[prior_words.len() - 2])
+    } else {
+        None
+    };
 
     // 1. Domain words from the active conversation (bounded 6 KB sample for <0.1ms speed).
     if !last_ai_text.is_empty() {
@@ -1721,9 +1885,22 @@ pub fn complete_word_in_context(
                 entry.1 = lower_display;
             }
         }
-        if let Some((_, (_, word))) = counts
-            .into_iter()
-            .max_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| b.1.1.len().cmp(&a.1.1.len())))
+        if let Some((_, word)) = counts
+            .into_values()
+            .filter_map(|(cnt, w)| {
+                let g = if prev1.is_empty() {
+                    0
+                } else {
+                    crate::predictive::spanish_grammar_score(prev2, prev1, &w)
+                };
+                if g <= -100 {
+                    None
+                } else {
+                    let score = (cnt.min(20) as i32) * 10 + g - (w.len().min(30) as i32);
+                    Some((score, w))
+                }
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
         {
             let suffix: String = word.chars().skip(last_chars).collect();
             if suffix.chars().count() >= 2 {
@@ -1756,16 +1933,26 @@ pub fn complete_word_in_context(
         [en_bank.as_slice(), es_bank.as_slice()]
     };
     for bank in banks {
-        let mut best: Option<&str> = None;
+        let mut best: Option<(i32, &str)> = None;
         for (folded, word, w_chars) in bank {
-            if *w_chars <= last_chars + 1 {
+            if *w_chars <= last_chars + 1 || !folded.starts_with(&folded_last) {
                 continue;
             }
-            if folded.starts_with(&folded_last) && best.is_none_or(|b| word.len() < b.len()) {
-                best = Some(*word);
+            let g = if prev1.is_empty() {
+                0
+            } else {
+                crate::predictive::spanish_grammar_score(prev2, prev1, word)
+            };
+            if g <= -100 {
+                continue;
+            }
+            // Priorizar concordancia gramatical española y, a igualdad, palabra más concisa.
+            let score = g * 4 - (*w_chars as i32);
+            if best.is_none_or(|(b_sc, _)| score > b_sc) {
+                best = Some((score, *word));
             }
         }
-        if let Some(word) = best {
+        if let Some((_, word)) = best {
             let suffix: String = word.chars().skip(last_chars).collect();
             if suffix.chars().count() >= 2 {
                 return Some(suffix);
@@ -2204,11 +2391,16 @@ pub fn suggest_similar_in_phrases(
 
 fn best_entry_matching<'a>(
     entries: &'a [NextWordEntry],
+    prev2: Option<&str>,
+    prev1: &str,
     partial_prefix: Option<(&str, usize)>,
     now_secs: u64,
 ) -> Option<&'a NextWordEntry> {
     let mut best: Option<(i32, &NextWordEntry)> = None;
     for e in entries {
+        if crate::predictive::is_likely_typo(&e.word, e.count) {
+            continue;
+        }
         if let Some((folded_pref, pref_chars)) = partial_prefix {
             if e.word.chars().count() <= pref_chars {
                 continue;
@@ -2217,7 +2409,11 @@ fn best_entry_matching<'a>(
                 continue;
             }
         }
-        let sc = frecency_score(e.count, e.last_used_secs, now_secs);
+        let gram = crate::predictive::spanish_grammar_score(prev2, prev1, &e.word);
+        if gram <= -100 {
+            continue;
+        }
+        let sc = frecency_score(e.count, e.last_used_secs, now_secs) + gram;
         if best.as_ref().is_none_or(|(b, _)| sc > *b) {
             best = Some((sc, e));
         }
@@ -2263,23 +2459,37 @@ fn prune_ngram_map(
     if map.len() <= max_keys {
         return;
     }
-    let mut ranked: Vec<(String, i32)> = map
-        .iter()
-        .map(|(k, list)| {
-            let best_sc = list
-                .iter()
-                .map(|e| frecency_score(e.count, e.last_used_secs, now_secs))
-                .max()
-                .unwrap_or(0);
-            (k.clone(), best_sc)
-        })
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1));
-    let keep: std::collections::HashSet<String> = ranked
+    // Separar claves confirmadas (`max_count >= 2`) de claves en probación (`count == 1`):
+    // las confirmadas tienen prioridad absoluta (+500) y las `count == 1` no pueden ocupar >30%
+    // cuando el mapa alcanza el límite, evitando el ~70% de dead keys.
+    let mut confirmed: Vec<(String, i32)> = Vec::new();
+    let mut probation: Vec<(String, i32)> = Vec::new();
+    for (k, list) in map.iter() {
+        let max_count = list.iter().map(|e| e.count).max().unwrap_or(0);
+        let best_sc = list
+            .iter()
+            .map(|e| frecency_score(e.count, e.last_used_secs, now_secs))
+            .max()
+            .unwrap_or(0);
+        if max_count >= 2 {
+            confirmed.push((k.clone(), best_sc + 500));
+        } else {
+            probation.push((k.clone(), best_sc));
+        }
+    }
+    confirmed.sort_by(|a, b| b.1.cmp(&a.1));
+    probation.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let max_probation = (max_keys * 3) / 10;
+    let mut keep: std::collections::HashSet<String> = confirmed
         .into_iter()
         .take(max_keys)
         .map(|(k, _)| k)
         .collect();
+    let remaining = max_keys.saturating_sub(keep.len()).min(max_probation.max(max_keys.saturating_sub(keep.len()) / 2));
+    for (k, _) in probation.into_iter().take(remaining) {
+        keep.insert(k);
+    }
     map.retain(|k, _| keep.contains(k));
 }
 
@@ -2307,8 +2517,21 @@ fn prune_phrase_map(map: &mut HashMap<String, PhraseEntry>, max_entries: usize, 
     let mut ranked: Vec<(String, i32)> = map
         .iter()
         .map(|(k, v)| {
-            let penalty = (v.dismiss_count.min(12) as i32) * 140;
-            (k.clone(), frecency_score(v.count, v.last_used_secs, now_secs) - penalty)
+            let dismiss_penalty = (v.dismiss_count.min(12) as i32) * 140;
+            // Proteger hábitos repetidos (`count >= 2`) frente a frases de un solo uso (`count == 1`).
+            let repeat_shield = if v.count >= 2 { 220 } else { 0 };
+            // Penalizar frases largas `count == 1` (>55 chars) para que nunca expulsen frases cortas útiles.
+            let len_chars = v.text.chars().count();
+            let long_one_off_penalty = if v.count == 1 && len_chars > 55 {
+                ((len_chars - 55) as i32).saturating_mul(2)
+            } else {
+                0
+            };
+            let score = frecency_score(v.count, v.last_used_secs, now_secs)
+                + repeat_shield
+                - dismiss_penalty
+                - long_one_off_penalty;
+            (k.clone(), score)
         })
         .collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1));
@@ -2728,5 +2951,188 @@ mod tests {
 
         let cont = suggest_bilingual_continuation("arregla ota.rs lo antes ", "", true, false);
         assert_eq!(cont.as_deref(), Some("posible"));
+    }
+
+    #[test]
+    fn long_one_off_phrases_stage_until_repeated_and_never_evict_short_habits() {
+        let mut usage = AutocompleteUsage::default();
+        let now = 1_800_000_000u64;
+        let long_prompt = "necesito que revises todo el historial completo del proyecto y me digas por qué esta parte específica tarda tanto en cargar hoy";
+        assert!(long_prompt.chars().count() > MAX_SHORT_ONE_OFF_PHRASE_CHARS);
+
+        // Primer uso: entra en `phrase_staging`, NO ocupa slot en `phrases`.
+        usage.record_phrase_at(long_prompt, "/work/cockpit", now);
+        assert!(!usage.phrases.contains_key(&fold_spanish(long_prompt)));
+        assert!(usage.phrase_staging.contains_key(&fold_spanish(long_prompt)));
+
+        // Segundo uso: se promueve a `phrases` con `count == 2`.
+        usage.record_phrase_at(long_prompt, "/work/cockpit", now + 60);
+        let promoted = usage
+            .phrases
+            .get(&fold_spanish(long_prompt))
+            .expect("long phrase should promote on 2nd use");
+        assert_eq!(promoted.count, 2);
+
+        // Pruning protege frases repetidas y cortas frente a largas `count == 1`.
+        let mut map = HashMap::new();
+        map.insert(
+            "sube los cambios".to_string(),
+            PhraseEntry {
+                text: "sube los cambios".to_string(),
+                count: 2,
+                last_used_secs: now - 86_400 * 10,
+                project_dir: String::new(),
+                dismiss_count: 0,
+            },
+        );
+        map.insert(
+            "corre los tests".to_string(),
+            PhraseEntry {
+                text: "corre los tests".to_string(),
+                count: 1,
+                last_used_secs: now - 3600,
+                project_dir: String::new(),
+                dismiss_count: 0,
+            },
+        );
+        let long_text = "x".repeat(145);
+        map.insert(
+            long_text.clone(),
+            PhraseEntry {
+                text: long_text.clone(),
+                count: 1,
+                last_used_secs: now,
+                project_dir: String::new(),
+                dismiss_count: 0,
+            },
+        );
+        prune_phrase_map(&mut map, 2, now);
+        assert!(map.contains_key("sube los cambios"));
+        assert!(map.contains_key("corre los tests"));
+        assert!(!map.contains_key(&long_text));
+    }
+
+    #[test]
+    fn spanish_grammar_guides_word_completion_and_diacritic_ngrams() {
+        // Concordancia género/número/infinitivo en `complete_word_in_context`
+        assert_eq!(
+            complete_word_in_context("el actuali", "", true, false).as_deref(),
+            Some("zador")
+        );
+        assert_eq!(
+            complete_word_in_context("la actuali", "", true, false).as_deref(),
+            Some("zación")
+        );
+        assert_eq!(
+            complete_word_in_context("las actuali", "", true, false).as_deref(),
+            Some("zaciones")
+        );
+        assert_eq!(
+            complete_word_in_context("los archiv", "", true, false).as_deref(),
+            Some("os")
+        );
+        assert_eq!(
+            complete_word_in_context("para actuali", "", true, false).as_deref(),
+            Some("zar")
+        );
+
+        // Separación de diacríticos contrastivos (`está` verbo vs `esta` demostrativo)
+        let mut usage = AutocompleteUsage::default();
+        let now = 1_800_000_000u64;
+        for i in 0..3 {
+            usage.record_phrase_at("ahora está mejor el panel", "/work/cockpit", now + i);
+            usage.record_phrase_at("revisa esta pantalla principal", "/work/cockpit", now + i);
+        }
+        let after_verb = usage.predict_next_phrase("ahora está ", now + 10);
+        let after_det = usage.predict_next_phrase("revisa esta ", now + 10);
+        assert!(
+            after_verb.as_deref().is_some_and(|s| s.starts_with("mejor")),
+            "expected 'mejor' after 'está ', got: {after_verb:?}"
+        );
+        assert!(
+            after_det.as_deref().is_some_and(|s| s.starts_with("pantalla")),
+            "expected 'pantalla' after 'esta ', got: {after_det:?}"
+        );
+    }
+
+    #[test]
+    fn sanitize_filters_typos_synthetic_interrupts_and_backfills_templates() {
+        let mut usage = AutocompleteUsage::default();
+        let now = now_unix_secs();
+        // Prompt sintético de corte no debe guardarse
+        usage.record_phrase_at(
+            "Corte/interrupción previa. Retoma exacto desde donde quedó",
+            "/work/cockpit",
+            now,
+        );
+        assert!(usage.phrases.is_empty());
+
+        // Typos no deben entrar a bigramas
+        usage.record_phrase_at("como mejorarrlo y sifue hazta terminar", "/work/cockpit", now);
+        assert!(
+            usage
+                .next_word_bigrams
+                .get("como")
+                .is_none_or(|v| !v.iter().any(|e| e.word == "mejorarrlo"))
+        );
+
+        // Backfill de templates al sanitizar datos heredados
+        usage.phrases.insert(
+            "arregla ota.rs y corre cargo test".to_string(),
+            PhraseEntry {
+                text: "arregla ota.rs y corre cargo test".to_string(),
+                count: 3,
+                last_used_secs: now,
+                project_dir: "/work/cockpit".to_string(),
+                dismiss_count: 0,
+            },
+        );
+        usage.templates.clear();
+        usage.sanitize_loaded();
+        assert!(
+            !usage.templates.is_empty(),
+            "expected sanitize_loaded to backfill templates from existing phrases"
+        );
+    }
+
+    #[test]
+    fn english_grammar_guides_word_completion_and_blocks_bad_ngrams() {
+        assert_eq!(
+            complete_word_in_context("an err", "", false, false).as_deref(),
+            Some("or")
+        );
+        assert_eq!(
+            complete_word_in_context("these err", "", false, false).as_deref(),
+            Some("ors")
+        );
+        assert_eq!(
+            complete_word_in_context("without bre", "", false, false).as_deref(),
+            Some("aking")
+        );
+        assert_eq!(
+            complete_word_in_context("can opti", "", false, false).as_deref(),
+            Some("mize")
+        );
+        assert_eq!(
+            complete_word_in_context("before pus", "", false, false).as_deref(),
+            Some("hing")
+        );
+
+        let mut usage = AutocompleteUsage::default();
+        let now = 1_800_000_000u64;
+        for i in 0..3 {
+            usage.record_phrase_at("fix this file and check performace", "/work/cockpit", now + i);
+            usage.record_phrase_at("review these files before pushing", "/work/cockpit", now + i);
+        }
+        assert!(
+            usage
+                .next_word_bigrams
+                .get("check")
+                .is_none_or(|v| !v.iter().any(|e| e.word == "performace"))
+        );
+        assert_eq!(
+            usage.predict_next_phrase("review these ", now + 10).as_deref(),
+            Some("files before pushing")
+        );
     }
 }

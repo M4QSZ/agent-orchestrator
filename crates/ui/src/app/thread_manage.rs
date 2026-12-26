@@ -3266,7 +3266,19 @@ fn predict_ghost_suggestion_with_tier(
     // Rank descending by score, preferring non-curated on ties, and skip suppressed candidates
     // so a dismissed #1 cleanly yields to the next-best candidate.
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
-    for (_, suffix, from_curated) in candidates {
+    for (_, raw_suffix, from_curated) in candidates {
+        let suffix = if !is_slash
+            && !trimmed.starts_with('@')
+            && raw_suffix.chars().count()
+                > orchestrator_runtime::predictive::MAX_GHOST_CLAUSE_CHARS
+        {
+            orchestrator_runtime::predictive::truncate_ghost_to_clause(
+                &raw_suffix,
+                orchestrator_runtime::predictive::MAX_GHOST_CLAUSE_CHARS,
+            )
+        } else {
+            raw_suffix
+        };
         if !suffix.is_empty() && !input.usage.is_suggestion_suppressed(trimmed, &suffix) {
             return (Some(suffix), from_curated);
         }
