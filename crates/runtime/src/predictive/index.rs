@@ -702,15 +702,44 @@ impl TurnPredictionIndex {
 
     /// Busca la palabra de dominio más frecuente que comience por `folded_prefix` (zero-scan de markdown).
     pub fn complete_domain_word(&self, folded_prefix: &str, prefix_chars: usize) -> Option<String> {
-        for (folded, display, _) in &self.domain_words {
-            if folded.starts_with(folded_prefix) && display.chars().count() > prefix_chars + 1 {
-                let suffix: String = display.chars().skip(prefix_chars).collect();
-                if suffix.chars().count() >= 2 {
-                    return Some(suffix);
+        self.complete_domain_word_contextual(None, None, folded_prefix, prefix_chars)
+    }
+
+    /// Variante contextual que evalúa cada candidato con `bilingual_grammar_score(prev2, prev1, display)`.
+    /// Descarta candidatos con score gramatical `<= -100` (p. ej. `está corr` nunca sugiere `corre`).
+    pub fn complete_domain_word_contextual(
+        &self,
+        prev2: Option<&str>,
+        prev1: Option<&str>,
+        folded_prefix: &str,
+        prefix_chars: usize,
+    ) -> Option<String> {
+        let mut best: Option<(i32, String)> = None;
+        for (folded, display, freq) in &self.domain_words {
+            if !folded.starts_with(folded_prefix) || display.chars().count() <= prefix_chars + 1 {
+                continue;
+            }
+            let suffix: String = display.chars().skip(prefix_chars).collect();
+            if suffix.chars().count() < 2 {
+                continue;
+            }
+            let gram = if let Some(p1) = prev1.filter(|s| !s.is_empty()) {
+                let g = crate::predictive::spanish_grammar::bilingual_grammar_score(
+                    prev2, p1, display,
+                );
+                if g <= -90 {
+                    continue;
                 }
+                g
+            } else {
+                0
+            };
+            let score = (*freq as i32) * 10 + gram;
+            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, suffix));
             }
         }
-        None
+        best.map(|(_, s)| s)
     }
 }
 
@@ -787,6 +816,44 @@ mod tests {
         assert_eq!(
             extract_last_cmd("exec: cargo test -p orchestrator-runtime", &custom).as_deref(),
             Some("cargo test -p orchestrator-runtime")
+        );
+    }
+
+    #[test]
+    fn complete_domain_word_contextual_filters_ungrammatical_ai_words() {
+        let idx = TurnPredictionIndex::build(&TurnPredictionInput {
+            last_ai_markdown: "corre corre corre corre corre corriendo".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            idx.complete_domain_word_contextual(None, Some("está"), "corr", 4)
+                .as_deref(),
+            Some("iendo")
+        );
+        // Sin contexto previo, sigue devolviendo la más frecuente (`corre` -> `e` no alcanza >=2, so `iendo` or None).
+        let idx2 = TurnPredictionIndex::build(&TurnPredictionInput {
+            last_ai_markdown: "correr correr correr correr correr corriendo".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            idx2.complete_domain_word_contextual(None, Some("está"), "corr", 4)
+                .as_deref(),
+            Some("iendo")
+        );
+        assert_eq!(
+            idx2.complete_domain_word_contextual(None, None, "corr", 4)
+                .as_deref(),
+            Some("er")
+        );
+        // Bypass -90 (`it compile` vs `it compiles`) cerrado.
+        let idx3 = TurnPredictionIndex::build(&TurnPredictionInput {
+            last_ai_markdown: "compile compile compile compile compile compiles".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            idx3.complete_domain_word_contextual(None, Some("it"), "comp", 4)
+                .as_deref(),
+            Some("iles")
         );
     }
 }

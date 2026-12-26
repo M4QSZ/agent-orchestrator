@@ -173,3 +173,29 @@ fn exercise(origin: &str, code: String, thread: AgentId) {
     }
     panic!("reply never arrived");
 }
+
+#[test]
+fn web_client_wallpaper_stacking_and_picker_invariants() {
+    let html = super::WEB_CLIENT_HTML;
+    assert!(
+        html.contains("body.has-wp{background:transparent}"),
+        "body must become transparent when wallpaper is active so body background never hides .wp-layer"
+    );
+    assert!(
+        !html.contains(".wp-layer{position:fixed;inset:0;z-index:-2"),
+        ".wp-layer must not use negative z-index behind body background"
+    );
+    assert!(
+        html.contains(".wp-layer{position:fixed;inset:0;z-index:0;")
+            && html.contains(".wp-scrim{position:fixed;inset:0;z-index:0;"),
+        ".wp-layer and .wp-scrim must sit at z-index:0 under .app (z-index:1)"
+    );
+    assert!(
+        html.contains("id=\"wpInput\" type=\"file\" accept=\"image/*\" class=\"sr-only\""),
+        "wpInput must use .sr-only instead of display:none (.hide) for mobile Safari picker reliability"
+    );
+    assert!(
+        html.contains("c.toDataURL(\"image/jpeg\",0.84)"),
+        "web wallpaper loader must downscale large phone photos before persisting in localStorage"
+    );
+}

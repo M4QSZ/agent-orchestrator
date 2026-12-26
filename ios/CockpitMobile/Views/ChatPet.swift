@@ -246,3 +246,98 @@ private struct PetMotion {
         }
     }
 }
+
+/// Full-bleed ambient pet aura rendered behind the entire iOS screen (header, chat, composer,
+/// and safe areas) so it never clips to a center box.
+struct AssistantAuraBackdrop: View {
+    let accentHex: String?
+    let isEmpty: Bool
+
+    private static func parseRGB(_ hex: String?) -> (Double, Double, Double)? {
+        guard let raw = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let clean = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
+        guard clean.count == 6, let value = UInt32(clean, radix: 16) else { return nil }
+        return (
+            Double((value >> 16) & 0xFF) / 255.0,
+            Double((value >> 8) & 0xFF) / 255.0,
+            Double(value & 0xFF) / 255.0
+        )
+    }
+
+    private func palette() -> (Color, Color, Color) {
+        let isDark = CockpitTheme.isDark
+        if CockpitTheme.monochromeAccent {
+            let base = Color(white: isDark ? 0.72 : 0.42)
+            return (base, base, base)
+        }
+        let rgb = Self.parseRGB(accentHex)
+        let uiColor: UIColor = rgb.map { UIColor(red: $0.0, green: $0.1, blue: $0.2, alpha: 1) }
+            ?? UIColor(CockpitTheme.accent)
+        var h: CGFloat = 0
+        var s: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        uiColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let sat = s < 0.14 ? 0.38 : min(max(Double(s), 0.45), 0.88)
+        let bri = isDark ? min(max(Double(b), 0.62), 0.88) : min(max(Double(b), 0.56), 0.82)
+        let h1 = Double(h)
+        let h2 = (h1 + 0.075).truncatingRemainder(dividingBy: 1.0)
+        let h3 = (h1 - 0.065 + 1.0).truncatingRemainder(dividingBy: 1.0)
+        return (
+            Color(hue: h1, saturation: sat, brightness: bri),
+            Color(hue: h2, saturation: min(sat * 0.92, 0.86), brightness: bri),
+            Color(hue: h3, saturation: min(sat * 0.85, 0.82), brightness: bri)
+        )
+    }
+
+    var body: some View {
+        let isDark = CockpitTheme.isDark
+        let (primary, secondary, tertiary) = palette()
+        let washTop = isEmpty ? (isDark ? 0.18 : 0.16) : (isDark ? 0.11 : 0.10)
+        let glowPeak = isEmpty ? (isDark ? 0.22 : 0.19) : (isDark ? 0.12 : 0.11)
+
+        GeometryReader { geo in
+            let maxDim = max(geo.size.width, geo.size.height)
+            ZStack {
+                LinearGradient(
+                    colors: [primary.opacity(washTop), secondary.opacity(0)],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: isEmpty ? 0.78 : 0.48)
+                )
+                LinearGradient(
+                    colors: [tertiary.opacity(washTop * 0.65), primary.opacity(0)],
+                    startPoint: .topLeading,
+                    endPoint: UnitPoint(x: 0.72, y: 0.64)
+                )
+                LinearGradient(
+                    colors: [secondary.opacity(washTop * 0.48), tertiary.opacity(0)],
+                    startPoint: .topTrailing,
+                    endPoint: UnitPoint(x: 0.28, y: 0.56)
+                )
+                RadialGradient(
+                    colors: [primary.opacity(glowPeak), primary.opacity(0)],
+                    center: UnitPoint(x: 0.5, y: isEmpty ? 0.32 : 0.08),
+                    startRadius: 0,
+                    endRadius: maxDim * (isEmpty ? 0.62 : 0.46)
+                )
+                RadialGradient(
+                    colors: [tertiary.opacity(glowPeak * 0.55), tertiary.opacity(0)],
+                    center: UnitPoint(x: 0.24, y: isEmpty ? 0.26 : 0.04),
+                    startRadius: 0,
+                    endRadius: maxDim * 0.45
+                )
+                RadialGradient(
+                    colors: [secondary.opacity(glowPeak * 0.55), secondary.opacity(0)],
+                    center: UnitPoint(x: 0.76, y: isEmpty ? 0.30 : 0.06),
+                    startRadius: 0,
+                    endRadius: maxDim * 0.45
+                )
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}

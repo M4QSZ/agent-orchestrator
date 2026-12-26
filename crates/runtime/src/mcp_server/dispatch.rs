@@ -662,6 +662,35 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                     };
                     ok_text(crate::cli_filter::job_status_text(json!(selected), name))
                 }
+                Some("wait") => {
+                    if id.is_empty() {
+                        return err_text("pc_run_command_queued(wait) requiere `id`.".into());
+                    }
+                    let wait_secs = args
+                        .get("wait_secs")
+                        .or_else(|| args.get("timeout_secs"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(30)
+                        .clamp(1, 120);
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
+                    let mut latest = resource_guard::bridge_job(id);
+                    while let Some(ref job) = latest {
+                        if !matches!(job.state.as_str(), "En espera" | "Ejecutando") {
+                            break;
+                        }
+                        let now = std::time::Instant::now();
+                        if now >= deadline {
+                            break;
+                        }
+                        let step = (deadline - now).min(std::time::Duration::from_millis(250));
+                        std::thread::sleep(step);
+                        latest = resource_guard::bridge_job(id);
+                    }
+                    match latest {
+                        Some(job) => ok_text(crate::cli_filter::job_status_text(json!([job]), name)),
+                        None => err_text(format!("Comando en cola no encontrado: `{id}`.")),
+                    }
+                }
                 Some("cancel") => resource_guard::cancel(id).map(|_| ok_text("Cancelación solicitada".into())).unwrap_or_else(|e| {
                     // Cancelling an already finished job is a harmless no-op.
                     match resource_guard::bridge_job(id) {
@@ -671,7 +700,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                         _ => err_text(e),
                     }
                 }),
-                _ => err_text("Usa submit, status o cancel".into()),
+                _ => err_text("Usa submit, status, wait o cancel".into()),
             }
         }
         "pc_run_command_queued" => err_text("Control de PC desactivado".into()),
@@ -768,7 +797,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_list_peers" => handle_list_peers(),
         "cockpit_message_peer" => handle_message_peer(args),
         "pc_act" | "pc_ui_tree" | "pc_screenshot" | "pc_list_windows" | "pc_focus_window"
-        | "pc_mouse" | "pc_keyboard" | "pc_launch_app" if allow_pc_control => {
+        | "pc_mouse" | "pc_keyboard" | "pc_launch_app" | "pc_annotate" if allow_pc_control => {
             dispatch_pc_tool(name, args)
         }
         _ => err_text(format!("Unknown or disabled tool `{name}`")),
@@ -784,9 +813,26 @@ fn edit_allows_routine_work_and_gates_pc_actions_and_high_risk_commands() {
         assert!(edit_mode_approval_command(name, &json!({})).is_none(), "{name}");
     }
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"status"})).is_none());
+    assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"wait","id":"demo"})).is_none());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"cargo build"})).is_none());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"action":"submit","command":"git reset --hard"})).is_some());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"command":"git reset --hard"})).is_some());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({"command":"cargo build"})).is_none());
     assert!(edit_mode_approval_command("pc_run_command_queued", &json!({})).is_none());
+}
+
+#[test]
+fn pc_run_command_queued_wait_requires_id_and_handles_missing_job() {
+    let r_empty = dispatch_tool_with_depth("pc_run_command_queued", &json!({"action":"wait"}), true, 0);
+    assert_eq!(r_empty.get("isError").and_then(Value::as_bool), Some(true));
+    assert!(r_empty["content"][0]["text"].as_str().unwrap_or("").contains("requiere `id`"));
+
+    let r_missing = dispatch_tool_with_depth(
+        "pc_run_command_queued",
+        &json!({"action":"wait","id":"nonexistent-job-id-xyz"}),
+        true,
+        0,
+    );
+    assert_eq!(r_missing.get("isError").and_then(Value::as_bool), Some(true));
+    assert!(r_missing["content"][0]["text"].as_str().unwrap_or("").contains("no encontrado"));
 }

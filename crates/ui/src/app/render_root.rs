@@ -856,6 +856,13 @@ impl Render for AgentCockpitApp {
         } else {
             rgba(0x00000022)
         };
+        let assistant_aura_empty = self
+            .project_hub_dir
+            .is_none()
+            .then(|| self.active_thread_ref())
+            .flatten()
+            .filter(|t| t.is_assistant_bot)
+            .map(|t| t.turns.is_empty());
         let body = div()
             .relative()
             .size_full()
@@ -899,6 +906,9 @@ impl Render for AgentCockpitApp {
                 } else {
                     self.with_browser_backdrop(d, bg_opaque.into(), outer_r)
                 }
+            })
+            .when_some(assistant_aura_empty, |d, is_empty| {
+                d.child(self.render_assistant_aura_backdrop(is_empty, outer_r, cx))
             })
             .child(
                 h_flex()

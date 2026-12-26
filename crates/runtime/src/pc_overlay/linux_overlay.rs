@@ -499,8 +499,13 @@ pub fn sync_linux_overlay_on_main_thread() -> bool {
         let mut cursor_pos: Option<(i32, i32)> = None;
         if st.custom_cursor_enabled && st.cursor_visible {
             let was_init = ov.flight_init;
-            ov.flight
-                .set_target(st.cursor_x as f32, st.cursor_y as f32, st.click_seq, was_init);
+            ov.flight.set_target_with_speed(
+                st.cursor_x as f32,
+                st.cursor_y as f32,
+                st.click_seq,
+                was_init,
+                st.speed_preset,
+            );
             ov.flight_init = true;
             ov.flight.step(dt);
 
@@ -535,9 +540,9 @@ pub fn sync_linux_overlay_on_main_thread() -> bool {
             cursor_pos = Some((wx, wy));
         }
 
-        // 2. Render target element highlight buffer when an accessible control rect is active.
+        // 2. Render target element highlight or `pc_annotate` callout box.
         let mut target_box: Option<(i32, i32, u32, u32)> = None;
-        if let Some([rx, ry, rw, rh]) = st.target_rect
+        if let Some([rx, ry, rw, rh]) = st.active_highlight_rect(now)
             && rw >= 8
             && rh >= 8
             && rw <= 2400

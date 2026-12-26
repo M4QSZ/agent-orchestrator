@@ -236,6 +236,14 @@ pub(super) fn capture_screen(
     region: Option<(i32, i32, i32, i32)>,
 ) -> Result<ScreenCapture, String> {
     crate::pc_overlay::begin_pc_action("Observando pantalla")?;
+    capture_screen_quiet(max_width, jpeg_quality, region)
+}
+
+pub(super) fn capture_screen_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenCapture, String> {
     let (raw_img, sx, sy, sw, sh) = capture_raw_unix(region)?;
     encode_jpeg(raw_img, sx, sy, sw, sh, max_width, jpeg_quality)
 }
@@ -247,6 +255,14 @@ pub(super) fn capture_screen_diff(
     region: Option<(i32, i32, i32, i32)>,
 ) -> Result<ScreenDiffCapture, String> {
     crate::pc_overlay::begin_pc_action("Observando pantalla")?;
+    capture_screen_diff_quiet(max_width, jpeg_quality, region)
+}
+
+pub(super) fn capture_screen_diff_quiet(
+    max_width: u32,
+    jpeg_quality: u8,
+    region: Option<(i32, i32, i32, i32)>,
+) -> Result<ScreenDiffCapture, String> {
     let (raw_img, sx, sy, sw, sh) = capture_raw_unix(region)?;
     let img_w = raw_img.width();
     let img_h = raw_img.height();

@@ -937,7 +937,7 @@ impl AutocompleteUsage {
             }
             for i in 0..words.len().saturating_sub(1) {
                 if crate::predictive::spanish_grammar_score(None, words[i].raw, words[i + 1].raw)
-                    <= -100
+                    <= -90
                 {
                     continue;
                 }
@@ -954,7 +954,7 @@ impl AutocompleteUsage {
                     Some(words[i].raw),
                     words[i + 1].raw,
                     words[i + 2].raw,
-                ) <= -100
+                ) <= -90
                 {
                     continue;
                 }
@@ -1390,6 +1390,65 @@ impl AutocompleteUsage {
                 && entropy <= MAX_ENTROPY_CHAIN_BITS
                 && top1_p >= MIN_TOP1_PROB_CHAIN;
             return Some((best.word.clone(), false, strong));
+        }
+        // 3. Backoff O(k) por lema verbal (`corre los tests` -> `está corriendo ` sugiere `los tests`).
+        if let Some(lemma) = crate::predictive::morphology::lemmatize_verb(prev1) {
+            let p1_folded = fold_spanish(prev1);
+            let mut best_lemma: Option<(i32, String, bool)> = None;
+            for form in crate::predictive::morphology::verb_forms_for_lemma(lemma) {
+                let form_key = crate::predictive::ngram_key_spanish(form);
+                if form_key == prev1 || fold_spanish(&form_key) == p1_folded {
+                    continue;
+                }
+                // No degradar `dé` (dar subj) a `de` (preposición).
+                let entries_opt = if form_key == "dé" {
+                    self.next_word_bigrams.get(&form_key)
+                } else {
+                    self.next_word_bigrams.get(&form_key).or_else(|| {
+                        let fk = fold_spanish(&form_key);
+                        (fk != form_key)
+                            .then(|| self.next_word_bigrams.get(&fk))
+                            .flatten()
+                    })
+                };
+                let Some(entries) = entries_opt else {
+                    continue;
+                };
+                for e in entries {
+                    if e.count < 2 {
+                        continue;
+                    }
+                    if let Some((prefix, prefix_chars)) = partial_prefix {
+                        let w_fold = fold_spanish(&e.word);
+                        if !w_fold.starts_with(prefix) || e.word.chars().count() <= prefix_chars {
+                            continue;
+                        }
+                    }
+                    let gram = crate::predictive::spanish_grammar::bilingual_grammar_score(
+                        prev2,
+                        prev1,
+                        &e.word,
+                    );
+                    if gram <= -80 {
+                        continue;
+                    }
+                    // Penalización suave (-15) respecto a coincidencia literal.
+                    let sc = frecency_score(e.count, e.last_used_secs, now_secs)
+                        + ngram_project_bonus(&e.project_dir, active_project_dir)
+                        + gram
+                        - 15;
+                    let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, e.count);
+                    let strong = e.count >= 2
+                        && entropy <= MAX_ENTROPY_CHAIN_BITS
+                        && top1_p >= MIN_TOP1_PROB_CHAIN;
+                    if best_lemma.as_ref().is_none_or(|(b, _, _)| sc > *b) {
+                        best_lemma = Some((sc, e.word.clone(), strong));
+                    }
+                }
+            }
+            if let Some((_, word, strong)) = best_lemma {
+                return Some((word, false, strong));
+            }
         }
         None
     }
@@ -1900,17 +1959,21 @@ pub fn suggest_bilingual_continuation(
 }
 
 const VOCAB_ES: &[&str] = &[
-    "actualización", "actualizaciones", "actualizador", "actualizar", "animación", "aplicación",
-    "aplicaciones", "archivo", "archivos", "arquitectura", "arreglar", "arregles", "auditoría",
+    "actualización", "actualizaciones", "actualizador", "actualizar", "actualizando", "actualizado",
+    "animación", "aplicación", "aplicaciones", "archivo", "archivos", "arquitectura", "arreglar",
+    "arreglando", "arreglado", "arregles", "auditoría",
     "autenticación", "autocompletado", "automático", "automática", "batería", "búsqueda", "cambio",
     "cambios", "carpeta", "carpetas", "caché", "código", "compatibilidad", "compilación",
-    "compilar", "compile", "componente", "componentes", "comprobar", "configuración", "conexión",
-    "conexiones", "consola", "consumo", "contexto", "continuar", "corregir", "corrijas",
+    "compilar", "compilando", "compilado", "compile", "componente", "componentes", "comprobar",
+    "configuración", "conexión", "conexiones", "consola", "consumo", "contexto", "continuar",
+    "corregir", "corrigiendo", "corregido", "corrijas", "correr", "corriendo", "corrido", "corra",
     "creación", "depuración", "depurar", "dependencia", "dependencias", "descarga", "desarrollo",
-    "diseño", "dispositivo", "dispositivos", "documentación", "ejecución", "ejecutar", "ejecutes",
-    "elemento", "elementos", "eliminar", "entrada", "entorno", "error", "errores", "escritorio",
-    "espaciado", "estructura", "evaluación", "experiencia", "explicación", "explicar", "extensión",
-    "extensiones", "funcionalidad", "funcionamiento", "funcione", "generación", "herramienta",
+    "diseño", "dispositivo", "dispositivos", "documentación", "ejecución", "ejecutar", "ejecutando",
+    "ejecutes", "elemento", "elementos", "eliminar", "entrada", "entorno", "error", "errores",
+    "escritorio", "espaciado", "estructura", "evaluación", "experiencia", "explicación", "explicar",
+    "extensión", "extensiones", "fallar", "fallando", "fallado", "funcionalidad", "funcionamiento",
+    "funcione", "funcionando", "generación", "herramienta", "herramientas", "historial", "idioma",
+    "implementación", "implementar", "implementando", "información",
     "herramientas", "historial", "idioma", "implementación", "implementar", "información",
     "inicialización", "instalación", "instalador", "integración", "interfaz", "interfaces",
     "latencia", "limpieza", "memoria", "mensaje", "mensajes", "migración", "módulo", "módulos",
@@ -2008,11 +2071,18 @@ pub fn complete_word_in_context(
         return None;
     }
     let folded_last = fold_spanish(clean_last);
-    // Extraer palabras previas (`prev2`, `prev1`) para aplicar concordancia gramatical española.
+    // Extraer palabras previas (`prev2`, `prev1`) preservando `¿`/`¡` iniciales para señal ES.
     let prior_words: Vec<&str> = draft[..draft.len().saturating_sub(last_raw.len())]
         .split_whitespace()
-        .map(clean_word_token)
-        .filter(|w| !w.is_empty())
+        .map(|tok| {
+            let trimmed_end = tok.trim_end_matches(|c: char| !c.is_alphanumeric());
+            if trimmed_end.starts_with(['¿', '¡']) {
+                trimmed_end
+            } else {
+                clean_word_token(tok)
+            }
+        })
+        .filter(|w| !clean_word_token(w).is_empty())
         .collect();
     let prev1 = prior_words.last().copied().unwrap_or("");
     let prev2 = if prior_words.len() >= 2 {
@@ -2064,7 +2134,7 @@ pub fn complete_word_in_context(
                 } else {
                     crate::predictive::spanish_grammar_score(prev2, prev1, &w)
                 };
-                if g <= -100 {
+                if g <= -90 {
                     None
                 } else {
                     let score = (cnt.min(20) as i32) * 10 + g - (w.len().min(30) as i32);
@@ -2114,7 +2184,7 @@ pub fn complete_word_in_context(
             } else {
                 crate::predictive::spanish_grammar_score(prev2, prev1, word)
             };
-            if g <= -100 {
+            if g <= -90 {
                 continue;
             }
             // Priorizar concordancia gramatical española y, a igualdad, palabra más concisa.
@@ -2593,7 +2663,7 @@ fn best_entry_matching<'a>(
             }
         }
         let gram = crate::predictive::spanish_grammar_score(prev2, prev1, &e.word);
-        if gram <= -100 {
+        if gram <= -90 {
             continue;
         }
         let sc = frecency_score(e.count, e.last_used_secs, now_secs)
@@ -3405,6 +3475,18 @@ mod tests {
                 .predict_next_phrase_in_project("todav", "/proj/es", now + 10)
                 .as_deref(),
             Some("ía está listo ahora")
+        );
+
+        // 5. Markov lemma backoff (`corre los tests` x3 -> `está corriendo ` inherits `los tests`)
+        let mut lemma_usage = AutocompleteUsage::default();
+        for i in 0..3 {
+            lemma_usage.record_phrase_at("corre los tests ahora", "/proj/es", now + i);
+        }
+        assert_eq!(
+            lemma_usage
+                .predict_next_phrase_in_project("está corriendo ", "/proj/es", now + 10)
+                .as_deref(),
+            Some("los tests ahora")
         );
     }
 }

@@ -1,24 +1,83 @@
 //! Ejecución asíncrona (`NON_BLOCKING`) de herramientas invocadas desde Gemini Live Voice,
-//! incluyendo control directo de escritorio (Modo Dive In, 0 screenshots) y navegador interno.
+//! incluyendo control directo de escritorio (Modo Dive In), visión adaptativa, Modo Guía y navegador interno.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::pc_control::{self, MouseAction};
 
 use super::protocol::LiveToolCall;
+use super::screen_stream;
+use super::voice_reflex::VoiceReflex;
 use super::{LiveVoiceContext, LiveVoiceEvent};
+
+const REFLEX_DEDUP_WINDOW: Duration = Duration::from_millis(1800);
+
+/// Deduplicador ligero de reflejos locales `<10ms` para evitar que un comando ejecutado
+/// localmente al recibir `InputTranscript` vuelva a ejecutarse cuando llega el `ToolCall`.
+#[derive(Debug, Default)]
+pub struct RecentReflexCache {
+    last: Mutex<Option<(&'static str, Instant)>>,
+}
+
+impl RecentReflexCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(&self, reflex: &VoiceReflex) {
+        let kind = match reflex {
+            VoiceReflex::Abort => "pc_stop",
+            VoiceReflex::Scroll { .. } => "pc_mouse",
+            VoiceReflex::Hotkey { .. } | VoiceReflex::TypeText { .. } => "pc_keyboard",
+            VoiceReflex::LaunchApp { .. } => "pc_launch_app",
+            VoiceReflex::FocusWindow { .. } => "pc_focus_window",
+            VoiceReflex::ClickTarget { .. } => "pc_act",
+        };
+        if let Ok(mut g) = self.last.lock() {
+            *g = Some((kind, Instant::now()));
+        }
+    }
+
+    pub fn consume_if_duplicate(&self, tool_name: &str) -> bool {
+        let Ok(mut g) = self.last.lock() else {
+            return false;
+        };
+        if let Some((kind, at)) = *g
+            && kind == tool_name
+            && at.elapsed() <= REFLEX_DEDUP_WINDOW
+        {
+            *g = None;
+            return true;
+        }
+        false
+    }
+}
 
 pub fn spawn_live_tool(
     call: LiveToolCall,
     ctx: Arc<Mutex<LiveVoiceContext>>,
+    reflex_cache: Arc<RecentReflexCache>,
+    video_tx: flume::Sender<Vec<u8>>,
     tool_tx: flume::Sender<(String, String, Value)>,
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
     tokio::task::spawn_blocking(move || {
         let snapshot = ctx.lock().ok().map(|g| g.clone());
         let pc_allowed = snapshot.as_ref().is_none_or(|c| c.pc_control_enabled);
+        let guide_only = crate::pc_overlay::load_state().guide_only;
+
+        if reflex_cache.consume_if_duplicate(&call.name) {
+            let _ = tool_tx.send((
+                call.id,
+                call.name,
+                json!({ "ok": true, "already_executed_locally": true }),
+            ));
+            return;
+        }
+
         let result = match call.name.as_str() {
             "dispatch_to_cockpit" => execute_dispatch_tool(&call.args, snapshot.as_ref(), &ev_tx),
             "get_cockpit_status" => execute_status_tool(snapshot.as_ref()),
@@ -36,6 +95,8 @@ pub fn spawn_live_tool(
             | "pc_mouse"
             | "pc_launch_app"
             | "pc_focus_window"
+            | "pc_screenshot"
+            | "pc_annotate"
             | "browser_act"
                 if !pc_allowed =>
             {
@@ -44,7 +105,16 @@ pub fn spawn_live_tool(
                     "error": "Dive In Mode is currently disabled in Cockpit Settings. Enable Dive In Mode to allow voice desktop actions."
                 })
             }
+            "pc_act" | "pc_keyboard" | "pc_mouse" | "pc_launch_app" if guide_only => {
+                json!({
+                    "ok": false,
+                    "guide_only": true,
+                    "error": "Guide Mode is ON (read-only). Do not click or type—use `pc_annotate` to highlight where the user should click."
+                })
+            }
             "pc_inspect_screen" => execute_pc_inspect(&call.args, &ev_tx),
+            "pc_screenshot" => execute_pc_screenshot(&video_tx, &ev_tx),
+            "pc_annotate" => execute_pc_annotate(&call.args, &ev_tx),
             "pc_act" => execute_pc_act(&call.args, &ev_tx),
             "pc_keyboard" => execute_pc_keyboard(&call.args, &ev_tx),
             "pc_mouse" => execute_pc_mouse(&call.args, &ev_tx),
@@ -55,6 +125,82 @@ pub fn spawn_live_tool(
         };
         let _ = tool_tx.send((call.id, call.name, result));
     });
+}
+
+fn execute_pc_screenshot(
+    video_tx: &flume::Sender<Vec<u8>>,
+    ev_tx: &flume::Sender<LiveVoiceEvent>,
+) -> Value {
+    match screen_stream::capture_adaptive_live_frame(true) {
+        Ok(Some(jpeg)) => {
+            let bytes = jpeg.len();
+            let _ = video_tx.try_send(jpeg);
+            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
+                tool: "pc_screenshot".into(),
+                summary: format!("Captured desktop frame ({} KB)", bytes / 1024),
+            });
+            json!({ "ok": true, "message": "Fresh privacy-masked desktop frame streamed to vision input." })
+        }
+        Ok(None) => json!({
+            "ok": false,
+            "error": "Screen capture permission is not granted. Use `pc_inspect_screen` (Accessibility) instead."
+        }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+fn execute_pc_annotate(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
+    let label = args
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or("Aquí")
+        .trim();
+    let ttl_ms = args
+        .get("ttl_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(4500)
+        .clamp(1000, 15000);
+
+    let rect = if let Some(target) = args
+        .get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let hit = pc_control::cached_ui_tree()
+            .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
+            .or_else(|| {
+                pc_control::inspect_ui_tree(None, 80)
+                    .ok()
+                    .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
+            });
+        match hit {
+            Some(node) if node.width > 0 && node.height > 0 => [node.x, node.y, node.width, node.height],
+            _ => {
+                return json!({
+                    "ok": false,
+                    "error": format!("No accessible control matching `{target}`. Pass explicit x/y/width/height.")
+                });
+            }
+        }
+    } else if let (Some(x), Some(y)) = (
+        args.get("x").and_then(Value::as_i64),
+        args.get("y").and_then(Value::as_i64),
+    ) {
+        let w = args.get("width").and_then(Value::as_i64).unwrap_or(120).clamp(16, 2000) as i32;
+        let h = args.get("height").and_then(Value::as_i64).unwrap_or(44).clamp(16, 1200) as i32;
+        [x as i32, y as i32, w, h]
+    } else {
+        return json!({ "ok": false, "error": "Provide `target` or (`x`, `y`)." });
+    };
+
+    crate::pc_overlay::clear_pc_control_abort();
+    crate::pc_overlay::set_annotation(rect, label, ttl_ms);
+    let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
+        tool: "pc_annotate".into(),
+        summary: format!("Guide: {label}"),
+    });
+    json!({ "ok": true, "rect": rect, "label": label, "ttl_ms": ttl_ms })
 }
 
 pub(crate) fn normalize_voice_dispatch_model(raw: Option<&str>) -> Option<&str> {

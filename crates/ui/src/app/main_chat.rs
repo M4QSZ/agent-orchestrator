@@ -630,7 +630,7 @@ impl AgentCockpitApp {
             .flex()
             .when(stack_split, |d| d.flex_col())
             .when(!stack_split, |d| d.flex_row())
-            .when(cx.theme().background.alpha >= 0.999 && !self.has_wallpaper(), |d| {
+            .when(cx.theme().background.alpha >= 0.999 && !self.has_wallpaper() && !personal, |d| {
                 d.bg(cx.theme().background)
             })
             .items_stretch()
@@ -707,9 +707,6 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(personal, |col| {
-                                col.child(self.render_assistant_aura_backdrop(!has_turns, cx))
-                            })
                             .when_some(
                                 active.filter(|th| personal && !th.turns.is_empty()),
                                 |col, thread| {

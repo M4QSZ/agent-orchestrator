@@ -49,6 +49,7 @@ internal fun CockpitActivity.renderState() {
     }
     val projectTag = thread?.optString("project").orEmpty()
     companion.bind(thread)
+    assistantAuraView?.bind(if (localAiMode) null else thread)
     hostTitle.text = thread?.assistantName() ?: titleText
 
     val queued = thread?.optInt("queued") ?: 0

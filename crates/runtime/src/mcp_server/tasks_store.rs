@@ -288,6 +288,20 @@ pub(super) fn handle_cockpit_tasks(args: &Value, depth: u32) -> Value {
     handle_cockpit_tasks_inner(args, depth)
 }
 
+fn arg_task_title(args: &Value) -> Option<String> {
+    for key in ["title", "task", "content", "name", "text", "description"] {
+        if let Some(s) = args
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s.to_string());
+        }
+    }
+    None
+}
+
 fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
     use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
     use std::sync::Mutex;
@@ -388,7 +402,7 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
         "complete" => {
             let target_owned = req_id_owned
                 .clone()
-                .or_else(|| args.get("title").and_then(Value::as_str).map(|s| s.trim().to_string()))
+                .or_else(|| arg_task_title(args))
                 .unwrap_or_default();
             let target = target_owned.as_str();
             let resolved_id = plan.resolve_task_id(target);
@@ -427,13 +441,7 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
             if parent_id.is_some_and(|id| !plan.contains_id(id)) {
                 return err_text("Unknown parent task ID.".into());
             }
-            let title = args
-                .get("title")
-                .or_else(|| args.get("content"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let title = arg_task_title(args).unwrap_or_default();
             if title.is_empty() {
                 return err_text("cockpit_tasks(add) requires `title`.".into());
             }
@@ -476,7 +484,7 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
             if status_completed {
                 let target_owned = req_id_owned
                     .clone()
-                    .or_else(|| args.get("title").and_then(Value::as_str).map(|s| s.trim().to_string()))
+                    .or_else(|| arg_task_title(args))
                     .unwrap_or_default();
                 let target = target_owned.as_str();
                 let resolved_id = plan.resolve_task_id(target);
@@ -803,6 +811,8 @@ mod plan_tests {
             assert_eq!(listed["ok"], true);
             assert_eq!(listed["done"], 1);
             assert_eq!(listed["total"], 3);
+            let added_via_task = send(json!({"action": "add", "task": "4B: Inspeccionar PNGs"}));
+            assert_eq!(added_via_task["total"], 4);
         });
     }
 }

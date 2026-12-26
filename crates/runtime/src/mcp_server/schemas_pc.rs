@@ -109,6 +109,23 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
                     "required": ["target"]
                 }
             }),
+            json!({
+                "name": "pc_annotate",
+                "annotations": {"readOnlyHint": true},
+                "description": "Highlight a screen control (`#id`/label from pc_ui_tree) or rectangle with a glowing Guide Mode callout box and short caption WITHOUT clicking.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string", "description": "Optional '#id' or control name from pc_ui_tree." },
+                        "x": { "type": "integer" },
+                        "y": { "type": "integer" },
+                        "width": { "type": "integer" },
+                        "height": { "type": "integer" },
+                        "label": { "type": "string", "description": "Short 2-6 word guide caption." },
+                        "ttl_ms": { "type": "integer", "description": "Duration in ms (1000..15000, default 4500)." }
+                    }
+                }
+            }),
         ]);
     tools
 }

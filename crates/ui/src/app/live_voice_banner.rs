@@ -96,6 +96,8 @@ impl AgentCockpitApp {
         let ptt = self.live_voice.config.mode == LiveVoiceMode::PushToTalk;
         let mic_on = self.live_voice.mic_active;
         let speaker_muted = self.live_voice.speaker_muted;
+        let vision_on = self.live_voice.config.screen_vision_enabled;
+        let guide_on = self.live_voice.config.guide_only;
         let collapsed = self.live_voice.collapsed;
         let elapsed = self.live_voice.elapsed_label();
 
@@ -466,6 +468,57 @@ impl AgentCockpitApp {
                                                 .size(ui_px(14.))
                                                 .text_color(if speaker_muted { err_hsla } else { fg }),
                                         ),
+                                )
+                                .child(
+                                    Button::new("lv-hud-vision")
+                                        .xsmall()
+                                        .rounded_full()
+                                        .when(vision_on, |b| b.primary())
+                                        .when(!vision_on, |b| b.ghost())
+                                        .label(if vision_on {
+                                            crate::i18n::tr(lang, "Vision", "Visión")
+                                        } else {
+                                            crate::i18n::tr(lang, "Audio", "Audio")
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let next = !this.live_voice.config.screen_vision_enabled;
+                                            this.live_voice.config.screen_vision_enabled = next;
+                                            let _ = orchestrator_runtime::live_voice::save_config(
+                                                &this.live_voice.config,
+                                            );
+                                            if let Some(ref h) = this.live_voice.handle {
+                                                h.send(
+                                                    orchestrator_runtime::live_voice::LiveVoiceCommand::SetScreenVision(next),
+                                                );
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("lv-hud-guide")
+                                        .xsmall()
+                                        .rounded_full()
+                                        .when(guide_on, |b| b.primary())
+                                        .when(!guide_on, |b| b.ghost())
+                                        .label(if guide_on {
+                                            crate::i18n::tr(lang, "Guide", "Guía")
+                                        } else {
+                                            crate::i18n::tr(lang, "Act", "Actuar")
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let next = !this.live_voice.config.guide_only;
+                                            this.live_voice.config.guide_only = next;
+                                            let _ = orchestrator_runtime::live_voice::save_config(
+                                                &this.live_voice.config,
+                                            );
+                                            orchestrator_runtime::pc_overlay::set_guide_only(next);
+                                            if let Some(ref h) = this.live_voice.handle {
+                                                h.send(
+                                                    orchestrator_runtime::live_voice::LiveVoiceCommand::SetGuideOnly(next),
+                                                );
+                                            }
+                                            cx.notify();
+                                        })),
                                 )
                             })
                             .child(

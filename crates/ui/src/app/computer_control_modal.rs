@@ -175,8 +175,11 @@ impl AgentCockpitApp {
         let custom_cursor_on = ov.custom_cursor_enabled;
         let glow_on = ov.cursor_glow_enabled;
         let confirm_dest_on = ov.confirm_destructive;
+        let speed_preset = ov.speed_preset;
         let voice_pc_on = self.live_voice.config.voice_computer_control;
         let voice_reflex_on = self.live_voice.config.voice_fast_reflexes;
+        let vision_on = self.live_voice.config.screen_vision_enabled;
+        let guide_on = self.live_voice.config.guide_only || ov.guide_only;
         let live_voice_on = self.live_voice.is_active();
         let boxes_on = sec.show_bounding_boxes;
         let pause_auth_on = sec.pause_on_auth_or_payment;
@@ -442,6 +445,43 @@ impl AgentCockpitApp {
                                                 );
                                                 cx.notify();
                                             })),
+                                    )
+                                    .child(
+                                        Button::new("cc-speed-preset")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .outline()
+                                            .label(match speed_preset {
+                                                0 => crate::i18n::tr(lang, "Speed: Precise", "Velocidad: Precisa"),
+                                                2 => crate::i18n::tr(lang, "Speed: Fastest", "Velocidad: Máxima"),
+                                                _ => crate::i18n::tr(lang, "Speed: Default", "Velocidad: Normal"),
+                                            })
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                pc_overlay::set_speed_preset((speed_preset + 1) % 3);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cc-guide-mode")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(guide_on, |b| b.primary())
+                                            .when(!guide_on, |b| b.ghost())
+                                            .label(if guide_on {
+                                                crate::i18n::tr(lang, "Guide Only: ON", "Solo Guía: ON")
+                                            } else {
+                                                crate::i18n::tr(lang, "Autonomous", "Autónomo")
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let next = !guide_on;
+                                                this.live_voice.config.guide_only = next;
+                                                let _ = live_voice::save_config(&this.live_voice.config);
+                                                pc_overlay::set_guide_only(next);
+                                                if let Some(ref h) = this.live_voice.handle {
+                                                    h.send(LiveVoiceCommand::SetGuideOnly(next));
+                                                }
+                                                cx.notify();
+                                            })),
                                     ),
                             ),
                     )
@@ -582,6 +622,35 @@ impl AgentCockpitApp {
                                                 this.live_voice.config.voice_fast_reflexes =
                                                     !this.live_voice.config.voice_fast_reflexes;
                                                 let _ = live_voice::save_config(&this.live_voice.config);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cc-voice-vision-toggle")
+                                            .xsmall()
+                                            .rounded_full()
+                                            .when(vision_on, |b| b.primary())
+                                            .when(!vision_on, |b| b.ghost())
+                                            .label(if vision_on {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Adaptive Screen Vision: ON",
+                                                    "Visión adaptativa: ON",
+                                                )
+                                            } else {
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Adaptive Screen Vision: OFF",
+                                                    "Visión adaptativa: OFF",
+                                                )
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let next = !this.live_voice.config.screen_vision_enabled;
+                                                this.live_voice.config.screen_vision_enabled = next;
+                                                let _ = live_voice::save_config(&this.live_voice.config);
+                                                if let Some(ref h) = this.live_voice.handle {
+                                                    h.send(LiveVoiceCommand::SetScreenVision(next));
+                                                }
                                                 cx.notify();
                                             })),
                                     ),

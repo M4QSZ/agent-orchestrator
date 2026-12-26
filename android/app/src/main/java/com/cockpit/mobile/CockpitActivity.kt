@@ -93,6 +93,7 @@ class CockpitActivity : Activity() {
     // Fondo de pantalla (wallpaper) + capa de tinte Liquid Glass
     internal var wallpaperBgView: ImageView? = null
     internal var wallpaperScrimView: View? = null
+    internal var assistantAuraView: AssistantAuraView? = null
     internal var activeSpaceKey: String = "chat"
     internal var activeSpaceId: Long? = null
 
@@ -473,6 +474,7 @@ class CockpitActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             candidates.add(
                 Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     type = "image/*"
                 },
             )
@@ -487,6 +489,7 @@ class CockpitActivity : Activity() {
         candidates.add(
             Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 type = "image/*"
             },
         )
@@ -891,10 +894,13 @@ class CockpitActivity : Activity() {
             visibility = View.GONE
         }
         val wpScrim = View(this).apply { visibility = View.GONE }
+        val auraView = AssistantAuraView(this)
         wallpaperBgView = wpImg
         wallpaperScrimView = wpScrim
+        assistantAuraView = auraView
         backdropHost.addView(wpImg, android.widget.FrameLayout.LayoutParams(-1, -1))
         backdropHost.addView(wpScrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        backdropHost.addView(auraView, android.widget.FrameLayout.LayoutParams(-1, -1))
         applyWallpaperToRoot()
 
         backdropHost.addView(buildPairingView(), android.widget.FrameLayout.LayoutParams(-1, -1))

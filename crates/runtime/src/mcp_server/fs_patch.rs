@@ -212,6 +212,22 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
     let verify_inline = args.get("verify").and_then(|v| v.as_bool()).unwrap_or(false);
 
     const EDITS_SHAPE_HINT: &str = "Required shape: {\"edits\":[{\"target\":\"exact old text\",\"replacement\":\"new text\"}]} (or pass top-level `target` and `replacement` for a single edit).";
+    fn extract_target(obj: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+        for key in ["target", "old_text", "old_string", "old", "find", "search", "before"] {
+            if let Some(s) = obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return Some(s);
+            }
+        }
+        None
+    }
+    fn extract_replacement(obj: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+        for key in ["replacement", "new_text", "new_string", "new", "replace", "after"] {
+            if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
+                return Some(s);
+            }
+        }
+        None
+    }
 
     if let Some(edits_val) = args.get("edits")
         && !edits_val.is_null()
@@ -255,12 +271,12 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
                     "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): expected JSON object with string `target` and `replacement`, got `{got}`. {EDITS_SHAPE_HINT}"
                 ));
             };
-            let Some(t) = obj.get("target").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            let Some(t) = extract_target(obj) else {
                 return err_text(format!(
                     "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing non-empty string `target`. {EDITS_SHAPE_HINT}"
                 ));
             };
-            let Some(r) = obj.get("replacement").and_then(|v| v.as_str()) else {
+            let Some(r) = extract_replacement(obj) else {
                 return err_text(format!(
                     "Atomic multi-edit aborted at hunk #{hunk_no}/{total_hunks} (file unchanged): missing string `replacement`. {EDITS_SHAPE_HINT}"
                 ));
@@ -340,8 +356,14 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         };
     }
 
-    let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
-    let replacement = args.get("replacement").and_then(|v| v.as_str()).unwrap_or("");
+    let target = args
+        .as_object()
+        .and_then(|obj| extract_target(obj))
+        .unwrap_or("");
+    let replacement = args
+        .as_object()
+        .and_then(|obj| extract_replacement(obj))
+        .unwrap_or("");
     let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
 
     if let Some(sym) = args
@@ -479,6 +501,44 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             }
         }
         Err(e) => err_text(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn fs_patch_accepts_old_new_and_old_text_new_text_aliases() {
+        let dir = std::env::temp_dir().join(format!(
+            "cockpit_fs_patch_aliases_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("sample.rs");
+        std::fs::write(&file, "let a = 1;\nlet b = 2;\nlet c = 3;\n").unwrap();
+        let path_str = file.to_string_lossy().to_string();
+
+        let r1 = handle_fs_patch(&json!({
+            "path": path_str,
+            "edits": [
+                {"old_text": "let a = 1;", "new_text": "let a = 10;"},
+                {"old": "let b = 2;", "new": "let b = 20;"}
+            ]
+        }));
+        assert_ne!(r1.get("isError").and_then(|v| v.as_bool()), Some(true), "unexpected error: {r1}");
+
+        let r2 = handle_fs_patch(&json!({
+            "path": path_str,
+            "old_string": "let c = 3;",
+            "new_string": "let c = 30;"
+        }));
+        assert_ne!(r2.get("isError").and_then(|v| v.as_bool()), Some(true), "unexpected error: {r2}");
+
+        let updated = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(updated, "let a = 10;\nlet b = 20;\nlet c = 30;\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

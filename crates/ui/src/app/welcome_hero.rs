@@ -411,11 +411,13 @@ impl AgentCockpitApp {
         (primary, secondary, tertiary)
     }
 
-    /// Dynamic per-pet radial/linear aura & mesh-style glow backdrop behind the Assistant Chat.
-    /// Adapts smoothly between Light & Dark mode and softens once a conversation is open.
+    /// Full-window per-pet ambient aura & mesh glow painted behind the entire Cockpit workspace
+    /// (sidebar, header, chat, and right panel) so it never clips as a center-column block.
+    /// Uses soft multi-band radial falloff + full-bleed linear washes with zero hard edges.
     pub(in crate::app) fn render_assistant_aura_backdrop(
         &self,
         is_empty: bool,
+        outer_r: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let bot = self.active_bot();
@@ -435,76 +437,110 @@ impl AgentCockpitApp {
         } else {
             0.09
         };
-        let orb_scale = if is_empty { 1.0 } else { 0.55 };
-        let orb_outer = (if is_dark { 0.11 } else { 0.12 }) * orb_scale;
-        let orb_mid = (if is_dark { 0.09 } else { 0.10 }) * orb_scale;
-        let orb_core = (if is_dark { 0.07 } else { 0.08 }) * orb_scale;
+        let glow_strength = if is_empty {
+            if is_dark { 0.18 } else { 0.17 }
+        } else if is_dark {
+            0.10
+        } else {
+            0.09
+        };
 
         let vertical_wash = gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(primary.opacity(wash_top), 0.0),
-            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.72 } else { 0.42 }),
+            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.78 } else { 0.48 }),
         );
         let diagonal_mesh = gpui::linear_gradient(
             135.,
             gpui::linear_color_stop(tertiary.opacity(wash_top * 0.65), 0.0),
-            gpui::linear_color_stop(primary.opacity(0.0), 0.58),
+            gpui::linear_color_stop(primary.opacity(0.0), 0.64),
+        );
+        let counter_mesh = gpui::linear_gradient(
+            225.,
+            gpui::linear_color_stop(secondary.opacity(wash_top * 0.48), 0.0),
+            gpui::linear_color_stop(tertiary.opacity(0.0), 0.56),
         );
 
         div()
             .absolute()
             .inset_0()
             .overflow_hidden()
+            .when(outer_r > 0.0, |d| d.rounded(ui_px(outer_r)))
             .child(div().absolute().inset_0().bg(vertical_wash))
             .child(div().absolute().inset_0().bg(diagonal_mesh))
-            // Soft layered ambient aura orbs (mesh-style translucent glow).
+            .child(div().absolute().inset_0().bg(counter_mesh))
             .child(
-                div()
-                    .absolute()
-                    .top(ui_px(if is_empty { 40. } else { -80. }))
-                    .left_1_2()
-                    .ml(ui_px(-260.))
-                    .w(ui_px(520.))
-                    .h(ui_px(if is_empty { 360. } else { 220. }))
-                    .rounded_full()
-                    .bg(primary.opacity(orb_outer)),
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let w = f32::from(bounds.size.width);
+                        let h = f32::from(bounds.size.height);
+                        if w <= 1.0 || h <= 1.0 {
+                            return;
+                        }
+                        // Paint smooth concentric radial bands so the glow feathers seamlessly
+                        // across the entire window without any hard ellipse outlines.
+                        let paint_soft_glow = |window: &mut Window,
+                                               cx_frac: f32,
+                                               cy_frac: f32,
+                                               rx: f32,
+                                               ry: f32,
+                                               color: gpui::Hsla,
+                                               total_alpha: f32| {
+                            const STEPS: usize = 12;
+                            let step_alpha = total_alpha / STEPS as f32;
+                            let center_x = f32::from(bounds.origin.x) + w * cx_frac;
+                            let center_y = f32::from(bounds.origin.y) + h * cy_frac;
+                            for i in 0..STEPS {
+                                // Largest outer ring first, stepping smoothly inward.
+                                let frac = 1.0 - (i as f32 / STEPS as f32);
+                                let cur_rx = rx * frac;
+                                let cur_ry = ry * frac;
+                                let rect = gpui::Bounds::new(
+                                    gpui::point(px(center_x - cur_rx), px(center_y - cur_ry)),
+                                    gpui::size(px(cur_rx * 2.0), px(cur_ry * 2.0)),
+                                );
+                                // Smoothstep weighting keeps outer edge nearly imperceptible.
+                                let weight = 0.45 + 0.55 * (1.0 - frac);
+                                window.paint_quad(
+                                    gpui::PaintQuad::new(rect)
+                                        .background(color.opacity((step_alpha * weight).min(0.08)))
+                                        .corner_radii(px(cur_rx.max(cur_ry))),
+                                );
+                            }
+                        };
+
+                        let base_rx = (w * 0.46).max(320.0);
+                        let base_ry = if is_empty {
+                            (h * 0.42).max(240.0)
+                        } else {
+                            (h * 0.28).max(170.0)
+                        };
+                        let main_cy = if is_empty { 0.34 } else { 0.08 };
+                        paint_soft_glow(window, 0.50, main_cy, base_rx, base_ry, primary, glow_strength);
+                        paint_soft_glow(
+                            window,
+                            0.28,
+                            if is_empty { 0.26 } else { 0.04 },
+                            base_rx * 0.72,
+                            base_ry * 0.78,
+                            tertiary,
+                            glow_strength * 0.55,
+                        );
+                        paint_soft_glow(
+                            window,
+                            0.74,
+                            if is_empty { 0.30 } else { 0.06 },
+                            base_rx * 0.68,
+                            base_ry * 0.74,
+                            secondary,
+                            glow_strength * 0.55,
+                        );
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top(ui_px(if is_empty { 90. } else { -60. }))
-                    .left_1_2()
-                    .ml(ui_px(-180.))
-                    .w(ui_px(360.))
-                    .h(ui_px(if is_empty { 240. } else { 150. }))
-                    .rounded_full()
-                    .bg(secondary.opacity(orb_mid)),
-            )
-            .when(is_empty, |layer| {
-                layer
-                    .child(
-                        div()
-                            .absolute()
-                            .top(ui_px(120.))
-                            .left_1_2()
-                            .ml(ui_px(-310.))
-                            .w(ui_px(260.))
-                            .h(ui_px(220.))
-                            .rounded_full()
-                            .bg(tertiary.opacity(orb_core)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(ui_px(140.))
-                            .left_1_2()
-                            .ml(ui_px(70.))
-                            .w(ui_px(250.))
-                            .h(ui_px(210.))
-                            .rounded_full()
-                            .bg(secondary.opacity(orb_core)),
-                    )
-            })
     }
 
     /// Differentiated Assistant Chat centered empty-state hero:

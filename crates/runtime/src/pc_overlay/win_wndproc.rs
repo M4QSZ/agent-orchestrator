@@ -6,16 +6,16 @@ use std::sync::Mutex;
 
 use super::state::{
     abort_pc_control, load_state, now_ms, CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS, IDLE_TIMEOUT_MS,
-    PILL_WINDOW_CLASS,
+    PILL_WINDOW_CLASS, TARGET_WINDOW_CLASS,
 };
 use super::win_cursor::CursorSurface;
 use super::win_ffi::{
-    set_capture_exclusion, utf16_z, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    GetModuleHandleW, GetSystemMetrics, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW,
-    SetCursor, SetTimer, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TrackMouseEvent,
-    TranslateMessage, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG, POINT, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TIMER_ANIM_ID, TME_LEAVE,
-    TRACKMOUSEEVENT, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP,
+    set_capture_exclusion, utf16_z, virtual_screen_bounds, CreateWindowExW, DefWindowProcW,
+    DispatchMessageW, GetMessageW, GetModuleHandleW, GetSystemMetrics, KillTimer, LoadCursorW,
+    PostMessageW, RegisterClassExW, SetCursor, SetTimer, SetWindowDisplayAffinity, SetWindowPos,
+    ShowWindow, TrackMouseEvent, TranslateMessage, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG,
+    POINT, SM_CXSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TIMER_ANIM_ID,
+    TME_LEAVE, TRACKMOUSEEVENT, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_OVERLAY_ACTIVATE, WM_OVERLAY_DEACTIVATE,
     WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
@@ -24,14 +24,51 @@ use super::win_glow::GlowSurface;
 use super::win_hook::{
     current_action_label, install_esc_hook, uninstall_esc_hook, ACTION_LABEL, CURSOR_HWND,
     GLOW_HWND, LAST_PULSE_MS, OVERLAY_ACTIVE, OVERLAY_THREAD_READY, PILL_HOVERED, PILL_HWND,
-    TRACKED_MAIN_HWND,
+    TARGET_HWND, TRACKED_MAIN_HWND,
 };
 use super::win_pill::PillSurface;
+use super::win_target::TargetSurface;
 
 thread_local! {
     static SURFACE: std::cell::RefCell<Option<GlowSurface>> = const { std::cell::RefCell::new(None) };
     static PILL_SURFACE: std::cell::RefCell<Option<PillSurface>> = const { std::cell::RefCell::new(None) };
     static CURSOR_SURFACE: std::cell::RefCell<Option<CursorSurface>> = const { std::cell::RefCell::new(None) };
+    static TARGET_SURFACE: std::cell::RefCell<Option<TargetSurface>> = const { std::cell::RefCell::new(None) };
+}
+
+unsafe fn update_and_show_target(phase: f32) {
+    let target_hwnd = TARGET_HWND.load(Ordering::Acquire);
+    if target_hwnd == 0 {
+        return;
+    }
+    let st = load_state();
+    let now = now_ms();
+    unsafe {
+        if st.active
+            && !st.aborted
+            && let Some([rx, ry, rw, rh]) = st.active_highlight_rect(now)
+            && rw >= 8
+            && rh >= 8
+            && rw <= 2400
+            && rh <= 1600
+        {
+            let pad = 8i32;
+            let tw = (rw + pad * 2).clamp(16, 2048);
+            let th = (rh + pad * 2).clamp(16, 1440);
+            TARGET_SURFACE.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                let recreate = slot.as_ref().is_none_or(|t| t.width != tw || t.height != th);
+                if recreate {
+                    *slot = TargetSurface::create(tw, th);
+                }
+                if let Some(ts) = slot.as_mut() {
+                    ts.paint_frame(target_hwnd, rx - pad, ry - pad, &st, phase);
+                }
+            });
+        } else {
+            ShowWindow(target_hwnd, SW_HIDE);
+        }
+    }
 }
 
 unsafe fn update_and_show_cursor(phase: f32) {
@@ -91,16 +128,16 @@ unsafe extern "system" fn glow_wnd_proc(
                 let was_active = OVERLAY_ACTIVE.swap(true, Ordering::AcqRel);
                 let main_hwnd = TRACKED_MAIN_HWND.load(Ordering::Acquire);
                 set_capture_exclusion(main_hwnd, true);
-                let sw = GetSystemMetrics(SM_CXSCREEN).max(640);
-                let sh = GetSystemMetrics(SM_CYSCREEN).max(480);
+                let (vx, vy, vw, vh) = virtual_screen_bounds();
+                let primary_w = GetSystemMetrics(SM_CXSCREEN).max(640);
 
                 let mut phase = 0.0f32;
                 let mut resized = false;
                 SURFACE.with(|cell| {
                     let mut slot = cell.borrow_mut();
-                    let recreate = slot.as_ref().is_none_or(|s| s.width != sw || s.height != sh);
+                    let recreate = slot.as_ref().is_none_or(|s| s.width != vw || s.height != vh);
                     if recreate {
-                        *slot = GlowSurface::create(sw, sh);
+                        *slot = GlowSurface::create(vw, vh);
                         resized = true;
                     }
                     if let Some(surf) = slot.as_mut() {
@@ -113,7 +150,7 @@ unsafe extern "system" fn glow_wnd_proc(
 
                 if !was_active || resized {
                     let _ = SetWindowPos(
-                        hwnd, HWND_TOPMOST, 0, 0, sw, sh, SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                     let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -121,8 +158,9 @@ unsafe extern "system" fn glow_wnd_proc(
 
                 let pill = PILL_HWND.load(Ordering::Acquire);
                 if pill != 0 {
-                    update_and_show_pill(pill, sw, phase, !was_active || resized);
+                    update_and_show_pill(pill, primary_w, phase, !was_active || resized);
                 }
+                update_and_show_target(phase);
                 update_and_show_cursor(phase);
                 if !was_active {
                     install_esc_hook();
@@ -144,9 +182,14 @@ unsafe extern "system" fn glow_wnd_proc(
                 if cursor != 0 {
                     ShowWindow(cursor, SW_HIDE);
                 }
+                let target = TARGET_HWND.load(Ordering::Acquire);
+                if target != 0 {
+                    ShowWindow(target, SW_HIDE);
+                }
                 SURFACE.with(|cell| *cell.borrow_mut() = None);
                 PILL_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 CURSOR_SURFACE.with(|cell| *cell.borrow_mut() = None);
+                TARGET_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 let main_hwnd = TRACKED_MAIN_HWND.load(Ordering::Acquire);
                 set_capture_exclusion(main_hwnd, false);
                 0
@@ -177,6 +220,7 @@ unsafe extern "system" fn glow_wnd_proc(
                             }
                         });
                     }
+                    update_and_show_target(phase);
                     update_and_show_cursor(phase);
                 }
                 0
@@ -188,6 +232,7 @@ unsafe extern "system" fn glow_wnd_proc(
                 SURFACE.with(|cell| *cell.borrow_mut() = None);
                 PILL_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 CURSOR_SURFACE.with(|cell| *cell.borrow_mut() = None);
+                TARGET_SURFACE.with(|cell| *cell.borrow_mut() = None);
                 0
             }
             _ => DefWindowProcW(hwnd, msg, w_param, l_param),
@@ -260,6 +305,7 @@ fn ensure_overlay_thread() {
                 let glow_cls = utf16_z(GLOW_WINDOW_CLASS);
                 let pill_cls = utf16_z(PILL_WINDOW_CLASS);
                 let cursor_cls = utf16_z(CURSOR_WINDOW_CLASS);
+                let target_cls = utf16_z(TARGET_WINDOW_CLASS);
 
                 let wc_glow = WNDCLASSEXW {
                     cb_size: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -285,6 +331,14 @@ fn ensure_overlay_thread() {
                 };
                 RegisterClassExW(&wc_cursor);
 
+                let wc_target = WNDCLASSEXW {
+                    cb_size: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    style: 0, lpfn_wnd_proc: DefWindowProcW, cb_cls_extra: 0, cb_wnd_extra: 0,
+                    h_instance: hinst, h_icon: 0, h_cursor: 0, hbr_background: 0,
+                    lpsz_menu_name: null(), lpsz_class_name: target_cls.as_ptr(), h_icon_sm: 0,
+                };
+                RegisterClassExW(&wc_target);
+
                 let glow_hwnd = CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     glow_cls.as_ptr(), glow_cls.as_ptr(), WS_POPUP, 0, 0, 100, 100, 0, 0, hinst, null_mut(),
@@ -298,6 +352,10 @@ fn ensure_overlay_thread() {
                     WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     cursor_cls.as_ptr(), cursor_cls.as_ptr(), WS_POPUP, 0, 0, cursor_dim, cursor_dim, 0, 0, hinst, null_mut(),
                 );
+                let target_hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    target_cls.as_ptr(), target_cls.as_ptr(), WS_POPUP, 0, 0, 120, 48, 0, 0, hinst, null_mut(),
+                );
                 if glow_hwnd != 0 {
                     let _ = SetWindowDisplayAffinity(glow_hwnd, WDA_EXCLUDEFROMCAPTURE);
                     GLOW_HWND.store(glow_hwnd, Ordering::Release);
@@ -309,6 +367,10 @@ fn ensure_overlay_thread() {
                 if cursor_hwnd != 0 {
                     let _ = SetWindowDisplayAffinity(cursor_hwnd, WDA_EXCLUDEFROMCAPTURE);
                     CURSOR_HWND.store(cursor_hwnd, Ordering::Release);
+                }
+                if target_hwnd != 0 {
+                    let _ = SetWindowDisplayAffinity(target_hwnd, WDA_EXCLUDEFROMCAPTURE);
+                    TARGET_HWND.store(target_hwnd, Ordering::Release);
                 }
                 let _ = tx.send(());
 

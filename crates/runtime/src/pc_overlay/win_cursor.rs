@@ -84,8 +84,13 @@ impl CursorSurface {
         }
         let dt = self.last_tick.elapsed().as_secs_f32().clamp(0.004, 0.1);
         self.last_tick = Instant::now();
-        self.flight
-            .set_target(st.cursor_x as f32, st.cursor_y as f32, st.click_seq, self.flight_init);
+        self.flight.set_target_with_speed(
+            st.cursor_x as f32,
+            st.cursor_y as f32,
+            st.click_seq,
+            self.flight_init,
+            st.speed_preset,
+        );
         self.flight_init = true;
         self.flight.step(dt);
 

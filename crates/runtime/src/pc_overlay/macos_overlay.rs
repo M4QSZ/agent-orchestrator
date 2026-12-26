@@ -529,7 +529,8 @@ pub fn sync_macos_overlay_on_main_thread() -> bool {
             let tx = st.cursor_x as f32;
             let ty = st.cursor_y as f32;
             let was_init = ov.flight_init;
-            ov.flight.set_target(tx, ty, st.click_seq, was_init);
+            ov.flight
+                .set_target_with_speed(tx, ty, st.click_seq, was_init, st.speed_preset);
             ov.flight_init = true;
             ov.flight.step(dt);
 
@@ -588,8 +589,8 @@ pub fn sync_macos_overlay_on_main_thread() -> bool {
             unsafe { msg1_id(panel, c"orderOut:", null_mut()) };
         }
 
-        // 2. Update target element bounding-box highlight when an AX control is targeted.
-        if let Some(rect @ [rx, ry, rw, rh]) = st.target_rect {
+        // 2. Update target element bounding-box highlight or `pc_annotate` callout box.
+        if let Some(rect @ [rx, ry, rw, rh]) = st.active_highlight_rect(now) {
             if rw >= 8 && rh >= 8 && rw <= 2400 && rh <= 1600 {
                 let pad = 8.0f64;
                 let logical_w = (rw as f64) + pad * 2.0;

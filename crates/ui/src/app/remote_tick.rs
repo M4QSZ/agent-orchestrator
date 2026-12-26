@@ -1257,6 +1257,7 @@ impl AgentCockpitApp {
                                         "title": thread.title,
                                         "assistant": assistant.as_ref().map(|b| b.display_name.as_str()),
                                         "assistant_order": assistant.as_ref().and_then(|b| b.order),
+                                        "assistant_accent": assistant.as_ref().map(|b| format!("#{:06x}", b.accent_rgb)),
                                         "assistant_stride": assistant.as_ref().and_then(|b| b.pet_id.as_deref())
                                             .and_then(|id| desktop_pet::mobile_icon(id, "stride", 0)),
                                         "assistant_head": assistant.as_ref().and_then(|b| desktop_pet::mobile_icon(
