@@ -646,6 +646,7 @@ pub fn mini_ring(remaining_pct: Option<f32>, size: f32) -> gpui::Div {
 
 /// Indicador concéntrico de cuota (anillo exterior = ventana diaria / 5h, anillo interior = semanal 7d).
 /// Si no existe ventana diaria/5h, renderiza únicamente el anillo semanal en el radio exterior.
+#[allow(dead_code)]
 pub fn quota_rings(
     daily_5h_remaining: Option<f32>,
     weekly_remaining: Option<f32>,

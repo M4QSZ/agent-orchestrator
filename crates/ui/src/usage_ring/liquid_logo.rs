@@ -1,0 +1,455 @@
+//! Indicador de cuota en vivo con relleno líquido animado dentro del isotipo de Cockpit.
+//!
+//! Usa una micro-vista GPUI aislada (`LiquidLogoView`) suscrita al ticker compartido de 125 ms
+//! (8 FPS) con caché acotada de 16 frames por nivel cuantizado, de modo que:
+//! - Nunca dispara re-renders en `AgentCockpitApp`.
+//! - Se pausa automáticamente cuando la ventana está inactiva, oculta en bandeja,
+//!   con `reduce_motion()` activo, o en 0% / 100% / sin datos.
+//! - Al pasar el cursor encima, aumenta suavemente la amplitud y el vaivén del líquido.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    ParentElement, Pixels, Render, RenderImage, StatefulInteractiveElement as _, Styled, Window,
+    div,
+};
+
+use crate::readability::ui_px;
+
+use super::animations::{
+    next_shared_anim_id, shared_anim_elapsed_secs, subscribe_shared_anim_entity,
+    unsubscribe_shared_anim,
+};
+
+const WAVE_LOOP_FRAMES: u8 = 16;
+const WAVE_PERIOD_SECS: f64 = 2.0;
+const HOVER_PERIOD_SECS: f64 = 1.4;
+
+#[derive(Clone, Copy, PartialEq)]
+struct LiquidSpec {
+    daily_5h: Option<f32>,
+    weekly: Option<f32>,
+    size: f32,
+}
+
+impl LiquidSpec {
+    fn effective_pct(self) -> Option<f32> {
+        match (self.daily_5h, self.weekly) {
+            (Some(d), Some(w)) => Some(d.min(w).clamp(0.0, 100.0)),
+            (Some(d), None) => Some(d.clamp(0.0, 100.0)),
+            (None, Some(w)) => Some(w.clamp(0.0, 100.0)),
+            (None, None) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LiquidCacheKey {
+    pixels: u32,
+    pct_q: Option<u16>,
+    phase_step: u8,
+    hovered: bool,
+    fg: u32,
+    warn: u32,
+    err: u32,
+}
+
+fn rgba_to_u32(c: gpui::Rgba) -> u32 {
+    let r = (c.red.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (c.green.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (c.blue.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let a = (c.alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (r << 24) | (g << 16) | (b << 8) | a
+}
+
+fn ts_color(c: gpui::Rgba) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba(
+        c.red.clamp(0.0, 1.0),
+        c.green.clamp(0.0, 1.0),
+        c.blue.clamp(0.0, 1.0),
+        c.alpha.clamp(0.0, 1.0),
+    )
+    .unwrap_or(tiny_skia::Color::TRANSPARENT)
+}
+
+fn build_cockpit_mark_path() -> tiny_skia::Path {
+    let mut pb = tiny_skia::PathBuilder::new();
+    // Trazo superior: M8 8 H44 L56 20 H20 V36 L8 24 Z
+    pb.move_to(8.0, 8.0);
+    pb.line_to(44.0, 8.0);
+    pb.line_to(56.0, 20.0);
+    pb.line_to(20.0, 20.0);
+    pb.line_to(20.0, 36.0);
+    pb.line_to(8.0, 24.0);
+    pb.close();
+
+    // Trazo inferior: M56 56 H20 L8 44 H44 V28 L56 40 Z
+    pb.move_to(56.0, 56.0);
+    pb.line_to(20.0, 56.0);
+    pb.line_to(8.0, 44.0);
+    pb.line_to(44.0, 44.0);
+    pb.line_to(44.0, 28.0);
+    pb.line_to(56.0, 40.0);
+    pb.close();
+
+    pb.finish().expect("valid cockpit mark path")
+}
+
+fn build_wave_path(level_y: f32, amplitude: f32, phase_rad: f32, tilt: f32) -> tiny_skia::Path {
+    let mut pb = tiny_skia::PathBuilder::new();
+    let samples = 24usize;
+    let x_start = 4.0_f32;
+    let x_end = 60.0_f32;
+    for i in 0..=samples {
+        let t = i as f32 / samples as f32;
+        let x = x_start + (x_end - x_start) * t;
+        let slope = (t - 0.5) * tilt;
+        let y = level_y + slope + amplitude * (t * std::f32::consts::TAU + phase_rad).sin();
+        if i == 0 {
+            pb.move_to(x, y);
+        } else {
+            pb.line_to(x, y);
+        }
+    }
+    pb.line_to(x_end, 64.0);
+    pb.line_to(x_start, 64.0);
+    pb.close();
+    pb.finish().expect("valid liquid wave path")
+}
+
+/// Rasteriza el isotipo de Cockpit con relleno líquido animado (2 capas de ola) dentro de su silueta.
+pub(super) fn rasterize_liquid_logo_image(
+    pct: Option<f32>,
+    phase_norm: f32,
+    slosh: f32,
+    pixels: u32,
+    fg: gpui::Rgba,
+    warn: gpui::Rgba,
+    err: gpui::Rgba,
+) -> Arc<RenderImage> {
+    let pixels = pixels.clamp(12, 128);
+    let scale = pixels as f32 / 64.0;
+    let transform = tiny_skia::Transform::from_scale(scale, scale);
+    let mark_path = build_cockpit_mark_path();
+
+    let mut pixmap = tiny_skia::Pixmap::new(pixels, pixels).expect("valid liquid logo pixmap");
+
+    // 1. Silueta base (track translúcido para que el logo siempre se distinga entero).
+    let mut track_paint = tiny_skia::Paint::default();
+    track_paint.anti_alias = true;
+    let track_alpha = if pct.is_some() { 0.20 } else { 0.28 };
+    track_paint.set_color(ts_color(gpui::Rgba {
+        alpha: track_alpha,
+        ..fg
+    }));
+    pixmap.fill_path(
+        &mark_path,
+        &track_paint,
+        tiny_skia::FillRule::Winding,
+        transform,
+        None,
+    );
+
+    // 2. Relleno líquido recortado con máscara antialias de la propia silueta.
+    if let Some(raw_pct) = pct {
+        let clamped = raw_pct.clamp(0.0, 100.0);
+        if clamped > 0.0 {
+            let mut mask = tiny_skia::Mask::new(pixels, pixels).expect("valid liquid logo mask");
+            mask.fill_path(&mark_path, tiny_skia::FillRule::Winding, true, transform);
+
+            let base_ink = if clamped < 15.0 {
+                err
+            } else if clamped < 30.0 {
+                warn
+            } else {
+                fg
+            };
+
+            // Rango vertical del logo: y ∈ [8.0 (100%), 56.0 (0%)].
+            let frac = clamped / 100.0;
+            let level_y = 56.0 - frac * 48.0;
+            // Atenuamos la amplitud en los extremos (0% y 100%) para que vacío/lleno sean limpios.
+            let edge_damp = (frac * 5.0).min(1.0) * ((1.0 - frac) * 5.0).min(1.0);
+            let amp_front = (2.4 + slosh * 1.8) * edge_damp;
+            let amp_back = (1.9 + slosh * 1.3) * edge_damp;
+            let phase_rad = phase_norm * std::f32::consts::TAU;
+            let tilt = slosh * 3.4 * edge_damp * phase_rad.sin();
+
+            if amp_back > 0.05 {
+                let back_wave = build_wave_path(
+                    level_y - 0.6 * edge_damp,
+                    amp_back,
+                    -phase_rad + 1.9,
+                    -tilt * 0.6,
+                );
+                let mut back_paint = tiny_skia::Paint::default();
+                back_paint.anti_alias = true;
+                back_paint.set_color(ts_color(gpui::Rgba {
+                    alpha: 0.42,
+                    ..base_ink
+                }));
+                pixmap.fill_path(
+                    &back_wave,
+                    &back_paint,
+                    tiny_skia::FillRule::Winding,
+                    transform,
+                    Some(&mask),
+                );
+            }
+
+            let front_wave = build_wave_path(level_y, amp_front, phase_rad, tilt);
+            let mut front_paint = tiny_skia::Paint::default();
+            front_paint.anti_alias = true;
+            front_paint.set_color(ts_color(gpui::Rgba {
+                alpha: 0.96,
+                ..base_ink
+            }));
+            pixmap.fill_path(
+                &front_wave,
+                &front_paint,
+                tiny_skia::FillRule::Winding,
+                transform,
+                Some(&mask),
+            );
+        }
+    }
+
+    let w = pixmap.width();
+    let h = pixmap.height();
+    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+        let p = pixmap.pixel(x, y).unwrap().demultiply();
+        image::Rgba([p.blue(), p.green(), p.red(), p.alpha()])
+    });
+    Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+}
+
+fn cached_liquid_image(
+    key: LiquidCacheKey,
+    build: impl FnOnce() -> Arc<RenderImage>,
+) -> Arc<RenderImage> {
+    static CACHE: LazyLock<Mutex<HashMap<LiquidCacheKey, Arc<RenderImage>>>> =
+        LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = cache.get(&key) {
+        return Arc::clone(hit);
+    }
+    if cache.len() >= 64 {
+        for (_, old) in cache.drain() {
+            crate::thumb_cache::queue_gpu_drop(old);
+        }
+    }
+    let img = build();
+    cache.insert(key, Arc::clone(&img));
+    img
+}
+
+struct LiquidLogoView {
+    id: u64,
+    spec: Rc<Cell<LiquidSpec>>,
+    hovered: bool,
+}
+
+impl Drop for LiquidLogoView {
+    fn drop(&mut self) {
+        unsubscribe_shared_anim(self.id);
+    }
+}
+
+impl Render for LiquidLogoView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spec = self.spec.get();
+        let pct = spec.effective_pct();
+        let has_fluid_surface = pct.is_some_and(|p| p > 0.5 && p < 99.5);
+        let paused = !has_fluid_surface
+            || !window.is_window_active()
+            || cx.reduce_motion()
+            || crate::tray::is_hidden_in_tray();
+        let hovered = self.hovered && !paused;
+
+        let phase_step = if paused {
+            unsubscribe_shared_anim(self.id);
+            0
+        } else {
+            subscribe_shared_anim_entity(self.id, cx);
+            let period = if hovered {
+                HOVER_PERIOD_SECS
+            } else {
+                WAVE_PERIOD_SECS
+            };
+            let phase = (shared_anim_elapsed_secs() / period).fract() as f32;
+            ((phase * WAVE_LOOP_FRAMES as f32).floor() as u8) % WAVE_LOOP_FRAMES
+        };
+        let phase_norm = phase_step as f32 / WAVE_LOOP_FRAMES as f32;
+        let slosh = if hovered { 1.0 } else { 0.0 };
+        let size = spec.size;
+
+        div()
+            .id(("cockpit-liquid-quota-inner", self.id as usize))
+            .flex_shrink_0()
+            .size(ui_px(size))
+            .on_hover(cx.listener(|this, &is_hovered, _, cx| {
+                if this.hovered != is_hovered {
+                    this.hovered = is_hovered;
+                    cx.notify();
+                }
+            }))
+            .child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        let pal = crate::theme::current_palette();
+                        let px_side = (f32::from(bounds.size.width)
+                            .max(f32::from(ui_px(size)))
+                            * window.scale_factor())
+                        .round()
+                        .clamp(12.0, 128.0) as u32;
+                        let pct_q = pct.map(|p| (p * 2.0).round() as u16);
+                        let key = LiquidCacheKey {
+                            pixels: px_side,
+                            pct_q,
+                            phase_step,
+                            hovered,
+                            fg: rgba_to_u32(pal.fg),
+                            warn: rgba_to_u32(pal.warn),
+                            err: rgba_to_u32(pal.err),
+                        };
+                        cached_liquid_image(key, || {
+                            rasterize_liquid_logo_image(
+                                pct,
+                                phase_norm,
+                                slosh,
+                                px_side,
+                                pal.fg,
+                                pal.warn,
+                                pal.err,
+                            )
+                        })
+                    },
+                    |bounds, img, window, _| {
+                        let _ = window.paint_image(
+                            bounds,
+                            bounds,
+                            Default::default(),
+                            0.0,
+                            img,
+                            0,
+                            false,
+                        );
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+struct LiquidLogoSlot {
+    entity: Entity<LiquidLogoView>,
+    spec: Rc<Cell<LiquidSpec>>,
+}
+
+struct LiquidLogoElement {
+    id: ElementId,
+    spec: LiquidSpec,
+}
+
+impl IntoElement for LiquidLogoElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for LiquidLogoElement {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let spec = self.spec;
+        window.with_element_state::<LiquidLogoSlot, _>(global_id.unwrap(), |existing, window| {
+            let slot = match existing {
+                Some(slot) => {
+                    slot.spec.set(spec);
+                    slot
+                }
+                None => {
+                    let shared = Rc::new(Cell::new(spec));
+                    let shared_view = Rc::clone(&shared);
+                    let id = next_shared_anim_id();
+                    let entity = cx.new(|_| LiquidLogoView {
+                        id,
+                        spec: shared_view,
+                        hovered: false,
+                    });
+                    LiquidLogoSlot {
+                        entity,
+                        spec: shared,
+                    }
+                }
+            };
+            let mut el = slot.entity.clone().into_any_element();
+            let layout_id = el.request_layout(window, cx);
+            ((layout_id, el), slot)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        el: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        el.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        el: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        el.paint(window, cx);
+    }
+}
+
+/// Isotipo de Cockpit con nivel líquido animado según la cuota disponible (`min(5h, 7d)`).
+pub fn cockpit_liquid_quota(
+    id: impl Into<ElementId>,
+    daily_5h_remaining: Option<f32>,
+    weekly_remaining: Option<f32>,
+    size: f32,
+) -> impl IntoElement {
+    LiquidLogoElement {
+        id: id.into(),
+        spec: LiquidSpec {
+            daily_5h: daily_5h_remaining,
+            weekly: weekly_remaining,
+            size,
+        },
+    }
+}

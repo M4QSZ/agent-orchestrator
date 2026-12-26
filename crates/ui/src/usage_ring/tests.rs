@@ -190,3 +190,101 @@ fn quota_rings_rasterize_unclipped_symmetric_circles_at_1x_and_2x() {
         assert_eq!(alpha(mid, mid), 0, "center hole must stay transparent (size={pixels})");
     }
 }
+
+#[test]
+fn tooltip_orders_active_provider_and_model_windows_first() {
+    use super::tooltip::{ordered_provider_slots, ordered_windows_for_provider};
+    use orchestrator_core::AgentKind;
+    use orchestrator_runtime::accounts::PlanQuotaWindow;
+
+    assert_eq!(ordered_provider_slots(None), [0, 1, 2, 3]);
+    assert_eq!(ordered_provider_slots(Some(AgentKind::ClaudeCode)), [0, 1, 2, 3]);
+    assert_eq!(ordered_provider_slots(Some(AgentKind::CodexCli)), [1, 0, 2, 3]);
+    assert_eq!(ordered_provider_slots(Some(AgentKind::Antigravity)), [2, 0, 1, 3]);
+    assert_eq!(ordered_provider_slots(Some(AgentKind::OpenCode)), [3, 0, 1, 2]);
+
+    let windows = vec![
+        PlanQuotaWindow {
+            label: "Claude and GPT models · Five Hour Limit".into(),
+            used_percent: 40.0,
+            reset_label: None,
+            reset_at_epoch: None,
+            window_minutes: Some(300),
+        },
+        PlanQuotaWindow {
+            label: "Gemini Models · Five Hour Limit".into(),
+            used_percent: 20.0,
+            reset_label: None,
+            reset_at_epoch: None,
+            window_minutes: Some(300),
+        },
+    ];
+    let ordered = ordered_windows_for_provider(
+        AgentKind::Antigravity,
+        &windows,
+        Some("gemini-4-neon"),
+    );
+    let labels: Vec<&str> = ordered.iter().map(|w| w.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        vec![
+            "Gemini Models · Five Hour Limit",
+            "Claude and GPT models · Five Hour Limit",
+        ]
+    );
+}
+
+#[test]
+fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
+    let fg = gpui::Rgba::new(0.95, 0.95, 0.97, 1.0);
+    let warn = gpui::Rgba::new(0.96, 0.62, 0.04, 1.0);
+    let err = gpui::Rgba::new(0.94, 0.27, 0.27, 1.0);
+
+    for pixels in [20u32, 40u32] {
+        let img0 = super::liquid_logo::rasterize_liquid_logo_image(
+            Some(50.0),
+            0.0,
+            0.0,
+            pixels,
+            fg,
+            warn,
+            err,
+        );
+        let img1 = super::liquid_logo::rasterize_liquid_logo_image(
+            Some(50.0),
+            0.5,
+            1.0,
+            pixels,
+            fg,
+            warn,
+            err,
+        );
+        let b0 = img0.as_bytes(0).expect("frame 0 bytes");
+        let b1 = img1.as_bytes(0).expect("frame 1 bytes");
+        let side = pixels as usize;
+        assert_eq!(b0.len(), side * side * 4);
+        let alpha = |b: &[u8], x: usize, y: usize| -> u8 { b[(y * side + x) * 4 + 3] };
+
+        for i in 0..side {
+            assert_eq!(alpha(b0, i, 0), 0, "top clipped at x={i}");
+            assert_eq!(alpha(b0, i, side - 1), 0, "bottom clipped at x={i}");
+            assert_eq!(alpha(b0, 0, i), 0, "left clipped at y={i}");
+            assert_eq!(alpha(b0, side - 1, i), 0, "right clipped at y={i}");
+        }
+
+        // Bottom half must have strong opaque liquid pixels; top half stays subtle track.
+        let top_opaque = (0..side / 2)
+            .flat_map(|y| (0..side).map(move |x| alpha(b0, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        let bottom_opaque = (side / 2..side)
+            .flat_map(|y| (0..side).map(move |x| alpha(b0, x, y)))
+            .filter(|&a| a > 180)
+            .count();
+        assert!(
+            bottom_opaque > top_opaque * 2 && bottom_opaque >= 12,
+            "expected liquid concentrated in bottom half at 50% (top={top_opaque}, bottom={bottom_opaque}, size={pixels})"
+        );
+        assert_ne!(b0, b1, "wave phase + slosh should visibly animate frames");
+    }
+}
