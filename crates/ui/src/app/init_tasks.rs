@@ -509,11 +509,26 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             if changed {
                                 let active_tid_s = this.active_thread.map(|id| id.to_string());
                                 for session in &recent_delegated {
-                                    let was_known = this.subagent_cache.contains_key(&session.run_id);
+                                    let prev_status = this
+                                        .subagent_cache
+                                        .get(&session.run_id)
+                                        .map(|s| s.status.as_str());
+                                    let was_known = prev_status.is_some();
+                                    let was_active_sub = prev_status.is_some_and(|st| {
+                                        !matches!(st, "Listo" | "Interrumpido" | "Error")
+                                    });
                                     let is_active_sub = !matches!(
                                         session.status.as_str(),
                                         "Listo" | "Interrumpido" | "Error"
                                     );
+                                    if was_active_sub && session.status == "Listo" {
+                                        let focused_and_active =
+                                            this.window_active && !crate::tray::is_hidden_in_tray();
+                                        orchestrator_runtime::ui_sounds::play_for_event(
+                                            orchestrator_runtime::ui_sounds::SoundCue::SubagentDone,
+                                            focused_and_active,
+                                        );
+                                    }
                                     this.subagent_cache
                                         .insert(session.run_id.clone(), session.clone());
                                     if !was_known

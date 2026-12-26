@@ -62,34 +62,62 @@ pub fn set_attention_badge(_count: usize) {}
 /// Muestra una notificación nativa del sistema en macOS (`osascript`) y Linux (`notify-send`)
 /// en segundo plano sin bloquear el hilo de UI de GPUI.
 pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
+    send_desktop_notification_with_sound(title, body, is_error, true);
+}
+
+pub fn send_desktop_notification_with_sound(
+    title: &str,
+    body: &str,
+    is_error: bool,
+    play_native_sound: bool,
+) {
     let title: String = title.chars().take(80).collect();
     let body: String = body.chars().take(240).collect();
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]
         {
-            let sound = if is_error { "Basso" } else { "Glass" };
-            let _ = std::process::Command::new("osascript")
-                .args([
-                    "-e",
-                    "on run argv",
-                    "-e",
-                    "display notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)",
-                    "-e",
-                    "end run",
-                    "--",
-                    &title,
-                    &body,
-                    sound,
-                ])
-                .output();
+            if play_native_sound {
+                let sound = if is_error { "Basso" } else { "Glass" };
+                let _ = std::process::Command::new("osascript")
+                    .args([
+                        "-e",
+                        "on run argv",
+                        "-e",
+                        "display notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)",
+                        "-e",
+                        "end run",
+                        "--",
+                        &title,
+                        &body,
+                        sound,
+                    ])
+                    .output();
+            } else {
+                let _ = std::process::Command::new("osascript")
+                    .args([
+                        "-e",
+                        "on run argv",
+                        "-e",
+                        "display notification (item 2 of argv) with title (item 1 of argv)",
+                        "-e",
+                        "end run",
+                        "--",
+                        &title,
+                        &body,
+                    ])
+                    .output();
+            }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             let urgency = if is_error { "critical" } else { "normal" };
             let icon = if is_error { "dialog-error" } else { "dialog-information" };
-            let _ = std::process::Command::new("notify-send")
-                .args(["-a", "Cockpit", "-u", urgency, "-i", icon, "--", &title, &body])
-                .output();
+            let mut cmd = std::process::Command::new("notify-send");
+            cmd.args(["-a", "Cockpit", "-u", urgency, "-i", icon]);
+            if !play_native_sound {
+                cmd.args(["-h", "boolean:suppress-sound:true"]);
+            }
+            let _ = cmd.args(["--", &title, &body]).output();
         }
     });
 }

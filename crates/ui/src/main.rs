@@ -350,6 +350,7 @@ fn main() {
                         this.install_staged_update_on_exit();
                     });
                     orchestrator_runtime::system_audio::stop();
+                    orchestrator_runtime::ui_sounds::stop();
                     orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
                     async {}
                 })
@@ -369,6 +370,7 @@ fn main() {
                                 this.release_runtime_resources_on_exit();
                             });
                             orchestrator_runtime::system_audio::stop();
+                            orchestrator_runtime::ui_sounds::stop();
                             let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
                                 snap,
                                 std::time::Duration::from_millis(1500),
@@ -381,6 +383,7 @@ fn main() {
                             tray::init_tray(hwnd);
                             tray::hide_to_tray(hwnd);
                             orchestrator_runtime::system_audio::stop();
+                            orchestrator_runtime::ui_sounds::stop();
                             orchestrator_runtime::workspace_state::save_workspace_state_durable_async(
                                 snap,
                             );
@@ -395,6 +398,7 @@ fn main() {
                             this.release_runtime_resources_on_exit();
                         });
                         orchestrator_runtime::system_audio::stop();
+                        orchestrator_runtime::ui_sounds::stop();
                         let _ = orchestrator_runtime::workspace_state::flush_workspace_state_durable(
                             snap,
                             std::time::Duration::from_millis(1500),

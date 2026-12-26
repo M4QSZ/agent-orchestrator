@@ -17,7 +17,8 @@ mod win {
     static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
     static HIDDEN_IN_TRAY: AtomicBool = AtomicBool::new(false);
     static TRAY_INIT: std::sync::Once = std::sync::Once::new();
-    static PENDING_NOTIFICATION: OnceLock<Mutex<Option<(String, String, bool)>>> = OnceLock::new();
+    static PENDING_NOTIFICATION: OnceLock<Mutex<Option<(String, String, bool, bool)>>> =
+        OnceLock::new();
 
     const WM_DESTROY: u32 = 0x0002;
     const WM_CLOSE: u32 = 0x0010;
@@ -56,6 +57,7 @@ mod win {
     const NIF_INFO: u32 = 0x0000_0010;
     const NIIF_INFO: u32 = 0x0000_0001;
     const NIIF_ERROR: u32 = 0x0000_0003;
+    const NIIF_NOSOUND: u32 = 0x0000_0010;
 
     const SW_HIDE: i32 = 0;
     const SW_SHOW: i32 = 5;
@@ -351,10 +353,13 @@ mod win {
                     let payload = PENDING_NOTIFICATION
                         .get()
                         .and_then(|m| m.lock().ok().and_then(|mut g| g.take()));
-                    if let Some((title, body, is_error)) = payload {
+                    if let Some((title, body, is_error, play_native_sound)) = payload {
                         let mut nid = make_nid(hwnd, 0);
                         nid.u_flags = NIF_INFO;
                         nid.dw_info_flags = if is_error { NIIF_ERROR } else { NIIF_INFO };
+                        if !play_native_sound {
+                            nid.dw_info_flags |= NIIF_NOSOUND;
+                        }
                         let t16: Vec<u16> = title.encode_utf16().collect();
                         let tlen = t16.len().min(nid.sz_info_title.len() - 1);
                         nid.sz_info_title[..tlen].copy_from_slice(&t16[..tlen]);
@@ -504,7 +509,17 @@ mod win {
         }
     }
 
+    #[allow(dead_code)]
     pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
+        send_desktop_notification_with_sound(title, body, is_error, true);
+    }
+
+    pub fn send_desktop_notification_with_sound(
+        title: &str,
+        body: &str,
+        is_error: bool,
+        play_native_sound: bool,
+    ) {
         let tray_hwnd = TRAY_HWND.load(Ordering::Acquire);
         if tray_hwnd == 0 {
             return;
@@ -515,6 +530,7 @@ mod win {
                 title.chars().take(60).collect(),
                 body.chars().take(240).collect(),
                 is_error,
+                play_native_sound,
             ));
         }
         unsafe {
@@ -544,9 +560,11 @@ mod win {
 }
 
 #[cfg(target_os = "windows")]
+#[allow(unused_imports)]
 pub use win::{
     acquire_single_instance_or_activate_existing, allow_close_now, exit_completely, hide_to_tray,
-    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification, set_attention_badge,
+    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification,
+    send_desktop_notification_with_sound, set_attention_badge,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -557,5 +575,6 @@ mod unix_instance;
 #[allow(unused_imports)]
 pub use unix_instance::{
     acquire_single_instance_or_activate_existing, allow_close_now, exit_completely, hide_to_tray,
-    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification, set_attention_badge,
+    init_tray, is_hidden_in_tray, remove_tray_icon, send_desktop_notification,
+    send_desktop_notification_with_sound, set_attention_badge,
 };

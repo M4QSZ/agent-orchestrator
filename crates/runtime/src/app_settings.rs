@@ -179,6 +179,16 @@ pub struct AppSettingsSnapshot {
     pub theme_glass: bool,
     #[serde(default = "default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
+    #[serde(default = "default_true")]
+    pub sound_enabled: bool,
+    #[serde(default = "default_sound_pack")]
+    pub sound_pack: String,
+    #[serde(default = "crate::ui_sounds::clamp_default_volume")]
+    pub sound_volume_pct: u8,
+    #[serde(default)]
+    pub sound_only_unfocused: bool,
+    #[serde(default = "default_true")]
+    pub sound_micro_ui: bool,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
     #[serde(default = "default_profile")]
@@ -203,6 +213,10 @@ fn default_true() -> bool {
 
 fn default_theme() -> String {
     "suite-cockpit".into()
+}
+
+fn default_sound_pack() -> String {
+    "subtle".into()
 }
 
 fn default_ui_language() -> String {
@@ -258,6 +272,11 @@ impl Default for AppSettingsSnapshot {
             theme_high_contrast: false,
             theme_glass: true,
             theme_glass_opacity_pct: default_glass_opacity_pct(),
+            sound_enabled: true,
+            sound_pack: default_sound_pack(),
+            sound_volume_pct: crate::ui_sounds::DEFAULT_SOUND_VOLUME_PCT,
+            sound_only_unfocused: false,
+            sound_micro_ui: true,
             ui_language: default_ui_language(),
             permission_profile: default_profile(),
             effort: default_effort(),
@@ -313,6 +332,16 @@ pub struct AppSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_glass_opacity_pct: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_pack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_volume_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_only_unfocused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_micro_ui: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_profile: Option<String>,
@@ -352,6 +381,11 @@ impl AppSettingsPatch {
             && self.theme_high_contrast.is_none()
             && self.theme_glass.is_none()
             && self.theme_glass_opacity_pct.is_none()
+            && self.sound_enabled.is_none()
+            && self.sound_pack.is_none()
+            && self.sound_volume_pct.is_none()
+            && self.sound_only_unfocused.is_none()
+            && self.sound_micro_ui.is_none()
             && self.ui_language.is_none()
             && self.permission_profile.is_none()
             && self.effort.is_none()
@@ -418,6 +452,21 @@ impl AppSettingsPatch {
         }
         if let Some(v) = self.theme_glass_opacity_pct {
             snap.theme_glass_opacity_pct = clamp_glass_opacity_pct(v);
+        }
+        if let Some(v) = self.sound_enabled {
+            snap.sound_enabled = v;
+        }
+        if let Some(ref v) = self.sound_pack {
+            snap.sound_pack = crate::ui_sounds::SoundPack::from_id(v).id().to_string();
+        }
+        if let Some(v) = self.sound_volume_pct {
+            snap.sound_volume_pct = crate::ui_sounds::clamp_volume_pct(v);
+        }
+        if let Some(v) = self.sound_only_unfocused {
+            snap.sound_only_unfocused = v;
+        }
+        if let Some(v) = self.sound_micro_ui {
+            snap.sound_micro_ui = v;
         }
         if let Some(ref v) = self.ui_language {
             snap.ui_language = v.clone();
@@ -498,6 +547,11 @@ pub fn load_snapshot() -> AppSettingsSnapshot {
             theme_high_contrast: ws.theme_high_contrast,
             theme_glass: ws.theme_glass,
             theme_glass_opacity_pct: clamp_glass_opacity_pct(ws.theme_glass_opacity_pct),
+            sound_enabled: ws.sound_enabled,
+            sound_pack: crate::ui_sounds::SoundPack::from_id(&ws.sound_pack).id().to_string(),
+            sound_volume_pct: crate::ui_sounds::clamp_volume_pct(ws.sound_volume_pct),
+            sound_only_unfocused: ws.sound_only_unfocused,
+            sound_micro_ui: ws.sound_micro_ui,
             ui_language: if ws.ui_language.trim().is_empty() {
                 default_ui_language()
             } else {
@@ -595,6 +649,14 @@ pub fn format_settings_summary(snap: &AppSettingsSnapshot, enabled_bridges: &[St
         "theme_glass_opacity_pct",
         clamp_glass_opacity_pct(snap.theme_glass_opacity_pct).into(),
     );
+    map.insert("sound_enabled", snap.sound_enabled.into());
+    map.insert("sound_pack", snap.sound_pack.clone().into());
+    map.insert(
+        "sound_volume_pct",
+        crate::ui_sounds::clamp_volume_pct(snap.sound_volume_pct).into(),
+    );
+    map.insert("sound_only_unfocused", snap.sound_only_unfocused.into());
+    map.insert("sound_micro_ui", snap.sound_micro_ui.into());
     map.insert("ui_language", snap.ui_language.clone().into());
     map.insert("permission_profile", snap.permission_profile.clone().into());
     map.insert("effort", snap.effort.clone().into());

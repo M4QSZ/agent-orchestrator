@@ -1377,8 +1377,50 @@ function showToast(msg, tone){
   t.onfocusout=()=>{ timer=setTimeout(()=>dismiss(false),3000); };
 }
 
+let cockpitAudioCtx=null;
+function unlockCockpitAudio(){
+  try{
+    const Ctx=window.AudioContext||window.webkitAudioContext;
+    if(!Ctx) return;
+    if(!cockpitAudioCtx) cockpitAudioCtx=new Ctx();
+    if(cockpitAudioCtx.state==="suspended"||cockpitAudioCtx.state==="interrupted"){
+      cockpitAudioCtx.resume().catch(()=>{});
+    }
+  }catch{}
+}
+["pointerdown","touchstart","keydown"].forEach(ev=>{
+  window.addEventListener(ev,unlockCockpitAudio,{once:true,passive:true});
+});
+function playCockpitChime(tone){
+  try{
+    if(!cockpitAudioCtx) return;
+    const emit=()=>{
+      if(!cockpitAudioCtx||cockpitAudioCtx.state!=="running") return;
+      const now=cockpitAudioCtx.currentTime;
+      const notes=tone==="err"?[329.63,261.63]:tone==="warn"?[392.0,523.25]:[523.25,783.99];
+      notes.forEach((freq,i)=>{
+        const osc=cockpitAudioCtx.createOscillator();
+        const gain=cockpitAudioCtx.createGain();
+        osc.type="sine";
+        osc.frequency.setValueAtTime(freq,now+i*0.075);
+        gain.gain.setValueAtTime(0.0001,now+i*0.075);
+        gain.gain.linearRampToValueAtTime(0.08,now+i*0.075+0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001,now+i*0.075+0.20);
+        osc.connect(gain); gain.connect(cockpitAudioCtx.destination);
+        osc.start(now+i*0.075); osc.stop(now+i*0.075+0.22);
+      });
+    };
+    if(cockpitAudioCtx.state==="running"){
+      emit();
+    }else if(cockpitAudioCtx.state==="suspended"||cockpitAudioCtx.state==="interrupted"){
+      cockpitAudioCtx.resume().then(emit).catch(()=>{});
+    }
+  }catch{}
+}
+
 function triggerAlert(title, body, tone, threadId){
   showToast(title+(body?": "+body:""), tone);
+  playCockpitChime(tone);
   if(navigator.vibrate){ try{ navigator.vibrate(tone==="err"?[180,80,180]:[120,60,120]); }catch{} }
   const shouldOsNotify = document.hidden || (threadId && threadId !== tid);
   if("Notification" in window && Notification.permission==="granted" && shouldOsNotify){

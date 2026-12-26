@@ -131,6 +131,64 @@ impl AgentCockpitApp {
                     );
                 }
             }
+            "sound" => {
+                let raw = args.trim().to_ascii_lowercase();
+                if raw.is_empty() {
+                    let st = if self.sound_enabled { "ON" } else { "OFF" };
+                    let vol = orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct);
+                    self.command_result(
+                        format!(
+                            "Sonidos: {st} · estilo: {} · volumen: {vol}%\nUso: /sound [on|off|subtle|tactile|synth|test|20..100]",
+                            self.sound_pack.id()
+                        ),
+                        cx,
+                    );
+                } else if matches!(raw.as_str(), "on" | "si" | "sí" | "1" | "activar") {
+                    self.sound_enabled = true;
+                    self.sync_ui_sound_config();
+                    orchestrator_runtime::ui_sounds::preview(
+                        self.sound_pack,
+                        orchestrator_runtime::ui_sounds::SoundCue::TurnComplete,
+                    );
+                    self.save_workspace_snapshot();
+                    self.command_result("Sonidos de Cockpit activados.".into(), cx);
+                } else if matches!(raw.as_str(), "off" | "no" | "0" | "desactivar" | "mute") {
+                    self.sound_enabled = false;
+                    self.sync_ui_sound_config();
+                    self.save_workspace_snapshot();
+                    self.command_result("Sonidos de Cockpit silenciados.".into(), cx);
+                } else if raw == "test" || raw == "probar" {
+                    orchestrator_runtime::ui_sounds::preview(
+                        self.sound_pack,
+                        orchestrator_runtime::ui_sounds::SoundCue::TurnComplete,
+                    );
+                    self.command_result(format!("Vista previa: {}.", self.sound_pack.id()), cx);
+                } else if let Some(pack) = orchestrator_runtime::ui_sounds::SoundPack::parse(&raw) {
+                    self.sound_pack = pack;
+                    self.sync_ui_sound_config();
+                    orchestrator_runtime::ui_sounds::preview(
+                        pack,
+                        orchestrator_runtime::ui_sounds::SoundCue::TurnComplete,
+                    );
+                    self.save_workspace_snapshot();
+                    self.command_result(format!("Estilo de sonido cambiado a '{}'.", pack.id()), cx);
+                } else if let Ok(pct) = raw.trim_end_matches('%').parse::<u8>() {
+                    let clamped = orchestrator_runtime::ui_sounds::clamp_volume_pct(pct);
+                    self.sound_volume_pct = clamped;
+                    self.sync_ui_sound_config();
+                    orchestrator_runtime::ui_sounds::preview(
+                        self.sound_pack,
+                        orchestrator_runtime::ui_sounds::SoundCue::MessageSent,
+                    );
+                    self.save_workspace_snapshot();
+                    self.command_result(format!("Volumen de sonidos ajustado a {clamped}%."), cx);
+                } else {
+                    self.command_result(
+                        "Uso: /sound [on|off|subtle|tactile|synth|test|20..100]".into(),
+                        cx,
+                    );
+                }
+            }
             "quotas" | "cuotas" => {
                 self.modal_standalone = true;
                 self.active_modal = Some(ActiveModal::Quotas);

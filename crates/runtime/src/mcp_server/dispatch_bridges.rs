@@ -433,6 +433,11 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         "theme_high_contrast",
         "theme_glass",
         "theme_glass_opacity",
+        "sound_enabled",
+        "sound_pack",
+        "sound_volume_pct",
+        "sound_only_unfocused",
+        "sound_micro_ui",
         "ui_language",
         "permission_profile",
         "effort",
@@ -543,6 +548,33 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
                 let pct = app_settings::clamp_glass_opacity_pct(raw_pct);
                 patch.theme_glass_opacity_pct = Some(pct);
                 applied.push(format!("theme_glass_opacity={pct}%"));
+            }
+            if let Some(v) = args.get("sound_enabled").and_then(Value::as_bool) {
+                patch.sound_enabled = Some(v);
+                applied.push(format!("sound_enabled={v}"));
+            }
+            if let Some(raw_pack) = args.get("sound_pack").and_then(Value::as_str) {
+                if let Some(norm) = crate::ui_sounds::normalize_pack_id(raw_pack) {
+                    patch.sound_pack = Some(norm.to_string());
+                    applied.push(format!("sound_pack={norm}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown sound_pack `{raw_pack}` (use subtle | tactile | synth)"
+                    ));
+                }
+            }
+            if let Some(raw_vol) = args.get("sound_volume_pct").and_then(Value::as_u64) {
+                let pct = crate::ui_sounds::clamp_volume_pct(raw_vol.min(255) as u8);
+                patch.sound_volume_pct = Some(pct);
+                applied.push(format!("sound_volume_pct={pct}%"));
+            }
+            if let Some(v) = args.get("sound_only_unfocused").and_then(Value::as_bool) {
+                patch.sound_only_unfocused = Some(v);
+                applied.push(format!("sound_only_unfocused={v}"));
+            }
+            if let Some(v) = args.get("sound_micro_ui").and_then(Value::as_bool) {
+                patch.sound_micro_ui = Some(v);
+                applied.push(format!("sound_micro_ui={v}"));
             }
 
             if let Some(raw_theme) = args.get("theme_preset").and_then(Value::as_str) {

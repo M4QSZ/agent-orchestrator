@@ -562,6 +562,11 @@ impl AgentCockpitApp {
             theme_high_contrast: self.theme_high_contrast,
             theme_glass: self.theme_glass,
             theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
+            sound_enabled: self.sound_enabled,
+            sound_pack: self.sound_pack.id().to_string(),
+            sound_volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
+            sound_only_unfocused: self.sound_only_unfocused,
+            sound_micro_ui: self.sound_micro_ui,
             ui_language: self.ui_language.code().to_string(),
             permission_profile: profile.to_string(),
             effort: self.current_effort().unwrap_or("auto").to_string(),
@@ -571,6 +576,16 @@ impl AgentCockpitApp {
             active_preset_id: self.active_preset_id.clone(),
             mcp_profile: self.mcp_profile.clone(),
         }
+    }
+
+    pub(in crate::app) fn sync_ui_sound_config(&self) {
+        orchestrator_runtime::ui_sounds::configure(orchestrator_runtime::ui_sounds::SoundConfig {
+            enabled: self.sound_enabled,
+            pack: self.sound_pack,
+            volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
+            only_unfocused: self.sound_only_unfocused,
+            micro_ui: self.sound_micro_ui,
+        });
     }
 
     pub(in crate::app) fn is_codemode_enabled(&self) -> bool {
@@ -944,6 +959,11 @@ impl AgentCockpitApp {
                 .theme_wallpaper_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
+            sound_enabled: self.sound_enabled,
+            sound_pack: self.sound_pack.id().to_string(),
+            sound_volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
+            sound_only_unfocused: self.sound_only_unfocused,
+            sound_micro_ui: self.sound_micro_ui,
             ui_language: self.ui_language.code().to_string(),
             todos: self.todos.clone(),
             trashed_projects: self.trashed_projects.clone(),

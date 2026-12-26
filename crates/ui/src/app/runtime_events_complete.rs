@@ -1145,6 +1145,14 @@ impl AgentCockpitApp {
         error_hint: Option<&str>,
     ) {
         let should_notify = !self.window_active || crate::tray::is_hidden_in_tray() || !is_active;
+        let focused_and_active = !should_notify;
+        let cue = if is_error {
+            orchestrator_runtime::ui_sounds::SoundCue::TurnError
+        } else {
+            orchestrator_runtime::ui_sounds::SoundCue::TurnComplete
+        };
+        let played_in_app =
+            orchestrator_runtime::ui_sounds::play_for_event(cue, focused_and_active);
         if !should_notify {
             return;
         }
@@ -1191,7 +1199,12 @@ impl AgentCockpitApp {
             } else {
                 "Tu agente terminó de responder."
             });
-        crate::tray::send_desktop_notification(&title, preview, is_error);
+        crate::tray::send_desktop_notification_with_sound(
+            &title,
+            preview,
+            is_error,
+            !played_in_app,
+        );
     }
 
     /// Al recibir `Failed to drain Session` (OpenCode) o `INVALID_ARGUMENT / code 400 / interrupted` (AGY),

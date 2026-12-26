@@ -327,6 +327,10 @@ fn default_theme_glass() -> bool {
     true
 }
 
+fn default_sound_pack() -> String {
+    "subtle".into()
+}
+
 /// Estado global persistido de Cockpit: proyectos abiertos, preferencias y todos los hilos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWorkspaceState {
@@ -380,6 +384,16 @@ pub struct SavedWorkspaceState {
     pub theme_gpu_blur: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_wallpaper_path: Option<String>,
+    #[serde(default = "default_theme_glass")]
+    pub sound_enabled: bool,
+    #[serde(default = "default_sound_pack")]
+    pub sound_pack: String,
+    #[serde(default = "crate::ui_sounds::clamp_default_volume")]
+    pub sound_volume_pct: u8,
+    #[serde(default)]
+    pub sound_only_unfocused: bool,
+    #[serde(default = "default_theme_glass")]
+    pub sound_micro_ui: bool,
     #[serde(default)]
     pub ui_language: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -435,6 +449,11 @@ impl Default for SavedWorkspaceState {
             theme_glass_opacity_pct: crate::app_settings::DEFAULT_GLASS_OPACITY_PCT,
             theme_gpu_blur: false,
             theme_wallpaper_path: None,
+            sound_enabled: true,
+            sound_pack: default_sound_pack(),
+            sound_volume_pct: crate::ui_sounds::DEFAULT_SOUND_VOLUME_PCT,
+            sound_only_unfocused: false,
+            sound_micro_ui: true,
             ui_language: String::new(),
             todos: Vec::new(),
             trashed_projects: Vec::new(),

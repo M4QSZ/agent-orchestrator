@@ -18,7 +18,17 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         if fresh != self.pending_approvals {
+            let has_new = fresh
+                .iter()
+                .any(|item| !self.pending_approvals.iter().any(|old| old.id == item.id));
             self.pending_approvals = fresh;
+            if has_new {
+                let focused_and_active = self.window_active && !crate::tray::is_hidden_in_tray();
+                orchestrator_runtime::ui_sounds::play_for_event(
+                    orchestrator_runtime::ui_sounds::SoundCue::ApprovalRequired,
+                    focused_and_active,
+                );
+            }
             cx.notify();
         }
     }
