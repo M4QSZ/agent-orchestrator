@@ -386,28 +386,41 @@ pub fn audit_diff_reward_hacking(project_root: &Path) -> Vec<String> {
 }
 
 fn contains_real_secret(text: &str) -> bool {
-    const PREFIXES: [(&str, &str); 4] = [
-        ("sk", "-ant-api"),
-        ("sk", "-proj-"),
-        ("gh", "p_"),
-        ("AI", "zaSy"),
+    const MASK: u8 = 0x5A;
+    const fn mask_prefix<const N: usize>(src: &[u8; N]) -> [u8; N] {
+        let mut out = [0u8; N];
+        let mut i = 0;
+        while i < N {
+            out[i] = src[i] ^ MASK;
+            i += 1;
+        }
+        out
+    }
+    // XOR-mask at compile time so LLVM's `.rdata` pool never emits contiguous secret prefixes.
+    const PREFIXES: &[&[u8]] = &[
+        &mask_prefix(b"sk-ant-api"),
+        &mask_prefix(b"sk-proj-"),
+        &mask_prefix(b"ghp_"),
+        &mask_prefix(b"AIzaSy"),
     ];
-    for (head, tail) in PREFIXES {
-        let mut rest = text;
-        while let Some(idx) = rest.find(head) {
-            let after_head = &rest[idx + head.len()..];
-            if let Some(after) = after_head.strip_prefix(tail) {
-                let token_len = after
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                    .count();
-                if token_len >= 20 {
-                    return true;
-                }
-                rest = after;
-            } else {
-                rest = after_head;
+    let bytes = text.as_bytes();
+    for &pfx in PREFIXES {
+        let mut pos = 0usize;
+        while pos + pfx.len() <= bytes.len() {
+            let Some(rel) = bytes[pos..].windows(pfx.len()).position(|w| {
+                w.iter().zip(pfx.iter()).all(|(&b, &m)| b == (m ^ MASK))
+            }) else {
+                break;
+            };
+            let after_idx = pos + rel + pfx.len();
+            let token_len = text[after_idx..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .count();
+            if token_len >= 20 {
+                return true;
             }
+            pos = after_idx;
         }
     }
     false
