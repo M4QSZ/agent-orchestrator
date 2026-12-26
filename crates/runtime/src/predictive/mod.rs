@@ -10,6 +10,7 @@
 
 pub mod entities;
 pub mod index;
+pub mod spanish_grammar;
 pub mod templates;
 
 #[cfg(test)]
@@ -17,6 +18,11 @@ mod eval;
 
 pub use entities::{EntityKind, MentionEntity, WorkspaceEntityIndex, detect_entity_cue};
 pub use index::{TurnPredictionIndex, TurnPredictionInput};
+pub use spanish_grammar::{
+    MAX_GHOST_CLAUSE_CHARS, analyze_word_morph, bilingual_grammar_score, english_grammar_score,
+    extract_reusable_clauses, is_likely_typo, ngram_key_spanish, spanish_grammar_score,
+    truncate_ghost_to_clause,
+};
 pub use templates::{
     MAX_TEMPLATE_ENTRIES, extract_template_pattern, extract_template_pattern_with_known,
     instantiate_template, match_template_for_draft,
