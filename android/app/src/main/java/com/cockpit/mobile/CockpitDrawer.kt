@@ -842,6 +842,14 @@ internal fun CockpitActivity.openChatsDrawer() {
                 android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
             )
             panel.setPadding(dp(16) + bars.left, dp(14) + bars.top, dp(16) + bars.right, dp(14) + bars.bottom)
+        } else {
+            @Suppress("DEPRECATION")
+            panel.setPadding(
+                dp(16) + insets.systemWindowInsetLeft,
+                dp(14) + insets.systemWindowInsetTop,
+                dp(16) + insets.systemWindowInsetRight,
+                dp(14) + insets.systemWindowInsetBottom,
+            )
         }
         insets
     }
@@ -849,8 +857,7 @@ internal fun CockpitActivity.openChatsDrawer() {
     dialog.setOnDismissListener { setBackdropGlassProgress(0f) }
     dialog.setContentView(outer)
     dialog.window?.apply {
-        setFormat(PixelFormat.TRANSLUCENT)
-        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        configureEdgeToEdgeDialogWindow(this)
         setWindowAnimations(0)
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.START)
@@ -861,6 +868,7 @@ internal fun CockpitActivity.openChatsDrawer() {
     panel.translationX = -slideSpan
     panel.alpha = 0.92f
     dialog.show()
+    dialog.window?.let { applyDialogSystemBarAppearance(it) }
     closeFullBtn.requestFocus()
     outer.requestApplyInsets()
     panel.post {

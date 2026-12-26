@@ -229,6 +229,72 @@ internal fun CockpitActivity.field(label: String, type: Int) = EditText(this).ap
 internal val COCKPIT_PANEL_OPEN_INTERP = PathInterpolator(0.16f, 1f, 0.30f, 1f)
 internal val COCKPIT_PANEL_CLOSE_INTERP = PathInterpolator(0.40f, 0f, 0.20f, 1f)
 
+/** Configures a Dialog window to render full edge-to-edge under status bar, display cutout, and nav bar (zero black top strip). */
+internal fun CockpitActivity.configureEdgeToEdgeDialogWindow(win: Window) {
+    runCatching {
+        win.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        win.addFlags(
+            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        )
+        win.statusBarColor = Color.TRANSPARENT
+        win.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            win.isStatusBarContrastEnforced = false
+            win.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            win.setDecorFitsSystemWindows(false)
+            win.attributes = win.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            win.attributes = win.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+}
+
+/** Syncs dialog status/navigation bar icon contrast with current theme (call after dialog.show()). */
+internal fun CockpitActivity.applyDialogSystemBarAppearance(win: Window) {
+    runCatching {
+        val decor = win.decorView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val flags = if (CockpitTheme.isDark) 0 else {
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            }
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            val ctrl = decor.windowInsetsController ?: win.insetsController
+            if (ctrl != null) {
+                ctrl.setSystemBarsAppearance(flags, mask)
+            } else {
+                decor.post {
+                    runCatching {
+                        (decor.windowInsetsController ?: win.insetsController)
+                            ?.setSystemBarsAppearance(flags, mask)
+                    }
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val vis = decor.systemUiVisibility or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            @Suppress("DEPRECATION")
+            val lightBits = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = if (CockpitTheme.isDark) vis and lightBits.inv() else vis or lightBits
+        }
+    }
+}
+
 /** Drives live GPU blur (API 31+) and subtle depth recession on the chat root behind Liquid Glass overlays. */
 internal fun CockpitActivity.setBackdropGlassProgress(progress: Float) {
     val root = rootContentView ?: return
@@ -599,7 +665,7 @@ internal fun CockpitActivity.showSheet(
     dialog.setOnDismissListener { setBackdropGlassProgress(0f) }
     dialog.setContentView(outer)
     dialog.window?.apply {
-        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        configureEdgeToEdgeDialogWindow(this)
         setWindowAnimations(0)
         decorView.setPadding(0, 0, 0, 0)
         setGravity(Gravity.BOTTOM)
@@ -612,6 +678,7 @@ internal fun CockpitActivity.showSheet(
     }
     sheet.alpha = 0f
     dialog.show()
+    dialog.window?.let { applyDialogSystemBarAppearance(it) }
     outer.requestApplyInsets()
     sheet.post {
         val h = maxOf(sheet.height.toFloat(), dp(260).toFloat())

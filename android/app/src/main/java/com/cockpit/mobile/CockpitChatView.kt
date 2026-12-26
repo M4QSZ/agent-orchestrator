@@ -103,11 +103,7 @@ internal fun CockpitActivity.renderState() {
                         if (rtCur) CockpitTheme.primaryBg else CockpitTheme.border,
                         16,
                     )
-                    setPadding(dp(9), dp(5), dp(10), dp(5))
-                    addView(
-                        CockpitEqBarsView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
-                        LinearLayout.LayoutParams(dp(12), dp(10)).apply { rightMargin = dp(6) },
-                    )
+                    setPadding(dp(10), dp(5), dp(9), dp(5))
                     addView(
                         text(rtTitle, 12, CockpitTheme.ink, bold = true).apply {
                             maxLines = 1
@@ -120,6 +116,10 @@ internal fun CockpitActivity.renderState() {
                             text(if (MobileLanguage.english) " · ${rtQueued}q" else " · $rtQueued fila", 11, CockpitTheme.workingAmber),
                         )
                     }
+                    addView(
+                        CockpitEqBarsView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
+                        LinearLayout.LayoutParams(dp(12), dp(10)).apply { leftMargin = dp(6) },
+                    )
                     setOnClickListener {
                         selected = rtId
                         selectedProjectFilter = null
