@@ -35,8 +35,8 @@ internal fun CockpitActivity.openRightDrawer() {
     dialog.setCanceledOnTouchOutside(true)
 
     val screenW = resources.displayMetrics.widthPixels
-    val panelW = (screenW * 0.86f).toInt().coerceAtMost(dp(360)).coerceAtLeast(dp(280))
-    val slideSpan = panelW.toFloat().coerceAtLeast(dp(280).toFloat())
+    val panelW = ViewGroup.LayoutParams.MATCH_PARENT
+    val slideSpan = screenW.toFloat().coerceAtLeast(dp(320).toFloat())
 
     val scrim = View(this).apply {
         setBackgroundColor(Color.BLACK)
