@@ -671,6 +671,9 @@ final class CockpitStore: ObservableObject {
     func handleBecomeActive() {
         isAppActive = true
         endBackgroundWatchTask()
+        if let cur = activeThread {
+            markThreadSeen(cur)
+        }
         startPolling()
     }
 
@@ -811,6 +814,11 @@ final class CockpitStore: ObservableObject {
         localAiMode = false
         showDrawer = false
         if let n = node { store.put("last_thread:\(n.url)", value: id) }
+        if let thread = snapshot.threads.first(where: { $0.id == id }) {
+            markThreadSeen(thread)
+        } else {
+            clearNotification(for: id)
+        }
         syncSelectedConfigFromActiveThread(force: true)
     }
 
@@ -974,13 +982,20 @@ final class CockpitStore: ObservableObject {
             nextAttn[t.id] = attn
             let cleanTitle = PairingHelpers.cleanThreadTitle(t.title, turns: t.turns)
             let watchingThis = isAppActive && t.id == activeThread?.id
-            if !attn.isEmpty && attn != (prevAttnByThread[t.id] ?? "") && !watchingThis {
+            let sig = threadCompletionSignature(t.turns)
+            if watchingThis {
+                if !t.running && !sig.isEmpty { markReplySeen(threadId: t.id, sig: sig) }
+                if !attn.isEmpty { markAttnSeen(threadId: t.id, attn: attn) }
+                clearNotification(for: t.id)
+            } else if !attn.isEmpty && attn != (prevAttnByThread[t.id] ?? "") && !isAttnSeen(threadId: t.id, attn: attn) {
+                markAttnSeen(threadId: t.id, attn: attn)
                 postLocalNotification(
                     title: uiText("Attention · \(cleanTitle)", "Atención · \(cleanTitle)"),
                     body: attn,
                     threadId: t.id
                 )
-            } else if prevRunningByThread[t.id] == true && !t.running && !watchingThis {
+            } else if prevRunningByThread[t.id] == true && !t.running && !sig.isEmpty && !isReplySeen(threadId: t.id, sig: sig) {
+                markReplySeen(threadId: t.id, sig: sig)
                 let lastAi = t.turns.last(where: { !$0.isUser })
                 let snippet: String = {
                     if let err = lastAi?.error, !err.isEmpty { return err }
@@ -1351,6 +1366,58 @@ final class CockpitStore: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    private func stableHash(_ s: String) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        for b in s.utf8 {
+            h ^= UInt64(b)
+            h = h &* 1099511628211
+        }
+        return h
+    }
+
+    private func threadCompletionSignature(_ turns: [ChatTurn]) -> String {
+        guard !turns.isEmpty else { return "" }
+        for idx in stride(from: turns.count - 1, through: 0, by: -1) {
+            let tu = turns[idx]
+            if tu.isUser { continue }
+            let err = tu.error ?? ""
+            return "\(turns.count):\(idx):\(tu.text.count):\(stableHash(tu.text)):\(stableHash(err))"
+        }
+        return ""
+    }
+
+    private func isReplySeen(threadId: String, sig: String) -> Bool {
+        guard !sig.isEmpty else { return true }
+        return UserDefaults.standard.string(forKey: "cockpit_notif_reply_\(threadId)") == sig
+    }
+
+    private func markReplySeen(threadId: String, sig: String) {
+        guard !sig.isEmpty else { return }
+        UserDefaults.standard.set(sig, forKey: "cockpit_notif_reply_\(threadId)")
+    }
+
+    private func isAttnSeen(threadId: String, attn: String) -> Bool {
+        guard !attn.isEmpty else { return true }
+        return UserDefaults.standard.string(forKey: "cockpit_notif_attn_\(threadId)") == attn
+    }
+
+    private func markAttnSeen(threadId: String, attn: String) {
+        guard !attn.isEmpty else { return }
+        UserDefaults.standard.set(attn, forKey: "cockpit_notif_attn_\(threadId)")
+    }
+
+    private func markThreadSeen(_ thread: ChatThread) {
+        let sig = threadCompletionSignature(thread.turns)
+        if !thread.running && !sig.isEmpty { markReplySeen(threadId: thread.id, sig: sig) }
+        if let attn = thread.needsAttention, !attn.isEmpty { markAttnSeen(threadId: thread.id, attn: attn) }
+        clearNotification(for: thread.id)
+    }
+
+    private func clearNotification(for threadId: String) {
+        guard !threadId.isEmpty else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["cockpit.thread.\(threadId)"])
+    }
+
     func postLocalNotification(title: String, body: String, threadId: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -1362,7 +1429,8 @@ final class CockpitStore: ObservableObject {
         if let threadId, !threadId.isEmpty {
             content.userInfo = ["thread_id": threadId]
         }
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let identifier = (threadId?.isEmpty == false) ? "cockpit.thread.\(threadId!)" : UUID().uuidString
+        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
     }
 

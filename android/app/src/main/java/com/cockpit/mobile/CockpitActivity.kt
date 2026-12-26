@@ -323,6 +323,7 @@ class CockpitActivity : Activity() {
         selected = targetThread
         localAiMode = false
         visibleTranscript = ""
+        CockpitBgWatcherService.cancelThreadNotification(this, targetThread)
         updateLayoutForConnection()
         renderState()
     }
@@ -954,6 +955,7 @@ class CockpitActivity : Activity() {
     override fun onStart() {
         super.onStart()
         CockpitBgWatcherService.stop(this)
+        CockpitBgWatcherService.cancelThreadNotification(this, selected)
         CockpitUpdater.resumePendingInstallIfReady(this)
         renderUpdateBanner()
         refreshSession.start()
@@ -1436,15 +1438,22 @@ class CockpitActivity : Activity() {
             val attn = t.optString("needs_attention").takeUnless { it.isBlank() || it == "null" }.orEmpty()
             nextAttn[id] = attn
             val cleanTitle = cleanMobileThreadTitle(t.optString("title"), t.optJSONArray("turns")).ifBlank { "Cockpit" }
-            val watchingThis = hasWindowFocus() && id == selected
-            if (attn.isNotBlank() && attn != prevAttnByThread[id].orEmpty() && !watchingThis) {
+            val watchingThis = started && id == selected
+            val sig = CockpitBgWatcherService.threadCompletionSignature(t.optJSONArray("turns"))
+            if (watchingThis) {
+                if (!isRun && sig.isNotEmpty()) CockpitBgWatcherService.markThreadReplySeen(this, id, sig)
+                if (attn.isNotBlank()) CockpitBgWatcherService.markThreadAttnSeen(this, id, attn)
+                CockpitBgWatcherService.cancelThreadNotification(this, id)
+            } else if (attn.isNotBlank() && attn != prevAttnByThread[id].orEmpty() && !CockpitBgWatcherService.isThreadAttnSeen(this, id, attn)) {
+                CockpitBgWatcherService.markThreadAttnSeen(this, id, attn)
                 postLocalAlert(
                     uiText("Attention · $cleanTitle", "Atención · $cleanTitle"),
                     attn,
-                    9100 + (id.hashCode() and 0x3FF),
+                    CockpitBgWatcherService.notifIdForThread(id),
                     threadId = id,
                 )
-            } else if (prevRunningByThread[id] == true && !isRun && !watchingThis) {
+            } else if (prevRunningByThread[id] == true && !isRun && sig.isNotEmpty() && !CockpitBgWatcherService.isThreadReplySeen(this, id, sig)) {
+                CockpitBgWatcherService.markThreadReplySeen(this, id, sig)
                 val turnsArr = t.optJSONArray("turns")
                 var snippet: String? = null
                 if (turnsArr != null) {
@@ -1461,7 +1470,7 @@ class CockpitActivity : Activity() {
                 postLocalAlert(
                     uiText("Chat complete · $cleanTitle", "Chat completado · $cleanTitle"),
                     snippet ?: uiText("Your agent on PC has finished.", "Tu agente en la PC terminó."),
-                    9100 + (id.hashCode() and 0x3FF),
+                    CockpitBgWatcherService.notifIdForThread(id),
                     threadId = id,
                 )
             }
