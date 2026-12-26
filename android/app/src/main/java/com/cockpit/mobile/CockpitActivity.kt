@@ -343,6 +343,7 @@ class CockpitActivity : Activity() {
     internal fun isActivityStarted(): Boolean = started
     internal fun isLiveVoiceHudReady(): Boolean = ::liveVoiceHud.isInitialized
     internal fun isDictationStripReady(): Boolean = ::dictationStrip.isInitialized && ::dictationBars.isInitialized
+    internal fun isUpdateBannerReady(): Boolean = ::updateBanner.isInitialized
 
     internal fun applyOrientationLayout() {
         updateTransportIndicator()
