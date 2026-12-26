@@ -290,13 +290,32 @@ impl UsageTotals {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum AtItemKind {
+    VirtualDiff,
+    VirtualErrors,
+    VirtualLast,
+    File,
+    Dir,
+    Entity(orchestrator_runtime::predictive::EntityKind),
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct AtAutocompleteItem {
+    pub(in crate::app) insert_token: String,
+    pub(in crate::app) display: String,
+    pub(in crate::app) detail: String,
+    pub(in crate::app) badge: String,
+    pub(in crate::app) kind: AtItemKind,
+}
+
 #[derive(Debug, Clone)]
 pub(in crate::app) enum AutocompleteKind {
     AtFiles {
         start: usize,
         end: usize,
         selected_ix: usize,
-        items: Vec<WorkspaceEntry>,
+        items: Vec<AtAutocompleteItem>,
     },
     SlashSkills {
         start: usize,

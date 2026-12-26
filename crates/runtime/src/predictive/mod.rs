@@ -1,19 +1,23 @@
 //! Motor predictivo Stage 0 (`$0`, `<0.2 ms`) de Cockpit 2026:
 //! - [`TurnPredictionIndex`]: índice inmutable por turno (`Arc`) con preguntas, símbolos,
-//!   vocabulario de dominio, archivos recientes (`modified_files` + `diff_files` + `analyzed_files`),
-//!   resumen de error (turno / terminal embebida) y último comando.
-//! - [`templates`]: minería e instanciación segura de plantillas con slots
-//!   (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`).
+//!   vocabulario de dominio multi-turno, archivos recientes (`modified_files` + `diff_files` + `analyzed_files`),
+//!   entidades del workspace, resumen de error (Rust/TS/C#/Python) y último comando.
+//! - [`entities`]: índice `$0` de entidades de workspace (repos, proyectos, crates, skills, ramas,
+//!   puentes MCP, modelos, presets, hilos, equipos remotos y símbolos) para `@` y *ghost-text*.
+//! - [`templates`]: minería e instanciación multi-candidato de plantillas con slots
+//!   (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`, `{REPO}`, `{SKILL}`, `{BRANCH}`, `{BRIDGE}`, `{MODEL}`).
 //! - `eval` (`#[cfg(test)]`): harness offline de métricas KSR, Precision@Show y latencia p99.
 
+pub mod entities;
 pub mod index;
 pub mod templates;
 
 #[cfg(test)]
 mod eval;
 
-pub use index::{TurnPredictionInput, TurnPredictionIndex};
+pub use entities::{EntityKind, MentionEntity, WorkspaceEntityIndex, detect_entity_cue};
+pub use index::{TurnPredictionIndex, TurnPredictionInput};
 pub use templates::{
-    MAX_TEMPLATE_ENTRIES, extract_template_pattern, instantiate_template,
-    match_template_for_draft,
+    MAX_TEMPLATE_ENTRIES, extract_template_pattern, extract_template_pattern_with_known,
+    instantiate_template, match_template_for_draft,
 };

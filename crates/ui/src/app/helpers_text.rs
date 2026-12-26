@@ -206,6 +206,204 @@ pub(in crate::app) fn is_general_chat_dir(path: &Path) -> bool {
     name_ok && parent_ok
 }
 
+const WORKSPACE_SCAN_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".next",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+    ".cockpit",
+    ".idea",
+    ".vscode",
+    ".turbo",
+    ".cache",
+    "out",
+    "coverage",
+    "vendor",
+    "Pods",
+    "DerivedData",
+    ".gradle",
+    ".dart_tool",
+    "tmp",
+];
+
+fn detect_nested_repos_with_depth(root_canon: &Path, max_depth: usize) -> Vec<PathBuf> {
+    let mut repos = Vec::new();
+    let mut queue = VecDeque::new();
+    queue.push_back((root_canon.to_path_buf(), 0usize));
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= max_depth {
+            continue;
+        }
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subdirs: Vec<PathBuf> = read_dir
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !path.is_dir() {
+                    return None;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if WORKSPACE_SCAN_SKIP_DIRS.contains(&name.as_str()) {
+                    return None;
+                }
+                Some(path)
+            })
+            .collect();
+        subdirs.sort_by(|a, b| {
+            a.to_string_lossy()
+                .to_ascii_lowercase()
+                .cmp(&b.to_string_lossy().to_ascii_lowercase())
+        });
+
+        for sub in subdirs {
+            if sub.join(".git").exists() {
+                repos.push(sub.clone());
+            }
+            if depth + 1 < max_depth {
+                queue.push_back((sub, depth + 1));
+            }
+        }
+    }
+    repos
+}
+
+/// Detects nested Git repositories under `root` up to depth 3, skipping common build/cache directories.
+pub(in crate::app) fn detect_nested_repos(root: &Path) -> Vec<PathBuf> {
+    let Ok(root_canon) = std::fs::canonicalize(root) else {
+        return Vec::new();
+    };
+    if root_canon.parent().is_none() {
+        return Vec::new();
+    }
+    detect_nested_repos_with_depth(&root_canon, 3)
+}
+
+fn scan_git_workspace_entries(root_canon: &Path, max_entries: usize) -> Option<Vec<WorkspaceEntry>> {
+    use std::collections::HashSet;
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .current_dir(root_canon)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+    let mut seen_files: HashSet<String> = HashSet::new();
+
+    for line in stdout.lines() {
+        let rel = line.replace('\\', "/");
+        let rel = rel.trim().trim_start_matches("./").trim_end_matches('/');
+        if rel.is_empty() {
+            continue;
+        }
+        let segments: Vec<&str> = rel.split('/').collect();
+        if segments
+            .iter()
+            .take(segments.len().saturating_sub(1))
+            .any(|seg| WORKSPACE_SCAN_SKIP_DIRS.contains(seg))
+        {
+            continue;
+        }
+        if segments.len() == 1 && WORKSPACE_SCAN_SKIP_DIRS.contains(&segments[0]) {
+            continue;
+        }
+        // Synthesize parent directories.
+        let mut parent = String::new();
+        for seg in segments.iter().take(segments.len().saturating_sub(1)) {
+            if !parent.is_empty() {
+                parent.push('/');
+            }
+            parent.push_str(seg);
+            seen_dirs.insert(parent.clone());
+        }
+        seen_files.insert(rel.to_string());
+        if seen_files.len() + seen_dirs.len() >= max_entries.saturating_sub(1) {
+            break;
+        }
+    }
+
+    if seen_files.is_empty() {
+        return None;
+    }
+
+    // Include nested git repos found at depth 1..=2 (e.g. `Agenda-Equipo/inertia`).
+    for repo in detect_nested_repos_with_depth(root_canon, 2) {
+        if let Ok(rel) = repo.strip_prefix(root_canon) {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if !rel_str.is_empty() {
+                let segments: Vec<&str> = rel_str.split('/').collect();
+                let mut parent = String::new();
+                for seg in segments {
+                    if !parent.is_empty() {
+                        parent.push('/');
+                    }
+                    parent.push_str(seg);
+                    seen_dirs.insert(parent.clone());
+                }
+            }
+        }
+    }
+
+    let mut entries: Vec<WorkspaceEntry> = Vec::with_capacity(
+        (seen_dirs.len() + seen_files.len() + 1).min(max_entries),
+    );
+    let mut dirs: Vec<String> = seen_dirs.into_iter().collect();
+    dirs.sort_by_key(|a| a.to_ascii_lowercase());
+    let mut files: Vec<String> = seen_files.into_iter().collect();
+    files.sort_by_key(|a| a.to_ascii_lowercase());
+
+    entries.push(WorkspaceEntry {
+        rel_path: "./".to_string(),
+        is_dir: true,
+    });
+    for rel_path in dirs {
+        if entries.len() >= max_entries {
+            break;
+        }
+        entries.push(WorkspaceEntry {
+            rel_path,
+            is_dir: true,
+        });
+    }
+    for rel_path in files {
+        if entries.len() >= max_entries {
+            break;
+        }
+        entries.push(WorkspaceEntry {
+            rel_path,
+            is_dir: false,
+        });
+    }
+    Some(entries)
+}
+
 pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry> {
     let mut result = vec![WorkspaceEntry {
         rel_path: "./".to_string(),
@@ -218,8 +416,8 @@ pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry>
         return result;
     }
 
-    pub(in crate::app) const MAX_ENTRIES: usize = 1200;
-    pub(in crate::app) const MAX_DEPTH: usize = 4;
+    pub(in crate::app) const MAX_ENTRIES: usize = 4000;
+    pub(in crate::app) const MAX_DEPTH: usize = 8;
     let is_home_dir = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|h| std::fs::canonicalize(h).ok())
@@ -227,16 +425,12 @@ pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry>
     // Avoid descending into macOS TCC-protected folders (`~/Desktop`, `~/Documents`,
     // `~/Downloads`, `~/Library`, `~/Pictures`) when launched with `$HOME` as default dir.
     let max_depth = if is_home_dir { 1 } else { MAX_DEPTH };
-    pub(in crate::app) const SKIP_DIRS: &[&str] = &[
-        ".git",
-        "target",
-        "node_modules",
-        ".next",
-        "dist",
-        "build",
-        "__pycache__",
-        ".venv",
-    ];
+
+    if !is_home_dir && root_canon.join(".git").exists() {
+        if let Some(git_entries) = scan_git_workspace_entries(&root_canon, MAX_ENTRIES) {
+            return git_entries;
+        }
+    }
 
     let mut queue = VecDeque::new();
     queue.push_back((root_canon.clone(), 0usize));
@@ -255,7 +449,7 @@ pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry>
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
                 let is_dir = path.is_dir();
-                if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+                if is_dir && WORKSPACE_SCAN_SKIP_DIRS.contains(&name.as_str()) {
                     return None;
                 }
                 let rel = path.strip_prefix(&root_canon).ok()?;
@@ -379,5 +573,51 @@ mod remote_prefix_tests {
         let (src2, body2) = strip_remote_source_prefix("[FIX] preserve ordinary brackets");
         assert_eq!(src2, None);
         assert_eq!(body2, "[FIX] preserve ordinary brackets");
+    }
+
+    #[test]
+    fn scan_workspace_entries_includes_depth5_files_and_detects_nested_repos() {
+        let base = std::env::temp_dir().join(format!(
+            "cockpit_ws_scan_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let deep_file = base.join("crates/ui/src/app/composer.rs");
+        let skipped_file = base.join(".cockpit/internal.json");
+        let nested_repo = base.join("Agenda-Equipo/inertia");
+        std::fs::create_dir_all(deep_file.parent().unwrap()).unwrap();
+        std::fs::write(&deep_file, "// composer\n").unwrap();
+        std::fs::create_dir_all(skipped_file.parent().unwrap()).unwrap();
+        std::fs::write(&skipped_file, "{}\n").unwrap();
+        std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+
+        let entries = scan_workspace_entries(&base);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.rel_path == "crates/ui/src/app/composer.rs" && !e.is_dir),
+            "depth-5 file must be included in scan_workspace_entries"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.rel_path == "Agenda-Equipo/inertia" && e.is_dir),
+            "nested repo dir must be included"
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|e| e.rel_path.starts_with(".cockpit") || e.rel_path.contains("/.git")),
+            "SKIP_DIRS and .git internals must be excluded"
+        );
+
+        let repos = detect_nested_repos(&base);
+        let expected = std::fs::canonicalize(&nested_repo).unwrap();
+        assert_eq!(repos, vec![expected]);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
