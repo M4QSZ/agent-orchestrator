@@ -366,6 +366,7 @@ impl AgentCockpitApp {
         let pal = floating_palette(is_dark);
         let row_hover = pal.row_hover;
         let hover_telemetry = self.account_telemetry.clone();
+        let hover_model_id = active_model_id.clone();
 
         cockpit_button::keyboard_button(
             div().id("sidebar-footer-quota-rings"),
@@ -379,7 +380,15 @@ impl AgentCockpitApp {
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(row_hover))
-        .tooltip(move |w, cx| crate::usage_ring::tooltip(hover_telemetry.clone(), w, cx))
+        .tooltip(move |w, cx| {
+            crate::usage_ring::tooltip(
+                hover_telemetry.clone(),
+                Some(active_kind),
+                Some(hover_model_id.clone()),
+                w,
+                cx,
+            )
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
@@ -393,7 +402,12 @@ impl AgentCockpitApp {
             }
             cx.notify();
         }))
-        .child(crate::usage_ring::quota_rings(daily_5h, weekly, 20.))
+        .child(crate::usage_ring::cockpit_liquid_quota(
+            "sidebar-footer-liquid-quota",
+            daily_5h,
+            weekly,
+            20.,
+        ))
     }
 
     pub(in crate::app) fn render_model_value_ranking(&self, cx: &mut Context<Self>) -> impl IntoElement {
