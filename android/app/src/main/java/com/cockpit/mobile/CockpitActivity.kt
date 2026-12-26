@@ -72,13 +72,18 @@ class CockpitActivity : Activity() {
     internal lateinit var headerStatusRow: LinearLayout
     internal lateinit var headerWorkingEq: CockpitEqBarsView
     internal lateinit var statusLine: TextView
-    internal lateinit var devicePill: LinearLayout
-    internal lateinit var deviceTransportIcon: ImageView
-    internal lateinit var devicePillLabel: TextView
-    internal lateinit var headerNewChatBtn: LinearLayout
-    internal lateinit var headerDiffBtn: LinearLayout
+    internal lateinit var rightPanelBtn: LinearLayout
+    internal lateinit var rightPanelIcon: ImageView
+    internal lateinit var rightPanelDot: View
+    internal var hasActiveDiffs = false
     internal lateinit var runningStripScroll: HorizontalScrollView
     internal lateinit var runningStripRow: LinearLayout
+
+    // Fondo de pantalla (wallpaper) + capa de tinte Liquid Glass
+    internal var wallpaperBgView: ImageView? = null
+    internal var wallpaperScrimView: View? = null
+    internal var activeSpaceKey: String = "chat"
+    internal var activeSpaceId: Long? = null
 
     // Áreas principales de contenido (emparejamiento vs chat)
     internal lateinit var pairingScroll: ScrollView
@@ -263,6 +268,7 @@ class CockpitActivity : Activity() {
         store = PrivateStore(this)
         restoreUiLanguage(store)
         proMode = store.get("mobile_pro_mode") == "1"
+        activeSpaceKey = store.get("mobile_space_mode") ?: if (proMode) "code" else "chat"
         themeSyncWithDesktop = store.get("mobile_theme_sync") != "0"
         chatReading = ChatReading.load(store)
         val savedThemeId = store.get("mobile_theme_id") ?: "suite-cockpit"
@@ -329,8 +335,11 @@ class CockpitActivity : Activity() {
     internal fun applySystemBarAppearance() {
         runCatching {
             val decor = window.decorView
-            window.statusBarColor = CockpitTheme.bg
-            window.navigationBarColor = CockpitTheme.bg
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+            }
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val flags = if (CockpitTheme.isDark) 0 else {
                     android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
@@ -351,7 +360,10 @@ class CockpitActivity : Activity() {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                val vis = decor.systemUiVisibility
+                val vis = decor.systemUiVisibility or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 @Suppress("DEPRECATION")
                 val lightBits = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
@@ -361,9 +373,127 @@ class CockpitActivity : Activity() {
         }
     }
 
+    internal fun wallpaperFile(): java.io.File = java.io.File(filesDir, "mobile_wallpaper.jpg")
+
+    internal fun hasWallpaper(): Boolean = wallpaperFile().let { it.isFile && it.length() > 0L }
+
+    internal fun loadWallpaperBitmap(maxDim: Int = 1600): android.graphics.Bitmap? {
+        val f = wallpaperFile()
+        if (!f.isFile || f.length() <= 0L) return null
+        return runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.absolutePath, bounds)
+            val w = bounds.outWidth.coerceAtLeast(1)
+            val h = bounds.outHeight.coerceAtLeast(1)
+            var sample = 1
+            while ((w / sample) > maxDim || (h / sample) > maxDim) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            android.graphics.BitmapFactory.decodeFile(f.absolutePath, opts)
+        }.getOrNull()
+    }
+
+    internal fun applyWallpaperToRoot() {
+        val imgView = wallpaperBgView ?: return
+        val scrim = wallpaperScrimView ?: return
+        val bmp = loadWallpaperBitmap()
+        if (bmp != null) {
+            imgView.setImageBitmap(bmp)
+            imgView.visibility = View.VISIBLE
+            val base = CockpitTheme.bg
+            val alpha = if (CockpitTheme.glassEnabled) {
+                val t = ((CockpitTheme.glassOpacityPct - 20f) / 75f).coerceIn(0f, 1f)
+                ((0.36f + t * 0.34f) * 255f).toInt().coerceIn(80, 195)
+            } else {
+                175
+            }
+            scrim.setBackgroundColor(Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base)))
+            scrim.visibility = View.VISIBLE
+        } else {
+            imgView.setImageDrawable(null)
+            imgView.visibility = View.GONE
+            scrim.visibility = View.GONE
+        }
+    }
+
+    internal fun openWallpaperPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_WALLPAPER_PICK)
+        }.onFailure {
+            showNotice(uiText("Couldn’t open photo picker", "No se pudo abrir el selector de fotos"))
+        }
+    }
+
+    internal fun clearWallpaper() {
+        runCatching { wallpaperFile().delete() }
+        applyWallpaperToRoot()
+        showNotice(uiText("Background photo removed", "Foto de fondo eliminada"))
+    }
+
+    internal data class MobileSpaceItem(val id: Long?, val name: String, val modeKey: String)
+
+    internal fun availableSpaces(): List<MobileSpaceItem> {
+        val arr = snapshot.optJSONArray("spaces")
+        if (arr != null && arr.length() > 0) {
+            val out = mutableListOf<MobileSpaceItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = if (obj.has("id")) obj.optLong("id") else null
+                val name = obj.optString("name").trim()
+                val mode = obj.optString("mode").trim().lowercase().ifBlank { "chat" }
+                if (name.isNotEmpty()) out.add(MobileSpaceItem(id, name, mode))
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return listOf(
+            MobileSpaceItem(null, "Chat", "chat"),
+            MobileSpaceItem(null, uiText("Work", "Trabajo"), "work"),
+            MobileSpaceItem(null, uiText("Code", "Código"), "code"),
+            MobileSpaceItem(null, uiText("Study", "Estudio"), "study"),
+        )
+    }
+
+    internal fun switchSpace(item: MobileSpaceItem) {
+        activeSpaceId = item.id
+        activeSpaceKey = item.modeKey
+        proMode = item.modeKey == "code"
+        store.put("mobile_space_mode", activeSpaceKey)
+        store.put("mobile_pro_mode", if (proMode) "1" else "0")
+        visibleTranscript = ""
+        updateLayoutForConnection()
+        renderState()
+        val target = node
+        if (!localAiMode && target != null) {
+            worker.execute {
+                val body = JSONObject().apply {
+                    if (item.id != null) put("space_id", item.id)
+                    put("mode", item.modeKey)
+                }
+                runCatching { callNode(target, "/v1/space", body) }
+                ui.post { refresh() }
+            }
+        }
+        showNotice(item.name)
+    }
+
     private fun buildMainContent(savedDraft: String = "") {
         val root = android.widget.FrameLayout(this).apply { setBackgroundColor(CockpitTheme.bg) }
         if (::companion.isInitialized) companion.stop()
+
+        val wpImg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        val wpScrim = View(this).apply { visibility = View.GONE }
+        wallpaperBgView = wpImg
+        wallpaperScrimView = wpScrim
+        root.addView(wpImg, android.widget.FrameLayout.LayoutParams(-1, -1))
+        root.addView(wpScrim, android.widget.FrameLayout.LayoutParams(-1, -1))
+        applyWallpaperToRoot()
 
         root.addView(buildPairingView(), android.widget.FrameLayout.LayoutParams(-1, -1))
 
@@ -409,6 +539,7 @@ class CockpitActivity : Activity() {
         }.apply {
             isFillViewport = true
             clipToPadding = false
+            setBackgroundColor(Color.TRANSPARENT)
             setPadding(0, dp(64), 0, dp(128))
             addView(messages)
         }
@@ -423,21 +554,25 @@ class CockpitActivity : Activity() {
         val topBtn = buildScrollTopButton()
         root.addView(
             topBtn,
-            android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-                rightMargin = dp(14)
+            android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin = dp(84)
             },
         )
 
+        var insetTop = 0
+        var insetBottom = 0
+        var insetLeft = 0
+        var insetRight = 0
+
         fun syncOverlayInsets() {
-            val topH = if (topBar.visibility == View.VISIBLE) topBar.height.coerceAtLeast(dp(58)) else 0
-            val dockH = if (dockContainer.visibility == View.VISIBLE) dockContainer.height.coerceAtLeast(dp(64)) else 0
+            val topH = if (topBar.visibility == View.VISIBLE) topBar.height.coerceAtLeast(dp(58) + insetTop) else insetTop
+            val dockH = if (dockContainer.visibility == View.VISIBLE) dockContainer.height.coerceAtLeast(dp(64) + insetBottom) else insetBottom
             val padBottom = dockH + dp(56)
-            if (chatScroll.paddingTop != topH || chatScroll.paddingBottom != padBottom) {
-                chatScroll.setPadding(0, topH, 0, padBottom)
+            if (chatScroll.paddingTop != topH || chatScroll.paddingBottom != padBottom || chatScroll.paddingLeft != insetLeft || chatScroll.paddingRight != insetRight) {
+                chatScroll.setPadding(insetLeft, topH, insetRight, padBottom)
             }
             val lp = scrollTopBtn.layoutParams as? android.widget.FrameLayout.LayoutParams
-            val targetBottom = if (navBarsHidden) dp(18) else dockH + dp(12)
+            val targetBottom = if (navBarsHidden) insetBottom + dp(18) else dockH + dp(12)
             if (lp != null && lp.bottomMargin != targetBottom) {
                 lp.bottomMargin = targetBottom
                 scrollTopBtn.layoutParams = lp
@@ -451,7 +586,7 @@ class CockpitActivity : Activity() {
             val childH = messages.height
             val maxScroll = (childH + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
             val y = chatScroll.scrollY.coerceIn(0, maxScroll)
-            setScrollTopButtonVisible(y > dp(110))
+            setScrollTopButtonVisible(maxScroll - y > dp(140))
             val now = android.os.SystemClock.uptimeMillis()
             if (now < ignoreChatScrollUntilMs) {
                 lastChatScrollY = y
@@ -479,23 +614,31 @@ class CockpitActivity : Activity() {
             input.setSelection(savedDraft.length)
             setComposerExpanded(true, animate = false)
         }
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        root.setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val sys = insets.getInsets(
                     android.view.WindowInsets.Type.systemBars() or
                         android.view.WindowInsets.Type.displayCutout() or
                         android.view.WindowInsets.Type.ime(),
                 )
-                v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+                insetLeft = sys.left
+                insetTop = sys.top
+                insetRight = sys.right
+                insetBottom = sys.bottom
             } else {
                 @Suppress("DEPRECATION")
-                v.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom,
-                )
+                insetLeft = insets.systemWindowInsetLeft
+                @Suppress("DEPRECATION")
+                insetTop = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                insetRight = insets.systemWindowInsetRight
+                @Suppress("DEPRECATION")
+                insetBottom = insets.systemWindowInsetBottom
             }
+            topBar.setPadding(dp(10) + insetLeft, dp(10) + insetTop, dp(12) + insetRight, dp(8))
+            dockContainer.setPadding(dp(12) + insetLeft, dp(6), dp(12) + insetRight, dp(12) + insetBottom)
+            pairingScroll.setPadding(insetLeft, insetTop, insetRight, insetBottom)
+            syncOverlayInsets()
             insets
         }
         setContentView(root)
@@ -682,6 +825,26 @@ class CockpitActivity : Activity() {
             if (raw.isNotBlank()) {
                 handleQrScanResult(raw)
             }
+        } else if (requestCode == REQUEST_WALLPAPER_PICK && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                worker.execute {
+                    val saved = runCatching {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            wallpaperFile().outputStream().use { out -> input.copyTo(out) }
+                        }
+                        hasWallpaper()
+                    }.getOrDefault(false)
+                    ui.post {
+                        if (saved) {
+                            applyWallpaperToRoot()
+                            showNotice(uiText("Background photo updated", "Foto de fondo actualizada"))
+                        } else {
+                            showNotice(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -714,47 +877,29 @@ class CockpitActivity : Activity() {
     }
 
     internal fun updateTransportIndicator() {
-        if (!::devicePill.isInitialized) return
-        val landscape = isLandscape()
-        val isData = activeEndpoint.startsWith("https://")
-        val icon = when {
-            localAiMode -> CockpitIcon.CLOSE
-            node == null -> CockpitIcon.MONITOR
-            !isConnected -> CockpitIcon.WIFI_OFF
-            isData -> CockpitIcon.SIGNAL
-            else -> CockpitIcon.WIFI
-        }
+        if (!::rightPanelBtn.isInitialized) return
         val iconColor = if (isConnected || localAiMode) CockpitTheme.ink else CockpitTheme.muted
-        val iconSizeDp = if (landscape) 16 else 18
-        deviceTransportIcon.setImageDrawable(CockpitIcons.drawable(icon, dp(iconSizeDp), iconColor))
-        deviceTransportIcon.layoutParams = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
-
+        rightPanelIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.PANEL_RIGHT_CLOSED, dp(19), iconColor))
+        if (::rightPanelDot.isInitialized) {
+            when {
+                hasActiveDiffs && !localAiMode -> {
+                    rightPanelDot.background = circle(CockpitTheme.accent)
+                    rightPanelDot.visibility = View.VISIBLE
+                }
+                !localAiMode && node != null && !isConnected -> {
+                    rightPanelDot.background = circle(CockpitTheme.workingAmber)
+                    rightPanelDot.visibility = View.VISIBLE
+                }
+                else -> {
+                    rightPanelDot.visibility = View.GONE
+                }
+            }
+        }
         val hostName = cleanMobileDeviceName(
             snapshot.optString("host").takeIf { it.isNotBlank() } ?: node?.host,
         )
-        devicePillLabel.text = when {
-            localAiMode -> uiText("Exit", "Salir")
-            node == null -> uiText("No PC", "Sin PC")
-            !isConnected -> uiText("Offline", "Sin conexión")
-            isData -> (if (MobileLanguage.english) "Cellular · $hostName" else "Datos · $hostName")
-            else -> "Wi-Fi · $hostName"
-        }
-        devicePill.contentDescription = if (localAiMode) uiText("Exit local AI", "Salir de IA local")
-            else uiText("Connection and devices", "Conexión y equipos") + ", " + devicePillLabel.text
-        devicePillLabel.setTextColor(iconColor)
-        devicePillLabel.visibility = if (landscape) View.VISIBLE else View.GONE
-
-        if (landscape) {
-            devicePill.gravity = Gravity.CENTER_VERTICAL
-            devicePill.background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 16)
-            devicePill.setPadding(dp(10), 0, dp(10), 0)
-            devicePill.layoutParams = LinearLayout.LayoutParams(-2, dp(32))
-        } else {
-            devicePill.gravity = Gravity.CENTER
-            devicePill.background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 18)
-            devicePill.setPadding(0, 0, 0, 0)
-            devicePill.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-        }
+        rightPanelBtn.contentDescription = uiText("Right panel", "Panel derecho") + ", " +
+            if (localAiMode) uiText("Local AI", "IA local") else hostName
     }
 
     internal fun updateSendStopUi() {
@@ -998,7 +1143,7 @@ class CockpitActivity : Activity() {
             headerStatusRow.visibility = View.GONE
             headerWorkingEq.visibility = View.GONE
             statusLine.visibility = View.GONE
-            headerDiffBtn.visibility = View.GONE
+            hasActiveDiffs = false
         } else if (inLocalAi) {
             if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = currentLocalChatTitle()
@@ -1006,7 +1151,7 @@ class CockpitActivity : Activity() {
             statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
             statusLine.visibility = View.VISIBLE
             headerStatusRow.visibility = View.VISIBLE
-            headerDiffBtn.visibility = View.GONE
+            hasActiveDiffs = false
         }
     }
 
@@ -1435,5 +1580,6 @@ class CockpitActivity : Activity() {
     companion object {
         internal const val EXTRA_OPEN_THREAD_ID = "cockpit_open_thread_id"
         private const val REQUEST_POST_NOTIFICATIONS = 402
+        private const val REQUEST_WALLPAPER_PICK = 7042
     }
 }

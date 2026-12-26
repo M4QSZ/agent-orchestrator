@@ -447,6 +447,8 @@ impl AgentCockpitApp {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.active_thread.hash(&mut h);
         self.simple_mode.hash(&mut h);
+        self.spaces.active.hash(&mut h);
+        self.spaces.items.len().hash(&mut h);
         self.theme_preset.id().hash(&mut h);
         self.theme_monochrome_accent.hash(&mut h);
         self.theme_high_contrast.hash(&mut h);
@@ -1087,6 +1089,26 @@ impl AgentCockpitApp {
                     .collect();
                     let (prof_name, prof_email, _, _) = self.resolved_user_identity();
                     let simple_mode = self.simple_mode;
+                    let active_space_id = self.spaces.active;
+                    let space_snaps: Vec<(u64, String, String, &'static str)> = self
+                        .spaces
+                        .items
+                        .iter()
+                        .map(|sp| {
+                            let mode_key = match sp.mode {
+                                workspace_state::spaces::SpaceMode::SimpleChat => "chat",
+                                workspace_state::spaces::SpaceMode::Work => "work",
+                                workspace_state::spaces::SpaceMode::Creative => "creative",
+                                workspace_state::spaces::SpaceMode::Programming => "code",
+                            };
+                            (
+                                sp.id,
+                                spaces::space_display_name(sp, self.ui_language),
+                                sp.icon.clone(),
+                                mode_key,
+                            )
+                        })
+                        .collect();
                     let theme_id = self.theme_preset.id().to_string();
                     let theme_monochrome_accent = self.theme_monochrome_accent;
                     let theme_high_contrast = self.theme_high_contrast;
@@ -1284,10 +1306,23 @@ impl AgentCockpitApp {
                                     serde_json::json!({ "name": name, "remaining_pct": rem })
                                 })
                                 .collect();
+                            let spaces_json: Vec<_> = space_snaps
+                                .into_iter()
+                                .map(|(id, name, icon, mode)| {
+                                    serde_json::json!({
+                                        "id": id,
+                                        "name": name,
+                                        "icon": icon,
+                                        "mode": mode,
+                                    })
+                                })
+                                .collect();
                             let payload = serde_json::json!({
                                 "active": active,
                                 "host": host,
                                 "simple_mode": simple_mode,
+                                "active_space_id": active_space_id,
+                                "spaces": spaces_json,
                                 "assistant_editor": true,
                                 "theme": {
                                     "id": theme_id,
@@ -1410,6 +1445,58 @@ impl AgentCockpitApp {
                         }
                         if let Some(prof) = profile {
                             self.threads[ix].permission_profile = prof;
+                        }
+                        self.save_workspace_snapshot();
+                        self.remote_snapshot_fp = None;
+                        cx.notify();
+                    }
+                }
+                Action::SwitchSpace { space_id, mode } => {
+                    handled_any = true;
+                    let target_id = space_id
+                        .filter(|id| self.spaces.get(*id).is_some())
+                        .or_else(|| {
+                            let m = mode.as_deref()?.trim().to_ascii_lowercase();
+                            if m == "study" || m == "estudio" {
+                                if let Some(sp) = self.spaces.items.iter().find(|s| {
+                                    let low = s.name.to_ascii_lowercase();
+                                    low.contains("study") || low.contains("estudi")
+                                }) {
+                                    return Some(sp.id);
+                                }
+                                return Some(self.spaces.create_with_mode(
+                                    crate::i18n::tr(self.ui_language, "Study", "Estudio").into(),
+                                    ":study".into(),
+                                    workspace_state::spaces::SpaceMode::Work,
+                                    None,
+                                ));
+                            }
+                            let wanted_mode = match m.as_str() {
+                                "chat" | "simple" | "simple_chat" => workspace_state::spaces::SpaceMode::SimpleChat,
+                                "work" | "trabajo" => workspace_state::spaces::SpaceMode::Work,
+                                "creative" | "creativo" => workspace_state::spaces::SpaceMode::Creative,
+                                "code" | "codigo" | "código" | "programming" | "dev" => workspace_state::spaces::SpaceMode::Programming,
+                                _ => return None,
+                            };
+                            if let Some(sp) = self.spaces.items.iter().find(|s| s.mode == wanted_mode) {
+                                Some(sp.id)
+                            } else {
+                                let (name, icon) = match wanted_mode {
+                                    workspace_state::spaces::SpaceMode::SimpleChat => ("Chat", ":personal"),
+                                    workspace_state::spaces::SpaceMode::Work => ("Work", ":work"),
+                                    workspace_state::spaces::SpaceMode::Creative => ("Creative", ":creative"),
+                                    workspace_state::spaces::SpaceMode::Programming => ("Code", ":code"),
+                                };
+                                Some(self.spaces.create_with_mode(name.into(), icon.into(), wanted_mode, None))
+                            }
+                        });
+                    if let Some(id) = target_id
+                        && let Some(dest) = self.spaces.get(id).cloned()
+                    {
+                        self.spaces.active = id;
+                        self.simple_mode = dest.mode.is_simple();
+                        if let Some(perm) = dest.default_permission {
+                            self.default_access = perm;
                         }
                         self.save_workspace_snapshot();
                         self.remote_snapshot_fp = None;

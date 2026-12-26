@@ -346,6 +346,25 @@ impl Remote {
                 audit(Some(device_id), "thread_config", Some(thread));
                 reply(StatusCode::OK, json!({"ok":true}))
             }
+            "/v1/space" => {
+                let space_id = value.get("space_id").and_then(Value::as_u64);
+                let mode = value
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.chars().take(32).collect::<String>());
+                if space_id.is_none() && mode.is_none() {
+                    return reply(StatusCode::BAD_REQUEST, json!({"error":"space_id o mode requerido"}));
+                }
+                if state.actions.len() >= 48 {
+                    return reply(StatusCode::TOO_MANY_REQUESTS, json!({"error":"cola llena"}));
+                }
+                state.actions.push_front(Action::SwitchSpace { space_id, mode });
+                state.notify_action();
+                audit(Some(device_id), "switch_space", None);
+                reply(StatusCode::OK, json!({"ok":true}))
+            }
             "/v1/device/request" => {
                 let title = value
                     .get("title")

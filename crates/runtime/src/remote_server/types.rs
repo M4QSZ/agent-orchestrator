@@ -66,6 +66,10 @@ pub enum Action {
         effort: Option<String>,
         profile: Option<PermissionProfile>,
     },
+    SwitchSpace {
+        space_id: Option<u64>,
+        mode: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

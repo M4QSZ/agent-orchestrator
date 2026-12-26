@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var playingThread: String?
     @State private var petPointer = PetPointer()
     @State private var drawerDragX: CGFloat = 0
+    @State private var rightDrawerDragX: CGFloat = 0
     @State private var navBarsHidden = false
     @State private var composerExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,12 +46,32 @@ struct ContentView: View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             let drawerWidth = geo.size.width
-            let openProgress: CGFloat = store.showDrawer
+            let leftOpenProgress: CGFloat = store.showDrawer
                 ? max(0, min(1, 1 + drawerDragX / max(1, drawerWidth)))
                 : 0
+            let rightPanelW = min(360, max(280, drawerWidth * 0.86))
+            let rightOpenProgress: CGFloat = store.showRightPanel
+                ? max(0, min(1, 1 - rightDrawerDragX / max(1, rightPanelW)))
+                : 0
+            let openProgress = max(leftOpenProgress, rightOpenProgress)
+            let anyPanelOpen = store.showDrawer || store.showRightPanel
 
             ZStack(alignment: .leading) {
                 CockpitTheme.bg.ignoresSafeArea()
+
+                if let wp = store.wallpaperImage {
+                    let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
+                    let scrimAlpha = CockpitTheme.glassEnabled ? (0.36 + norm * 0.34) : 0.68
+                    Image(uiImage: wp)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .ignoresSafeArea()
+                    CockpitTheme.bg
+                        .opacity(min(0.78, scrimAlpha))
+                        .ignoresSafeArea()
+                }
 
                 Group {
                     if inWelcome {
@@ -75,14 +96,6 @@ struct ContentView: View {
                                         runningChatsStrip
                                     }
                                 }
-                                .background(
-                                    LinearGradient(
-                                        colors: [CockpitTheme.bg, CockpitTheme.bg.opacity(0.92), CockpitTheme.bg.opacity(0)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                    .ignoresSafeArea(edges: .top)
-                                )
                                 .offset(y: hideTop ? -140 : 0)
                                 .opacity(hideTop ? 0 : 1)
                                 .allowsHitTesting(!hideTop)
@@ -107,13 +120,13 @@ struct ContentView: View {
                 }
                 .scaleEffect(reduceMotion ? 1.0 : (1.0 - 0.016 * openProgress))
                 .blur(radius: (reduceMotion || !CockpitTheme.glassEnabled) ? 0 : (14.0 * openProgress))
-                .disabled(store.showDrawer)
-                .accessibilityElement(children: store.showDrawer ? .ignore : .contain)
-                .accessibilityHidden(store.showDrawer)
-                .allowsHitTesting(!store.showDrawer)
+                .disabled(anyPanelOpen)
+                .accessibilityElement(children: anyPanelOpen ? .ignore : .contain)
+                .accessibilityHidden(anyPanelOpen)
+                .allowsHitTesting(!anyPanelOpen)
                 .coordinateSpace(name: PetPointer.space)
                 .onContinuousHover(coordinateSpace: .named(PetPointer.space)) { phase in
-                    guard !reduceMotion, !store.localAiMode, !store.showDrawer,
+                    guard !reduceMotion, !store.localAiMode, !anyPanelOpen,
                           store.activeThread?.assistantGaze != nil else { return }
                     switch phase {
                     case .active(let point): petPointer.follow(point)
@@ -126,11 +139,21 @@ struct ContentView: View {
                     navBarsHidden = false
                 }
                 .onChange(of: store.showDrawer) { open in
-                    if open { navBarsHidden = false }
+                    if open {
+                        store.showRightPanel = false
+                        navBarsHidden = false
+                    }
+                }
+                .onChange(of: store.showRightPanel) { open in
+                    if open {
+                        store.showDrawer = false
+                        navBarsHidden = false
+                    }
+                    rightDrawerDragX = 0
                 }
 
                 if store.showDrawer {
-                    Color.black.opacity(0.20 * Double(openProgress))
+                    Color.black.opacity(0.20 * Double(leftOpenProgress))
                         .accessibilityHidden(true)
                         .ignoresSafeArea()
                         .transition(.opacity)
@@ -152,7 +175,39 @@ struct ContentView: View {
                         )
                 }
 
-                if !store.showDrawer, let toast = store.toastMessage {
+                if store.showRightPanel {
+                    Color.black.opacity(0.22 * Double(rightOpenProgress))
+                        .accessibilityHidden(true)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(drawerSpring) {
+                                rightDrawerDragX = 0
+                                store.showRightPanel = false
+                            }
+                        }
+                        .transition(.opacity)
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        RightPanelDrawerView(availableWidth: drawerWidth, dragOffsetX: $rightDrawerDragX)
+                            .offset(x: rightDrawerDragX)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityAddTraits(.isModal)
+                            .accessibilityAction(.escape) {
+                                withAnimation(drawerSpring) {
+                                    rightDrawerDragX = 0
+                                    store.showRightPanel = false
+                                }
+                            }
+                    }
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .move(edge: .trailing).combined(with: .opacity)
+                        )
+                    )
+                }
+
+                if !anyPanelOpen, let toast = store.toastMessage {
                     VStack {
                         Spacer()
                         Button { store.toastMessage = nil } label: {
@@ -181,6 +236,7 @@ struct ContentView: View {
             if !open { menuFocused = true }
         }
         .animation(drawerSpring, value: store.showDrawer)
+        .animation(drawerSpring, value: store.showRightPanel)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: store.toastMessage)
         .sheet(isPresented: $store.showNodesSheet) {
             NodesSheetView().environmentObject(store)
@@ -319,30 +375,34 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
 
             Button {
-                if store.localAiMode {
-                    store.startNewLocalChat()
-                } else {
-                    store.startNewChat(project: store.selectedProjectFilter)
+                withAnimation(drawerSpring) {
+                    rightDrawerDragX = 0
+                    store.showRightPanel = true
                 }
             } label: {
-                CockpitDuotoneIcon(glyph: .plus, size: 19, color: CockpitTheme.ink)
-                    .frame(width: 40, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(uiText("New chat", "Nuevo chat"))
-
-            if !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
-                Button {
-                    store.showModifiedFilesSheet = true
-                } label: {
-                    CockpitDuotoneIcon(glyph: .panelRightClosed, size: 18, color: CockpitTheme.muted)
-                        .frame(width: 40, height: 44)
-                        .contentShape(Rectangle())
+                ZStack(alignment: .topTrailing) {
+                    CockpitDuotoneIcon(
+                        glyph: .panelRightClosed,
+                        size: 19,
+                        color: (store.isConnected || store.localAiMode) ? CockpitTheme.ink : CockpitTheme.muted
+                    )
+                    .frame(width: 44, height: 44)
+                    if !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
+                        Circle()
+                            .fill(CockpitTheme.accent)
+                            .frame(width: 7, height: 7)
+                            .offset(x: -9, y: 10)
+                    } else if !store.localAiMode && store.node != nil && !store.isConnected {
+                        Circle()
+                            .fill(CockpitTheme.workingAmber)
+                            .frame(width: 7, height: 7)
+                            .offset(x: -9, y: 10)
+                    }
                 }
-                .accessibilityLabel(uiText("Modified files", "Archivos modificados"))
+                .contentShape(Rectangle())
             }
-
-            transportButton(isLandscape: isLandscape)
+            .buttonStyle(.plain)
+            .accessibilityLabel(uiText("Open right panel", "Abrir panel derecho"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

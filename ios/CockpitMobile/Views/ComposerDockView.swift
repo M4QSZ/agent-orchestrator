@@ -328,13 +328,6 @@ struct ComposerDockView: View {
         }
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .background(
-            LinearGradient(
-                colors: [CockpitTheme.bg.opacity(0), CockpitTheme.dockBg.opacity(0.92), CockpitTheme.dockBg],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: effectiveExpanded)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80), value: liveVoice.hasHud)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)

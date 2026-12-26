@@ -42,7 +42,7 @@ struct ChatView: View {
     @State private var safariUrl: IdentifiableURL?
     @State private var remoteFileTarget: RemoteFileTarget?
     @State private var sharePayload: SharePayload?
-    @State private var showBackToTop = false
+    @State private var showScrollToBottom = false
     @State private var lastTopOffset: CGFloat = 0
     @State private var scrollHideAccum: CGFloat = 0
     @State private var bottomOffset: CGFloat = 0
@@ -87,7 +87,7 @@ struct ChatView: View {
     var body: some View {
         GeometryReader { viewport in
             ScrollViewReader { proxy in
-                ZStack(alignment: .bottomTrailing) {
+                ZStack(alignment: .bottom) {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: reading.spacing) {
                             Color.clear
@@ -126,14 +126,14 @@ struct ChatView: View {
                     .coordinateSpace(name: "cockpit-chat-scroll")
                     .onPreferenceChange(ChatScrollBottomOffsetKey.self) { val in
                         bottomOffset = val
-                    }
-                    .onPreferenceChange(ChatScrollTopOffsetKey.self) { topY in
-                        let scrolledDown = topY < -110
-                        if showBackToTop != scrolledDown {
+                        let awayFromBottom = (val - viewport.size.height) > 140
+                        if showScrollToBottom != awayFromBottom {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                                showBackToTop = scrolledDown
+                                showScrollToBottom = awayFromBottom
                             }
                         }
+                    }
+                    .onPreferenceChange(ChatScrollTopOffsetKey.self) { topY in
                         if Date() < ignoreScrollUntil {
                             lastTopOffset = topY
                             scrollHideAccum = 0
@@ -174,25 +174,25 @@ struct ChatView: View {
                         }
                     }
 
-                    if showBackToTop {
+                    if showScrollToBottom {
                         Button {
                             ignoreScrollUntil = Date().addingTimeInterval(0.65)
                             navBarsHidden = false
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
-                                proxy.scrollTo("chat-top", anchor: .top)
+                                proxy.scrollTo("chat-bottom", anchor: .bottom)
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "arrow.up")
+                                Image(systemName: "arrow.down")
                                     .font(.system(size: 13, weight: .bold))
-                                Text(uiText("Start", "Inicio"))
+                                Text(uiText("Latest", "Lo más nuevo"))
                                     .font(.caption.weight(.bold))
                             }
                             .foregroundColor(CockpitTheme.ink)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
                             .frame(minHeight: 38)
                             .background(.ultraThinMaterial)
-                            .background(CockpitTheme.card.opacity(CockpitTheme.isDark ? 0.78 : 0.90))
+                            .background(CockpitTheme.card.opacity(CockpitTheme.isDark ? 0.72 : 0.86))
                             .overlay(Capsule().stroke(CockpitTheme.glassComposerBorder, lineWidth: 1))
                             .clipShape(Capsule())
                             .shadow(color: .black.opacity(CockpitTheme.isDark ? 0.32 : 0.12), radius: 10, y: 4)
@@ -200,8 +200,7 @@ struct ChatView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(uiText("Back to start of conversation", "Volver al inicio de la conversación"))
-                        .padding(.trailing, 14)
+                        .accessibilityLabel(uiText("Jump to latest messages", "Ir a lo más nuevo"))
                         .padding(.bottom, navBarsHidden ? 18 : (composerExpanded ? 124 : 84))
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: navBarsHidden)

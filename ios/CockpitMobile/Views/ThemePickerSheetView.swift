@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// Selector nativo de las 23 apariencias de Cockpit (5 categorías),
@@ -8,6 +9,7 @@ struct ThemePickerSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var collection: ThemeCategory?
+    @State private var pickedWallpaper: PhotosPickerItem?
 
     var body: some View {
         let _ = store.themeRevision
@@ -128,6 +130,80 @@ struct ThemePickerSheetView: View {
                         .background(monoNow ? CockpitTheme.activeBg : CockpitTheme.card)
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(monoNow ? CockpitTheme.accent : CockpitTheme.border, lineWidth: 1))
                         .cornerRadius(12)
+                    }
+
+                    // 2b. Foto de fondo (Wallpaper) estilo Escritorio
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Group {
+                                if let wp = store.wallpaperImage {
+                                    Image(uiImage: wp)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    Image(systemName: "photo")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(CockpitTheme.muted)
+                                }
+                            }
+                            .frame(width: 44, height: 28)
+                            .background(CockpitTheme.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(CockpitTheme.border, lineWidth: 0.75))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(uiText("Background photo", "Foto de fondo"))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(CockpitTheme.ink)
+                                Text(store.wallpaperImage != nil
+                                     ? uiText("Custom wallpaper active", "Fondo personalizado activo")
+                                     : uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit"))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(CockpitTheme.muted)
+                            }
+                            Spacer()
+                        }
+
+                        HStack(spacing: 8) {
+                            PhotosPicker(selection: $pickedWallpaper, matching: .images) {
+                                Text(store.wallpaperImage != nil
+                                     ? uiText("Change photo", "Cambiar foto")
+                                     : uiText("Choose photo", "Elegir foto"))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(CockpitTheme.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(CockpitTheme.elevated)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
+                                    .cornerRadius(10)
+                            }
+                            if store.wallpaperImage != nil {
+                                Button {
+                                    store.clearWallpaper()
+                                } label: {
+                                    Text(uiText("Remove", "Quitar"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(CockpitTheme.dangerRed)
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 38)
+                                        .background(CockpitTheme.dangerTint)
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.dangerRed, lineWidth: 1))
+                                        .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(CockpitTheme.card)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                    .cornerRadius(12)
+                    .onChange(of: pickedWallpaper) { item in
+                        guard let item else { return }
+                        Task {
+                            if let data = try? await item.loadTransferable(type: Data.self) {
+                                store.saveWallpaper(data: data)
+                            }
+                            pickedWallpaper = nil
+                        }
                     }
 
                     // 3. Las 23 paletas agrupadas en las 5 categorías exactas de Desktop

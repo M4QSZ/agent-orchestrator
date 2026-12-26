@@ -12,6 +12,9 @@ struct ParsedSnapshot: Equatable {
     var quotas: [QuotaInfo] = []
     var usageLines: [String] = []
     var theme: RemoteThemeState?
+    var activeSpaceId: Int?
+    var spaces: [RemoteSpaceItem] = []
+    var userProfile: RemoteUserProfile?
     var cloudAuth: RemoteCloudAuthConfig?
 }
 
@@ -30,6 +33,32 @@ enum SnapshotParser {
             let glass = (t["glass"] as? Bool) ?? true
             let pct = (t["glass_opacity_pct"] as? NSNumber)?.intValue ?? 55
             snap.theme = RemoteThemeState(id: tid, monochromeAccent: mono, glass: glass, glassOpacityPct: pct)
+        }
+
+        snap.activeSpaceId = (json["active_space_id"] as? NSNumber)?.intValue
+        if let arr = json["spaces"] as? [[String: Any]] {
+            snap.spaces = arr.compactMap { s -> RemoteSpaceItem? in
+                let name = ((s["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return nil }
+                let sid = (s["id"] as? NSNumber)?.intValue
+                let icon = (s["icon"] as? String) ?? ""
+                let mode = ((s["mode"] as? String) ?? "chat").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return RemoteSpaceItem(
+                    id: sid.map { "space-\($0)" } ?? "mode-\(mode)-\(name)",
+                    spaceId: sid,
+                    name: name,
+                    icon: icon,
+                    mode: mode
+                )
+            }
+        }
+
+        if let up = json["user_profile"] as? [String: Any] {
+            let dn = ((up["display_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let em = ((up["account_email"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dn.isEmpty || !em.isEmpty {
+                snap.userProfile = RemoteUserProfile(displayName: dn, accountEmail: em)
+            }
         }
 
         if let ca = json["cloud_auth"] as? [String: Any],

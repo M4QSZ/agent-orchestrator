@@ -16,6 +16,8 @@ struct SidebarDrawerView: View {
     @Binding var dragOffsetX: CGFloat
     @State private var pendingChatDeletion: LocalAiChat?
     @State private var draftsOpen = false
+    @State private var searchOpen = false
+    @FocusState private var searchFocused: Bool
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
     @State private var editor: AssistantEditorTarget?
@@ -84,23 +86,29 @@ struct SidebarDrawerView: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    if store.localAiMode {
-                        store.startNewLocalChat()
-                    } else {
-                        store.startNewChat(project: store.selectedProjectFilter)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        searchOpen.toggle()
+                        if searchOpen {
+                            searchFocused = true
+                        } else {
+                            query = ""
+                            searchFocused = false
+                        }
                     }
                 } label: {
-                    CockpitDuotoneIcon(glyph: .plus, size: 19, color: CockpitTheme.ink)
-                        .frame(width: 36, height: 36)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    CockpitDuotoneIcon(
+                        glyph: .search,
+                        size: 18,
+                        color: searchOpen ? CockpitTheme.accent : CockpitTheme.muted
+                    )
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                 }
-                .accessibilityLabel(uiText("New chat", "Nuevo chat"))
+                .accessibilityLabel(uiText("Search chats", "Buscar chats"))
                 Button {
                     closeDrawer()
                 } label: {
                     CockpitDuotoneIcon(glyph: .panelLeftOpen, size: 18, color: CockpitTheme.muted)
-                        .frame(width: 36, height: 36)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -109,45 +117,108 @@ struct SidebarDrawerView: View {
                 .onAppear { drawerFocused = true }
             }
 
-            HStack(spacing: 8) {
-                CockpitDuotoneIcon(glyph: .search, size: 14, color: CockpitTheme.dim)
-                let searchHint = uiText("Search chats…", "Buscar chats…")
-                let prompt = largeText ? uiText("Search", "Buscar") : searchHint
-                TextField(searchHint, text: $query,
-                          prompt: Text(prompt).foregroundColor(CockpitTheme.fieldHint))
-                    .accessibilityLabel(searchHint)
-                    .font(.subheadline)
-                    .foregroundColor(CockpitTheme.ink)
-                    .frame(minHeight: 34)
+            // Barra deslizable de Modos / Espacios (Chat · Work · Code · Study) como Escritorio
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(store.availableSpaces) { sp in
+                        let isActive = store.isSpaceActive(sp)
+                        Button {
+                            store.switchSpace(sp)
+                        } label: {
+                            Text(sp.name)
+                                .font(.caption.weight(isActive ? .bold : .medium))
+                                .foregroundColor(isActive ? CockpitTheme.primaryFg : CockpitTheme.ink)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(isActive ? CockpitTheme.primaryBg : CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
+                                .overlay(Capsule().stroke(isActive ? CockpitTheme.primaryBg : CockpitTheme.border, lineWidth: 1))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isActive ? .isSelected : [])
+                    }
+                }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(CockpitTheme.inputBg.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // Fila principal estilo Escritorio: [+ Nuevo chat / + New chat] + [✎ Borradores] a su derecha
+            HStack(spacing: 8) {
+                Button {
+                    if store.localAiMode {
+                        store.startNewLocalChat()
+                    } else {
+                        store.startNewChat(project: store.selectedProjectFilter)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        CockpitDuotoneIcon(glyph: .plus, size: 16, color: CockpitTheme.ink)
+                        Text(uiText("New chat", "Nuevo chat"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: 44)
+                    .background(CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(CockpitTheme.border, lineWidth: 0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(uiText("New chat", "Nuevo chat"))
+
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        draftsOpen.toggle()
+                    }
+                } label: {
+                    let count = store.visibleDrafts.count
+                    HStack(spacing: 5) {
+                        CockpitDuotoneIcon(
+                            glyph: .pencil,
+                            size: 15,
+                            color: (count > 0 || draftsOpen) ? CockpitTheme.accent : CockpitTheme.ink
+                        )
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.caption.weight(.bold))
+                                .monospacedDigit()
+                                .foregroundColor(CockpitTheme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(draftsOpen ? CockpitTheme.accent : CockpitTheme.border, lineWidth: 0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(uiText("Drafts", "Borradores"))
+                .accessibilityValue(draftsOpen ? uiText("Expanded", "Expandido") : uiText("Collapsed", "Contraído"))
+            }
+
+            if searchOpen {
+                HStack(spacing: 8) {
+                    CockpitDuotoneIcon(glyph: .search, size: 14, color: CockpitTheme.dim)
+                    let searchHint = uiText("Search chats…", "Buscar chats…")
+                    let prompt = largeText ? uiText("Search", "Buscar") : searchHint
+                    TextField(searchHint, text: $query,
+                              prompt: Text(prompt).foregroundColor(CockpitTheme.fieldHint))
+                        .focused($searchFocused)
+                        .accessibilityLabel(searchHint)
+                        .font(.subheadline)
+                        .foregroundColor(CockpitTheme.ink)
+                        .frame(minHeight: 34)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(CockpitTheme.inputBg.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        draftsOpen.toggle()
-                    } label: {
-                        HStack(spacing: 9) {
-                            CockpitDuotoneIcon(glyph: .pencil, size: 14, color: CockpitTheme.ink)
-                            Text(uiText("Drafts", "Borradores"))
-                            Spacer()
-                            Text("\(store.visibleDrafts.count)").monospacedDigit()
-                            Image(systemName: draftsOpen ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .font(.subheadline.weight(.medium)).foregroundColor(CockpitTheme.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .frame(minHeight: 44)
-                        .background(CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.76 : 1.0))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CockpitTheme.border, lineWidth: 0.75))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                    .accessibilityValue(draftsOpen ? uiText("Expanded", "Expandido") : uiText("Collapsed", "Contraído"))
                     if draftsOpen {
                         if store.visibleDrafts.isEmpty {
                             Text(uiText("No drafts", "No tienes borradores")).font(.caption).foregroundColor(CockpitTheme.muted).padding(10)
@@ -241,73 +312,73 @@ struct SidebarDrawerView: View {
     }
 
     private var preferences: some View {
-        let themeSpec = CockpitTheme.currentSpec
-        return VStack(spacing: 12) {
-            // Selector de Apariencia (23 paletas)
+        let profileName = store.snapshot.userProfile?.displayName.isEmpty == false
+            ? store.snapshot.userProfile!.displayName
+            : (store.cloudEmail ?? uiText("Sign in", "Iniciar sesión"))
+        let subtitle = store.cloudEmail != nil
+            ? uiText("Active session · Account", "Sesión activa · Cuenta")
+            : uiText("Enter your Cockpit session", "Entrar a tu sesión Cockpit")
+        let initial = String(profileName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
+        return HStack(spacing: 8) {
+            Button {
+                store.showDrawer = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    store.showCloudAccountSheet = true
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    ZStack {
+                        Circle()
+                            .fill(CockpitTheme.activeBg)
+                            .frame(width: 30, height: 30)
+                        if store.cloudEmail != nil {
+                            Text(initial.isEmpty ? "C" : initial)
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(CockpitTheme.ink)
+                        } else {
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 13))
+                                .foregroundColor(CockpitTheme.ink)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(profileName)
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundColor(CockpitTheme.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12))
+                        .foregroundColor(CockpitTheme.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(minHeight: 48)
+                .background(CockpitTheme.elevated)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
             Button {
                 store.showDrawer = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     store.showThemePickerSheet = true
                 }
             } label: {
-                HStack(spacing: 8) {
-                    HStack(spacing: 3) {
-                        ForEach([themeSpec.bg, themeSpec.card, store.monochromeAccent ? themeSpec.fg : themeSpec.primary], id: \.self) { colHex in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(hex: colHex))
-                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(CockpitTheme.border, lineWidth: 0.5))
-                                .frame(width: 9, height: 9)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(uiText("Appearance · \(themeSpec.shortName)", "Apariencia · \(themeSpec.shortName)"))
-                            .font(.footnote.weight(.bold))
-                            .foregroundColor(CockpitTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(store.themeSyncWithDesktop ? uiText("\(CockpitTheme.presets.count) palettes · Synced with PC", "\(CockpitTheme.presets.count) paletas · Igualada con PC") : uiText("\(CockpitTheme.presets.count) palettes · Manual", "\(CockpitTheme.presets.count) paletas · Manual"))
-                            .font(.caption)
-                            .foregroundColor(CockpitTheme.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12))
-                        .foregroundColor(CockpitTheme.muted)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(CockpitTheme.elevated)
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 22))
+                CockpitDuotoneIcon(glyph: .layers, size: 18, color: CockpitTheme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(CockpitTheme.elevated)
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(CockpitTheme.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
-
-            Button {
-                store.toggleProMode()
-                store.showDrawer = false
-            } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.proMode ? uiText("Developer", "Programador") : uiText("Simple", "Sencillo"))
-                            .font(.footnote.weight(.bold))
-                            .foregroundColor(CockpitTheme.ink)
-                        Text(store.proMode ? uiText("Technical controls", "Controles técnicos") : uiText("Simple interface", "Interfaz limpia"))
-                            .font(.caption)
-                            .foregroundColor(CockpitTheme.muted)
-                    }
-                    Spacer()
-                    ZStack(alignment: store.proMode ? .trailing : .leading) {
-                        Capsule()
-                            .fill(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.elevated)
-                            .overlay(Capsule().stroke(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.hairlineStrong, lineWidth: 1))
-                            .frame(width: 38, height: 22)
-                        Circle()
-                            .fill(store.proMode ? CockpitTheme.primaryFg : CockpitTheme.muted)
-                            .frame(width: 16, height: 16)
-                            .padding(3)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 4)
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(uiText("Appearance", "Apariencia"))
         }
     }
 

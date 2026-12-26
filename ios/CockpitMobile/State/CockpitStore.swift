@@ -78,6 +78,9 @@ final class CockpitStore: ObservableObject {
     @Published var statusBanner: String?
 
     @Published var proMode = false
+    @Published var activeSpaceKey: String = "chat"
+    @Published var activeSpaceId: Int?
+    @Published var wallpaperImage: UIImage?
     @Published var localAiMode = false {
         didSet {
             bindDraft()
@@ -218,6 +221,7 @@ final class CockpitStore: ObservableObject {
 
     // Hojas y alertas activas
     @Published var showDrawer = false
+    @Published var showRightPanel = false
     @Published var showNodesSheet = false
     @Published var showLinkPcsSheet = false
     @Published var showAiControlsSheet = false
@@ -265,6 +269,8 @@ final class CockpitStore: ObservableObject {
 
     init() {
         proMode = store.get("mobile_pro_mode") == "1"
+        activeSpaceKey = store.get("mobile_space_mode") ?? (proMode ? "code" : "chat")
+        wallpaperImage = Self.loadSavedWallpaper()
         composerDraft.onTextChanged = { [weak self] oldValue, newValue in
             self?.handleComposerTextChanged(oldValue: oldValue, newValue: newValue)
         }
@@ -688,6 +694,89 @@ final class CockpitStore: ObservableObject {
         proMode.toggle()
         store.put("mobile_pro_mode", value: proMode ? "1" : "0")
         showToast(proMode ? uiText("Developer mode enabled", "Modo Programador activado") : uiText("Simple mode enabled", "Modo Sencillo activado"))
+    }
+
+    var availableSpaces: [RemoteSpaceItem] {
+        if !snapshot.spaces.isEmpty {
+            return snapshot.spaces
+        }
+        return [
+            RemoteSpaceItem(id: "preset-chat", spaceId: nil, name: "Chat", icon: ":personal", mode: "chat"),
+            RemoteSpaceItem(id: "preset-work", spaceId: nil, name: uiText("Work", "Trabajo"), icon: ":work", mode: "work"),
+            RemoteSpaceItem(id: "preset-code", spaceId: nil, name: uiText("Code", "Código"), icon: ":code", mode: "code"),
+            RemoteSpaceItem(id: "preset-study", spaceId: nil, name: uiText("Study", "Estudio"), icon: ":study", mode: "study"),
+        ]
+    }
+
+    func isSpaceActive(_ item: RemoteSpaceItem) -> Bool {
+        let snapId = snapshot.activeSpaceId ?? activeSpaceId
+        if let sid = item.spaceId, let activeId = snapId {
+            return sid == activeId
+        }
+        return item.mode == activeSpaceKey
+    }
+
+    func switchSpace(_ item: RemoteSpaceItem) {
+        activeSpaceId = item.spaceId
+        activeSpaceKey = item.mode
+        proMode = item.mode == "code"
+        store.put("mobile_space_mode", value: activeSpaceKey)
+        store.put("mobile_pro_mode", value: proMode ? "1" : "0")
+        showDrawer = false
+        showToast(item.name)
+        guard !localAiMode, let target = node else { return }
+        var body: [String: Any] = ["mode": item.mode]
+        if let sid = item.spaceId {
+            body["space_id"] = sid
+        }
+        Task {
+            _ = try? await transport.callNode(target: target, path: "/v1/space", body: body)
+        }
+    }
+
+    private static func wallpaperURL() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("mobile_wallpaper.jpg")
+    }
+
+    private static func loadSavedWallpaper() -> UIImage? {
+        guard let url = wallpaperURL(),
+              let data = try? Data(contentsOf: url),
+              let img = UIImage(data: data) else { return nil }
+        return img
+    }
+
+    func saveWallpaper(data: Data) {
+        guard let img = UIImage(data: data) else {
+            showToast(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
+            return
+        }
+        let maxSide: CGFloat = 1920
+        let scale = min(1.0, maxSide / max(img.size.width, img.size.height))
+        let finalImg: UIImage
+        if scale < 1.0 {
+            let newSize = CGSize(width: img.size.width * scale, height: img.size.height * scale)
+            let renderer = UIGraphicsImageRenderer(size: newSize)
+            finalImg = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: newSize)) }
+        } else {
+            finalImg = img
+        }
+        if let url = Self.wallpaperURL(), let jpg = finalImg.jpegData(compressionQuality: 0.85) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? jpg.write(to: url, options: .atomic)
+        }
+        wallpaperImage = finalImg
+        themeRevision &+= 1
+        showToast(uiText("Background photo updated", "Foto de fondo actualizada"))
+    }
+
+    func clearWallpaper() {
+        if let url = Self.wallpaperURL() {
+            try? FileManager.default.removeItem(at: url)
+        }
+        wallpaperImage = nil
+        themeRevision &+= 1
+        showToast(uiText("Background photo removed", "Foto de fondo eliminada"))
     }
 
     func showToast(_ message: String) {
