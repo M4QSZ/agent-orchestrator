@@ -565,7 +565,7 @@ class CockpitActivity : Activity() {
         var insetRight = 0
 
         fun syncOverlayInsets() {
-            val topH = if (topBar.visibility == View.VISIBLE) topBar.height.coerceAtLeast(dp(58) + insetTop) else insetTop
+            val topH = if (topBar.visibility == View.VISIBLE) topBar.height.coerceAtLeast(dp(68) + insetTop) else insetTop
             val dockH = if (dockContainer.visibility == View.VISIBLE) dockContainer.height.coerceAtLeast(dp(64) + insetBottom) else insetBottom
             val padBottom = dockH + dp(56)
             if (chatScroll.paddingTop != topH || chatScroll.paddingBottom != padBottom || chatScroll.paddingLeft != insetLeft || chatScroll.paddingRight != insetRight) {
@@ -635,7 +635,7 @@ class CockpitActivity : Activity() {
                 @Suppress("DEPRECATION")
                 insetBottom = insets.systemWindowInsetBottom
             }
-            topBar.setPadding(dp(10) + insetLeft, dp(10) + insetTop, dp(12) + insetRight, dp(8))
+            topBar.setPadding(dp(12) + insetLeft, dp(8) + insetTop, dp(12) + insetRight, dp(6))
             dockContainer.setPadding(dp(12) + insetLeft, dp(6), dp(12) + insetRight, dp(12) + insetBottom)
             pairingScroll.setPadding(insetLeft, insetTop, insetRight, insetBottom)
             syncOverlayInsets()
