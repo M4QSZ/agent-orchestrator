@@ -140,7 +140,7 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
     }
     // Entrada integrada directo al lienzo (sin tarjeta ni marcos)
     val pairingWrap = column().apply {
-        setBackgroundColor(CockpitTheme.bg)
+        setBackgroundColor(if (hasWallpaper()) Color.TRANSPARENT else CockpitTheme.bg)
         setPadding(dp(24), dp(28), dp(24), dp(24))
     }
 
@@ -488,8 +488,8 @@ internal fun CockpitActivity.setComposerExpanded(expanded: Boolean, animate: Boo
     ui.post { invalidateGlassBackdrops() }
 }
 
-internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
-    scrollTopBtn = row().apply {
+internal fun CockpitActivity.buildScrollTopButton(): View {
+    val pill = row().apply {
         gravity = Gravity.CENTER
         background = liquidGlassSurface(
             CockpitTheme.card,
@@ -497,11 +497,7 @@ internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
             borderColor = CockpitTheme.glassComposerBorder,
             isFloatingPanel = true,
         )
-        elevation = dp(8).toFloat()
         setPadding(dp(12), dp(8), dp(14), dp(8))
-        alpha = 0f
-        translationY = dp(14).toFloat()
-        visibility = View.GONE
         contentDescription = uiText("Jump to latest messages", "Ir a lo más nuevo")
         addView(iconView(CockpitIcon.ARROW_DOWN, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(5) })
         addView(text(uiText("Latest", "Lo más nuevo"), 12, CockpitTheme.ink, bold = true))
@@ -511,6 +507,14 @@ internal fun CockpitActivity.buildScrollTopButton(): LinearLayout {
             val targetY = (messages.height + chatScroll.paddingTop + chatScroll.paddingBottom - chatScroll.height).coerceAtLeast(0)
             chatScroll.smoothScrollTo(0, targetY)
         }
+    }
+    scrollTopBtn = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 22).apply {
+        elevation = dp(8).toFloat()
+        alpha = 0f
+        translationY = dp(14).toFloat()
+        visibility = View.GONE
+        setGlassActive(CockpitTheme.glassEnabled)
+        addView(pill, android.widget.FrameLayout.LayoutParams(-2, -2))
     }
     return scrollTopBtn
 }

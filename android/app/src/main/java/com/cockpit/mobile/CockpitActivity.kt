@@ -65,13 +65,12 @@ class CockpitActivity : Activity() {
     internal var glassBackdropHost: View? = null
     internal var composerGlassContainer: LiquidGlassBlurContainer? = null
     internal var topBarGlassContainer: LiquidGlassBlurContainer? = null
-    internal lateinit var updateBanner: LinearLayout
+    internal lateinit var updateBanner: View
     internal lateinit var updateBannerLabel: TextView
     internal lateinit var updateBannerBtn: TextView
 
     internal fun invalidateGlassBackdrops() {
-        composerGlassContainer?.invalidateBackdrop()
-        topBarGlassContainer?.invalidateBackdrop()
+        LiquidGlassBlurContainer.invalidateAll()
     }
 
     // Barra superior
@@ -103,7 +102,7 @@ class CockpitActivity : Activity() {
     internal lateinit var discoveryHint: TextView
     internal lateinit var chatScroll: ScrollView
     internal lateinit var messages: LinearLayout
-    internal lateinit var scrollTopBtn: LinearLayout
+    internal lateinit var scrollTopBtn: View
     internal var navBarsHidden = false
     internal var scrollTopBtnVisible = false
     internal var lastChatScrollY = 0
@@ -164,12 +163,12 @@ class CockpitActivity : Activity() {
     private var consecutiveNotModified = 0
     private var lastKnownPendingCount: Int? = null
 
-    internal lateinit var dictationStrip: LinearLayout
+    internal lateinit var dictationStrip: View
     internal lateinit var dictationDot: View
     internal lateinit var dictationLabel: TextView
     internal lateinit var dictationBars: List<View>
 
-    internal lateinit var liveVoiceHud: LinearLayout
+    internal lateinit var liveVoiceHud: View
     internal lateinit var lvDots: List<View>
     internal lateinit var lvHeaderTitle: TextView
     internal lateinit var lvHeaderTimer: TextView
@@ -405,11 +404,21 @@ class CockpitActivity : Activity() {
 
     internal fun wallpaperFile(): java.io.File = java.io.File(filesDir, "mobile_wallpaper.jpg")
 
-    internal fun hasWallpaper(): Boolean = wallpaperFile().let { it.isFile && it.length() > 0L }
+    internal fun desktopWallpaperFile(): java.io.File = java.io.File(filesDir, "desktop_wallpaper.jpg")
+
+    internal fun hasCustomWallpaper(): Boolean = wallpaperFile().let { it.isFile && it.length() > 0L }
+
+    internal fun hasWallpaper(): Boolean =
+        hasCustomWallpaper() || (themeSyncWithDesktop && desktopWallpaperFile().let { it.isFile && it.length() > 0L })
+
+    private fun activeWallpaperFile(): java.io.File? = when {
+        hasCustomWallpaper() -> wallpaperFile()
+        themeSyncWithDesktop && desktopWallpaperFile().let { it.isFile && it.length() > 0L } -> desktopWallpaperFile()
+        else -> null
+    }
 
     internal fun loadWallpaperBitmap(maxDim: Int = 1600): android.graphics.Bitmap? {
-        val f = wallpaperFile()
-        if (!f.isFile || f.length() <= 0L) return null
+        val f = activeWallpaperFile() ?: return null
         return runCatching {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(f.absolutePath, bounds)
@@ -432,22 +441,32 @@ class CockpitActivity : Activity() {
             val base = CockpitTheme.bg
             val alpha = if (CockpitTheme.glassEnabled) {
                 val t = ((CockpitTheme.glassOpacityPct - 20f) / 75f).coerceIn(0f, 1f)
-                ((0.36f + t * 0.34f) * 255f).toInt().coerceIn(80, 195)
+                ((0.22f + t * 0.26f) * 255f).toInt().coerceIn(56, 130)
             } else {
-                175
+                120
             }
             scrim.setBackgroundColor(Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base)))
             scrim.visibility = View.VISIBLE
+            if (::pairingScroll.isInitialized && pairingScroll.childCount > 0) {
+                pairingScroll.getChildAt(0)?.setBackgroundColor(Color.TRANSPARENT)
+            }
         } else {
             imgView.setImageDrawable(null)
             imgView.visibility = View.GONE
             scrim.visibility = View.GONE
+            if (::pairingScroll.isInitialized && pairingScroll.childCount > 0) {
+                pairingScroll.getChildAt(0)?.setBackgroundColor(CockpitTheme.bg)
+            }
         }
+        imgView.invalidate()
+        scrim.invalidate()
+        ui.post { invalidateGlassBackdrops() }
     }
 
     internal fun openWallpaperPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             type = "image/*"
         }
         runCatching {
@@ -455,6 +474,115 @@ class CockpitActivity : Activity() {
             startActivityForResult(intent, REQUEST_WALLPAPER_PICK)
         }.onFailure {
             showNotice(uiText("Couldn’t open photo picker", "No se pudo abrir el selector de fotos"))
+        }
+    }
+
+    private fun saveNormalizedWallpaperFromUri(uri: android.net.Uri): Boolean {
+        val maxDim = 1920
+        val decoded: android.graphics.Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width.coerceAtLeast(1)
+                val h = info.size.height.coerceAtLeast(1)
+                if (w > maxDim || h > maxDim) {
+                    val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        } else {
+            val rawBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            val w = bounds.outWidth.coerceAtLeast(1)
+            val h = bounds.outHeight.coerceAtLeast(1)
+            var sample = 1
+            while ((w / sample) > maxDim || (h / sample) > maxDim) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts) ?: return false
+        }
+        val tmp = java.io.File(filesDir, "mobile_wallpaper.tmp")
+        return try {
+            tmp.outputStream().use { out ->
+                decoded.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            val dest = wallpaperFile()
+            if (dest.exists()) dest.delete()
+            tmp.renameTo(dest) && hasCustomWallpaper()
+        } finally {
+            decoded.recycle()
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    @Volatile private var fetchingDesktopWpKey: String? = null
+
+    internal fun syncDesktopWallpaperIfNeeded(target: Node, rev: Long) {
+        if (!themeSyncWithDesktop) return
+        if (rev <= 0L) {
+            if (desktopWallpaperFile().exists()) {
+                runCatching { desktopWallpaperFile().delete() }
+                store.remove("desktop_wp_rev")
+                applyWallpaperToRoot()
+            }
+            return
+        }
+        val key = "${target.url}:$rev"
+        val cachedKey = store.get("desktop_wp_rev")
+        if (cachedKey == key && desktopWallpaperFile().let { it.isFile && it.length() > 0L }) {
+            return
+        }
+        if (fetchingDesktopWpKey == key) return
+        fetchingDesktopWpKey = key
+        mediaWorker.execute {
+            try {
+                val candidates = listOf(activeEndpoint, target.url, target.remoteUrl)
+                    .map { it.trim().trimEnd('/') }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                var bytes: ByteArray? = null
+                for (base in candidates) {
+                    bytes = runCatching {
+                        if (target.hasMeshE2ee) {
+                            val meshRes = callMeshRaw(base, target, "GET", "/v1/wallpaper", null, connectMs = 5_000)
+                            if (meshRes.status == 200 && !meshRes.bodyB64.isNullOrBlank()) {
+                                MeshCrypto.decodeB64Url(meshRes.bodyB64)
+                            } else null
+                        } else {
+                            val conn = (java.net.URL("$base/v1/wallpaper").openConnection() as java.net.HttpURLConnection)
+                            try {
+                                conn.connectTimeout = 5_000
+                                conn.readTimeout = 15_000
+                                conn.instanceFollowRedirects = false
+                                conn.setRequestProperty("Authorization", "Bearer ${target.token}")
+                                if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else null
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) break
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val tmp = java.io.File(filesDir, "desktop_wallpaper.tmp")
+                    tmp.writeBytes(bytes)
+                    val dest = desktopWallpaperFile()
+                    if (dest.exists()) dest.delete()
+                    if (tmp.renameTo(dest)) {
+                        store.put("desktop_wp_rev", key)
+                        ui.post {
+                            if (!isFinishing && !isDestroyed) applyWallpaperToRoot()
+                        }
+                    } else {
+                        runCatching { tmp.delete() }
+                    }
+                }
+            } finally {
+                if (fetchingDesktopWpKey == key) fetchingDesktopWpKey = null
+            }
         }
     }
 
@@ -1062,12 +1190,7 @@ class CockpitActivity : Activity() {
             val uri = data?.data
             if (uri != null) {
                 worker.execute {
-                    val saved = runCatching {
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            wallpaperFile().outputStream().use { out -> input.copyTo(out) }
-                        }
-                        hasWallpaper()
-                    }.getOrDefault(false)
+                    val saved = runCatching { saveNormalizedWallpaperFromUri(uri) }.getOrDefault(false)
                     ui.post {
                         if (saved) {
                             applyWallpaperToRoot()
@@ -1606,8 +1729,12 @@ class CockpitActivity : Activity() {
                                 val rmono = remoteTheme?.optBoolean("monochrome_accent", false) ?: false
                                 val rglass = remoteTheme?.optBoolean("glass", true) ?: true
                                 val rpct = remoteTheme?.optInt("glass_opacity_pct", 55) ?: 55
+                                val rwpRev = remoteTheme?.optLong("wallpaper_rev", 0L) ?: 0L
                                 if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent || rglass != CockpitTheme.glassEnabled || rpct != CockpitTheme.glassOpacityPct)) {
                                     applyThemeAndRebuild(rid, rmono, persistManual = false, glass = rglass, glassOpacityPct = rpct)
+                                }
+                                if (remoteTheme != null && remoteTheme.has("wallpaper_rev")) {
+                                    syncDesktopWallpaperIfNeeded(target, rwpRev)
                                 }
                             }
                             renderState()

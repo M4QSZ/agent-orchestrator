@@ -68,6 +68,7 @@ fn empty_state(secret: Vec<u8>) -> State {
         action_wake_rx,
         recent: VecDeque::new(),
         mesh_replay: crate::mesh_crypto::ReplayCache::default(),
+        wallpaper_path: None,
     }
 }
 

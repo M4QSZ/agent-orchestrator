@@ -11,16 +11,20 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Pure Android SDK live backdrop blur container (zero androidx/third-party deps)
- * for Liquid Glass pills (composer bubble, top bar).
+ * for Liquid Glass pills & bars (top bar, composer, running strip, suggestions,
+ * jump-to-latest pill, update banner, live voice HUD, dictation strip).
  *
- * - API 31+ (Android 12+): GPU-accelerated `RenderEffect.createBlurEffect` over a
- *   clipped projection of `backdropSource` (wallpaper + chat scroll, never overlapping
- *   this container so there is zero recursion).
- * - API 26-30: Fast 1/8-downscaled offscreen bitmap + 2-pass separable box blur (<0.2ms).
+ * Captures `backdropSource` via a downscaled software Canvas (avoiding Android 12+
+ * HWUI RecordingCanvas re-entrancy no-ops when drawing sibling ViewGroups) and:
+ * - API 31+ (Android 12+): blurs the captured backdrop on GPU via `RenderEffect.createBlurEffect`.
+ * - API 26-30: applies a fast 2-pass separable box blur on a 1/8-downscaled bitmap (<0.2ms).
  */
 internal class LiquidGlassBlurContainer(
     context: Context,
@@ -28,8 +32,28 @@ internal class LiquidGlassBlurContainer(
     initialRadiusDp: Int = 26,
 ) : FrameLayout(context) {
 
+    companion object {
+        private val activeContainers: MutableSet<LiquidGlassBlurContainer> =
+            Collections.newSetFromMap(WeakHashMap())
+        private var capturingBackdrop = false
+
+        fun invalidateAll() {
+            if (activeContainers.isEmpty()) return
+            val snapshot = activeContainers.toList()
+            for (c in snapshot) {
+                c.invalidateBackdrop()
+            }
+        }
+    }
+
     private var cornerRadiusPx: Float = initialRadiusDp * context.resources.displayMetrics.density
     private val blurLayer: BackdropBlurLayer = BackdropBlurLayer(context, backdropSourceProvider)
+    private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+    private val locTmp = IntArray(2)
+    private var lastWinX = Int.MIN_VALUE
+    private var lastWinY = Int.MIN_VALUE
+    private var lastW = -1
+    private var lastH = -1
 
     init {
         clipChildren = true
@@ -59,8 +83,58 @@ internal class LiquidGlassBlurContainer(
     }
 
     fun invalidateBackdrop() {
-        if (blurLayer.visibility == View.VISIBLE && visibility == View.VISIBLE) {
+        if (blurLayer.visibility == View.VISIBLE && visibility == View.VISIBLE && isAttachedToWindow) {
             blurLayer.postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        activeContainers.add(this)
+        blurLayer.applyBlurEffect()
+        if (preDrawListener == null) {
+            val listener = ViewTreeObserver.OnPreDrawListener {
+                if (CockpitTheme.glassEnabled && isShown && width > 0 && height > 0) {
+                    getLocationInWindow(locTmp)
+                    if (locTmp[0] != lastWinX || locTmp[1] != lastWinY || width != lastW || height != lastH) {
+                        lastWinX = locTmp[0]
+                        lastWinY = locTmp[1]
+                        lastW = width
+                        lastH = height
+                        blurLayer.invalidate()
+                    }
+                }
+                true
+            }
+            preDrawListener = listener
+            viewTreeObserver.addOnPreDrawListener(listener)
+        }
+        post { invalidateBackdrop() }
+        postDelayed({ invalidateBackdrop() }, 90L)
+    }
+
+    override fun onDetachedFromWindow() {
+        activeContainers.remove(this)
+        preDrawListener?.let { listener ->
+            if (viewTreeObserver.isAlive) {
+                viewTreeObserver.removeOnPreDrawListener(listener)
+            }
+        }
+        preDrawListener = null
+        lastWinX = Int.MIN_VALUE
+        lastWinY = Int.MIN_VALUE
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) invalidateBackdrop()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == View.VISIBLE) {
+            post { invalidateBackdrop() }
         }
     }
 
@@ -84,9 +158,7 @@ internal class LiquidGlassBlurContainer(
     ) : View(context) {
         private val myLoc = IntArray(2)
         private val srcLoc = IntArray(2)
-        private var drawingBackdrop = false
 
-        // API 26-30 fallback buffers
         private var smallBitmap: Bitmap? = null
         private var smallCanvas: Canvas? = null
         private var pixelBuf: IntArray? = null
@@ -116,7 +188,7 @@ internal class LiquidGlassBlurContainer(
         fun applyBlurEffect() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (CockpitTheme.glassEnabled) {
-                    val radiusPx = (20f * resources.displayMetrics.density).coerceAtLeast(8f)
+                    val radiusPx = (18f * resources.displayMetrics.density).coerceAtLeast(8f)
                     setRenderEffect(RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP))
                 } else {
                     setRenderEffect(null)
@@ -134,7 +206,7 @@ internal class LiquidGlassBlurContainer(
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (!CockpitTheme.glassEnabled || drawingBackdrop || width <= 0 || height <= 0) return
+            if (!CockpitTheme.glassEnabled || capturingBackdrop || width <= 0 || height <= 0) return
             val src = backdropSourceProvider() ?: return
             if (src.width <= 0 || src.height <= 0 || src.visibility != View.VISIBLE) return
 
@@ -143,27 +215,49 @@ internal class LiquidGlassBlurContainer(
             val dx = (myLoc[0] - srcLoc[0]).toFloat()
             val dy = (myLoc[1] - srcLoc[1]).toFloat()
 
-            drawingBackdrop = true
+            capturingBackdrop = true
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val save = canvas.save()
-                    canvas.translate(-dx, -dy)
-                    src.draw(canvas)
-                    canvas.restoreToCount(save)
+                    drawDownscaledForGpuBlur(canvas, src, dx, dy)
                 } else {
-                    drawDownscaledBlurred(canvas, src, dx, dy)
+                    drawDownscaledCpuBlurred(canvas, src, dx, dy)
                 }
             } catch (_: Throwable) {
                 // Never crash UI on transient layout/window state
             } finally {
-                drawingBackdrop = false
+                capturingBackdrop = false
             }
         }
 
-        private fun drawDownscaledBlurred(canvas: Canvas, src: View, dx: Float, dy: Float) {
+        private fun drawDownscaledForGpuBlur(canvas: Canvas, src: View, dx: Float, dy: Float) {
+            val scale = 4
+            val sw = (width / scale).coerceIn(12, 320)
+            val sh = (height / scale).coerceIn(8, 240)
+            var bmp = smallBitmap
+            if (bmp == null || bmp.width != sw || bmp.height != sh) {
+                bmp?.recycle()
+                bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+                smallBitmap = bmp
+                smallCanvas = Canvas(bmp)
+            }
+            val sc = smallCanvas ?: return
+            sc.drawColor(CockpitTheme.bg)
+            val sx = sw.toFloat() / width.toFloat()
+            val sy = sh.toFloat() / height.toFloat()
+            val save = sc.save()
+            sc.scale(sx, sy)
+            sc.translate(-dx, -dy)
+            src.draw(sc)
+            sc.restoreToCount(save)
+
+            dstRect.set(0, 0, width, height)
+            canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
+        }
+
+        private fun drawDownscaledCpuBlurred(canvas: Canvas, src: View, dx: Float, dy: Float) {
             val scale = 8
-            val sw = (width / scale).coerceIn(8, 128)
-            val sh = (height / scale).coerceIn(6, 96)
+            val sw = (width / scale).coerceIn(8, 160)
+            val sh = (height / scale).coerceIn(6, 120)
             var bmp = smallBitmap
             if (bmp == null || bmp.width != sw || bmp.height != sh) {
                 bmp?.recycle()
@@ -174,6 +268,7 @@ internal class LiquidGlassBlurContainer(
                 tmpBuf = IntArray(sw * sh)
             }
             val sc = smallCanvas ?: return
+            sc.drawColor(CockpitTheme.bg)
             val sx = sw.toFloat() / width.toFloat()
             val sy = sh.toFloat() / height.toFloat()
             val save = sc.save()
@@ -195,7 +290,6 @@ internal class LiquidGlassBlurContainer(
 
         private fun boxBlurPass(pixels: IntArray, tmp: IntArray, w: Int, h: Int, radius: Int) {
             val div = radius * 2 + 1
-            // Horizontal
             for (y in 0 until h) {
                 val row = y * w
                 for (x in 0 until w) {
@@ -211,7 +305,6 @@ internal class LiquidGlassBlurContainer(
                     tmp[row + x] = (0xFF shl 24) or ((r / div) shl 16) or ((g / div) shl 8) or (b / div)
                 }
             }
-            // Vertical
             for (x in 0 until w) {
                 for (y in 0 until h) {
                     var r = 0

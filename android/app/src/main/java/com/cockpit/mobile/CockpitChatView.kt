@@ -98,10 +98,11 @@ internal fun CockpitActivity.renderState() {
                 val rtQueued = rt.optInt("queued", 0)
                 val pill = row().apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    background = cardDrawable(
+                    background = liquidGlassSurface(
                         if (rtCur) CockpitTheme.elevated else CockpitTheme.card,
-                        if (rtCur) CockpitTheme.primaryBg else CockpitTheme.border,
-                        16,
+                        radiusDp = 16,
+                        borderColor = if (rtCur) CockpitTheme.primaryBg else CockpitTheme.glassComposerBorder,
+                        isFloatingPanel = true,
                     )
                     setPadding(dp(10), dp(5), dp(9), dp(5))
                     addView(
@@ -129,7 +130,12 @@ internal fun CockpitActivity.renderState() {
                         renderState()
                     }
                 }
-                runningStripRow.addView(pill, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
+                val glassPill = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 16).apply {
+                    elevation = dp(4).toFloat()
+                    setGlassActive(CockpitTheme.glassEnabled)
+                    addView(pill, android.widget.FrameLayout.LayoutParams(-2, dp(32)))
+                }
+                runningStripRow.addView(glassPill, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
             }
             runningStripScroll.visibility = View.VISIBLE
         } else {
@@ -264,7 +270,10 @@ internal fun CockpitActivity.renderState() {
         chatScroll.post {
             chatScroll.scrollTo(0, messages.height + chatScroll.paddingTop + chatScroll.paddingBottom)
             lastChatScrollY = chatScroll.scrollY
+            invalidateGlassBackdrops()
         }
+    } else {
+        ui.post { invalidateGlassBackdrops() }
     }
 }
 
@@ -360,9 +369,14 @@ internal fun CockpitActivity.updateComposerSuggestions() {
     }
     for (item in items) {
         val chip = text(item.label, 12, CockpitTheme.ink).apply {
-            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
+            background = liquidGlassSurface(
+                CockpitTheme.card,
+                radiusDp = 18,
+                borderColor = CockpitTheme.glassComposerBorder,
+                isFloatingPanel = true,
+            )
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            minimumHeight = dp(44)
+            minimumHeight = dp(40)
             gravity = Gravity.CENTER_VERTICAL
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -374,9 +388,15 @@ internal fun CockpitActivity.updateComposerSuggestions() {
                 input.requestFocus()
             }
         }
-        suggestionRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+        val glassChip = LiquidGlassBlurContainer(this, { glassBackdropHost }, initialRadiusDp = 18).apply {
+            elevation = dp(4).toFloat()
+            setGlassActive(CockpitTheme.glassEnabled)
+            addView(chip, android.widget.FrameLayout.LayoutParams(-2, -2))
+        }
+        suggestionRow.addView(glassChip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
     }
     suggestionScroll.visibility = View.VISIBLE
+    ui.post { invalidateGlassBackdrops() }
 }
 
 private fun CockpitActivity.messageLayout() = LinearLayout.LayoutParams(-1, -2).apply {

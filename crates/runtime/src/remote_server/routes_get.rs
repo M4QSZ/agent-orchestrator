@@ -506,6 +506,43 @@ impl Remote {
                 None => reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})),
             });
         }
+        if path == "/v1/wallpaper" {
+            let wp_path = {
+                let state = self.lock_state();
+                if device(&state, token).is_none() {
+                    return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+                }
+                state.wallpaper_path.clone()
+            };
+            let Some(pb) = wp_path.filter(|p| p.is_file()) else {
+                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"sin fondo de pantalla"})));
+            };
+            let Ok(meta) = std::fs::metadata(&pb) else {
+                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"sin fondo de pantalla"})));
+            };
+            if meta.len() == 0 || meta.len() > 16 * 1024 * 1024 {
+                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande"})));
+            }
+            let Ok(bytes) = std::fs::read(&pb) else {
+                return Some(reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"no se pudo leer el fondo"})));
+            };
+            let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "png" => "image/png",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => "image/jpeg",
+            };
+            return Some(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "private, max-age=300")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(Full::new(Bytes::from(bytes)))
+                    .unwrap_or_else(|_| reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"response error"}))),
+            );
+        }
         if path == "/v1/attachment" || path == "/v1/file" {
             let images_only = path == "/v1/attachment";
             let (snapshot_bytes, rev, snapshot_hash) = {
