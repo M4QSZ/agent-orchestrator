@@ -503,15 +503,27 @@
     }
   }
   .Drawer-sheet>*{flex-shrink:0}
-  .drw-top{display:flex;align-items:center;gap:4px}
-  .drw-brand{display:flex;align-items:center;gap:9px;flex:1;font-size:17px;font-weight:700;color:var(--fg)}
-  .drw-brand svg{width:20px;height:20px}
-  .drw-spaces{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 0}
-  .drw-space-pill{
-    min-height:32px;min-width:0;padding:0 12px;border-radius:999px;border:1px solid var(--bd);
-    background:var(--elev);color:var(--fg);font-size:12px;font-weight:600;cursor:pointer;flex-shrink:0;
+  .drw-top{display:flex;align-items:center;gap:4px;position:relative}
+  .drw-brand-btn{
+    display:inline-flex;align-items:center;gap:7px;flex:1;min-width:0;min-height:42px;
+    border:0;background:transparent;color:var(--fg);cursor:pointer;padding:2px 4px;text-align:left;
   }
-  .drw-space-pill.active{background:var(--pri);color:var(--pri-fg);border-color:var(--pri)}
+  .drw-brand-btn svg.logo{width:20px;height:20px;flex-shrink:0}
+  .drw-brand-btn .brand-name{font-size:17px;font-weight:700;color:var(--fg);flex-shrink:0}
+  .drw-brand-btn .space-name{font-size:15px;font-weight:400;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .drw-brand-btn .chev{width:13px;height:13px;color:var(--mut);flex-shrink:0}
+  .drw-space-menu{
+    display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:16px;
+    background:var(--glass-comp);background-image:var(--glass-sheen);
+    border:1px solid var(--glass-comp-rim);box-shadow:0 12px 30px rgba(0,0,0,.32);
+    backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);
+  }
+  .drw-space-opt{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    width:100%;min-height:38px;padding:6px 12px;border:0;border-radius:11px;
+    background:transparent;color:var(--fg);font-size:13.5px;font-weight:500;cursor:pointer;text-align:left;
+  }
+  .drw-space-opt.active{background:var(--elev);font-weight:700}
   .drw-primary-row{display:flex;align-items:center;gap:6px}
   .drw-new-chat{
     flex:1;min-width:0;min-height:44px;padding:0 13px;border-radius:22px;border:1px solid var(--bd);
@@ -822,7 +834,12 @@
   <div class="Drawer-scroller">
     <nav class="Drawer-sheet">
       <div class="drw-top">
-        <div class="drw-brand"><svg viewBox="0 0 64 64"><use href="#ic-logo"/></svg><span>Cockpit</span></div>
+        <button id="spaceTrigger" type="button" class="drw-brand-btn" aria-haspopup="menu" aria-expanded="false">
+          <svg class="logo" viewBox="0 0 64 64"><use href="#ic-logo"/></svg>
+          <span class="brand-name">Cockpit</span>
+          <span id="activeSpaceLabel" class="space-name">Code</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
         <button id="drawerSearchToggle" type="button" class="icon-btn sm" title="Buscar chats" data-en-title="Search chats" aria-label="Buscar chats" data-en-label="Search chats">
           <svg class="ic" style="width:18px;height:18px"><use href="#ic-search"/></svg>
         </button>
@@ -830,7 +847,7 @@
           <svg class="ic" style="width:19px;height:19px"><use href="#ic-panel-left-open"/></svg>
         </button>
       </div>
-      <div id="drawerSpaces" class="drw-spaces" role="tablist" aria-label="Espacios" data-en-label="Spaces"></div>
+      <div id="drawerSpaces" class="drw-space-menu hide" role="menu" aria-label="Espacios" data-en-label="Spaces"></div>
       <div class="drw-primary-row">
         <button id="newChatBtn" type="button" class="drw-new-chat">
           <svg><use href="#ic-plus"/></svg>
@@ -2603,6 +2620,15 @@ function checkTransitions(threads){
 
 function renderThreads(threads){
   const spBox=$("drawerSpaces");
+  const spTrig=$("spaceTrigger");
+  if(spTrig && !spTrig._bound){
+    spTrig._bound=true;
+    spTrig.onclick=()=>{
+      if(!spBox) return;
+      const open=spBox.classList.toggle("hide")===false;
+      spTrig.setAttribute("aria-expanded",String(open));
+    };
+  }
   if(spBox){
     const spaces=(Array.isArray(state?.spaces) && state.spaces.length)?state.spaces:[
       {id:null,name:"Chat",mode:"chat"},
@@ -2611,14 +2637,22 @@ function renderThreads(threads){
       {id:null,name:tr("Estudio","Study"),mode:"study"},
     ];
     const activeSid=state?.active_space_id;
+    const activeSp=spaces.find(sp=>sp.id!=null && activeSid!=null && sp.id===activeSid) || spaces[0];
+    if($("activeSpaceLabel") && activeSp) $("activeSpaceLabel").textContent=activeSp.name;
     spBox.replaceChildren();
     spaces.forEach(sp=>{
       const btn=document.createElement("button");
       btn.type="button";
-      const on=sp.id!=null && activeSid!=null ? sp.id===activeSid : false;
-      btn.className="drw-space-pill"+(on?" active":"");
-      btn.textContent=sp.name;
+      const on=sp===activeSp;
+      btn.className="drw-space-opt"+(on?" active":"");
+      btn.setAttribute("role","menuitemradio");
+      btn.setAttribute("aria-checked",String(on));
+      const nm=document.createElement("span"); nm.textContent=sp.name;
+      btn.appendChild(nm);
+      if(on){ const chk=document.createElement("span"); chk.textContent="✓"; chk.style.color="var(--pri)"; btn.appendChild(chk); }
       btn.onclick=async ()=>{
+        spBox.classList.add("hide");
+        if(spTrig) spTrig.setAttribute("aria-expanded","false");
         const body={mode:sp.mode||"chat"};
         if(sp.id!=null) body.space_id=sp.id;
         try{ await api("/v1/space",body); await poll(true); }catch{}
@@ -2695,12 +2729,10 @@ function renderThreads(threads){
         const btn=document.createElement("button"); btn.type="button"; btn.className="drw-item"+(!pendingNewChat && thread.id===tid?" active":"");
         btn.threadId=thread.id; btn.onclick=selectThread;
         const b=resolveBrand(thread.provider,thread.model);
+        const lbl=document.createElement("span"); lbl.textContent=cleanThreadTitle(thread.title,thread.turns)||"Chat";
         const eq=document.createElement("span"); eq.className="cockpit-eq"; eq.style.color=b.color; eq.setAttribute("aria-hidden","true");
         eq.innerHTML="<i></i><i></i><i></i>";
-        const lbl=document.createElement("span"); lbl.textContent=cleanThreadTitle(thread.title,thread.turns)||"Chat";
-        const tag=document.createElement("span"); tag.className="drw-run-tag";
-        tag.textContent=thread.running?tr("En curso","Running"):(thread.queued+tr(" fila"," queued"));
-        btn.append(eq,lbl,tag);
+        btn.append(lbl,eq);
         runList.appendChild(btn);
       });
     } else {
@@ -2716,16 +2748,11 @@ function renderThreads(threads){
     if(!btn){
       btn=document.createElement("button"); btn.type="button"; btn.className="drw-item";
       btn.threadId=id;
-      btn.brandSvg=makeSvg("ic-sparkles");
       btn.labelSpan=document.createElement("span");
-      btn.append(btn.brandSvg, btn.labelSpan);
+      btn.append(btn.labelSpan);
       btn.onclick=selectThread;
     }
     available.delete(id);
-    const b=resolveBrand(thread.provider,thread.model);
-    btn.brandSvg.style.color=b.color;
-    const u=btn.brandSvg.firstElementChild;
-    if(u && u.getAttribute("href")!=="#"+b.icon) u.setAttribute("href","#"+b.icon);
     const title=cleanThreadTitle(thread.title,thread.turns)||"Chat";
     if(btn.labelSpan.textContent!==title) btn.labelSpan.textContent=title;
     if(btn.classList.toggle("active",!pendingNewChat && id===tid)){

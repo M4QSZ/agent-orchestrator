@@ -74,16 +74,45 @@ struct SidebarDrawerView: View {
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                CockpitLogoShape()
-                    .fill(CockpitTheme.ink)
-                    .frame(width: 20, height: 20)
-                if !textSize.isAccessibilitySize && (width >= 260 || !voiceOver) {
-                    Text("Cockpit")
-                        .font(.body.weight(.bold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundColor(CockpitTheme.ink)
+                let activeSp = store.availableSpaces.first(where: { store.isSpaceActive($0) }) ?? store.availableSpaces.first
+                Menu {
+                    ForEach(store.availableSpaces) { sp in
+                        Button {
+                            store.switchSpace(sp)
+                        } label: {
+                            if store.isSpaceActive(sp) {
+                                Label(sp.name, systemImage: "checkmark")
+                            } else {
+                                Text(sp.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        CockpitLogoShape()
+                            .fill(CockpitTheme.ink)
+                            .frame(width: 20, height: 20)
+                        if !textSize.isAccessibilitySize && (width >= 260 || !voiceOver) {
+                            Text("Cockpit")
+                                .font(.body.weight(.bold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundColor(CockpitTheme.ink)
+                        }
+                        if let activeSp {
+                            Text(activeSp.name)
+                                .font(.subheadline.weight(.regular))
+                                .foregroundColor(CockpitTheme.muted)
+                                .lineLimit(1)
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(CockpitTheme.muted)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(uiText("Switch space", "Cambiar espacio"))
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
@@ -115,29 +144,6 @@ struct SidebarDrawerView: View {
                 .accessibilityLabel(uiText("Close sidebar", "Cerrar cajón"))
                 .accessibilityFocused($drawerFocused)
                 .onAppear { drawerFocused = true }
-            }
-
-            // Barra deslizable de Modos / Espacios (Chat · Work · Code · Study) como Escritorio
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(store.availableSpaces) { sp in
-                        let isActive = store.isSpaceActive(sp)
-                        Button {
-                            store.switchSpace(sp)
-                        } label: {
-                            Text(sp.name)
-                                .font(.caption.weight(isActive ? .bold : .medium))
-                                .foregroundColor(isActive ? CockpitTheme.primaryFg : CockpitTheme.ink)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 32)
-                                .background(isActive ? CockpitTheme.primaryBg : CockpitTheme.elevated.opacity(CockpitTheme.glassEnabled ? 0.78 : 1.0))
-                                .overlay(Capsule().stroke(isActive ? CockpitTheme.primaryBg : CockpitTheme.border, lineWidth: 1))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isActive ? .isSelected : [])
-                    }
-                }
             }
 
             // Fila principal estilo Escritorio: [+ Nuevo chat / + New chat] + [✎ Borradores] a su derecha
@@ -653,23 +659,19 @@ struct SidebarDrawerView: View {
                                     store.selectThread(pt.id, project: item.name)
                                 } label: {
                                     HStack(spacing: 7) {
-                                        let ptBrand = CockpitAiBrand.resolve(provider: pt.provider, model: pt.model)
-                                        if pt.running {
-                                            CockpitEqBars(color: ptBrand.accentColor, size: CGSize(width: 12, height: 10))
-                                        } else {
-                                            CockpitBrandLogo(brand: ptBrand, size: 13)
-                                                .opacity(ptCur ? 1.0 : 0.75)
-                                        }
                                         Text(PairingHelpers.cleanThreadTitle(pt.title, turns: pt.turns))
                                             .font(.footnote.weight(ptCur ? .bold : .regular))
                                             .foregroundColor(CockpitTheme.ink)
                                             .lineLimit(1)
                                         Spacer()
+                                        if pt.running {
+                                            let ptBrand = CockpitAiBrand.resolve(provider: pt.provider, model: pt.model)
+                                            CockpitEqBars(color: ptBrand.accentColor, size: CGSize(width: 12, height: 10))
+                                        }
                                     }
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .background(ptCur ? CockpitTheme.elevated : Color.clear)
-                                    .overlay(Capsule().stroke(ptCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
                                     .clipShape(Capsule())
                                 }
                             }
@@ -771,35 +773,31 @@ struct SidebarDrawerView: View {
             store.selectThread(t.id)
         } label: {
             row {
-                let rowBrand = CockpitAiBrand.resolve(provider: t.provider, model: t.model)
                 if t.assistant != nil {
                     assistantGlyph(t)
-                } else if t.running {
-                    CockpitEqBars(color: rowBrand.accentColor, size: CGSize(width: 14, height: 11))
-                } else {
-                    CockpitBrandLogo(brand: rowBrand, size: 14)
-                        .opacity(isCur ? 1.0 : 0.78)
                 }
                 Text(t.assistant ?? PairingHelpers.cleanThreadTitle(t.title, turns: t.turns))
                     .font(.subheadline.weight(isCur ? .bold : .regular))
                     .foregroundColor(CockpitTheme.ink)
                     .lineLimit(textSize >= .xxLarge ? 3 : 1)
                 if textSize < .xxLarge { Spacer() }
-                if !meta.isEmpty {
+                if t.running {
+                    let rowBrand = CockpitAiBrand.resolve(provider: t.provider, model: t.model)
+                    CockpitEqBars(color: rowBrand.accentColor, size: CGSize(width: 14, height: 11))
+                } else if !meta.isEmpty {
                     Text(meta)
                         .font(.caption)
-                        .foregroundColor(t.running ? CockpitTheme.workingAmber : CockpitTheme.fieldHint)
+                        .foregroundColor(CockpitTheme.fieldHint)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .padding(.vertical, textSize.isAccessibilitySize ? 6 : 0)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .background {
                 if isCur && t.assistant == nil {
-                    RoundedRectangle(cornerRadius: 22).fill(CockpitTheme.elevated)
-                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
+                    Capsule().fill(CockpitTheme.elevated)
                 }
             }
         }
