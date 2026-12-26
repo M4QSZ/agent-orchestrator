@@ -9,8 +9,8 @@ android {
         applicationId = "com.cockpit.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 115
-        versionName = "0.2.188"
+        versionCode = 116
+        versionName = "0.2.189"
     }
     buildTypes {
         release {
