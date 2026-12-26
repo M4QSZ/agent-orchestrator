@@ -130,6 +130,70 @@ fn build_cockpit_mark_path() -> tiny_skia::Path {
     pb.finish().expect("valid cockpit mark path")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LiquidRegion {
+    TopStroke,
+    BottomStroke,
+    FullMark,
+}
+
+/// Área exacta del trazo superior (`M8 8 H44 L56 20 H20 V36 L8 24 Z`) por debajo de `y`.
+fn area_below_top_stroke(y: f32) -> f32 {
+    if y >= 36.0 {
+        0.0
+    } else if y >= 24.0 {
+        let h = 36.0 - y;
+        0.5 * h * h
+    } else if y >= 20.0 {
+        72.0 + 12.0 * (24.0 - y)
+    } else if y >= 8.0 {
+        let d = 20.0 - y;
+        120.0 + 48.0 * d - 0.5 * d * d
+    } else {
+        624.0
+    }
+}
+
+/// Área exacta del trazo inferior (rotación 180° del superior alrededor de (32, 32)) por debajo de `y`.
+fn area_below_bottom_stroke(y: f32) -> f32 {
+    624.0 - area_below_top_stroke(64.0 - y)
+}
+
+/// Devuelve la coordenada `level_y` calibrada por área real del polígono (abajo → arriba),
+/// de modo que `50%` rellena exactamente la mitad del área visible del trazo o isotipo.
+pub(super) fn area_calibrated_level_y(region: LiquidRegion, frac: f32) -> f32 {
+    let f = frac.clamp(0.0, 1.0);
+    let (y_top, y_bottom, total_area) = match region {
+        LiquidRegion::TopStroke => (8.0_f32, 36.0_f32, 624.0_f32),
+        LiquidRegion::BottomStroke => (28.0_f32, 56.0_f32, 624.0_f32),
+        LiquidRegion::FullMark => (8.0_f32, 56.0_f32, 1248.0_f32),
+    };
+    if f <= 0.0 {
+        return y_bottom;
+    }
+    if f >= 1.0 {
+        return y_top;
+    }
+    let target = f * total_area;
+    let mut lo = y_top;
+    let mut hi = y_bottom;
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        let area = match region {
+            LiquidRegion::TopStroke => area_below_top_stroke(mid),
+            LiquidRegion::BottomStroke => area_below_bottom_stroke(mid),
+            LiquidRegion::FullMark => area_below_top_stroke(mid) + area_below_bottom_stroke(mid),
+        };
+        // `area` decrece monotónicamente al subir `y` (hacia abajo en SVG).
+        if area > target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 fn build_wave_path(
     level_y: f32,
     bottom_y: f32,
@@ -158,10 +222,35 @@ fn build_wave_path(
     pb.finish().expect("valid liquid wave path")
 }
 
+fn build_wave_surface_path(
+    level_y: f32,
+    amplitude: f32,
+    phase_rad: f32,
+    tilt: f32,
+) -> tiny_skia::Path {
+    let mut pb = tiny_skia::PathBuilder::new();
+    let samples = 24usize;
+    let x_start = 4.0_f32;
+    let x_end = 60.0_f32;
+    for i in 0..=samples {
+        let t = i as f32 / samples as f32;
+        let x = x_start + (x_end - x_start) * t;
+        let slope = (t - 0.5) * tilt;
+        let y = level_y + slope + amplitude * (t * std::f32::consts::TAU + phase_rad).sin();
+        if i == 0 {
+            pb.move_to(x, y);
+        } else {
+            pb.line_to(x, y);
+        }
+    }
+    pb.finish().expect("valid liquid wave surface path")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_liquid_in_path(
     pixmap: &mut tiny_skia::Pixmap,
     clip_path: &tiny_skia::Path,
+    region: LiquidRegion,
     y_top: f32,
     y_bottom: f32,
     raw_pct: f32,
@@ -192,16 +281,16 @@ fn paint_liquid_in_path(
     let span = (y_bottom - y_top).max(1.0);
     let span_scale = (span / 48.0).clamp(0.65, 1.0);
     let frac = clamped / 100.0;
-    let level_y = y_bottom - frac * span;
+    let level_y = area_calibrated_level_y(region, frac);
     // Atenuamos la amplitud en los extremos (0% y 100%) para que vacío/lleno sean limpios.
     let edge_damp = (frac * 5.0).min(1.0) * ((1.0 - frac) * 5.0).min(1.0);
-    let amp_front = (2.4 + slosh * 1.8) * span_scale * edge_damp;
-    let amp_back = (1.9 + slosh * 1.3) * span_scale * edge_damp;
-    let tilt = slosh * 3.4 * span_scale * edge_damp * phase_rad.sin();
+    let amp_front = (1.6 + slosh * 1.5) * span_scale * edge_damp;
+    let amp_back = (1.2 + slosh * 1.1) * span_scale * edge_damp;
+    let tilt = slosh * 2.6 * span_scale * edge_damp * phase_rad.sin();
 
     if amp_back > 0.05 {
         let back_wave = build_wave_path(
-            level_y - 0.6 * span_scale * edge_damp,
+            level_y - 0.5 * span_scale * edge_damp,
             y_bottom,
             amp_back,
             -phase_rad + 1.9,
@@ -210,7 +299,7 @@ fn paint_liquid_in_path(
         let mut back_paint = tiny_skia::Paint::default();
         back_paint.anti_alias = true;
         back_paint.set_color(ts_color(gpui::Rgba {
-            alpha: 0.42,
+            alpha: 0.38,
             ..base_ink
         }));
         pixmap.fill_path(
@@ -226,7 +315,7 @@ fn paint_liquid_in_path(
     let mut front_paint = tiny_skia::Paint::default();
     front_paint.anti_alias = true;
     front_paint.set_color(ts_color(gpui::Rgba {
-        alpha: 0.96,
+        alpha: 0.88,
         ..base_ink
     }));
     pixmap.fill_path(
@@ -236,6 +325,39 @@ fn paint_liquid_in_path(
         transform,
         Some(&mask),
     );
+
+    // Menisco sutil en el límite de la superficie para leer el porcentaje exacto incluso a 1x.
+    if clamped > 0.5 && clamped < 99.5 {
+        let surface_path = build_wave_surface_path(level_y, amp_front, phase_rad, tilt);
+        let luma = 0.2126 * base_ink.red + 0.7152 * base_ink.green + 0.0722 * base_ink.blue;
+        let meniscus_ink = if luma > 0.45 {
+            gpui::Rgba::new(
+                (base_ink.red + 0.22).min(1.0),
+                (base_ink.green + 0.22).min(1.0),
+                (base_ink.blue + 0.22).min(1.0),
+                1.0,
+            )
+        } else {
+            gpui::Rgba {
+                alpha: 1.0,
+                ..base_ink
+            }
+        };
+        let mut meniscus_paint = tiny_skia::Paint::default();
+        meniscus_paint.anti_alias = true;
+        meniscus_paint.set_color(ts_color(meniscus_ink));
+        let stroke = tiny_skia::Stroke {
+            width: 1.8,
+            ..tiny_skia::Stroke::default()
+        };
+        pixmap.stroke_path(
+            &surface_path,
+            &meniscus_paint,
+            &stroke,
+            transform,
+            Some(&mask),
+        );
+    }
 }
 
 /// Rasteriza el isotipo de Cockpit con relleno líquido animado:
@@ -263,7 +385,7 @@ pub(super) fn rasterize_liquid_logo_image(
     // 1. Silueta base (track translúcido para que el logo siempre se distinga entero).
     let mut track_paint = tiny_skia::Paint::default();
     track_paint.anti_alias = true;
-    let track_alpha = if has_any { 0.20 } else { 0.28 };
+    let track_alpha = if has_any { 0.22 } else { 0.28 };
     track_paint.set_color(ts_color(gpui::Rgba {
         alpha: track_alpha,
         ..fg
@@ -285,6 +407,7 @@ pub(super) fn rasterize_liquid_logo_image(
             paint_liquid_in_path(
                 &mut pixmap,
                 &top_path,
+                LiquidRegion::TopStroke,
                 8.0,
                 36.0,
                 d,
@@ -300,6 +423,7 @@ pub(super) fn rasterize_liquid_logo_image(
             paint_liquid_in_path(
                 &mut pixmap,
                 &bottom_path,
+                LiquidRegion::BottomStroke,
                 28.0,
                 56.0,
                 w,
@@ -316,6 +440,7 @@ pub(super) fn rasterize_liquid_logo_image(
             paint_liquid_in_path(
                 &mut pixmap,
                 &mark_path,
+                LiquidRegion::FullMark,
                 8.0,
                 56.0,
                 single,

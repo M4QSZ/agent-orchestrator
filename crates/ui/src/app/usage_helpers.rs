@@ -406,7 +406,7 @@ impl AgentCockpitApp {
             "sidebar-footer-liquid-quota",
             daily_5h,
             weekly,
-            20.,
+            22.,
         ))
     }
 

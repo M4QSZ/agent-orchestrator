@@ -240,7 +240,7 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
     let warn = gpui::Rgba::new(0.96, 0.62, 0.04, 1.0);
     let err = gpui::Rgba::new(0.94, 0.27, 0.27, 1.0);
 
-    for pixels in [20u32, 40u32] {
+    for pixels in [22u32, 44u32] {
         // Single-quota mode fills whole mark from bottom to top.
         let img0 = super::liquid_logo::rasterize_liquid_logo_image(
             Some(50.0),
@@ -338,6 +338,68 @@ fn cockpit_liquid_logo_rasterizes_unclipped_with_animated_wave() {
         assert!(
             db_bottom > db_top * 2 && db_bottom >= 12,
             "expected dual-quota bottom stroke (5h=0%, 7d=100%) filled in bottom half (top={db_top}, bottom={db_bottom}, size={pixels})"
+        );
+    }
+}
+
+#[test]
+fn cockpit_liquid_logo_area_calibration_matches_percentages() {
+    use super::liquid_logo::{LiquidRegion, area_calibrated_level_y, rasterize_liquid_logo_image};
+
+    // 1. Verificación analítica de puntos clave (50% cae dentro de la barra horizontal de cada L).
+    let top_50 = area_calibrated_level_y(LiquidRegion::TopStroke, 0.5);
+    assert!(
+        (top_50 - 15.818).abs() < 0.05,
+        "top stroke 50% level_y should be ~15.82 inside [8,20], got {top_50}"
+    );
+    let bottom_50 = area_calibrated_level_y(LiquidRegion::BottomStroke, 0.5);
+    assert!(
+        (bottom_50 - 48.182).abs() < 0.05,
+        "bottom stroke 50% level_y should be ~48.18 inside [44,56], got {bottom_50}"
+    );
+    let full_50 = area_calibrated_level_y(LiquidRegion::FullMark, 0.5);
+    assert!(
+        (full_50 - 32.0).abs() < 0.05,
+        "full mark 50% level_y should be 32.0 by symmetry, got {full_50}"
+    );
+
+    // 2. Verificación rasterizada en 64px: proporción de píxeles llenos a 25% / 50% / 75%.
+    let fg = gpui::Rgba::new(0.95, 0.95, 0.97, 1.0);
+    let warn = gpui::Rgba::new(0.96, 0.62, 0.04, 1.0);
+    let err = gpui::Rgba::new(0.94, 0.27, 0.27, 1.0);
+    let side = 64u32;
+
+    let count_liquid = |d: Option<f32>, w: Option<f32>| -> usize {
+        let img = rasterize_liquid_logo_image(d, w, 0.0, 0.0, side, fg, warn, err);
+        let bytes = img.as_bytes(0).expect("frame 0 bytes");
+        // Track tiene alpha ~56 (0.22*255); líquido tiene alpha >= 160.
+        bytes.chunks_exact(4).filter(|px| px[3] > 140).count()
+    };
+
+    let full_top = count_liquid(Some(100.0), Some(0.0)) as f32;
+    let full_bottom = count_liquid(Some(0.0), Some(100.0)) as f32;
+    let full_single = count_liquid(Some(100.0), None) as f32;
+    assert!(full_top > 400.0 && full_bottom > 400.0 && full_single > 800.0);
+
+    for pct in [25.0_f32, 50.0, 75.0] {
+        let expected = pct / 100.0;
+
+        let top_ratio = count_liquid(Some(pct), Some(0.0)) as f32 / full_top;
+        assert!(
+            (top_ratio - expected).abs() < 0.09,
+            "dual top stroke at {pct}%: expected ~{expected:.2}, got {top_ratio:.3}"
+        );
+
+        let bottom_ratio = count_liquid(Some(0.0), Some(pct)) as f32 / full_bottom;
+        assert!(
+            (bottom_ratio - expected).abs() < 0.09,
+            "dual bottom stroke at {pct}%: expected ~{expected:.2}, got {bottom_ratio:.3}"
+        );
+
+        let single_ratio = count_liquid(Some(pct), None) as f32 / full_single;
+        assert!(
+            (single_ratio - expected).abs() < 0.09,
+            "single quota at {pct}%: expected ~{expected:.2}, got {single_ratio:.3}"
         );
     }
 }
