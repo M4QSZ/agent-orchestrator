@@ -26,6 +26,19 @@ const MAX_ENTROPY_CHAIN_BITS: f32 = 1.85;
 const MIN_TOP1_PROB_CHAIN: f32 = 0.45;
 const MIN_PHRASE_CHARS: usize = 8;
 const MAX_PHRASE_CHARS: usize = 160;
+const MAX_PERSISTED_REJECTED_ENTRIES: usize = 64;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PredictiveTelemetry {
+    #[serde(default)]
+    pub accept_full: u64,
+    #[serde(default)]
+    pub accept_word: u64,
+    #[serde(default)]
+    pub dismiss_esc: u64,
+    #[serde(default)]
+    pub chars_saved: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UsageEntry {
@@ -49,6 +62,8 @@ pub struct NextWordEntry {
     pub word: String,
     pub count: u32,
     pub last_used_secs: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_dir: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -73,6 +88,13 @@ pub struct AutocompleteUsage {
     /// Display spelling (preserving Spanish accents / capitalization) for folded bigram keys.
     #[serde(default)]
     pub bigram_display: HashMap<String, String>,
+    /// Persisted explicit `Esc` rejections (TTL 14d, capped at 64) so dismissed Markov/entity/curated
+    /// suggestions stay quiet across restarts.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub persisted_rejected: HashMap<String, UsageEntry>,
+    /// Local acceptance / dismissal counters for offline KSR & Precision@Show diagnostics.
+    #[serde(default)]
+    pub telemetry: PredictiveTelemetry,
     /// In-memory session suppression counts (explicit `Esc` = 3, typed-past ignore = +1)
     /// keyed by `(folded_tail, folded_suffix)` so unwanted suggestions across ALL tiers stay silent.
     #[serde(skip)]
@@ -518,6 +540,10 @@ impl AutocompleteUsage {
             // Drop redundant identity mappings (`"que" => "que"`) to shrink JSON on disk.
             v != k
         });
+        let rejected_cutoff = now.saturating_sub(86_400 * 14);
+        self.persisted_rejected
+            .retain(|_, e| e.count >= 1 && e.last_used_secs >= rejected_cutoff);
+        prune_usage_map(&mut self.persisted_rejected, MAX_PERSISTED_REJECTED_ENTRIES, now);
     }
 
     pub fn save(&self) {
@@ -593,10 +619,44 @@ impl AutocompleteUsage {
     }
 
     pub fn record_phrase(&mut self, raw_prompt: &str, project_dir: &str) {
-        self.record_phrase_at(raw_prompt, project_dir, now_unix_secs());
+        self.record_phrase_at_with_known(raw_prompt, project_dir, now_unix_secs(), &[], &[], &[], &[]);
+    }
+
+    pub fn record_phrase_with_known(
+        &mut self,
+        raw_prompt: &str,
+        project_dir: &str,
+        known_repos: &[String],
+        known_skills: &[String],
+        known_bridges: &[String],
+        known_branches: &[String],
+    ) {
+        self.record_phrase_at_with_known(
+            raw_prompt,
+            project_dir,
+            now_unix_secs(),
+            known_repos,
+            known_skills,
+            known_bridges,
+            known_branches,
+        );
     }
 
     pub fn record_phrase_at(&mut self, raw_prompt: &str, project_dir: &str, now_secs: u64) {
+        self.record_phrase_at_with_known(raw_prompt, project_dir, now_secs, &[], &[], &[], &[]);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_phrase_at_with_known(
+        &mut self,
+        raw_prompt: &str,
+        project_dir: &str,
+        now_secs: u64,
+        known_repos: &[String],
+        known_skills: &[String],
+        known_bridges: &[String],
+        known_branches: &[String],
+    ) {
         if is_synthetic_internal_prompt(raw_prompt) || contains_secret_or_pii(raw_prompt) {
             return;
         }
@@ -679,7 +739,13 @@ impl AutocompleteUsage {
                 }
                 prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
             }
-            if let Some(pattern) = crate::predictive::extract_template_pattern(&clean) {
+            if let Some(pattern) = crate::predictive::extract_template_pattern_with_known(
+                &clean,
+                known_repos,
+                known_skills,
+                known_bridges,
+                known_branches,
+            ) {
                 let tkey = fold_spanish(&pattern);
                 let tent = self.templates.entry(tkey).or_insert(PhraseEntry {
                     text: pattern.clone(),
@@ -706,7 +772,7 @@ impl AutocompleteUsage {
         let body = raw_prompt.split("\n\n[Adjuntos:").next().unwrap_or(raw_prompt);
         let sample: String = body.chars().take(600).collect();
         if !sample.trim_start().starts_with('/') {
-            self.learn_ngrams(&sample, now_secs);
+            self.learn_ngrams(&sample, project_dir, now_secs);
         }
     }
 
@@ -725,8 +791,12 @@ impl AutocompleteUsage {
     }
 
     /// Penaliza una sugerencia rechazada explícitamente con `Esc` en TODOS los tiers (frases,
-    /// Markov, mid-clause, contextual y curadas) para que deje de insistir de inmediato.
+    /// Markov, mid-clause, contextual y curadas) y persiste la supresión entre reinicios.
     pub fn record_dismiss(&mut self, draft: &str, dismissed_suffix: &str) {
+        self.record_dismiss_at(draft, dismissed_suffix, now_unix_secs());
+    }
+
+    pub fn record_dismiss_at(&mut self, draft: &str, dismissed_suffix: &str, now_secs: u64) {
         let full = format!("{}{}", draft.trim_start(), dismissed_suffix);
         let key = fold_spanish(full.trim());
         if let Some(entry) = self.phrases.get_mut(&key) {
@@ -742,7 +812,53 @@ impl AutocompleteUsage {
             self.session_rejected.clear();
         }
         let rkey = Self::rejection_key(draft, dismissed_suffix);
-        self.session_rejected.insert(rkey, 3);
+        self.session_rejected.insert(rkey.clone(), 3);
+        let entry = self
+            .persisted_rejected
+            .entry(rkey)
+            .or_insert(UsageEntry { count: 0, last_used_secs: now_secs });
+        entry.count = entry.count.saturating_add(1).min(12);
+        entry.last_used_secs = now_secs;
+        prune_usage_map(
+            &mut self.persisted_rejected,
+            MAX_PERSISTED_REJECTED_ENTRIES,
+            now_secs,
+        );
+        self.telemetry.dismiss_esc = self.telemetry.dismiss_esc.saturating_add(1);
+    }
+
+    /// Registra aceptación explícita (`Tab` o `Ctrl+→`) para cerrar el ciclo de retroalimentación:
+    /// acumula telemetría local (KSR) y limpia cualquier supresión previa de esa sugerencia.
+    pub fn record_accept(&mut self, draft: &str, accepted_suffix: &str, is_word_accept: bool) {
+        let trimmed_sfx = accepted_suffix.trim();
+        if trimmed_sfx.is_empty() {
+            return;
+        }
+        if is_word_accept {
+            self.telemetry.accept_word = self.telemetry.accept_word.saturating_add(1);
+        } else {
+            self.telemetry.accept_full = self.telemetry.accept_full.saturating_add(1);
+        }
+        self.telemetry.chars_saved = self
+            .telemetry
+            .chars_saved
+            .saturating_add(accepted_suffix.chars().count() as u64);
+
+        let rkey = Self::rejection_key(draft, accepted_suffix);
+        self.session_rejected.remove(&rkey);
+        self.persisted_rejected.remove(&rkey);
+
+        let full = format!("{}{}", draft.trim_start(), accepted_suffix);
+        let key = fold_spanish(full.trim());
+        if let Some(entry) = self.phrases.get_mut(&key) {
+            entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
+        }
+        if let Some(pattern) = crate::predictive::extract_template_pattern(full.trim()) {
+            let tkey = fold_spanish(&pattern);
+            if let Some(entry) = self.templates.get_mut(&tkey) {
+                entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
+            }
+        }
     }
 
     /// Registra un rechazo implícito cuando el usuario escribe divergiendo de la sugerencia mostrada.
@@ -762,10 +878,17 @@ impl AutocompleteUsage {
     }
 
     /// Devuelve `true` si la sugerencia `(draft, suffix)` fue descartada con `Esc` o ignorada
-    /// repetidamente en esta sesión, o acumula rechazos en `phrases`.
+    /// repetidamente en esta sesión, persiste rechazada en disco, o acumula rechazos en `phrases`.
     pub fn is_suggestion_suppressed(&self, draft: &str, suffix: &str) -> bool {
         let rkey = Self::rejection_key(draft, suffix);
         if self.session_rejected.get(&rkey).copied().unwrap_or(0) >= 2 {
+            return true;
+        }
+        if self
+            .persisted_rejected
+            .get(&rkey)
+            .is_some_and(|e| e.count >= 1)
+        {
             return true;
         }
         let full = format!("{}{}", draft.trim_start(), suffix);
@@ -777,7 +900,7 @@ impl AutocompleteUsage {
 
     /// Aprende transiciones de palabras (bigramas y trigramas) respetando límites de oración
     /// y manteniendo límites estrictos de memoria (`MAX_BIGRAM_KEYS` / `MAX_TRIGRAM_KEYS` × `MAX_NEXT_WORDS_PER_KEY`).
-    fn learn_ngrams(&mut self, clean_text: &str, now_secs: u64) {
+    fn learn_ngrams(&mut self, clean_text: &str, project_dir: &str, now_secs: u64) {
         for segment in split_sentences_preserving_dots(clean_text) {
             let seg = segment.trim();
             if seg.is_empty() || seg.starts_with('/') || is_synthetic_internal_prompt(seg) {
@@ -822,6 +945,7 @@ impl AutocompleteUsage {
                     &mut self.next_word_bigrams,
                     keys[i].clone(),
                     words[i + 1].raw,
+                    project_dir,
                     now_secs,
                 );
             }
@@ -835,7 +959,13 @@ impl AutocompleteUsage {
                     continue;
                 }
                 let key = format!("{} {}", keys[i], keys[i + 1]);
-                upsert_next_word(&mut self.next_word_trigrams, key, words[i + 2].raw, now_secs);
+                upsert_next_word(
+                    &mut self.next_word_trigrams,
+                    key,
+                    words[i + 2].raw,
+                    project_dir,
+                    now_secs,
+                );
             }
         }
         prune_ngram_map(&mut self.next_word_bigrams, MAX_BIGRAM_KEYS, now_secs);
@@ -1006,6 +1136,17 @@ impl AutocompleteUsage {
     /// a partir de las últimas 1–2 palabras del borrador (o una palabra parcial tras otra conocida),
     /// encadena de forma voraz 1–4 palabras probables devolviendo el sufijo ghost-text exacto.
     pub fn predict_next_phrase(&self, draft: &str, now_secs: u64) -> Option<String> {
+        self.predict_next_phrase_in_project(draft, "", now_secs)
+    }
+
+    /// Variante consciente del proyecto activo: prioriza transiciones Markov aprendidas en el
+    /// mismo proyecto (`+24`) y atenúa las exclusivas de otros proyectos (`-14`).
+    pub fn predict_next_phrase_in_project(
+        &self,
+        draft: &str,
+        active_project_dir: &str,
+        now_secs: u64,
+    ) -> Option<String> {
         if self.next_word_bigrams.is_empty() && self.next_word_trigrams.is_empty() {
             return None;
         }
@@ -1035,9 +1176,13 @@ impl AutocompleteUsage {
             };
             let mut chain: Vec<String> = Vec::with_capacity(4);
             for step in 0..4 {
-                let Some((word, _from_trigram, strong)) =
-                    self.pick_best_next_word(prev2.as_deref(), &prev1, None, now_secs)
-                else {
+                let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                    prev2.as_deref(),
+                    &prev1,
+                    None,
+                    active_project_dir,
+                    now_secs,
+                ) else {
                     break;
                 };
                 if step > 0 && !strong {
@@ -1080,7 +1225,10 @@ impl AutocompleteUsage {
                     }
                     let top_sc = entries
                         .iter()
-                        .map(|e| frecency_score(e.count, e.last_used_secs, now_secs))
+                        .map(|e| {
+                            frecency_score(e.count, e.last_used_secs, now_secs)
+                                + ngram_project_bonus(&e.project_dir, active_project_dir)
+                        })
                         .max()
                         .unwrap_or(0);
                     if best_key.as_ref().is_none_or(|(b, _)| top_sc > *b) {
@@ -1102,21 +1250,26 @@ impl AutocompleteUsage {
                 let mut cur_prev1 = matched_key.to_string();
                 let mut rest: Vec<String> = Vec::with_capacity(3);
                 for step in 0..3 {
-                    let Some((word, _from_trigram, strong)) =
-                        self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
-                    else {
+                    let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                        cur_prev2.as_deref(),
+                        &cur_prev1,
+                        None,
+                        active_project_dir,
+                        now_secs,
+                    ) else {
                         break;
                     };
                     if step > 0 && !strong {
                         break;
                     }
                     let folded_w = fold_spanish(&word);
-                    if !used_folded.insert(folded_w.clone()) {
+                    if !used_folded.insert(folded_w) {
                         break;
                     }
+                    let next_key = crate::predictive::ngram_key_spanish(&word);
                     rest.push(word);
                     cur_prev2 = Some(cur_prev1);
-                    cur_prev1 = folded_w;
+                    cur_prev1 = next_key;
                 }
                 return if rest.is_empty() {
                     Some(word_suffix)
@@ -1136,6 +1289,7 @@ impl AutocompleteUsage {
                 prev2.as_deref(),
                 &prev1,
                 Some((&partial.folded, partial_chars)),
+                active_project_dir,
                 now_secs,
             )?;
             let word_suffix: String = first_word.chars().skip(partial_chars).collect();
@@ -1149,9 +1303,13 @@ impl AutocompleteUsage {
             let mut cur_prev1 = crate::predictive::ngram_key_spanish(&first_word);
             let mut rest: Vec<String> = Vec::with_capacity(3);
             for _ in 0..3 {
-                let Some((word, _from_trigram, strong)) =
-                    self.pick_best_next_word(cur_prev2.as_deref(), &cur_prev1, None, now_secs)
-                else {
+                let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                    cur_prev2.as_deref(),
+                    &cur_prev1,
+                    None,
+                    active_project_dir,
+                    now_secs,
+                ) else {
                     break;
                 };
                 if !strong {
@@ -1179,6 +1337,7 @@ impl AutocompleteUsage {
         prev2: Option<&str>,
         prev1: &str,
         partial_prefix: Option<(&str, usize)>,
+        active_project_dir: &str,
         now_secs: u64,
     ) -> Option<(String, bool, bool)> {
         // 1. Trigram lookup first (preserve Spanish diacritics; fallback to folded key for legacy data).
@@ -1191,8 +1350,14 @@ impl AutocompleteUsage {
                     .flatten()
             });
             if let Some(entries) = entries_opt
-                && let Some(best) =
-                    best_entry_matching(entries, Some(p2), prev1, partial_prefix, now_secs)
+                && let Some(best) = best_entry_matching(
+                    entries,
+                    Some(p2),
+                    prev1,
+                    partial_prefix,
+                    active_project_dir,
+                    now_secs,
+                )
                 && (best.count >= 2 || partial_prefix.is_some())
             {
                 let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
@@ -1210,8 +1375,14 @@ impl AutocompleteUsage {
                 .flatten()
         });
         if let Some(entries) = bi_entries_opt
-            && let Some(best) =
-                best_entry_matching(entries, prev2, prev1, partial_prefix, now_secs)
+            && let Some(best) = best_entry_matching(
+                entries,
+                prev2,
+                prev1,
+                partial_prefix,
+                active_project_dir,
+                now_secs,
+            )
             && best.count >= 2
         {
             let (entropy, top1_p) = distribution_entropy_and_top1_prob(entries, best.count);
@@ -2389,11 +2560,23 @@ pub fn suggest_similar_in_phrases(
     best
 }
 
+fn ngram_project_bonus(entry_project: &str, active_project_dir: &str) -> i32 {
+    if active_project_dir.is_empty() || entry_project.is_empty() {
+        return 0;
+    }
+    if entry_project == active_project_dir {
+        24
+    } else {
+        -14
+    }
+}
+
 fn best_entry_matching<'a>(
     entries: &'a [NextWordEntry],
     prev2: Option<&str>,
     prev1: &str,
     partial_prefix: Option<(&str, usize)>,
+    active_project_dir: &str,
     now_secs: u64,
 ) -> Option<&'a NextWordEntry> {
     let mut best: Option<(i32, &NextWordEntry)> = None;
@@ -2413,7 +2596,9 @@ fn best_entry_matching<'a>(
         if gram <= -100 {
             continue;
         }
-        let sc = frecency_score(e.count, e.last_used_secs, now_secs) + gram;
+        let sc = frecency_score(e.count, e.last_used_secs, now_secs)
+            + gram
+            + ngram_project_bonus(&e.project_dir, active_project_dir);
         if best.as_ref().is_none_or(|(b, _)| sc > *b) {
             best = Some((sc, e));
         }
@@ -2425,6 +2610,7 @@ fn upsert_next_word(
     map: &mut HashMap<String, Vec<NextWordEntry>>,
     key: String,
     next_word: &str,
+    project_dir: &str,
     now_secs: u64,
 ) {
     let next_folded = fold_spanish(next_word);
@@ -2435,11 +2621,18 @@ fn upsert_next_word(
         if !next_word.chars().all(|c| !c.is_lowercase() && c.is_alphabetic()) {
             existing.word = next_word.to_string();
         }
+        if existing.project_dir.is_empty() {
+            existing.project_dir = project_dir.to_string();
+        } else if !project_dir.is_empty() && existing.project_dir != project_dir {
+            // Seen across multiple projects -> treat as cross-project neutral.
+            existing.project_dir.clear();
+        }
     } else {
         list.push(NextWordEntry {
             word: next_word.to_string(),
             count: 1,
             last_used_secs: now_secs,
+            project_dir: project_dir.to_string(),
         });
     }
     if list.len() > MAX_NEXT_WORDS_PER_KEY {
@@ -2875,6 +3068,7 @@ mod tests {
                 word: "interrumpido".into(),
                 count: 2,
                 last_used_secs: now,
+                project_dir: String::new(),
             }],
         );
         usage.bigram_display.insert("a".into(), "A".into());
@@ -3133,6 +3327,84 @@ mod tests {
         assert_eq!(
             usage.predict_next_phrase("review these ", now + 10).as_deref(),
             Some("files before pushing")
+        );
+    }
+
+    #[test]
+    fn known_entity_mining_persisted_rejects_telemetry_and_project_markov() {
+        let mut usage = AutocompleteUsage::default();
+        let now = 1_800_000_000u64;
+
+        // 1. Known-entity slot mining without explicit `@repo:` prefix
+        let repos = vec!["orchestrator-runtime".to_string()];
+        let skills = vec!["caveman".to_string()];
+        let bridges = vec!["roblox-studio".to_string()];
+        let branches = vec!["feat/predictive".to_string()];
+        for i in 0..2 {
+            usage.record_phrase_at_with_known(
+                "revisa orchestrator-runtime usando caveman",
+                "/proj/cockpit",
+                now + i,
+                &repos,
+                &skills,
+                &bridges,
+                &branches,
+            );
+        }
+        assert!(
+            usage
+                .templates
+                .values()
+                .any(|t| t.text.contains("{REPO}") && t.text.contains("{SKILL}")),
+            "expected template with {{REPO}} and {{SKILL}}, got {:?}",
+            usage.templates.values().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // 2. Persisted Esc rejection survives JSON roundtrip; record_accept clears it & logs KSR
+        usage.record_dismiss_at("revisa ", "los cambios", now);
+        assert!(usage.is_suggestion_suppressed("revisa ", "los cambios"));
+        assert_eq!(usage.telemetry.dismiss_esc, 1);
+
+        let json = serde_json::to_string(&usage).unwrap();
+        let mut reloaded: AutocompleteUsage = serde_json::from_str(&json).unwrap();
+        assert!(
+            reloaded.is_suggestion_suppressed("revisa ", "los cambios"),
+            "persisted rejection must survive restart"
+        );
+        reloaded.record_accept("revisa ", "los cambios", false);
+        assert!(!reloaded.is_suggestion_suppressed("revisa ", "los cambios"));
+        assert_eq!(reloaded.telemetry.accept_full, 1);
+        assert_eq!(reloaded.telemetry.chars_saved, "los cambios".chars().count() as u64);
+
+        // 3. Project-aware Markov prefers same-project continuation over another project
+        for i in 0..3 {
+            reloaded.record_phrase_at("compila el binario principal ahora", "/proj/rust", now + i);
+            reloaded.record_phrase_at("compila el mapa roblox ahora", "/proj/roblox", now + i);
+        }
+        assert_eq!(
+            reloaded
+                .predict_next_phrase_in_project("compila el ", "/proj/rust", now + 20)
+                .as_deref(),
+            Some("binario principal ahora")
+        );
+        assert_eq!(
+            reloaded
+                .predict_next_phrase_in_project("compila el ", "/proj/roblox", now + 20)
+                .as_deref(),
+            Some("mapa roblox ahora")
+        );
+
+        // 4. Single-word Markov chain preserves contrastive Spanish diacritics (`está` vs `esta`)
+        let mut es_usage = AutocompleteUsage::default();
+        for i in 0..3 {
+            es_usage.record_phrase_at("todavía está listo ahora", "/proj/es", now + i);
+            es_usage.record_phrase_at("revisa esta pantalla principal", "/proj/es", now + i);
+        }
+        assert_eq!(
+            es_usage
+                .predict_next_phrase_in_project("todav", "/proj/es", now + 10)
+                .as_deref(),
+            Some("ía está listo ahora")
         );
     }
 }
