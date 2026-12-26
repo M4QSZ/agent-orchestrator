@@ -186,17 +186,56 @@ internal fun CockpitActivity.openChatsDrawer() {
         isFocusable = false
     }
 
+    val spacesList = availableSpaces()
+    val snapActiveSpaceId = if (snapshot.has("active_space_id")) snapshot.optLong("active_space_id") else activeSpaceId
+    val activeSpace = spacesList.firstOrNull { sp ->
+        if (sp.id != null && snapActiveSpaceId != null) sp.id == snapActiveSpaceId else sp.modeKey == activeSpaceKey
+    } ?: spacesList.first()
+
     val top = row().apply {
         gravity = Gravity.CENTER_VERTICAL
     }
-    top.addView(
-        iconView(CockpitIcon.COCKPIT_LOGO, 20, CockpitTheme.ink),
-        LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(10) },
-    )
-    top.addView(
-        text("Cockpit", 17, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD },
-        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
-    )
+    val brandSpaceBtn = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(40)
+        setPadding(dp(2), dp(4), dp(8), dp(4))
+        isFocusable = true
+        contentDescription = uiText("Switch space: ${activeSpace.name}", "Cambiar espacio: ${activeSpace.name}")
+        addView(
+            iconView(CockpitIcon.COCKPIT_LOGO, 20, CockpitTheme.ink),
+            LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(9) },
+        )
+        addView(
+            text("Cockpit", 17, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) },
+        )
+        addView(
+            text(activeSpace.name, 15, CockpitTheme.muted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) },
+        )
+        addView(
+            iconView(CockpitIcon.CHEVRON_DOWN, 14, CockpitTheme.muted),
+            LinearLayout.LayoutParams(dp(14), dp(14)),
+        )
+        setOnClickListener { anchor ->
+            android.widget.PopupMenu(this@openChatsDrawer, anchor).apply {
+                spacesList.forEachIndexed { idx, sp ->
+                    val isCurSp = if (sp.id != null && snapActiveSpaceId != null) sp.id == snapActiveSpaceId else sp.modeKey == activeSpaceKey
+                    menu.add(0, idx + 1, idx, sp.name).setCheckable(true).setChecked(isCurSp)
+                }
+                setOnMenuItemClickListener { item ->
+                    val picked = spacesList.getOrNull(item.itemId - 1) ?: return@setOnMenuItemClickListener false
+                    closeAnimated { switchSpace(picked) }
+                    true
+                }
+                show()
+            }
+        }
+    }
+    top.addView(brandSpaceBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
 
     var searchVisible = false
     lateinit var searchBoxView: View
@@ -234,35 +273,7 @@ internal fun CockpitActivity.openChatsDrawer() {
         setOnClickListener { closeAnimated(null) }
     }
     top.addView(closeFullBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
-    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
-    // Barra superior deslizable de Modos/Espacios (Chat · Work · Code · Study) como Escritorio
-    val spacesRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
-    val spacesScroll = android.widget.HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(spacesRow, LinearLayout.LayoutParams(-2, -2))
-    }
-    val spacesList = availableSpaces()
-    val snapActiveSpaceId = if (snapshot.has("active_space_id")) snapshot.optLong("active_space_id") else activeSpaceId
-    for (sp in spacesList) {
-        val isActiveSp = if (sp.id != null && snapActiveSpaceId != null) sp.id == snapActiveSpaceId else sp.modeKey == activeSpaceKey
-        val spPill = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardDrawable(
-                if (isActiveSp) CockpitTheme.primaryBg else CockpitTheme.elevated,
-                if (isActiveSp) CockpitTheme.primaryBg else CockpitTheme.border,
-                16,
-            )
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            isFocusable = true
-            addView(text(sp.name, 12, if (isActiveSp) CockpitTheme.primaryFg else CockpitTheme.ink, bold = isActiveSp))
-            setOnClickListener {
-                closeAnimated { switchSpace(sp) }
-            }
-        }
-        spacesRow.addView(spPill, LinearLayout.LayoutParams(-2, dp(32)).apply { rightMargin = dp(6) })
-    }
-    panel.addView(spacesScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
     val listContainer = column()
     val chats = threads()
@@ -503,41 +514,27 @@ internal fun CockpitActivity.openChatsDrawer() {
             if (glyph != null) {
                 r.addView(ImageView(this).apply { setImageBitmap(glyph) },
                     LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(8) })
-            } else if (running) {
-                r.addView(
-                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(rowBrand)),
-                    LinearLayout.LayoutParams(dp(15), dp(12)).apply {
-                        leftMargin = dp(1)
-                        rightMargin = dp(8)
-                    },
-                )
-            } else {
-                r.addView(
-                    ImageView(this).apply {
-                        setImageDrawable(CockpitBrandIcons.drawable(rowBrand, dp(14)))
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        alpha = if (isCur) 1f else 0.78f
-                    },
-                    LinearLayout.LayoutParams(dp(15), dp(15)).apply {
-                        leftMargin = dp(1)
-                        rightMargin = dp(8)
-                    },
-                )
             }
             r.addView(text(title, 14, CockpitTheme.ink).apply {
                 if (isCur) typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-            val meta = when {
-                group.size > 1 -> "+${group.size - 1}  ⌄"
-                running -> uiText("In progress", "En curso")
-                queued > 0 -> (if (MobileLanguage.english) "$queued queued" else "$queued cola")
-                showProject && proj.isNotBlank() -> proj.take(12)
-                else -> ""
-            }
-            if (meta.isNotBlank()) {
-                r.addView(text(meta, 11, if (running) CockpitTheme.workingAmber else CockpitTheme.dim))
+            if (running) {
+                r.addView(
+                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(rowBrand)),
+                    LinearLayout.LayoutParams(dp(14), dp(11)).apply { leftMargin = dp(4) },
+                )
+            } else {
+                val meta = when {
+                    group.size > 1 -> "+${group.size - 1}  ⌄"
+                    queued > 0 -> (if (MobileLanguage.english) "$queued queued" else "$queued cola")
+                    showProject && proj.isNotBlank() -> proj.take(12)
+                    else -> ""
+                }
+                if (meta.isNotBlank()) {
+                    r.addView(text(meta, 11, CockpitTheme.dim))
+                }
             }
             val entry = if (!editable || group.isEmpty()) r else row().apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -674,8 +671,8 @@ internal fun CockpitActivity.openChatsDrawer() {
                             val ptBrand = CockpitBrandIcons.resolve(pt.optString("provider"), pt.optString("model"))
                             val ptRow = row().apply {
                                 gravity = Gravity.CENTER_VERTICAL
-                                background = cardDrawable(if (ptCur) CockpitTheme.elevated else Color.TRANSPARENT, if (ptCur) CockpitTheme.border else Color.TRANSPARENT, 10)
-                                setPadding(dp(10), dp(8), dp(10), dp(8))
+                                background = cardDrawable(if (ptCur) CockpitTheme.elevated else Color.TRANSPARENT, Color.TRANSPARENT, 18)
+                                setPadding(dp(12), dp(8), dp(10), dp(8))
                                 setOnClickListener {
                                     closeAnimated {
                                         selected = ptId
@@ -687,26 +684,17 @@ internal fun CockpitActivity.openChatsDrawer() {
                                     }
                                 }
                             }
-                            if (ptRun) {
-                                ptRow.addView(
-                                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(ptBrand)),
-                                    LinearLayout.LayoutParams(dp(13), dp(11)).apply { rightMargin = dp(8) },
-                                )
-                            } else {
-                                ptRow.addView(
-                                    ImageView(this).apply {
-                                        setImageDrawable(CockpitBrandIcons.drawable(ptBrand, dp(13)))
-                                        scaleType = ImageView.ScaleType.FIT_CENTER
-                                        alpha = if (ptCur) 1f else 0.72f
-                                    },
-                                    LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) },
-                                )
-                            }
                             ptRow.addView(text(ptTitle, 13, CockpitTheme.ink).apply {
                                 if (ptCur) typeface = Typeface.DEFAULT_BOLD
                                 maxLines = 1
                                 ellipsize = TextUtils.TruncateAt.END
                             }, LinearLayout.LayoutParams(0, -2, 1f))
+                            if (ptRun) {
+                                ptRow.addView(
+                                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(ptBrand)),
+                                    LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(6) },
+                                )
+                            }
                             projBox.addView(ptRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
                         }
                     }
