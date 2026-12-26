@@ -18,6 +18,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -480,8 +481,76 @@ class CockpitActivity : Activity() {
         showNotice(item.name)
     }
 
+    private fun canChildScrollHorizontally(view: View, dir: Int, rawX: Float, rawY: Float): Boolean {
+        if (view is ViewGroup) {
+            val loc = IntArray(2)
+            for (i in view.childCount - 1 downTo 0) {
+                val child = view.getChildAt(i)
+                if (child.visibility != View.VISIBLE) continue
+                child.getLocationOnScreen(loc)
+                if (rawX >= loc[0] && rawX <= loc[0] + child.width && rawY >= loc[1] && rawY <= loc[1] + child.height) {
+                    if (canChildScrollHorizontally(child, dir, rawX, rawY)) return true
+                }
+            }
+        }
+        return view.canScrollHorizontally(dir)
+    }
+
     private fun buildMainContent(savedDraft: String = "") {
-        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(CockpitTheme.bg) }
+        val swipeSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val root = object : android.widget.FrameLayout(this) {
+            private var downX = 0f
+            private var downY = 0f
+            private var tracking = false
+            private var triggered = false
+            private var tracker: android.view.VelocityTracker? = null
+
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (::chatScroll.isInitialized && chatScroll.visibility == View.VISIBLE) {
+                    when (ev.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            downX = ev.rawX
+                            downY = ev.rawY
+                            tracking = true
+                            triggered = false
+                            tracker?.recycle()
+                            tracker = android.view.VelocityTracker.obtain().apply { addMovement(ev) }
+                        }
+                        android.view.MotionEvent.ACTION_MOVE -> if (tracking && !triggered) {
+                            tracker?.addMovement(ev)
+                            val dx = ev.rawX - downX
+                            val dy = ev.rawY - downY
+                            if (kotlin.math.abs(dy) > swipeSlop * 2f && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                                tracking = false
+                            } else if (kotlin.math.abs(dx) > swipeSlop * 2f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.45f) {
+                                val scrollDir = if (dx > 0) -1 else 1
+                                if (canChildScrollHorizontally(this, scrollDir, downX, downY)) {
+                                    tracking = false
+                                } else {
+                                    tracker?.computeCurrentVelocity(1000)
+                                    val vx = tracker?.xVelocity ?: 0f
+                                    if (kotlin.math.abs(dx) >= dp(48) || kotlin.math.abs(vx) >= dp(520)) {
+                                        triggered = true
+                                        tracking = false
+                                        tracker?.recycle()
+                                        tracker = null
+                                        if (dx > 0) openChatsDrawer() else openRightDrawer()
+                                        return true
+                                    }
+                                }
+                            }
+                        }
+                        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                            tracking = false
+                            triggered = false
+                            tracker?.recycle()
+                            tracker = null
+                        }
+                    }
+                }
+                return super.onInterceptTouchEvent(ev)
+            }
+        }.apply { setBackgroundColor(CockpitTheme.bg) }
         if (::companion.isInitialized) companion.stop()
 
         val wpImg = ImageView(this).apply {

@@ -598,6 +598,11 @@
     background:var(--card);color:var(--fg);font-size:13px;
   }
   .drw-foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:10px}
+  #rightPanelDlg{
+    width:100vw;max-width:780px;height:100svh;max-height:100svh;
+    margin:0 auto;border-radius:0;border:0;
+    padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
+  }
 
   /* Top-layer Modal Dialogs — modern-web-guidance dialog & animate-to-from-top-layer */
   dialog.modal-dlg{
@@ -2293,12 +2298,50 @@ $("diffRefresh").onclick=()=>loadDiff();
 $("newChatBtn").onclick=startNewChat;
 $("newChatTopBtn").onclick=()=>{ closeTopLayer($("rightPanelDlg")); startNewChat(); };
 $("petTopBtn").onclick=()=>{ const c=currentThread(); if(c) togglePetWalk(c); };
-$("transportBtn").onclick=()=>{
+function openRightPanel(){
   const m=$("rpStatusMeta");
   if(m) m.textContent=$("sub")?.textContent||tr("Conectado","Connected");
-  $("rightPanelDlg").showModal();
-};
+  if(!$("rightPanelDlg").open) $("rightPanelDlg").showModal();
+}
+$("transportBtn").onclick=openRightPanel;
 $("rpCloseBtn").onclick=()=>closeTopLayer($("rightPanelDlg"));
+(function initPanelSwipeGestures(){
+  let sx=0,sy=0,active=false;
+  const appEl=$("appShell");
+  if(appEl){
+    appEl.addEventListener("touchstart",e=>{
+      if(e.touches.length!==1 || !isPaired || drawer.open || $("rightPanelDlg").open) return;
+      const t=e.target;
+      if(t && t.closest && t.closest("pre,code,.running-strip,.drw-spaces,input,textarea")) return;
+      sx=e.touches[0].clientX; sy=e.touches[0].clientY; active=true;
+    },{passive:true});
+    appEl.addEventListener("touchend",e=>{
+      if(!active || !e.changedTouches.length) return;
+      active=false;
+      const dx=e.changedTouches[0].clientX-sx;
+      const dy=e.changedTouches[0].clientY-sy;
+      if(Math.abs(dx)>56 && Math.abs(dx)>Math.abs(dy)*1.45){
+        if(dx>0) openDrawer();
+        else openRightPanel();
+      }
+    },{passive:true});
+  }
+  const rp=$("rightPanelDlg");
+  if(rp){
+    let rsx=0,rsy=0,ra=false;
+    rp.addEventListener("touchstart",e=>{
+      if(e.touches.length!==1 || !rp.open) return;
+      rsx=e.touches[0].clientX; rsy=e.touches[0].clientY; ra=true;
+    },{passive:true});
+    rp.addEventListener("touchend",e=>{
+      if(!ra || !e.changedTouches.length) return;
+      ra=false;
+      const dx=e.changedTouches[0].clientX-rsx;
+      const dy=e.changedTouches[0].clientY-rsy;
+      if(dx>56 && Math.abs(dx)>Math.abs(dy)*1.45) closeTopLayer(rp);
+    },{passive:true});
+  }
+})();
 $("drawerSearchToggle").onclick=()=>{
   const w=$("drawerSearchWrap");
   if(!w) return;

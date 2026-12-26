@@ -49,7 +49,7 @@ struct ContentView: View {
             let leftOpenProgress: CGFloat = store.showDrawer
                 ? max(0, min(1, 1 + drawerDragX / max(1, drawerWidth)))
                 : 0
-            let rightPanelW = min(360, max(280, drawerWidth * 0.86))
+            let rightPanelW = drawerWidth
             let rightOpenProgress: CGFloat = store.showRightPanel
                 ? max(0, min(1, 1 - rightDrawerDragX / max(1, rightPanelW)))
                 : 0
@@ -116,6 +116,27 @@ struct ContentView: View {
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hideTop)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hideDock)
                         }
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                                .onEnded { value in
+                                    guard !anyPanelOpen else { return }
+                                    let dx = value.translation.width
+                                    let dy = value.translation.height
+                                    let predX = value.predictedEndTranslation.width
+                                    guard abs(dx) > abs(dy) * 1.45, (abs(dx) > 54 || abs(predX) > 120) else { return }
+                                    if dx > 0 {
+                                        withAnimation(drawerSpring) {
+                                            drawerDragX = 0
+                                            store.showDrawer = true
+                                        }
+                                    } else {
+                                        withAnimation(drawerSpring) {
+                                            rightDrawerDragX = 0
+                                            store.showRightPanel = true
+                                        }
+                                    }
+                                }
+                        )
                     }
                 }
                 .scaleEffect(reduceMotion ? 1.0 : (1.0 - 0.016 * openProgress))

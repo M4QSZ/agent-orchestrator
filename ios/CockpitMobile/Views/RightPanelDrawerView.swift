@@ -9,7 +9,7 @@ struct RightPanelDrawerView: View {
     @Binding var dragOffsetX: CGFloat
 
     private var panelWidth: CGFloat {
-        min(360, max(280, availableWidth * 0.86))
+        availableWidth
     }
 
     private func closePanel(_ after: (() -> Void)? = nil) {
