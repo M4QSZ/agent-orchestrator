@@ -328,6 +328,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) pending_approvals: Vec<orchestrator_runtime::approvals::PendingApproval>,
     /// Last known state of every sub-agent seen this session (kept after it finishes).
     pub(in crate::app) subagent_cache: HashMap<String, orchestrator_runtime::coordination::ActiveSession>,
+    /// Cached markdown render state for each sub-agent's live/final response text.
+    pub(in crate::app) subagent_md_cache: HashMap<String, (String, Entity<TextViewState>)>,
+    /// Expanded disclosure sections inside the sub-agent chat panel (`prompt:<id>`, `thinking:<id>`, `activity:<id>`, `files:<id>`).
+    pub(in crate::app) subagent_expanded_sections: HashSet<String>,
     /// Sub-agent shown in the right panel (run_id).
     pub(in crate::app) subagent_view: Option<String>,
     pub(in crate::app) subagent_views: HashMap<ThreadId, String>,

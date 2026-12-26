@@ -1,7 +1,7 @@
 //! Indicador de cuota en vivo con relleno líquido animado dentro del isotipo de Cockpit.
 //!
-//! Usa una micro-vista GPUI aislada (`LiquidLogoView`) suscrita al ticker compartido de 125 ms
-//! (8 FPS) con caché acotada de 16 frames por nivel cuantizado, de modo que:
+//! Usa una micro-vista GPUI aislada (`LiquidLogoView`) suscrita al ticker compartido de 16 ms
+//! (60 FPS) con caché acotada de 32 frames por nivel cuantizado, de modo que:
 //! - Nunca dispara re-renders en `AgentCockpitApp`.
 //! - Se pausa automáticamente cuando la ventana está inactiva, oculta en bandeja,
 //!   con `reduce_motion()` activo, o en 0% / 100% / sin datos.
@@ -26,7 +26,7 @@ use super::animations::{
     unsubscribe_shared_anim,
 };
 
-const WAVE_LOOP_FRAMES: u8 = 16;
+const WAVE_LOOP_FRAMES: u8 = 32;
 const WAVE_PERIOD_SECS: f64 = 2.0;
 const HOVER_PERIOD_SECS: f64 = 1.4;
 

@@ -24,7 +24,7 @@ use gpui::{
 
 use super::tooltip::remaining_color;
 
-const SHARED_TICK_INTERVAL_MS: u64 = 125;
+const SHARED_TICK_INTERVAL_MS: u64 = 16;
 
 pub(crate) fn shared_anim_elapsed_secs() -> f64 {
     anim_epoch().elapsed().as_secs_f64()
@@ -37,7 +37,7 @@ fn anim_epoch() -> Instant {
     *EPOCH.get_or_init(Instant::now)
 }
 
-/// Computes milliseconds remaining until the next aligned 30 FPS phase boundary relative to
+/// Computes milliseconds remaining until the next aligned 60 FPS phase boundary relative to
 /// `anim_epoch()`, always returning a value in `1..=interval_ms`.
 fn next_aligned_tick_delay_ms(elapsed_ms: u64, interval_ms: u64) -> u64 {
     if interval_ms == 0 {

@@ -244,6 +244,9 @@ fn auto_worktree_triggers_only_for_parallel_write_subagents_on_same_repo() {
         input_tokens: 0,
         output_tokens: 0,
         result_preview: None,
+        prompt_text: String::new(),
+        thinking_text: String::new(),
+        response_text: String::new(),
     };
 
     // Idle repo -> no auto-isolation overhead

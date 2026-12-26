@@ -1209,6 +1209,8 @@ impl AgentCockpitApp {
             active_processes: Vec::new(),
             pending_approvals: Vec::new(),
             subagent_cache: HashMap::new(),
+            subagent_md_cache: HashMap::new(),
+            subagent_expanded_sections: HashSet::new(),
             subagent_view: None,
             subagent_views: HashMap::new(),
             turn_run_ids: HashMap::new(),

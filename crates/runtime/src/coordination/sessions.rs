@@ -12,7 +12,41 @@ use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 use super::ActiveSession;
 use super::leases::release_all_locks_for_thread;
 
-const SESSION_FLUSH_DEBOUNCE: Duration = Duration::from_millis(2_500);
+const SESSION_FLUSH_DEBOUNCE: Duration = Duration::from_millis(250);
+const MAX_SESSION_PROMPT_BYTES: usize = 16 * 1024;
+const MAX_SESSION_THINKING_BYTES: usize = 8 * 1024;
+const MAX_SESSION_RESPONSE_BYTES: usize = 32 * 1024;
+const MAX_SESSION_ACTIVITY_ITEMS: usize = 40;
+
+fn append_capped_utf8(target: &mut String, delta: &str, max_bytes: usize, suffix: &str) {
+    if delta.is_empty() || target.len() >= max_bytes {
+        return;
+    }
+    let remaining = max_bytes.saturating_sub(target.len());
+    if delta.len() <= remaining {
+        target.push_str(delta);
+    } else {
+        let mut cut = remaining;
+        while cut > 0 && !delta.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        target.push_str(&delta[..cut]);
+        if !suffix.is_empty() {
+            target.push_str(suffix);
+        }
+    }
+}
+
+fn clip_utf8_bytes(raw: &str, max_bytes: usize) -> String {
+    if raw.len() <= max_bytes {
+        return raw.to_string();
+    }
+    let mut cut = max_bytes;
+    while cut > 0 && !raw.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &raw[..cut])
+}
 
 struct LiveSessionEntry {
     session: ActiveSession,
@@ -116,21 +150,27 @@ fn flush_dirty_sessions_with_min_age(min_age: Duration) -> usize {
     count
 }
 
-/// Limpia prefijos internos de delegación (`[Solo lectura · ...]`, `TAREA:`, etc.)
-/// para mostrar el objetivo real del subagente en la interfaz.
-pub fn clean_subagent_title(raw: &str) -> String {
+/// Limpia prefijos internos de delegación (`[Solo lectura · ...]`, `[COCKPIT_BLOCKED]`,
+/// hints de herramientas RO, `TAREA:`, etc.) preservando saltos de línea del prompt real.
+pub fn clean_subagent_prompt(raw: &str) -> String {
     let mut s = raw.trim();
     loop {
         let before = s;
         if s.starts_with('[')
             && let Some(end) = s.find(']')
-            && end < 80
+            && end < 120
         {
             s = s[end + 1..].trim_start();
+        }
+        if s.starts_with("Para archivos usa ")
+            && let Some(end) = s.find("No ejecutes comandos.")
+        {
+            s = s[end + "No ejecutes comandos.".len()..].trim_start();
         }
         for prefix in [
             "Si no se indica un formato, responde breve.",
             "Resume archivos, pruebas y bloqueos.",
+            "Si te bloquea un error o falta de acceso, empieza la respuesta final con [COCKPIT_BLOCKED] y explica la causa.",
             "Responde como arquitecto senior: diagnóstico directo, riesgos concretos y recomendación accionable en <=15 líneas. No edites archivos.",
             "PREGUNTA:",
             "TAREA:",
@@ -143,7 +183,19 @@ pub fn clean_subagent_title(raw: &str) -> String {
             break;
         }
     }
-    let clean: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        raw.trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Limpia prefijos internos de delegación (`[Solo lectura · ...]`, `TAREA:`, etc.)
+/// para mostrar el objetivo real del subagente en una sola línea compacta.
+pub fn clean_subagent_title(raw: &str) -> String {
+    let stripped = clean_subagent_prompt(raw);
+    let clean: String = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = if clean.is_empty() {
         raw.split_whitespace().collect::<Vec<_>>().join(" ")
     } else {
@@ -189,11 +241,15 @@ pub fn begin_with_pid(spec: &AgentLaunchSpec, pid: u32) {
             .or_else(|| std::env::var(key).ok())
     };
     let now = chrono::Utc::now().timestamp();
+    let raw_prompt = env("COCKPIT_SUBAGENT_TASK")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| clean_subagent_prompt(&spec.prompt));
+    let prompt_clean = clip_utf8_bytes(&raw_prompt, MAX_SESSION_PROMPT_BYTES);
     let session = ActiveSession {
         run_id: spec.id.to_string(),
         thread_id: env("COCKPIT_THREAD_ID").unwrap_or_default(),
         parent_run: env("COCKPIT_PARENT_RUN"),
-        title: clean_subagent_title(&spec.prompt),
+        title: clean_subagent_title(&prompt_clean),
         working_dir: spec.working_dir.clone(),
         engine: spec.kind.executable_name().into(),
         model: spec.model.clone().unwrap_or_default(),
@@ -207,6 +263,9 @@ pub fn begin_with_pid(spec: &AgentLaunchSpec, pid: u32) {
         input_tokens: 0,
         output_tokens: 0,
         result_preview: None,
+        prompt_text: prompt_clean,
+        thinking_text: String::new(),
+        response_text: String::new(),
     };
     if let Ok(mut map) = LIVE_SESSIONS.lock() {
         map.insert(
@@ -350,7 +409,7 @@ pub fn recent_delegated_sessions(max_age_secs: u64) -> Vec<ActiveSession> {
         && let Some((prev_mtime, prev_age, at, ref cached)) = *guard
         && prev_mtime == dir_mtime
         && prev_age == max_age_secs
-        && at.elapsed() < Duration::from_secs(2)
+        && at.elapsed() < Duration::from_millis(300)
     {
         cached.clone()
     } else {
@@ -475,6 +534,9 @@ pub fn finish_with_preview(id: &str, success: bool, preview: Option<String>) {
         {
             let clipped: String = p.chars().take(600).collect();
             session.result_preview = Some(clipped);
+            if session.response_text.trim().is_empty() || p.len() > session.response_text.len() {
+                session.response_text = clip_utf8_bytes(&p, MAX_SESSION_RESPONSE_BYTES);
+            }
         }
         save(&session);
         if !tid.is_empty() {
@@ -493,9 +555,11 @@ pub fn observe(event: &AgentEvent) {
             modified,
             ..
         } => (agent_id, Some((path, *modified))),
-        AgentEvent::Usage { agent_id, .. } | AgentEvent::ToolActivity { agent_id, .. } => {
-            (agent_id, None)
-        }
+        AgentEvent::Usage { agent_id, .. }
+        | AgentEvent::ToolActivity { agent_id, .. }
+        | AgentEvent::MarkdownDelta { agent_id, .. }
+        | AgentEvent::ThinkingDelta { agent_id, .. }
+        | AgentEvent::Error { agent_id, .. } => (agent_id, None),
         _ => return,
     };
     let id_str = id.to_string();
@@ -513,27 +577,53 @@ pub fn observe(event: &AgentEvent) {
                     session.modified_files.push(target);
                 }
             }
-            if let AgentEvent::Usage {
-                input_tokens,
-                output_tokens,
-                ..
-            } = event
-            {
-                session.input_tokens += input_tokens;
-                session.output_tokens += output_tokens;
-            }
-            if let AgentEvent::ToolActivity {
-                tool_name, summary, ..
-            } = event
-            {
-                session
-                    .activity
-                    .push(orchestrator_core::agent::friendly_activity(
-                        tool_name, summary,
-                    ));
-                if session.activity.len() > 10 {
-                    session.activity.remove(0);
+            match event {
+                AgentEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                    ..
+                } => {
+                    session.input_tokens += input_tokens;
+                    session.output_tokens += output_tokens;
                 }
+                AgentEvent::ToolActivity {
+                    tool_name, summary, ..
+                } => {
+                    session
+                        .activity
+                        .push(orchestrator_core::agent::friendly_activity(
+                            tool_name, summary,
+                        ));
+                    if session.activity.len() > MAX_SESSION_ACTIVITY_ITEMS {
+                        session.activity.remove(0);
+                    }
+                }
+                AgentEvent::MarkdownDelta { markdown, .. } => {
+                    append_capped_utf8(
+                        &mut session.response_text,
+                        markdown,
+                        MAX_SESSION_RESPONSE_BYTES,
+                        "\n…[truncado]",
+                    );
+                }
+                AgentEvent::ThinkingDelta { thought, .. } => {
+                    append_capped_utf8(
+                        &mut session.thinking_text,
+                        thought,
+                        MAX_SESSION_THINKING_BYTES,
+                        "",
+                    );
+                }
+                AgentEvent::Error { message, .. } => {
+                    let short: String = message.trim().chars().take(180).collect();
+                    if !short.is_empty() {
+                        session.activity.push(format!("⚠ {short}"));
+                        if session.activity.len() > MAX_SESSION_ACTIVITY_ITEMS {
+                            session.activity.remove(0);
+                        }
+                    }
+                }
+                _ => {}
             }
             entry.dirty = true;
             true

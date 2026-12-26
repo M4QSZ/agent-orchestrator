@@ -105,3 +105,42 @@ fn live_corrections_preserve_the_full_message_and_only_restore_the_matching_lega
     assert!(inbox[0].restore_steer_body("chat-a", &full));
     assert_eq!(inbox[0].body, full);
 }
+
+#[test]
+fn subagent_session_strips_delegation_wrapper_and_captures_live_chat_stream() {
+    let wrapped = "[Solo lectura · proyecto activo] Si no se indica un formato, responde breve. Para archivos usa read_file o call_mcp_tool(ServerName:\"cockpit\", ToolName:\"cockpit_execute\", Arguments:{tool:\"fs_fast_context\"|\"fs_read_range\"|\"fs_search\"|\"fs_tree\", args:{...}}). No ejecutes comandos. Si te bloquea un error o falta de acceso, empieza la respuesta final con [COCKPIT_BLOCKED] y explica la causa.\n\nRevisa el módulo de physics y lista bugs.";
+    assert_eq!(
+        clean_subagent_prompt(wrapped),
+        "Revisa el módulo de physics y lista bugs."
+    );
+    assert_eq!(
+        clean_subagent_title(wrapped),
+        "Revisa el módulo de physics y lista bugs."
+    );
+
+    let spec = AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::Antigravity,
+        wrapped,
+        std::env::temp_dir(),
+    );
+    let id = spec.id.to_string();
+    begin(&spec);
+    observe(&AgentEvent::ThinkingDelta {
+        agent_id: spec.id,
+        thought: "Revisando normals.rs...".into(),
+        timestamp: chrono::Utc::now(),
+    });
+    observe(&AgentEvent::MarkdownDelta {
+        agent_id: spec.id,
+        markdown: "## Hallazgos\n- Bug en `normals.rs`".into(),
+        timestamp: chrono::Utc::now(),
+    });
+    let live = session(&id).expect("live session");
+    assert_eq!(live.prompt_text, "Revisa el módulo de physics y lista bugs.");
+    assert_eq!(live.thinking_text, "Revisando normals.rs...");
+    assert_eq!(live.response_text, "## Hallazgos\n- Bug en `normals.rs`");
+    finish_with_preview(&id, true, Some("## Hallazgos\n- Bug en `normals.rs`\n- Fix aplicado".into()));
+    let done = session(&id).expect("finished session");
+    assert!(done.response_text.contains("Fix aplicado"));
+    let _ = std::fs::remove_file(session_path(&id));
+}
