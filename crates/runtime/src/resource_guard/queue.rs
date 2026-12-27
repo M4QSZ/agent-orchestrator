@@ -800,10 +800,17 @@ fn collect_unix_descendants(root_pid: u32) -> Vec<u32> {
     out
 }
 
+#[cfg(any(not(windows), test))]
+fn unix_kill_args<'a>(sig: &'a str, target: &'a str) -> [&'a str; 3] {
+    // `--` es obligatorio antes de targets negativos (`-<pgid>`): sin él, `procps` 3.3.17
+    // (Ubuntu 22.04) interpreta `-1xxxx` como `-1` y envía SIGTERM a todos los procesos del usuario.
+    [sig, "--", target]
+}
+
 #[cfg(not(windows))]
 fn unix_pid_or_pgid_alive(target: &str) -> bool {
     Command::new("kill")
-        .args(["-0", target])
+        .args(unix_kill_args("-0", target))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -814,7 +821,7 @@ fn unix_pid_or_pgid_alive(target: &str) -> bool {
 #[cfg(not(windows))]
 fn unix_signal(sig: &str, target: &str) -> bool {
     Command::new("kill")
-        .args([sig, target])
+        .args(unix_kill_args(sig, target))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -825,7 +832,7 @@ fn unix_signal(sig: &str, target: &str) -> bool {
 /// Termina un PID y todo su árbol de procesos descendientes (Windows/Linux/macOS),
 /// incluyendo nietos (p.ej. `npm exec` -> `node`, `uvx` -> `python`) y el grupo `-PGID`.
 pub fn kill_pid_tree(pid: u32) -> Result<(), String> {
-    if pid == 0 || pid == std::process::id() {
+    if pid <= 1 || pid == std::process::id() {
         return Err("PID inválido o protegido.".into());
     }
     #[cfg(windows)]
@@ -1247,5 +1254,20 @@ mod output_tests {
         assert!(woken);
         assert_ne!(next_seq, seq);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn unix_kill_args_separates_negative_pgid_and_blocks_pid_one() {
+        assert_eq!(
+            super::unix_kill_args("-TERM", "-12345"),
+            ["-TERM", "--", "-12345"]
+        );
+        assert_eq!(
+            super::unix_kill_args("-0", "-12345"),
+            ["-0", "--", "-12345"]
+        );
+        assert!(super::kill_pid_tree(0).is_err());
+        assert!(super::kill_pid_tree(1).is_err());
+        assert!(super::kill_pid_tree(std::process::id()).is_err());
     }
 }
