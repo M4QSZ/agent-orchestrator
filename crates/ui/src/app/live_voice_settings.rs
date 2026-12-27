@@ -74,8 +74,8 @@ impl AgentCockpitApp {
                     .whitespace_normal()
                     .child(crate::i18n::tr(
                         lang,
-                        "Use your own Google AI Studio GEMINI_API_KEY (Free Tier or pay-as-you-go). Audio streams only while the live session is active.",
-                        "Usa tu propia GEMINI_API_KEY de Google AI Studio (Free Tier o pago por uso). El audio solo se envía mientras la sesión esté activa.",
+                        "Bring your own GEMINI_API_KEY or use a managed Voice plan. Audio streams only while live.",
+                        "Usa tu propia GEMINI_API_KEY o un plan de Voz gestionada. El audio solo se envía en vivo.",
                     )),
             )
             // --- API Key section ---
@@ -83,49 +83,45 @@ impl AgentCockpitApp {
                 v_flex()
                     .p_3()
                     .gap_2()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .map(|group| settings_section(group, tile_bg, pal.hairline))
                     .child(
                         h_flex()
                             .w_full()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .child(modal_section_label("GEMINI_API_KEY (BYOK)", muted))
                             .child(
                                 h_flex()
                                     .items_center()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(
-                                        Button::new("lv-open-plans")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::ExternalLink)
-                                            .label(crate::i18n::tr(lang, "Voice Plans", "Planes Voz"))
-                                            .tooltip(crate::i18n::tr(
-                                                lang,
-                                                "Get Managed Live Voice minutes without configuring an API key",
-                                                "Obtén minutos de Voz en Vivo gestionada sin configurar API key",
-                                            ))
-                                            .on_click(cx.listener(|_, _, _, _| {
-                                                let _ = orchestrator_runtime::browser_open::open_url(
-                                                    orchestrator_runtime::license::PLANS_WEB_URL,
-                                                );
-                                            })),
+                                        settings_soft_button(
+                                            "lv-open-plans",
+                                            crate::i18n::tr(lang, "Voice Plans", "Planes Voz"),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|_, _, _, _| {
+                                            let _ = orchestrator_runtime::browser_open::open_url(
+                                                orchestrator_runtime::license::PLANS_WEB_URL,
+                                            );
+                                        })),
                                     )
                                     .child(
-                                        Button::new("lv-open-aistudio")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::ExternalLink)
-                                            .label("AI Studio")
-                                            .tooltip(crate::i18n::tr(
-                                                lang,
-                                                "Open Google AI Studio to get an API key",
-                                                "Abrir Google AI Studio para obtener tu clave",
-                                            ))
-                                            .on_click(cx.listener(|_, _, _, _| {
-                                                let _ = orchestrator_runtime::browser_open::open_url("https://aistudio.google.com/apikey");
-                                            })),
+                                        settings_soft_button(
+                                            "lv-open-aistudio",
+                                            "AI Studio",
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|_, _, _, _| {
+                                            let _ = orchestrator_runtime::browser_open::open_url(
+                                                "https://aistudio.google.com/apikey",
+                                            );
+                                        })),
                                     ),
                             ),
                     )
@@ -142,58 +138,52 @@ impl AgentCockpitApp {
                             )
                             .when(has_saved, |row| {
                                 row.child(
-                                    Button::new("lv-clear-key")
-                                        .xsmall()
-                                        .ghost()
-                                        .label(crate::i18n::tr(lang, "Clear", "Borrar"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.live_voice.config.api_key.clear();
-                                            let _ = live_voice::save_config(&this.live_voice.config);
-                                            this.live_voice.notice = Some(
-                                                crate::i18n::tr(
-                                                    this.ui_language,
-                                                    "Saved key removed.",
-                                                    "Clave guardada eliminada.",
-                                                )
-                                                .into(),
-                                            );
-                                            cx.notify();
-                                        })),
+                                    settings_danger_button(
+                                        "lv-clear-key",
+                                        crate::i18n::tr(lang, "Clear", "Borrar"),
+                                        is_dark,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live_voice.config.api_key.clear();
+                                        let _ = live_voice::save_config(&this.live_voice.config);
+                                        this.live_voice.notice = Some(
+                                            crate::i18n::tr(
+                                                this.ui_language,
+                                                "Saved key removed.",
+                                                "Clave guardada eliminada.",
+                                            )
+                                            .into(),
+                                        );
+                                        cx.notify();
+                                    })),
                                 )
                             }),
                     )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(status_dot(if key_ready { theme_pal.ok } else { theme_pal.warn }))
-                            .child(div().text_size(ui_px(10.5)).text_color(muted).child(key_status)),
-                    ),
+                    .child(settings_status_text(
+                        key_status,
+                        if key_ready { theme_pal.ok } else { theme_pal.warn },
+                        muted,
+                    )),
             )
             // --- Voice & Mode section ---
             .child(
                 v_flex()
                     .p_3()
-                    .gap_2p5()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .gap_2()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .map(|group| settings_section(group, tile_bg, pal.hairline))
                     .child(modal_section_label(
                         crate::i18n::tr(lang, "VOICE & AUDIO", "VOZ Y AUDIO"),
                         muted,
                     ))
                     .child(
-                        h_flex()
+                        settings_segmented_shell(is_dark)
                             .flex_wrap()
-                            .items_center()
-                            .gap_1()
                             .children(LIVE_VOICE_VOICES.iter().enumerate().map(|(ix, &voice)| {
                                 let sel = cur_voice == voice;
-                                Button::new(("lv-voice-pick", ix))
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(sel, |b| b.primary())
-                                    .when(!sel, |b| b.ghost())
-                                    .label(voice)
+                                settings_segment(("lv-voice-pick", ix), sel, voice, is_dark, fg, muted)
+                                    .child(voice)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.live_voice.config.voice_name = voice.to_string();
                                         let _ = live_voice::save_config(&this.live_voice.config);
@@ -201,150 +191,182 @@ impl AgentCockpitApp {
                                     }))
                             })),
                     )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Listening mode", "Modo de escucha"),
+                        None,
+                        settings_segmented_shell(is_dark)
                             .child(
-                                Button::new("lv-cfg-mode")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .outline()
-                                    .label(if is_ptt {
-                                        crate::i18n::tr(lang, "Push-to-Talk", "Push-to-Talk")
-                                    } else {
-                                        crate::i18n::tr(lang, "Continuous", "Continuo")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                settings_segment(
+                                    "lv-cfg-mode-cont",
+                                    !is_ptt,
+                                    crate::i18n::tr(lang, "Continuous", "Continuo"),
+                                    is_dark,
+                                    fg,
+                                    muted,
+                                )
+                                .child(crate::i18n::tr(lang, "Continuous", "Continuo"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.live_voice.config.mode == LiveVoiceMode::PushToTalk {
                                         this.toggle_live_voice_mode(cx);
-                                    })),
+                                    }
+                                })),
                             )
                             .child(
-                                Button::new("lv-cfg-echo")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(echo_on, |b| b.outline())
-                                    .when(!echo_on, |b| b.ghost())
-                                    .label(if echo_on {
-                                        crate::i18n::tr(lang, "Echo guard: ON", "Anti-eco: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Echo guard: OFF", "Anti-eco: OFF")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.speaker_echo_guard;
-                                        this.live_voice.config.speaker_echo_guard = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        if let Some(ref h) = this.live_voice.handle {
-                                            h.send(LiveVoiceCommand::SetEchoGuard(next));
-                                        }
-                                        cx.notify();
-                                    })),
+                                settings_segment(
+                                    "lv-cfg-mode-ptt",
+                                    is_ptt,
+                                    "Push-to-Talk",
+                                    is_dark,
+                                    fg,
+                                    muted,
+                                )
+                                .child("Push-to-Talk")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.live_voice.config.mode != LiveVoiceMode::PushToTalk {
+                                        this.toggle_live_voice_mode(cx);
+                                    }
+                                })),
                             )
-                            .child(
-                                Button::new("lv-cfg-pc-ctrl")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(voice_pc_on, |b| b.primary())
-                                    .when(!voice_pc_on, |b| b.ghost())
-                                    .label(if voice_pc_on {
-                                        crate::i18n::tr(lang, "Dive In Voice Control: ON", "Control por voz Dive In: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Dive In Voice Control: OFF", "Control por voz Dive In: OFF")
-                                    })
-                                    .tooltip(crate::i18n::tr(
-                                        lang,
-                                        "Allow Live Voice to directly click, type, launch apps, and steer Cockpit Browser without slow chat turns",
-                                        "Permite a Voz en Vivo hacer clic, escribir, abrir apps y controlar el navegador de Cockpit al instante",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.voice_computer_control;
-                                        this.live_voice.config.voice_computer_control = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        if let Some(ref h) = this.live_voice.handle {
-                                            h.send(LiveVoiceCommand::SetComputerControl(next && this.pc_control));
-                                        }
-                                        cx.notify();
-                                    })),
+                            .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Speaker echo guard", "Anti-eco de altavoz"),
+                        None,
+                        settings_switch(
+                            "lv-cfg-echo",
+                            echo_on,
+                            crate::i18n::tr(lang, "Speaker echo guard", "Anti-eco de altavoz"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.live_voice.config.speaker_echo_guard;
+                            this.live_voice.config.speaker_echo_guard = next;
+                            let _ = live_voice::save_config(&this.live_voice.config);
+                            if let Some(ref h) = this.live_voice.handle {
+                                h.send(LiveVoiceCommand::SetEchoGuard(next));
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Dive In Voice Control", "Control por voz Dive In"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Click, type, open apps, and steer Browser directly by voice.",
+                                "Clicar, escribir, abrir apps y controlar el navegador por voz.",
                             )
-                            .child(
-                                Button::new("lv-cfg-reflex")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(voice_reflex_on, |b| b.outline())
-                                    .when(!voice_reflex_on, |b| b.ghost())
-                                    .label(if voice_reflex_on {
-                                        crate::i18n::tr(lang, "Instant reflexes: ON", "Reflejos rápidos: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Instant reflexes: OFF", "Reflejos rápidos: OFF")
-                                    })
-                                    .tooltip(crate::i18n::tr(
-                                        lang,
-                                        "Fire emergency voice stops ('stop'/'para') and fast local commands with <10ms latency",
-                                        "Ejecuta frenos de emergencia ('para'/'stop') y comandos rápidos locales en <10ms",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.voice_fast_reflexes;
-                                        this.live_voice.config.voice_fast_reflexes = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        cx.notify();
-                                    })),
+                            .into(),
+                        ),
+                        settings_switch(
+                            "lv-cfg-pc-ctrl",
+                            voice_pc_on,
+                            crate::i18n::tr(lang, "Dive In Voice Control", "Control por voz Dive In"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.live_voice.config.voice_computer_control;
+                            this.live_voice.config.voice_computer_control = next;
+                            let _ = live_voice::save_config(&this.live_voice.config);
+                            if let Some(ref h) = this.live_voice.handle {
+                                h.send(LiveVoiceCommand::SetComputerControl(next && this.pc_control));
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Instant reflexes (<10ms)", "Reflejos rápidos (<10ms)"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Emergency stop ('stop'/'para') and fast local commands.",
+                                "Freno de emergencia ('para'/'stop') y comandos rápidos locales.",
                             )
-                            .child(
-                                Button::new("lv-cfg-vision")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(vision_on, |b| b.primary())
-                                    .when(!vision_on, |b| b.ghost())
-                                    .label(if vision_on {
-                                        crate::i18n::tr(lang, "Screen Vision: ON", "Visión pantalla: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Screen Vision: OFF", "Visión pantalla: OFF")
-                                    })
-                                    .tooltip(crate::i18n::tr(
-                                        lang,
-                                        "Stream diff-gated desktop frames (0 frames when idle) with local password-window masking",
-                                        "Envía frames del escritorio solo cuando cambia (0 en reposo) con máscara local de contraseñas",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.screen_vision_enabled;
-                                        this.live_voice.config.screen_vision_enabled = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        if let Some(ref h) = this.live_voice.handle {
-                                            h.send(LiveVoiceCommand::SetScreenVision(next));
-                                        }
-                                        cx.notify();
-                                    })),
+                            .into(),
+                        ),
+                        settings_switch(
+                            "lv-cfg-reflex",
+                            voice_reflex_on,
+                            crate::i18n::tr(lang, "Instant reflexes", "Reflejos rápidos"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.live_voice.config.voice_fast_reflexes;
+                            this.live_voice.config.voice_fast_reflexes = next;
+                            let _ = live_voice::save_config(&this.live_voice.config);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Screen Vision", "Visión de pantalla"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Diff-gated desktop frames (0 when idle) with password masking.",
+                                "Frames solo cuando cambia (0 en reposo) con máscara de contraseñas.",
                             )
-                            .child(
-                                Button::new("lv-cfg-guide")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(guide_on, |b| b.primary())
-                                    .when(!guide_on, |b| b.ghost())
-                                    .label(if guide_on {
-                                        crate::i18n::tr(lang, "Guide Mode: ON", "Modo Guía: ON")
-                                    } else {
-                                        crate::i18n::tr(lang, "Guide Mode: OFF", "Modo Guía: OFF")
-                                    })
-                                    .tooltip(crate::i18n::tr(
-                                        lang,
-                                        "Read-only co-pilot: highlights where to click with glowing boxes without clicking for you",
-                                        "Copiloto solo lectura: señala dónde clicar con cajas luminosas sin tocar nada",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.live_voice.config.guide_only;
-                                        this.live_voice.config.guide_only = next;
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        orchestrator_runtime::pc_overlay::set_guide_only(next);
-                                        if let Some(ref h) = this.live_voice.handle {
-                                            h.send(LiveVoiceCommand::SetGuideOnly(next));
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                            .into(),
+                        ),
+                        settings_switch(
+                            "lv-cfg-vision",
+                            vision_on,
+                            crate::i18n::tr(lang, "Screen Vision", "Visión de pantalla"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.live_voice.config.screen_vision_enabled;
+                            this.live_voice.config.screen_vision_enabled = next;
+                            let _ = live_voice::save_config(&this.live_voice.config);
+                            if let Some(ref h) = this.live_voice.handle {
+                                h.send(LiveVoiceCommand::SetScreenVision(next));
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Guide Mode", "Modo Guía"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Read-only co-pilot: highlights targets without clicking.",
+                                "Copiloto solo lectura: señala dónde clicar sin tocar nada.",
+                            )
+                            .into(),
+                        ),
+                        settings_switch(
+                            "lv-cfg-guide",
+                            guide_on,
+                            crate::i18n::tr(lang, "Guide Mode", "Modo Guía"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.live_voice.config.guide_only;
+                            this.live_voice.config.guide_only = next;
+                            let _ = live_voice::save_config(&this.live_voice.config);
+                            orchestrator_runtime::pc_overlay::set_guide_only(next);
+                            if let Some(ref h) = this.live_voice.handle {
+                                h.send(LiveVoiceCommand::SetGuideOnly(next));
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    )),
             )
             .when_some(self.live_voice.error.clone(), |col, err| {
                 col.child(
@@ -372,27 +394,29 @@ impl AgentCockpitApp {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("lv-save-only")
-                            .small()
-                            .outline()
-                            .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let raw = this.live_voice.key_input.read(cx).value().trim().to_string();
-                                if !raw.is_empty() {
-                                    this.live_voice.config.api_key = raw;
-                                    this.live_voice.key_input.update(cx, |i, cx| i.set_value("", window, cx));
+                        settings_soft_button(
+                            "lv-save-only",
+                            crate::i18n::tr(lang, "Save", "Guardar"),
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let raw = this.live_voice.key_input.read(cx).value().trim().to_string();
+                            if !raw.is_empty() {
+                                this.live_voice.config.api_key = raw;
+                                this.live_voice.key_input.update(cx, |i, cx| i.set_value("", window, cx));
+                            }
+                            match live_voice::save_config(&this.live_voice.config) {
+                                Ok(()) => {
+                                    this.live_voice.error = None;
+                                    this.live_voice.notice = Some(
+                                        crate::i18n::tr(this.ui_language, "Settings saved.", "Ajustes guardados.").into(),
+                                    );
                                 }
-                                match live_voice::save_config(&this.live_voice.config) {
-                                    Ok(()) => {
-                                        this.live_voice.error = None;
-                                        this.live_voice.notice = Some(
-                                            crate::i18n::tr(this.ui_language, "Settings saved.", "Ajustes guardados.").into(),
-                                        );
-                                    }
-                                    Err(e) => this.live_voice.error = Some(e),
-                                }
-                                cx.notify();
-                            })),
+                                Err(e) => this.live_voice.error = Some(e),
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(
                         Button::new("lv-save-and-connect")

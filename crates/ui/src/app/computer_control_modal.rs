@@ -190,7 +190,6 @@ impl AgentCockpitApp {
 
         let cursor_preview = cached_cursor_preview(theme_pal.primary_hex, glow_on);
         let theme_name = self.theme_preset.spec().short_name;
-        let row_hover = pal.row_hover;
         let active_tab = self.dive_in_modal_tab;
 
         v_flex()
@@ -247,23 +246,23 @@ impl AgentCockpitApp {
                                             )),
                                     )
                                     .child(
-                                        Button::new("cc-master-toggle")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(pc_on, |b| b.primary())
-                                            .when(!pc_on, |b| b.outline())
-                                            .label(if pc_on {
-                                                crate::i18n::tr(lang, "Enabled", "Activado")
-                                            } else {
-                                                crate::i18n::tr(lang, "Disabled", "Desactivado")
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.pc_control = !this.pc_control;
-                                                this.persist_bridges();
-                                                this.sync_live_voice_context();
-                                                this.save_workspace_snapshot();
-                                                cx.notify();
-                                            })),
+                                        settings_switch(
+                                            "cc-master-toggle",
+                                            pc_on,
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Cockpit Dive In Mode",
+                                                "Modo Dive In de Cockpit",
+                                            ),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.pc_control = !this.pc_control;
+                                            this.persist_bridges();
+                                            this.sync_live_voice_context();
+                                            this.save_workspace_snapshot();
+                                            cx.notify();
+                                        })),
                                     ),
                             )
                             .child(
@@ -283,41 +282,42 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .gap_1p5()
                                     .child(
-                                        Button::new("cc-test-cursor")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .outline()
-                                            .label(crate::i18n::tr(
+                                        settings_soft_button(
+                                            "cc-test-cursor",
+                                            crate::i18n::tr(
                                                 lang,
                                                 "Preview Cursor",
                                                 "Probar cursor",
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.run_glowing_cursor_demo(cx);
-                                            })),
+                                            ),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.run_glowing_cursor_demo(cx);
+                                        })),
                                     )
                                     .child(
-                                        Button::new("cc-stop-now")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .ghost()
-                                            .label(crate::i18n::tr(
+                                        settings_danger_button(
+                                            "cc-stop-now",
+                                            crate::i18n::tr(
                                                 lang,
                                                 "Kill Switch (Esc)",
                                                 "Freno (Esc)",
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                pc_overlay::abort_pc_control("Detenido desde Ajustes");
-                                                this.computer_control_notice = Some(
-                                                    crate::i18n::tr(
-                                                        this.ui_language,
-                                                        "Dive In Mode stopped and overlay hidden.",
-                                                        "Modo Dive In detenido y overlay ocultado.",
-                                                    )
-                                                    .into(),
-                                                );
-                                                cx.notify();
-                                            })),
+                                            ),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            pc_overlay::abort_pc_control("Detenido desde Ajustes");
+                                            this.computer_control_notice = Some(
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "Dive In Mode stopped and overlay hidden.",
+                                                    "Modo Dive In detenido y overlay ocultado.",
+                                                )
+                                                .into(),
+                                            );
+                                            cx.notify();
+                                        })),
                                     )
                                     .child(
                                         div()
@@ -333,52 +333,25 @@ impl AgentCockpitApp {
             )
             // --- 3-Tab Segmented Bar: Cursor & Voice | Browser DOM | Security & Permissions ---
             .child(
-                h_flex()
+                settings_segmented_shell(is_dark)
                     .w_full()
-                    .p(ui_px(3.))
-                    .gap(ui_px(2.))
-                    .items_center()
-                    .rounded(crate::theme::radius::control())
-                    .bg(pal.pill_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
                     .children(DiveInModalTab::ALL.into_iter().enumerate().map(|(tix, tab)| {
                         let selected = active_tab == tab;
-                        div()
-                            .id(("dive-in-modal-tab", tix))
-                            .flex_1()
-                            .px_2()
-                            .py(ui_px(5.))
-                            .rounded(crate::theme::radius::control())
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if selected {
-                                pal.row_active_border
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .when(selected, |d| {
-                                d.bg(pal.pill_active_bg)
-                                    .text_color(fg)
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                            })
-                            .when(!selected, |d| {
-                                d.text_color(muted)
-                                    .hover(move |s| s.bg(row_hover).text_color(fg))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.dive_in_modal_tab = tab;
-                                cx.notify();
-                            }))
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(ui_px(11.5))
-                                    .truncate()
-                                    .child(tab.label(lang)),
-                            )
+                        let lbl = tab.label(lang);
+                        settings_segment(
+                            ("dive-in-modal-tab", tix),
+                            selected,
+                            lbl,
+                            is_dark,
+                            fg,
+                            muted,
+                        )
+                        .flex_1()
+                        .child(div().truncate().child(lbl))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dive_in_modal_tab = tab;
+                            cx.notify();
+                        }))
                     })),
             )
             // --- Tab Body ---
@@ -390,7 +363,7 @@ impl AgentCockpitApp {
                     .child(
                         v_flex()
                             .p_3()
-                            .gap_2()
+                            .gap_1()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, tile_bg, pal.hairline))
@@ -398,95 +371,111 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(lang, "CURSOR APPEARANCE", "APARIENCIA DEL CURSOR"),
                                 muted,
                             ))
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Button::new("cc-toggle-cursor")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(custom_cursor_on, |b| b.primary())
-                                            .when(!custom_cursor_on, |b| b.ghost())
-                                            .label(if custom_cursor_on {
-                                                crate::i18n::tr(lang, "Custom Cursor: ON", "Cursor propio: ON")
-                                            } else {
-                                                crate::i18n::tr(lang, "Custom Cursor: OFF", "Cursor propio: OFF")
-                                            })
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                pc_overlay::set_cursor_preferences(
-                                                    !custom_cursor_on,
-                                                    glow_on,
-                                                    confirm_dest_on,
-                                                );
-                                                cx.notify();
-                                            })),
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Custom Cursor", "Cursor propio"),
+                                None,
+                                settings_switch(
+                                    "cc-toggle-cursor",
+                                    custom_cursor_on,
+                                    crate::i18n::tr(lang, "Custom Cursor", "Cursor propio"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    pc_overlay::set_cursor_preferences(
+                                        !custom_cursor_on,
+                                        glow_on,
+                                        confirm_dest_on,
+                                    );
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Theme Under-Glow", "Resplandor de tema"),
+                                None,
+                                settings_switch(
+                                    "cc-toggle-glow",
+                                    glow_on,
+                                    crate::i18n::tr(lang, "Theme Under-Glow", "Resplandor de tema"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    pc_overlay::set_cursor_preferences(
+                                        custom_cursor_on,
+                                        !glow_on,
+                                        confirm_dest_on,
+                                    );
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Cursor Speed", "Velocidad del cursor"),
+                                None,
+                                settings_segmented_shell(is_dark)
+                                    .children([
+                                        (0u8, crate::i18n::tr(lang, "Precise", "Precisa")),
+                                        (1u8, crate::i18n::tr(lang, "Default", "Normal")),
+                                        (2u8, crate::i18n::tr(lang, "Fastest", "Máxima")),
+                                    ].into_iter().map(|(val, lbl)| {
+                                        settings_segment(
+                                            ("cc-speed-preset", val as usize),
+                                            speed_preset == val,
+                                            lbl,
+                                            is_dark,
+                                            fg,
+                                            muted,
+                                        )
+                                        .child(lbl)
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            pc_overlay::set_speed_preset(val);
+                                            cx.notify();
+                                        }))
+                                    }))
+                                    .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Guide Only Mode", "Modo Solo Guía"),
+                                Some(
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Highlight targets without clicking autonomously.",
+                                        "Señala objetivos sin hacer clic automáticamente.",
                                     )
-                                    .child(
-                                        Button::new("cc-toggle-glow")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(glow_on, |b| b.primary())
-                                            .when(!glow_on, |b| b.ghost())
-                                            .label(if glow_on {
-                                                crate::i18n::tr(lang, "Theme Under-Glow: ON", "Resplandor de tema: ON")
-                                            } else {
-                                                crate::i18n::tr(lang, "Theme Under-Glow: OFF", "Resplandor de tema: OFF")
-                                            })
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                pc_overlay::set_cursor_preferences(
-                                                    custom_cursor_on,
-                                                    !glow_on,
-                                                    confirm_dest_on,
-                                                );
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("cc-speed-preset")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .outline()
-                                            .label(match speed_preset {
-                                                0 => crate::i18n::tr(lang, "Speed: Precise", "Velocidad: Precisa"),
-                                                2 => crate::i18n::tr(lang, "Speed: Fastest", "Velocidad: Máxima"),
-                                                _ => crate::i18n::tr(lang, "Speed: Default", "Velocidad: Normal"),
-                                            })
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                pc_overlay::set_speed_preset((speed_preset + 1) % 3);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("cc-guide-mode")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(guide_on, |b| b.primary())
-                                            .when(!guide_on, |b| b.ghost())
-                                            .label(if guide_on {
-                                                crate::i18n::tr(lang, "Guide Only: ON", "Solo Guía: ON")
-                                            } else {
-                                                crate::i18n::tr(lang, "Autonomous", "Autónomo")
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let next = !guide_on;
-                                                this.live_voice.config.guide_only = next;
-                                                let _ = live_voice::save_config(&this.live_voice.config);
-                                                pc_overlay::set_guide_only(next);
-                                                if let Some(ref h) = this.live_voice.handle {
-                                                    h.send(LiveVoiceCommand::SetGuideOnly(next));
-                                                }
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
+                                    .into(),
+                                ),
+                                settings_switch(
+                                    "cc-guide-mode",
+                                    guide_on,
+                                    crate::i18n::tr(lang, "Guide Only Mode", "Modo Solo Guía"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let next = !guide_on;
+                                    this.live_voice.config.guide_only = next;
+                                    let _ = live_voice::save_config(&this.live_voice.config);
+                                    pc_overlay::set_guide_only(next);
+                                    if let Some(ref h) = this.live_voice.handle {
+                                        h.send(LiveVoiceCommand::SetGuideOnly(next));
+                                    }
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            )),
                     )
                     // Fast Voice Dive In Control
                     .child(
                         v_flex()
                             .p_3()
-                            .gap_2()
+                            .gap_1()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, tile_bg, pal.hairline))
@@ -495,161 +484,139 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .items_center()
                                     .justify_between()
+                                    .gap_2()
+                                    .pb_1()
                                     .child(modal_section_label(
                                         crate::i18n::tr(
                                             lang,
                                             "FAST VOICE CONTROL · DIVE IN",
-                                            "CONTROL POR VOZ ULTRA-RÁPIDO · DIVE IN",
+                                            "CONTROL POR VOZ · DIVE IN",
                                         ),
                                         muted,
                                     ))
                                     .child(
                                         h_flex()
                                             .items_center()
-                                            .gap_1()
-                                            .child(
+                                            .gap_1p5()
+                                            .child(if live_voice_on {
+                                                settings_danger_button(
+                                                    "cc-start-voice",
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "Stop Live Voice",
+                                                        "Detener Voz",
+                                                    ),
+                                                    is_dark,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_live_voice(cx);
+                                                }))
+                                                .into_any_element()
+                                            } else {
                                                 Button::new("cc-start-voice")
                                                     .xsmall()
                                                     .rounded_full()
-                                                    .when(live_voice_on, |b| b.primary())
-                                                    .when(!live_voice_on, |b| b.outline())
+                                                    .primary()
                                                     .icon(LucideIconName::Mic)
-                                                    .label(if live_voice_on {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Stop Live Voice",
-                                                            "Detener Voz en Vivo",
-                                                        )
-                                                    } else {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Start Live Voice",
-                                                            "Iniciar Voz en Vivo",
-                                                        )
-                                                    })
+                                                    .label(crate::i18n::tr(
+                                                        lang,
+                                                        "Start Live Voice",
+                                                        "Iniciar Voz",
+                                                    ))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.toggle_live_voice(cx);
-                                                    })),
-                                            )
+                                                    }))
+                                                    .into_any_element()
+                                            })
                                             .child(
-                                                Button::new("cc-open-voice-cfg")
-                                                    .xsmall()
-                                                    .rounded_full()
-                                                    .ghost()
-                                                    .label(crate::i18n::tr(
+                                                settings_soft_button(
+                                                    "cc-open-voice-cfg",
+                                                    crate::i18n::tr(
                                                         lang,
                                                         "Voice Settings",
                                                         "Ajustes Voz",
-                                                    ))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.open_live_voice_modal(cx);
-                                                    })),
+                                                    ),
+                                                    is_dark,
+                                                    fg,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.open_live_voice_modal(cx);
+                                                })),
                                             ),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(muted)
-                                    .whitespace_normal()
-                                    .child(crate::i18n::tr(
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Direct Voice Tools", "Herramientas PC por voz"),
+                                Some(
+                                    crate::i18n::tr(
                                         lang,
-                                        "Talk to click buttons, open apps, scroll, or steer Cockpit Browser in milliseconds — instant local reflexes fire in <10ms and Gemini Live drives multi-step actions directly.",
-                                        "Habla para hacer clic, abrir apps, desplazarte o controlar el navegador de Cockpit en milisegundos: los reflejos locales responden en <10ms y Voz en Vivo controla el PC directamente.",
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Button::new("cc-voice-pc-toggle")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(voice_pc_on, |b| b.primary())
-                                            .when(!voice_pc_on, |b| b.ghost())
-                                            .label(if voice_pc_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Direct Voice Tools: ON",
-                                                    "Herramientas PC por voz: ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Direct Voice Tools: OFF",
-                                                    "Herramientas PC por voz: OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                let next = !this.live_voice.config.voice_computer_control;
-                                                this.live_voice.config.voice_computer_control = next;
-                                                let _ = live_voice::save_config(&this.live_voice.config);
-                                                if let Some(ref h) = this.live_voice.handle {
-                                                    h.send(LiveVoiceCommand::SetComputerControl(
-                                                        next && this.pc_control,
-                                                    ));
-                                                }
-                                                cx.notify();
-                                            })),
+                                        "Click, open apps, scroll, and steer Browser by voice.",
+                                        "Clicar, abrir apps, desplazarse y controlar el navegador por voz.",
                                     )
-                                    .child(
-                                        Button::new("cc-voice-reflex-toggle")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(voice_reflex_on, |b| b.outline())
-                                            .when(!voice_reflex_on, |b| b.ghost())
-                                            .label(if voice_reflex_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Instant Reflexes (<10ms): ON",
-                                                    "Reflejos instantáneos (<10ms): ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Instant Reflexes (<10ms): OFF",
-                                                    "Reflejos instantáneos (<10ms): OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.live_voice.config.voice_fast_reflexes =
-                                                    !this.live_voice.config.voice_fast_reflexes;
-                                                let _ = live_voice::save_config(&this.live_voice.config);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("cc-voice-vision-toggle")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(vision_on, |b| b.primary())
-                                            .when(!vision_on, |b| b.ghost())
-                                            .label(if vision_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Adaptive Screen Vision: ON",
-                                                    "Visión adaptativa: ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Adaptive Screen Vision: OFF",
-                                                    "Visión adaptativa: OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                let next = !this.live_voice.config.screen_vision_enabled;
-                                                this.live_voice.config.screen_vision_enabled = next;
-                                                let _ = live_voice::save_config(&this.live_voice.config);
-                                                if let Some(ref h) = this.live_voice.handle {
-                                                    h.send(LiveVoiceCommand::SetScreenVision(next));
-                                                }
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
+                                    .into(),
+                                ),
+                                settings_switch(
+                                    "cc-voice-pc-toggle",
+                                    voice_pc_on,
+                                    crate::i18n::tr(lang, "Direct Voice Tools", "Herramientas PC por voz"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let next = !this.live_voice.config.voice_computer_control;
+                                    this.live_voice.config.voice_computer_control = next;
+                                    let _ = live_voice::save_config(&this.live_voice.config);
+                                    if let Some(ref h) = this.live_voice.handle {
+                                        h.send(LiveVoiceCommand::SetComputerControl(
+                                            next && this.pc_control,
+                                        ));
+                                    }
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Instant Reflexes (<10ms)", "Reflejos instantáneos (<10ms)"),
+                                None,
+                                settings_switch(
+                                    "cc-voice-reflex-toggle",
+                                    voice_reflex_on,
+                                    crate::i18n::tr(lang, "Instant Reflexes", "Reflejos instantáneos"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live_voice.config.voice_fast_reflexes =
+                                        !this.live_voice.config.voice_fast_reflexes;
+                                    let _ = live_voice::save_config(&this.live_voice.config);
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Adaptive Screen Vision", "Visión adaptativa"),
+                                None,
+                                settings_switch(
+                                    "cc-voice-vision-toggle",
+                                    vision_on,
+                                    crate::i18n::tr(lang, "Adaptive Screen Vision", "Visión adaptativa"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let next = !this.live_voice.config.screen_vision_enabled;
+                                    this.live_voice.config.screen_vision_enabled = next;
+                                    let _ = live_voice::save_config(&this.live_voice.config);
+                                    if let Some(ref h) = this.live_voice.handle {
+                                        h.send(LiveVoiceCommand::SetScreenVision(next));
+                                    }
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            )),
                     )
                     .into_any_element(),
                 DiveInModalTab::BrowserDom => v_flex()
@@ -658,7 +625,7 @@ impl AgentCockpitApp {
                     .child(
                         v_flex()
                             .p_3()
-                            .gap_2p5()
+                            .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, tile_bg, pal.hairline))
@@ -667,6 +634,7 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .items_center()
                                     .justify_between()
+                                    .gap_2()
                                     .child(modal_section_label(
                                         crate::i18n::tr(
                                             lang,
@@ -678,100 +646,106 @@ impl AgentCockpitApp {
                                     .child(
                                         h_flex()
                                             .items_center()
-                                            .gap_1()
+                                            .gap_1p5()
                                             .child(
-                                                Button::new("cc-open-browser")
-                                                    .xsmall()
-                                                    .rounded_full()
-                                                    .outline()
-                                                    .label(crate::i18n::tr(
+                                                settings_soft_button(
+                                                    "cc-open-browser",
+                                                    crate::i18n::tr(
                                                         lang,
                                                         "Open Browser",
                                                         "Abrir navegador",
-                                                    ))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.active_modal = None;
-                                                        this.open_preview_panel(cx);
-                                                    })),
+                                                    ),
+                                                    is_dark,
+                                                    fg,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.active_modal = None;
+                                                    this.open_preview_panel(cx);
+                                                })),
                                             )
                                             .child(
-                                                Button::new("cc-open-work-chrome")
-                                                    .xsmall()
-                                                    .rounded_full()
-                                                    .ghost()
-                                                    .label(crate::i18n::tr(
+                                                settings_soft_button(
+                                                    "cc-open-work-chrome",
+                                                    crate::i18n::tr(
                                                         lang,
                                                         "Work Chrome :9223",
                                                         "Chrome Trabajo :9223",
-                                                    ))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.computer_control_notice = Some(
-                                                            match orchestrator_runtime::bridges::launch_chrome_work_profile() {
-                                                                Ok(m) | Err(m) => m,
-                                                            },
-                                                        );
-                                                        cx.notify();
-                                                    })),
+                                                    ),
+                                                    is_dark,
+                                                    fg,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.computer_control_notice = Some(
+                                                        match orchestrator_runtime::bridges::launch_chrome_work_profile() {
+                                                            Ok(m) | Err(m) => m,
+                                                        },
+                                                    );
+                                                    cx.notify();
+                                                })),
                                             ),
                                     ),
                             )
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Default Engine", "Motor por defecto"),
+                                None,
+                                settings_segmented_shell(is_dark)
                                     .child(
-                                        Button::new("cc-browser-engine")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .outline()
-                                            .label(if prefer_cdp {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Default Engine: Chrome CDP (Real Auth)",
-                                                    "Motor por defecto: Chrome CDP (Auth real)",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Default Engine: Native WebView (Isolated)",
-                                                    "Motor por defecto: WebView nativo (Aislado)",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                let mut cfg = browser_snapshot::load_security_config();
-                                                cfg.prefer_chrome_cdp = !cfg.prefer_chrome_cdp;
-                                                let _ = browser_snapshot::save_security_config(&cfg);
-                                                cx.notify();
-                                            })),
+                                        settings_segment(
+                                            "cc-browser-engine-cdp",
+                                            prefer_cdp,
+                                            "Chrome CDP",
+                                            is_dark,
+                                            fg,
+                                            muted,
+                                        )
+                                        .child("Chrome CDP")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            let mut cfg = browser_snapshot::load_security_config();
+                                            cfg.prefer_chrome_cdp = true;
+                                            let _ = browser_snapshot::save_security_config(&cfg);
+                                            cx.notify();
+                                        })),
                                     )
                                     .child(
-                                        Button::new("cc-browser-boxes")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(boxes_on, |b| b.primary())
-                                            .when(!boxes_on, |b| b.ghost())
-                                            .label(if boxes_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Bounding Boxes [1][2]: ON",
-                                                    "Cajas DOM [1][2]: ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Bounding Boxes [1][2]: OFF",
-                                                    "Cajas DOM [1][2]: OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                let mut cfg = browser_snapshot::load_security_config();
-                                                cfg.show_bounding_boxes = !cfg.show_bounding_boxes;
-                                                let _ = browser_snapshot::save_security_config(&cfg);
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
+                                        settings_segment(
+                                            "cc-browser-engine-wv",
+                                            !prefer_cdp,
+                                            "WebView",
+                                            is_dark,
+                                            fg,
+                                            muted,
+                                        )
+                                        .child("WebView")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            let mut cfg = browser_snapshot::load_security_config();
+                                            cfg.prefer_chrome_cdp = false;
+                                            let _ = browser_snapshot::save_security_config(&cfg);
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "DOM Bounding Boxes [1][2]", "Cajas DOM [1][2]"),
+                                None,
+                                settings_switch(
+                                    "cc-browser-boxes",
+                                    boxes_on,
+                                    crate::i18n::tr(lang, "DOM Bounding Boxes", "Cajas DOM"),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    let mut cfg = browser_snapshot::load_security_config();
+                                    cfg.show_bounding_boxes = !cfg.show_bounding_boxes;
+                                    let _ = browser_snapshot::save_security_config(&cfg);
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
                             .child(
                                 v_flex()
                                     .w_full()
@@ -782,8 +756,8 @@ impl AgentCockpitApp {
                                             .text_color(muted)
                                             .child(crate::i18n::tr(
                                                 lang,
-                                                "Domain Allowlist (comma-separated, leave blank to allow all HTTPS & localhost):",
-                                                "Lista blanca de dominios (separados por comas; vacío = permitir todo HTTPS y localhost):",
+                                                "Domain Allowlist (comma-separated; blank = all HTTPS & localhost):",
+                                                "Lista blanca de dominios (comas; vacío = todo HTTPS y localhost):",
                                             )),
                                     )
                                     .child(
@@ -818,7 +792,7 @@ impl AgentCockpitApp {
                     .child(
                         v_flex()
                             .p_3()
-                            .gap_2()
+                            .gap_1()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, tile_bg, pal.hairline))
@@ -826,67 +800,58 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(lang, "SAFETY GUARDRAILS", "GUARDARRAÍLES DE SEGURIDAD"),
                                 muted,
                             ))
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Button::new("cc-toggle-confirm")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(confirm_dest_on, |b| b.outline())
-                                            .when(!confirm_dest_on, |b| b.ghost())
-                                            .label(if confirm_dest_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Confirm Destructive/Payments: ON",
-                                                    "Confirmar borrados/pagos: ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Confirm Destructive/Payments: OFF",
-                                                    "Confirmar borrados/pagos: OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                pc_overlay::set_cursor_preferences(
-                                                    custom_cursor_on,
-                                                    glow_on,
-                                                    !confirm_dest_on,
-                                                );
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("cc-browser-auth-pause")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .when(pause_auth_on, |b| b.outline())
-                                            .when(!pause_auth_on, |b| b.ghost())
-                                            .label(if pause_auth_on {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Pause on Login/Pay: ON",
-                                                    "Pausar en Login/Pago: ON",
-                                                )
-                                            } else {
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Pause on Login/Pay: OFF",
-                                                    "Pausar en Login/Pago: OFF",
-                                                )
-                                            })
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                let mut cfg = browser_snapshot::load_security_config();
-                                                cfg.pause_on_auth_or_payment =
-                                                    !cfg.pause_on_auth_or_payment;
-                                                let _ = browser_snapshot::save_security_config(&cfg);
-                                                cx.notify();
-                                            })),
+                            .child(settings_row(
+                                crate::i18n::tr(
+                                    lang,
+                                    "Confirm Destructive & Payments",
+                                    "Confirmar borrados y pagos",
+                                ),
+                                None,
+                                settings_switch(
+                                    "cc-toggle-confirm",
+                                    confirm_dest_on,
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Confirm Destructive & Payments",
+                                        "Confirmar borrados y pagos",
                                     ),
-                            ),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    pc_overlay::set_cursor_preferences(
+                                        custom_cursor_on,
+                                        glow_on,
+                                        !confirm_dest_on,
+                                    );
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            ))
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Pause on Login / Payment", "Pausar en Login / Pago"),
+                                None,
+                                settings_switch(
+                                    "cc-browser-auth-pause",
+                                    pause_auth_on,
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Pause on Login / Payment",
+                                        "Pausar en Login / Pago",
+                                    ),
+                                    is_dark,
+                                )
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    let mut cfg = browser_snapshot::load_security_config();
+                                    cfg.pause_on_auth_or_payment = !cfg.pause_on_auth_or_payment;
+                                    let _ = browser_snapshot::save_security_config(&cfg);
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                                fg,
+                                muted,
+                            )),
                     )
                     // OS Permissions Status
                     .child(
@@ -907,63 +872,52 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(status_dot(if ax_trusted {
-                                                theme_pal.ok
-                                            } else {
-                                                theme_pal.warn
-                                            }))
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(11.))
-                                                    .text_color(fg)
-                                                    .child(if cfg!(target_os = "windows") {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Windows UI Automation & Native Overlay: Ready (0-screenshot fast mode)",
-                                                            "UI Automation de Windows y Overlay nativo: Listo (modo rápido sin capturas)",
-                                                        )
-                                                    } else if cfg!(target_os = "linux") {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Linux AT-SPI2 / X11-Wayland Input & Overlay: Ready (0-screenshot fast mode)",
-                                                            "Linux AT-SPI2 / Entrada X11-Wayland y Overlay: Listo (modo rápido sin capturas)",
-                                                        )
-                                                    } else if ax_trusted {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Accessibility Control: Ready (0-screenshot fast mode)",
-                                                            "Control por Accesibilidad: Listo (modo rápido sin capturas)",
-                                                        )
-                                                    } else {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Accessibility Control: Needs macOS permission",
-                                                            "Control por Accesibilidad: Requiere permiso en macOS",
-                                                        )
-                                                    }),
-                                            ),
-                                    )
+                                    .child(settings_status_text(
+                                        if cfg!(target_os = "windows") {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Windows UI Automation & Overlay: Ready",
+                                                "UI Automation de Windows y Overlay: Listo",
+                                            )
+                                        } else if cfg!(target_os = "linux") {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Linux AT-SPI2 / X11-Wayland & Overlay: Ready",
+                                                "Linux AT-SPI2 / X11-Wayland y Overlay: Listo",
+                                            )
+                                        } else if ax_trusted {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Accessibility Control: Ready",
+                                                "Control por Accesibilidad: Listo",
+                                            )
+                                        } else {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Accessibility Control: Needs macOS permission",
+                                                "Control por Accesibilidad: Requiere permiso en macOS",
+                                            )
+                                        },
+                                        if ax_trusted { theme_pal.ok } else { theme_pal.warn },
+                                        fg,
+                                    ))
                                     .when(cfg!(target_os = "macos"), |row| {
                                         row.child(
-                                            Button::new("cc-open-ax-settings")
-                                                .xsmall()
-                                                .ghost()
-                                                .rounded_full()
-                                                .icon(LucideIconName::ExternalLink)
-                                                .label(crate::i18n::tr(
+                                            settings_soft_button(
+                                                "cc-open-ax-settings",
+                                                crate::i18n::tr(
                                                     lang,
                                                     "Open Accessibility",
                                                     "Abrir Accesibilidad",
-                                                ))
-                                                .on_click(cx.listener(|_, _, _, _| {
-                                                    let _ = orchestrator_runtime::browser_open::open_url(
-                                                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-                                                    );
-                                                })),
+                                                ),
+                                                is_dark,
+                                                fg,
+                                            )
+                                            .on_click(cx.listener(|_, _, _, _| {
+                                                let _ = orchestrator_runtime::browser_open::open_url(
+                                                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                                                );
+                                            })),
                                         )
                                     }),
                             )
@@ -974,51 +928,40 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(status_dot(if screen_granted {
-                                                theme_pal.ok
-                                            } else {
-                                                theme_pal.warn
-                                            }))
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(11.))
-                                                    .text_color(muted)
-                                                    .child(if screen_granted {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Screen Recording (optional canvas fallback): Granted",
-                                                            "Grabación de pantalla (fallback opcional): Concedido",
-                                                        )
-                                                    } else {
-                                                        crate::i18n::tr(
-                                                            lang,
-                                                            "Screen Recording (optional): Off — Accessibility-first mode works without it",
-                                                            "Grabación de pantalla (opcional): Desactivado — Accesibilidad funciona sin esto",
-                                                        )
-                                                    }),
-                                            ),
-                                    )
+                                    .child(settings_status_text(
+                                        if screen_granted {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Screen Recording (optional fallback): Granted",
+                                                "Grabación de pantalla (fallback opcional): Concedido",
+                                            )
+                                        } else {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Screen Recording (optional): Off",
+                                                "Grabación de pantalla (opcional): Desactivado",
+                                            )
+                                        },
+                                        if screen_granted { theme_pal.ok } else { theme_pal.warn },
+                                        muted,
+                                    ))
                                     .when(cfg!(target_os = "macos"), |row| {
                                         row.child(
-                                            Button::new("cc-open-screen-settings")
-                                                .xsmall()
-                                                .ghost()
-                                                .rounded_full()
-                                                .icon(LucideIconName::ExternalLink)
-                                                .label(crate::i18n::tr(
+                                            settings_soft_button(
+                                                "cc-open-screen-settings",
+                                                crate::i18n::tr(
                                                     lang,
                                                     "Screen Settings",
                                                     "Ajustes Pantalla",
-                                                ))
-                                                .on_click(cx.listener(|_, _, _, _| {
-                                                    let _ = orchestrator_runtime::browser_open::open_url(
-                                                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-                                                    );
-                                                })),
+                                                ),
+                                                is_dark,
+                                                fg,
+                                            )
+                                            .on_click(cx.listener(|_, _, _, _| {
+                                                let _ = orchestrator_runtime::browser_open::open_url(
+                                                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                                                );
+                                            })),
                                         )
                                     }),
                             ),

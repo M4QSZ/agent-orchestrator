@@ -5,11 +5,23 @@ impl AgentCockpitApp {
     /// Tarjeta de Sesión Cockpit opcional (Google, GitHub, Discord, Apple, Email OTP y contraseña).
     pub(in crate::app) fn render_cloud_session_card(&self, compact_equipos: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
+        let is_dark = pal.is_dark;
+        let row_hover = pal.row_hover;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let my_node_id = orchestrator_runtime::p2p_iroh::load_or_create_identity().node_id;
         let now_utc = chrono::Utc::now().timestamp();
         let configured = self.cloud_config.is_configured();
+        let server_tip: SharedString = if self.cloud_config.url.trim().is_empty() {
+            crate::i18n::t("Server settings", "Configuración del servidor").into()
+        } else {
+            format!(
+                "{}: {}",
+                crate::i18n::t("Server", "Servidor"),
+                self.cloud_config.url.trim()
+            )
+            .into()
+        };
 
         let show_inline_auth = self.cloud_session.is_none();
 
@@ -98,89 +110,124 @@ impl AgentCockpitApp {
                             )
                         })
                 });
+            let session_tip: SharedString = format!(
+                "{} · {provider}",
+                crate::i18n::t("Active session", "Sesión activa")
+            )
+            .into();
+            let sync_label = if self.cloud_busy {
+                crate::i18n::t("Syncing…", "Sincronizando…")
+            } else {
+                crate::i18n::t("Sync", "Sincronizar")
+            };
+            let linked_label: SharedString = format!(
+                "{} ({count})",
+                crate::i18n::t("Linked devices", "Equipos vinculados")
+            )
+            .into();
+            let linked_row = if !compact_equipos {
+                h_flex()
+                    .id("profile-linked-devices")
+                    .map(|b| cockpit_button::keyboard_button(b, linked_label.clone()))
+                    .w_full()
+                    .py(ui_px(8.))
+                    .px_2()
+                    .rounded(crate::theme::radius::control())
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(row_hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.modal_standalone = false;
+                        this.open_equipos(remote_view::EquiposTab::Add, cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(Icon::new(LucideIconName::Monitor).small().text_color(muted))
+                            .child(
+                                div()
+                                    .text_size(ui_px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(linked_label),
+                            ),
+                    )
+                    .child(
+                        Icon::new(LucideIconName::ChevronRight)
+                            .small()
+                            .text_color(muted),
+                    )
+                    .into_any_element()
+            } else {
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .py_2()
+                    .gap_2p5()
+                    .child(Icon::new(LucideIconName::Monitor).small().text_color(muted))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(linked_label),
+                    )
+                    .into_any_element()
+            };
             v_flex()
                 .gap_1()
                 .child(
                     h_flex()
-                        .py_2()
+                        .w_full()
+                        .py(ui_px(8.))
                         .items_center()
+                        .justify_between()
                         .gap_3()
-                        .flex_wrap()
-                        .child(Icon::new(LucideIconName::LogIn).small().text_color(muted))
                         .child(
-                            v_flex()
+                            h_flex()
+                                .id("cloud-session-info")
                                 .flex_1()
                                 .min_w(ui_px(130.))
-                                .gap_1()
+                                .items_center()
+                                .gap_2()
+                                .tooltip(move |w, cx| {
+                                    make_wrapped_tooltip(session_tip.to_string(), w, cx)
+                                })
+                                .child(status_dot(pal.ok))
                                 .child(
-                                    h_flex().items_center().gap_1p5().child(status_dot(pal.ok)).child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(crate::i18n::t("Active session", "Sesión activa")),
-                                    ),
-                                )
-                                .child(div().text_xs().text_color(muted).truncate().child(format!("{} · {provider}", sess.email))),
+                                    div()
+                                        .text_size(ui_px(13.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .truncate()
+                                        .child(sess.email),
+                                ),
                         )
                         .child(
-                            Button::new("cloud-sync-devices")
-                                .xsmall()
-                                .ghost()
-                                .icon(LucideIconName::RefreshCw)
-                                .loading(self.cloud_busy)
-                                .label(crate::i18n::t("Sync", "Sincronizar"))
+                            settings_soft_button("cloud-sync-devices", sync_label, is_dark, fg)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.sync_cloud_devices_now(cx);
                                 })),
                         ),
                 )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .flex_wrap()
-                        .justify_between()
-                        .py_3()
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_3()
-                                .child(Icon::new(LucideIconName::Monitor).small().text_color(muted))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(format!("{} ({count})", crate::i18n::t("Linked devices", "Equipos vinculados"))),
-                                ),
-                        )
-                        .when(!compact_equipos, |row| {
-                            row.child(
-                                Button::new("profile-linked-devices")
-                                    .small()
-                                    .ghost()
-                                    .label(crate::i18n::t("View devices →", "Ver equipos →"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.modal_standalone = false;
-                                        this.open_equipos(remote_view::EquiposTab::Add, cx);
-                                    })),
-                            )
-                        }),
-                )
+                .child(linked_row)
                 .when(compact_equipos, |list| list.children(rows))
                 .child(
                     h_flex()
                         .when(!compact_equipos, |row| {
-                            row.mt_3().pt_4().border_t_1().border_color(pal.hairline)
+                            row.mt_2().pt_3().border_t_1().border_color(pal.hairline)
                         })
                         .child(
-                            Button::new("cloud-sign-out")
-                                .small()
-                                .ghost()
-                                .label(crate::i18n::t("Sign out", "Cerrar sesión"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.sign_out_cloud_session(cx);
-                                })),
+                            settings_danger_button(
+                                "cloud-sign-out",
+                                crate::i18n::t("Sign out", "Cerrar sesión"),
+                                is_dark,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sign_out_cloud_session(cx);
+                            })),
                         ),
                 )
         });
@@ -200,20 +247,30 @@ impl AgentCockpitApp {
                             .child(crate::i18n::t("Session and sync", "Sesión y sincronización")),
                     )
                     .when(!compact_equipos, |row| {
-                        row.child(
+                        row.child(if configured {
                             Button::new("cloud-toggle-sb-cfg")
                                 .xsmall()
                                 .ghost()
-                                .label(if configured {
-                                    crate::i18n::t("Server", "Servidor")
-                                } else {
-                                    crate::i18n::t("Configure Supabase", "Configurar Supabase")
-                                })
+                                .icon(LucideIconName::Settings)
+                                .tooltip(server_tip)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.cloud_show_config = !this.cloud_show_config;
                                     cx.notify();
-                                })),
-                        )
+                                }))
+                                .into_any_element()
+                        } else {
+                            settings_soft_button(
+                                "cloud-toggle-sb-cfg",
+                                crate::i18n::t("Configure Supabase", "Configurar Supabase"),
+                                is_dark,
+                                fg,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cloud_show_config = !this.cloud_show_config;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                        })
                     }),
             )
             .when_some(active, |col, session| col.child(session))
@@ -233,18 +290,20 @@ impl AgentCockpitApp {
                                 .child(crate::i18n::t("Sync across devices", "Sincroniza tus equipos")),
                         )
                         .child(
-                            Button::new("profile-sign-in")
-                                .small()
-                                .ghost()
-                                .label(if self.profile_login_expanded {
+                            settings_soft_button(
+                                "profile-sign-in",
+                                if self.profile_login_expanded {
                                     crate::i18n::t("Hide options", "Ocultar opciones")
                                 } else {
-                                    crate::i18n::t("Sign in →", "Iniciar sesión →")
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.profile_login_expanded = !this.profile_login_expanded;
-                                    cx.notify();
-                                })),
+                                    crate::i18n::t("Sign in", "Iniciar sesión")
+                                },
+                                is_dark,
+                                fg,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.profile_login_expanded = !this.profile_login_expanded;
+                                cx.notify();
+                            })),
                         ),
                 )
             })

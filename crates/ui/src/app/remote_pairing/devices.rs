@@ -4,6 +4,8 @@ impl AgentCockpitApp {
     pub(super) fn render_pair_devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
+        let is_dark = cx.theme().is_dark();
+        let theme_pal = crate::theme::current_palette();
         v_flex()
             .gap_3()
             .when_some(
@@ -176,60 +178,66 @@ impl AgentCockpitApp {
                                                     .truncate()
                                                     .child(device.label),
                                             )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(format!("{kind} · {access} · {until}")),
-                                            ),
+                                            .child(settings_status_text(
+                                                format!("{kind} · {access} · {until}"),
+                                                if device.trusted {
+                                                    theme_pal.ok
+                                                } else {
+                                                    theme_pal.warn
+                                                },
+                                                muted,
+                                            )),
                                     )
                                     .child(
-                                        Button::new(("device-trust-toggle", ix))
-                                            .xsmall()
-                                            .ghost()
-                                            .label(if device.trusted {
+                                        settings_soft_button(
+                                            ("device-trust-toggle", ix),
+                                            if device.trusted {
                                                 crate::i18n::t("Remove trust", "Quitar confianza")
                                             } else {
                                                 crate::i18n::t("Trust", "Confiar")
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(remote) = this.remote.as_ref() {
-                                                    match remote.set_device_trusted(dev_id, next_trusted) {
-                                                        Ok(()) => {
-                                                            this.remote_notice = Some(if next_trusted {
-                                                                crate::i18n::t("Trust enabled.", "Confianza activada.")
-                                                                    .into()
-                                                            } else {
-                                                                crate::i18n::t(
-                                                                    "Trust removed (read-only).",
-                                                                    "Confianza quitada (solo lectura).",
-                                                                )
+                                            },
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(remote) = this.remote.as_ref() {
+                                                match remote.set_device_trusted(dev_id, next_trusted) {
+                                                    Ok(()) => {
+                                                        this.remote_notice = Some(if next_trusted {
+                                                            crate::i18n::t("Trust enabled.", "Confianza activada.")
                                                                 .into()
-                                                            });
-                                                        }
-                                                        Err(e) => this.remote_notice = Some(e),
+                                                        } else {
+                                                            crate::i18n::t(
+                                                                "Trust removed (read-only).",
+                                                                "Confianza quitada (solo lectura).",
+                                                            )
+                                                            .into()
+                                                        });
                                                     }
+                                                    Err(e) => this.remote_notice = Some(e),
                                                 }
-                                                cx.notify();
-                                            })),
+                                            }
+                                            cx.notify();
+                                        })),
                                     )
                                     .child(
-                                        Button::new(("device-remove", ix))
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::t("Remove", "Eliminar"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(remote) = this.remote.as_ref() {
-                                                    this.remote_notice = Some(match remote.remove_device(dev_id) {
-                                                        Ok(()) => {
-                                                            crate::i18n::t("Device removed.", "Equipo eliminado.")
-                                                                .into()
-                                                        }
-                                                        Err(e) => e,
-                                                    });
-                                                }
-                                                cx.notify();
-                                            })),
+                                        settings_danger_button(
+                                            ("device-remove", ix),
+                                            crate::i18n::t("Remove", "Eliminar"),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(remote) = this.remote.as_ref() {
+                                                this.remote_notice = Some(match remote.remove_device(dev_id) {
+                                                    Ok(()) => {
+                                                        crate::i18n::t("Device removed.", "Equipo eliminado.")
+                                                            .into()
+                                                    }
+                                                    Err(e) => e,
+                                                });
+                                            }
+                                            cx.notify();
+                                        })),
                                     )
                             })),
                     )

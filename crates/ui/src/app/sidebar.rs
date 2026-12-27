@@ -1433,20 +1433,13 @@ impl AgentCockpitApp {
                                     }),
                             )
                             )
-                            .child({
+                            .when(!native_glass && !simulated_glass, |area| {
                                 let fade_base: gpui::Hsla = if is_overlay {
                                     gpui::rgb_to_hsla(pal.popover)
                                 } else {
                                     gpui::rgb_to_hsla(pal.card)
                                 };
-                                let fade_alpha = if native_glass {
-                                    0.55
-                                } else if simulated_glass {
-                                    0.92
-                                } else {
-                                    0.98
-                                };
-                                main_chat::chat_scrim(fade_base, fade_alpha, 32., false)
+                                area.child(main_chat::chat_scrim(fade_base, 0.98, 28., false))
                             })
                     }),
             )

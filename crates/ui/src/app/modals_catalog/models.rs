@@ -5,76 +5,50 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let surface = modal_surface_bg(is_dark);
-        let row_hover = pal.row_hover;
         let active_tab = self.models_modal_tab;
+
+        let detected_status = if self.models_syncing {
+            crate::i18n::tr(lang, "Syncing models…", "Sincronizando modelos…").to_string()
+        } else if lang == crate::i18n::UiLanguage::En {
+            format!("{} models detected", self.discovered_models.len())
+        } else {
+            format!("{} modelos detectados", self.discovered_models.len())
+        };
 
         v_flex()
             .gap_3()
-            // Segmented tab bar: Discovered catalog | My models
+            // ── Segmented tab bar: Discovered catalog | My models ──
             .child(
-                h_flex()
+                settings_segmented_shell(is_dark)
                     .w_full()
-                    .p(ui_px(3.))
-                    .gap(ui_px(2.))
-                    .items_center()
-                    .rounded(crate::theme::radius::control())
-                    .bg(pal.pill_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
                     .children(ModelsModalTab::ALL.into_iter().enumerate().map(|(tix, tab)| {
                         let selected = active_tab == tab;
                         let count = match tab {
                             ModelsModalTab::Discovered => self.discovered_models.len(),
                             ModelsModalTab::MyModels => self.custom_models.len(),
                         };
+                        let label = tab.label(lang);
                         let count_col = if selected {
-                            fg.opacity(0.75)
+                            fg.opacity(0.70)
                         } else {
-                            muted.opacity(0.72)
+                            muted.opacity(0.70)
                         };
-                        div()
-                            .id(("models-modal-tab", tix))
+                        settings_segment(("models-modal-tab", tix), selected, label, is_dark, fg, muted)
                             .flex_1()
-                            .px_2p5()
-                            .py(ui_px(5.))
-                            .rounded(crate::theme::radius::control())
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if selected {
-                                pal.row_active_border
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .when(selected, |d| {
-                                d.bg(pal.pill_active_bg)
-                                    .text_color(fg)
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                            })
-                            .when(!selected, |d| {
-                                d.text_color(muted)
-                                    .hover(move |s| s.bg(row_hover).text_color(fg))
-                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.models_modal_tab = tab;
                                 cx.notify();
                             }))
+                            .child(label)
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_1p5()
-                                    .text_size(ui_px(11.5))
-                                    .child(tab.label(lang))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.5))
-                                            .text_color(count_col)
-                                            .child(format!("{count}")),
-                                    ),
+                                div()
+                                    .text_size(ui_px(10.5))
+                                    .text_color(count_col)
+                                    .child(format!("{count}")),
                             )
                     })),
             )
@@ -94,92 +68,84 @@ impl AgentCockpitApp {
             })
             .child(match active_tab {
                 ModelsModalTab::Discovered => v_flex()
-                    .gap_3()
+                    .gap_2p5()
+                    // ── Single compact status + ghost sync icon row ──
                     .child(
                         h_flex()
-                            .p_3()
-                            .rounded(crate::theme::radius::surface())
-                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .map(|group| settings_section(group, surface, pal.hairline))
-                            .justify_between()
+                            .w_full()
                             .items_center()
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(modal_section_label(
-                                        crate::i18n::tr(lang, "LIVE DISCOVERY", "DESCUBRIMIENTO LIVE"),
-                                        muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(if lang == crate::i18n::UiLanguage::En {
-                                                format!(
-                                                    "Auto-discovery active ({} models detected)",
-                                                    self.discovered_models.len()
-                                                )
-                                            } else {
-                                                format!(
-                                                    "Auto-descubrimiento activo ({} modelos detectados)",
-                                                    self.discovered_models.len()
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .text_color(muted)
-                                            .whitespace_normal()
-                                            .child(crate::i18n::tr(
-                                                lang,
-                                                "Automatically detects new models (Antigravity/Google, Codex cache, free OpenCode, and Opus/Sonnet/Haiku aliases) without updating Cockpit.",
-                                                "Detecta automáticamente modelos nuevos (Antigravity/Google, Codex cache, OpenCode gratis y alias Opus/Sonnet/Haiku) sin actualizar Cockpit.",
-                                            )),
-                                    ),
-                            )
-                            .child(
+                            .justify_between()
+                            .gap_2()
+                            .child(settings_status_text(
+                                detected_status,
+                                if self.discovered_models.is_empty() {
+                                    rgba(0x71717aff)
+                                } else {
+                                    theme_pal.ok
+                                },
+                                muted,
+                            ))
+                            .child({
+                                let sync_tip = if self.models_syncing {
+                                    crate::i18n::tr(lang, "Syncing…", "Sincronizando…")
+                                } else {
+                                    crate::i18n::tr(lang, "Sync live models", "Sincronizar modelos live")
+                                };
                                 Button::new("modal-sync-live-models-btn")
                                     .xsmall()
+                                    .ghost()
                                     .rounded_full()
-                                    .primary()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label(if self.models_syncing {
-                                        crate::i18n::tr(lang, "Syncing…", "Sincronizando…")
-                                    } else {
-                                        crate::i18n::tr(lang, "Sync live", "Sincronizar live")
-                                    })
+                                    .accessibility_label(sync_tip)
+                                    .tooltip(sync_tip)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sync_discovered_models_async(cx);
+                                    }))
+                            }),
+                    )
+                    // ── Clean centered empty state ──
+                    .when(self.discovered_models.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .py_10()
+                                .px_6()
+                                .items_center()
+                                .justify_center()
+                                .gap_2p5()
+                                .rounded(crate::theme::radius::surface())
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .bg(surface)
+                                .child(
+                                    Icon::new(LucideIconName::Bot)
+                                        .size(ui_px(24.))
+                                        .text_color(muted),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(crate::i18n::tr(
+                                            lang,
+                                            "No live models cached yet.",
+                                            "Aún no hay modelos live detectados.",
+                                        )),
+                                )
+                                .child(
+                                    settings_soft_button(
+                                        "modal-empty-sync-models",
+                                        crate::i18n::tr(lang, "Sync now", "Sincronizar ahora"),
+                                        is_dark,
+                                        fg,
+                                    )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sync_discovered_models_async(cx);
                                     })),
-                            ),
-                    )
-                    .when(self.discovered_models.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .p_4()
-                                .rounded(crate::theme::radius::surface())
-                                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                .map(|group| settings_section(group, surface, pal.hairline))
-                                .text_xs()
-                                .text_color(muted)
-                                .child(crate::i18n::tr(
-                                    lang,
-                                    "No live models cached yet. Click Sync live to scan your connected CLIs.",
-                                    "Aún no hay modelos live en caché. Pulsa Sincronizar live para escanear tus CLIs conectados.",
-                                )),
+                                ),
                         )
                     })
                     .when(!self.discovered_models.is_empty(), |col| {
-                        col.child(modal_section_label(
-                            crate::i18n::tr(lang, "DETECTED MODELS", "MODELOS DETECTADOS"),
-                            muted,
-                        ))
-                        .child(
+                        col.child(
                             v_flex()
                                 .gap_1p5()
                                 .children(self.discovered_models.iter().map(|dm| {
@@ -268,18 +234,16 @@ impl AgentCockpitApp {
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, surface, pal.border))
                             .child(modal_section_label(
-                                crate::i18n::tr(lang, "ADD OR EDIT CUSTOM MODEL", "AÑADIR O EDITAR MODELO PERSONALIZADO"),
+                                crate::i18n::tr(
+                                    lang,
+                                    "ADD OR EDIT CUSTOM MODEL",
+                                    "AÑADIR O EDITAR MODELO PERSONALIZADO",
+                                ),
                                 muted,
                             ))
                             .child(
-                                h_flex()
-                                    .p(ui_px(2.))
-                                    .gap(ui_px(2.))
+                                settings_segmented_shell(is_dark)
                                     .flex_wrap()
-                                    .rounded_full()
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
                                     .children(
                                         [
                                             AgentKind::OpenCode,
@@ -291,27 +255,20 @@ impl AgentCockpitApp {
                                         .enumerate()
                                         .map(|(ix, k)| {
                                             let active = self.new_model_engine == k;
-                                            div()
-                                                .id(("nm-eng", ix))
-                                                .px_2p5()
-                                                .py(ui_px(3.5))
-                                                .rounded_full()
-                                                .cursor_pointer()
-                                                .text_size(ui_px(11.))
-                                                .when(active, |d| {
-                                                    d.bg(pal.pill_active_bg)
-                                                        .text_color(fg)
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                })
-                                                .when(!active, |d| {
-                                                    d.text_color(muted)
-                                                        .hover(move |s| s.bg(row_hover).text_color(fg))
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.new_model_engine = k;
-                                                    cx.notify();
-                                                }))
-                                                .child(k.display_name())
+                                            let name = k.display_name();
+                                            settings_segment(
+                                                ("nm-eng", ix),
+                                                active,
+                                                name,
+                                                is_dark,
+                                                fg,
+                                                muted,
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.new_model_engine = k;
+                                                cx.notify();
+                                            }))
+                                            .child(name)
                                         }),
                                     ),
                             )
@@ -319,43 +276,59 @@ impl AgentCockpitApp {
                             .child(Input::new(&self.new_model_label))
                             .child(Input::new(&self.new_model_hint))
                             .child(
-                                h_flex()
-                                    .justify_end()
-                                    .child(
-                                        Button::new("save-new-model-btn")
-                                            .xsmall()
-                                            .rounded_full()
-                                            .primary()
-                                            .label(crate::i18n::tr(
-                                                lang,
-                                                "Save & use model",
-                                                "Guardar y usar modelo",
-                                            ))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.save_new_custom_model(window, cx);
-                                            })),
-                                    ),
+                                h_flex().justify_end().child(
+                                    Button::new("save-new-model-btn")
+                                        .xsmall()
+                                        .rounded_full()
+                                        .primary()
+                                        .label(crate::i18n::tr(
+                                            lang,
+                                            "Save & use model",
+                                            "Guardar y usar modelo",
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.save_new_custom_model(window, cx);
+                                        })),
+                                ),
                             ),
                     )
+                    // ── Clean centered empty state ──
                     .when(self.custom_models.is_empty(), |col| {
                         col.child(
-                            div()
-                                .p_4()
+                            v_flex()
+                                .py_8()
+                                .px_6()
+                                .items_center()
+                                .justify_center()
+                                .gap_2()
                                 .rounded(crate::theme::radius::surface())
-                                .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                .map(|group| settings_section(group, surface, pal.hairline))
-                                .text_xs()
-                                .text_color(muted)
-                                .child(crate::i18n::tr(
-                                    lang,
-                                    "No custom models added yet. Use the form above to register any model ID or alias.",
-                                    "Aún no has añadido modelos personalizados. Usa el formulario de arriba para registrar cualquier ID o alias.",
-                                )),
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .bg(surface)
+                                .child(
+                                    Icon::new(LucideIconName::Bot)
+                                        .size(ui_px(22.))
+                                        .text_color(muted),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(crate::i18n::tr(
+                                            lang,
+                                            "No custom models added yet.",
+                                            "Aún no has añadido modelos personalizados.",
+                                        )),
+                                ),
                         )
                     })
                     .when(!self.custom_models.is_empty(), |col| {
                         col.child(modal_section_label(
-                            crate::i18n::tr(lang, "MY CUSTOM MODELS", "MIS MODELOS PERSONALIZADOS"),
+                            crate::i18n::tr(
+                                lang,
+                                "MY CUSTOM MODELS",
+                                "MIS MODELOS PERSONALIZADOS",
+                            ),
                             muted,
                         ))
                         .children(self.custom_models.iter().enumerate().map(|(ix, cm)| {
@@ -404,34 +377,36 @@ impl AgentCockpitApp {
                                         .gap_1()
                                         .flex_shrink_0()
                                         .child(
-                                            Button::new(("edit-cm", ix))
-                                                .xsmall()
-                                                .rounded_full()
-                                                .ghost()
-                                                .label(crate::i18n::tr(lang, "Edit", "Editar"))
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    this.new_model_engine = kind;
-                                                    let id_v = edit_id.clone();
-                                                    let lbl_v = edit_label.clone();
-                                                    let hint_v = edit_hint.clone();
-                                                    this.new_model_id.update(cx, |s, cx| {
-                                                        s.set_value(id_v, window, cx);
-                                                    });
-                                                    this.new_model_label.update(cx, |s, cx| {
-                                                        s.set_value(lbl_v, window, cx);
-                                                    });
-                                                    this.new_model_hint.update(cx, |s, cx| {
-                                                        s.set_value(hint_v, window, cx);
-                                                    });
-                                                    cx.notify();
-                                                })),
+                                            settings_soft_button(
+                                                ("edit-cm", ix),
+                                                crate::i18n::tr(lang, "Edit", "Editar"),
+                                                is_dark,
+                                                fg,
+                                            )
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.new_model_engine = kind;
+                                                let id_v = edit_id.clone();
+                                                let lbl_v = edit_label.clone();
+                                                let hint_v = edit_hint.clone();
+                                                this.new_model_id.update(cx, |s, cx| {
+                                                    s.set_value(id_v, window, cx);
+                                                });
+                                                this.new_model_label.update(cx, |s, cx| {
+                                                    s.set_value(lbl_v, window, cx);
+                                                });
+                                                this.new_model_hint.update(cx, |s, cx| {
+                                                    s.set_value(hint_v, window, cx);
+                                                });
+                                                cx.notify();
+                                            })),
                                         )
                                         .child(
                                             Button::new(("rm-cm", ix))
                                                 .xsmall()
                                                 .rounded_full()
                                                 .ghost()
-                                                .icon(LucideIconName::Close)
+                                                .icon(LucideIconName::Trash)
+                                                .tooltip(crate::i18n::tr(lang, "Remove", "Eliminar"))
                                                 .on_click(cx.listener(move |_, _, window, cx| {
                                                     let view = cx.entity().downgrade();
                                                     let id_del = id.clone();

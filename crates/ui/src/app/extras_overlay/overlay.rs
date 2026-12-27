@@ -20,7 +20,6 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
-        let row_hover = pal.row_hover;
 
         let (icon, title) = self.modal_heading(modal);
 
@@ -150,6 +149,7 @@ impl AgentCockpitApp {
                     })
                     .child(
                         v_flex()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
@@ -159,10 +159,10 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_shrink_0()
                                     .occlude()
-                                    .pt(if roomy { ui_px(32.) } else { ui_px(12.) })
-                                    .pb(if roomy { ui_px(12.) } else { ui_px(6.) })
+                                    .pt(if roomy { ui_px(26.) } else { ui_px(14.) })
+                                    .pb(if roomy { ui_px(10.) } else { ui_px(6.) })
                                     .pl(ui_px(if show_hub_sidebar { inset } else { inset.min(16.) }))
-                                    .pr(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
+                                    .pr(ui_px(48.))
                                     .items_center()
                                     .justify_between()
                                     .gap(if narrow_vp { ui_px(8.) } else { ui_px(12.) })
@@ -282,35 +282,6 @@ impl AgentCockpitApp {
                                                     .text_color(fg)
                                                     .child(title),
                                             ),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("close-modal-btn")
-                                            .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
-                                            .size(ui_px(32.))
-                                            .flex_shrink_0()
-                                            .when(!show_hub_sidebar, |close| close.bg(pal.pill_bg))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(row_hover))
-                                            .tooltip(move |w, cx| {
-                                                make_wrapped_tooltip(
-                                                    crate::i18n::tr(lang, "Close", "Cerrar").into(),
-                                                    w,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if this.active_modal == Some(ActiveModal::WhatsNew) {
-                                                    orchestrator_runtime::updater::mark_current_version_seen();
-                                                }
-                                                this.active_modal = None;
-                                                cx.notify();
-                                            }))
-                                            .child(Icon::new(LucideIconName::Close).size(ui_px(13.5)).text_color(muted)),
                                     ),
                             )
                             .child(
@@ -439,6 +410,37 @@ impl AgentCockpitApp {
                                             })
                                             .into_any_element()
                                     }),
+                            )
+                            .child(
+                                div()
+                                    .id("close-modal-btn")
+                                    .absolute()
+                                    .top(ui_px(12.))
+                                    .right(ui_px(12.))
+                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
+                                    .size(ui_px(28.))
+                                    .bg(pal.pill_bg)
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.pill_active_bg))
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::tr(lang, "Close", "Cerrar").into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.active_modal == Some(ActiveModal::WhatsNew) {
+                                            orchestrator_runtime::updater::mark_current_version_seen();
+                                        }
+                                        this.active_modal = None;
+                                        cx.notify();
+                                    }))
+                                    .child(Icon::new(LucideIconName::Close).size(ui_px(13.)).text_color(muted)),
                             )
                     )
                     // Full-height slide-over overlay drawer inside the modal on narrow windows (<720px)

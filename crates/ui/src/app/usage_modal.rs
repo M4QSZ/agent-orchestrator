@@ -20,52 +20,19 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(crate::i18n::tr(
-                                lang,
-                                "Real-time 5h / 7d limits per connected provider",
-                                "Límites 5h / 7d en tiempo real por proveedor conectado",
-                            )),
-                    )
+                    .justify_end()
                     .child(
                         Button::new("quotas-modal-refresh")
                             .xsmall()
-                            .primary()
+                            .ghost()
                             .icon(LucideIconName::RefreshCw)
-                            .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                            .tooltip(crate::i18n::tr(lang, "Refresh", "Actualizar"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh_all_accounts_telemetry_force(cx);
                             })),
                     ),
             )
             .child(self.render_live_quota_cards(&engine_tips, is_dark, track_bg, muted, cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .pt_1()
-                    .child(
-                        Button::new("quotas-modal-open-usage")
-                            .xsmall()
-                            .ghost()
-                            .label(crate::i18n::tr(
-                                lang,
-                                "View usage & stats →",
-                                "Ver uso y estadísticas →",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.modal_standalone = false;
-                                this.active_modal = Some(ActiveModal::Usage);
-                                this.refresh_all_accounts_telemetry(cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
     }
 
     /// Vista dedicada solo a Google Colab GPU (abierta desde `+` en el chat, pill de cabecera o `/colab`).
@@ -201,7 +168,6 @@ impl AgentCockpitApp {
             rgb(0x0369a1)
         };
         let active_tab = self.usage_tab;
-        let row_hover = pal.row_hover;
 
         v_flex()
             .gap_3p5()
@@ -214,70 +180,28 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        h_flex()
-                            .p(ui_px(3.))
-                            .gap(ui_px(2.))
-                            .rounded_full()
-                            .map(|group| settings_section(group, surface, pal.hairline))
-                            .children(UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
+                        settings_segmented_shell(is_dark).children(
+                            UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
                                 let sel = active_tab == tab;
-                                div()
-                                    .id(("usage-modal-tab", ix))
-                                    .px_3()
-                                    .py(ui_px(4.))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(11.5))
-                                    .font_weight(if sel {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::MEDIUM
-                                    })
-                                    .when(sel, |d| {
-                                        d.bg(pal.row_active)
-                                            .border_1()
-                                            .border_color(pal.row_active_border)
-                                            .text_color(fg)
-                                    })
-                                    .when(!sel, |d| {
-                                        d.border_1()
-                                            .border_color(rgba(0x00000000))
-                                            .text_color(muted)
-                                            .hover(move |s| s.bg(row_hover).text_color(fg))
-                                    })
+                                let lbl = tab.label(lang);
+                                settings_segment(("usage-modal-tab", ix), sel, lbl, is_dark, fg, muted)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.usage_tab = tab;
                                         cx.notify();
                                     }))
-                                    .child(tab.label(lang))
-                            })),
+                                    .child(lbl)
+                            }),
+                        ),
                     )
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("usage-modal-open-quotas")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Zap)
-                                    .label(crate::i18n::tr(lang, "Live quotas", "Cuotas en vivo"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::Quotas);
-                                        this.refresh_all_accounts_telemetry(cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("usage-modal-refresh")
-                                    .xsmall()
-                                    .primary()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.refresh_all_accounts_telemetry_force(cx);
-                                    })),
-                            ),
+                        Button::new("usage-modal-refresh")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::RefreshCw)
+                            .tooltip(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_all_accounts_telemetry_force(cx);
+                            })),
                     ),
             )
             // --- PESTAÑA 1: SESIÓN (DESGLOSE POR MODELO SIN MEZCLAR CUOTAS NI COLAB) ---
@@ -650,7 +574,6 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
-        let row_hover = pal.row_hover;
         let bar_track = theme_pal.row_active;
         let lang = self.ui_language;
         let scope = self.usage_breakdown_scope;
@@ -706,7 +629,6 @@ impl AgentCockpitApp {
         } else {
             format!("~${:.2} API", breakdown.api_usd)
         };
-        let api_is_free = breakdown.total_tokens > 0 && breakdown.api_usd < 0.005;
         let cache_lbl = format!(
             "{:.0}% {}",
             breakdown.cache_hit_pct,
@@ -751,37 +673,27 @@ impl AgentCockpitApp {
                         muted,
                     ))
                     .child(
-                        h_flex()
-                            .p(ui_px(2.))
-                            .gap(ui_px(2.))
-                            .rounded_full()
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .children(scopes.into_iter().enumerate().map(|(ix, (s, label))| {
+                        settings_segmented_shell(is_dark).p(px(2.)).children(
+                            scopes.into_iter().enumerate().map(|(ix, (s, label))| {
                                 let active = scope == s;
-                                div()
-                                    .id(("usage-breakdown-scope", ix))
-                                    .px_2()
-                                    .py(ui_px(2.5))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(10.5))
-                                    .when(active, |d| {
-                                        d.bg(pal.pill_active_bg)
-                                            .text_color(fg)
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    })
-                                    .when(!active, |d| {
-                                        d.text_color(muted)
-                                            .hover(move |st| st.bg(row_hover).text_color(fg))
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.usage_breakdown_scope = s;
-                                        cx.notify();
-                                    }))
-                                    .child(label)
-                            })),
+                                settings_segment(
+                                    ("usage-breakdown-scope", ix),
+                                    active,
+                                    label,
+                                    is_dark,
+                                    fg,
+                                    muted,
+                                )
+                                .h(ui_px(22.))
+                                .px(ui_px(9.))
+                                .text_size(ui_px(11.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.usage_breakdown_scope = s;
+                                    cx.notify();
+                                }))
+                                .child(label)
+                            }),
+                        ),
                     ),
             )
             // Contenedor principal del desglose
@@ -830,25 +742,10 @@ impl AgentCockpitApp {
                                             ),
                                     )
                                     .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(menu_pill_badge(
-                                                api_badge_label,
-                                                api_is_free || breakdown.api_usd > 0.0,
-                                                api_is_free,
-                                                is_dark,
-                                                fg,
-                                                muted,
-                                            ))
-                                            .child(menu_pill_badge(
-                                                cache_lbl,
-                                                breakdown.cache_hit_pct >= 50.0,
-                                                breakdown.cache_hit_pct >= 50.0,
-                                                is_dark,
-                                                fg,
-                                                muted,
-                                            )),
+                                        div()
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .child(format!("{api_badge_label} · {cache_lbl}")),
                                     ),
                             )
                             .child(
@@ -1014,23 +911,16 @@ impl AgentCockpitApp {
                                                                         row.total_tokens,
                                                                     )),
                                                             )
-                                                            .child(if row.is_free {
-                                                                menu_pill_badge(
-                                                                    "$0", true, true, is_dark, fg,
-                                                                    muted,
-                                                                )
-                                                                .into_any_element()
-                                                            } else {
-                                                                menu_pill_badge(
-                                                                    format!("~${:.2}", row.api_usd),
-                                                                    false,
-                                                                    false,
-                                                                    is_dark,
-                                                                    fg,
-                                                                    muted,
-                                                                )
-                                                                .into_any_element()
-                                                            }),
+                                                            .child(
+                                                                div()
+                                                                    .text_size(ui_px(10.5))
+                                                                    .text_color(muted)
+                                                                    .child(if row.is_free {
+                                                                        "$0".to_string()
+                                                                    } else {
+                                                                        format!("~${:.2}", row.api_usd)
+                                                                    }),
+                                                            ),
                                                     ),
                                             )
                                             .child(

@@ -470,7 +470,63 @@ impl AgentCockpitApp {
                             .size_full()
                             .pr_1p5()
                             .overflow_y_scroll()
-                            .child(
+                            .child({
+                                let search_q = if in_modal {
+                                    self.settings_search_input.read(cx).value().trim().to_string()
+                                } else {
+                                    String::new()
+                                };
+                                if !search_q.is_empty() {
+                                    let matches = search_settings_items(&search_q);
+                                    let v_search = view.clone();
+                                    let list = v_flex().w_full().gap(ui_px(1.5));
+                                    if matches.is_empty() {
+                                        list.child(
+                                            div()
+                                                .px_3()
+                                                .py_4()
+                                                .text_size(ui_px(12.))
+                                                .text_color(pm)
+                                                .child(crate::i18n::tr(
+                                                    ui_language,
+                                                    "No matching settings",
+                                                    "Sin ajustes coincidentes",
+                                                )),
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        list.children(matches.into_iter().map(move |item| {
+                                            let v_item = v_search.clone();
+                                            let item_id = item.id;
+                                            let title = crate::i18n::tr(
+                                                ui_language,
+                                                item.title_en,
+                                                item.title_es,
+                                            );
+                                            let group = crate::i18n::tr(
+                                                ui_language,
+                                                item.group_en,
+                                                item.group_es,
+                                            );
+                                            menu_item(
+                                                item_id,
+                                                item.modal,
+                                                item.icon,
+                                                title.into(),
+                                                group.into(),
+                                                true,
+                                                std::rc::Rc::new(move |window, cx| {
+                                                    v_item.update(cx, |this, cx| {
+                                                        this.open_settings_search_item(
+                                                            item_id, window, cx,
+                                                        );
+                                                    });
+                                                }),
+                                            )
+                                        }))
+                                        .into_any_element()
+                                    }
+                                } else {
                                 v_flex()
                                     .w_full()
                                     .gap(ui_px(1.5))
@@ -1082,8 +1138,10 @@ impl AgentCockpitApp {
                                                     )),
                                             )
                                         })
-                                    }),
-                            ),
+                                    })
+                                    .into_any_element()
+                                }
+                            }),
                     )
                     .child(
                         Scrollbar::vertical(&menu_scroll)

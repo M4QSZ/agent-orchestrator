@@ -19,11 +19,11 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_vpn_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.ui_language;
-        let pal = crate::theme::current_palette();
+        let is_dark = cx.theme().is_dark();
+        let float_pal = floating_palette(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let border = pal.border;
-        let card_bg = cx.theme().secondary;
 
         let vpn = &self.vpn_info;
         let is_connected = vpn.state == VpnConnectionState::Connected;
@@ -88,73 +88,22 @@ impl AgentCockpitApp {
         let routing = self.vpn_routing;
         let active_count = routing.enabled_count();
 
-        let toggle_row = |id: &'static str,
-                          title: &'static str,
-                          desc: &'static str,
-                          enabled: bool,
-                          on_toggle: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>| {
-            let toggle_bg = if enabled {
-                rgb(0x22c55e)
-            } else {
-                rgb(0x52525b)
-            };
-            div()
-                .id(id)
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded(crate::theme::radius::control())
-                .border_1()
-                .border_color(if enabled {
-                    rgba(0x22c55e55)
-                } else {
-                    border
-                })
-                .bg(card_bg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.row_hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    on_toggle(this, cx);
-                }))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(ui_px(2.))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(11.))
-                                        .text_color(muted)
-                                        .whitespace_normal()
-                                        .child(desc),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .px_2()
-                                .py(ui_px(2.))
-                                .rounded_full()
-                                .bg(toggle_bg)
-                                .text_size(ui_px(10.5))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xffffff))
-                                .child(if enabled { "ON" } else { "OFF" }),
-                        ),
-                )
+        let route_row = |id: &'static str,
+                         title: &'static str,
+                         desc: &'static str,
+                         enabled: bool,
+                         on_toggle: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>| {
+            settings_row(
+                title,
+                Some(desc.into()),
+                settings_switch(id, enabled, title, is_dark)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        on_toggle(this, cx);
+                    }))
+                    .into_any_element(),
+                fg,
+                muted,
+            )
         };
 
         v_flex()
@@ -167,53 +116,33 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .when(pal.high_contrast, |group| {
-                        group.bg(card_bg).border_1().border_color(border)
-                    })
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .map(|group| settings_section(group, tile_bg, float_pal.hairline))
                     .child(
                         h_flex()
                             .w_full()
                             .items_center()
                             .justify_between()
                             .gap_2()
+                            .child(settings_status_text(status_title, status_color, fg))
                             .child(
                                 h_flex()
                                     .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Icon::new(if is_connected {
-                                            LucideIconName::ShieldCheck
-                                        } else {
-                                            LucideIconName::ShieldOff
-                                        })
-                                        .size(ui_px(16.))
-                                        .text_color(status_color),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(status_title),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(if can_disconnect {
-                                        Button::new("vpn-modal-disconnect")
-                                            .small()
-                                            .danger()
-                                            .icon(LucideIconName::ShieldOff)
-                                            .label(crate::i18n::tr(lang, "Turn Off", "Apagar VPN"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.handle_vpn_action(
-                                                    VpnBadgeAction::Disconnect,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
+                                        settings_danger_button(
+                                            "vpn-modal-disconnect",
+                                            crate::i18n::tr(lang, "Turn Off", "Apagar VPN"),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.handle_vpn_action(
+                                                VpnBadgeAction::Disconnect,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .into_any_element()
                                     } else {
                                         Button::new("vpn-modal-connect")
                                             .small()
@@ -228,24 +157,22 @@ impl AgentCockpitApp {
                                                     cx,
                                                 );
                                             }))
+                                            .into_any_element()
                                     })
                                     .child(
-                                        Button::new("vpn-modal-refresh")
-                                            .small()
-                                            .ghost()
-                                            .icon(LucideIconName::RefreshCw)
-                                            .tooltip(crate::i18n::tr(
-                                                lang,
-                                                "Refresh VPN status",
-                                                "Actualizar estado del VPN",
-                                            ))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.handle_vpn_action(
-                                                    VpnBadgeAction::Refresh,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
+                                        settings_soft_button(
+                                            "vpn-modal-refresh",
+                                            crate::i18n::tr(lang, "Refresh", "Actualizar"),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.handle_vpn_action(
+                                                VpnBadgeAction::Refresh,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
                                     ),
                             ),
                     )
@@ -269,76 +196,80 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_1()
+                            .gap_1p5()
                             .pt_1()
                             .child(
-                                Button::new("vpn-modal-import")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::FolderOpen)
-                                    .label(crate::i18n::tr(lang, "Import .conf", "Importar .conf"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.handle_vpn_action(
-                                            VpnBadgeAction::ImportConf,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
+                                settings_soft_button(
+                                    "vpn-modal-import",
+                                    crate::i18n::tr(lang, "Import .conf", "Importar .conf"),
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.handle_vpn_action(
+                                        VpnBadgeAction::ImportConf,
+                                        window,
+                                        cx,
+                                    );
+                                })),
                             )
                             .child(
-                                Button::new("vpn-modal-scan")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::Search)
-                                    .label(crate::i18n::tr(
+                                settings_soft_button(
+                                    "vpn-modal-scan",
+                                    crate::i18n::tr(
                                         lang,
                                         "Scan Downloads",
                                         "Buscar en Descargas",
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.handle_vpn_action(
-                                            VpnBadgeAction::ScanDownloads,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
+                                    ),
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.handle_vpn_action(
+                                        VpnBadgeAction::ScanDownloads,
+                                        window,
+                                        cx,
+                                    );
+                                })),
                             )
                             .child(
-                                Button::new("vpn-modal-download")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Download)
-                                    .label(crate::i18n::tr(
+                                settings_soft_button(
+                                    "vpn-modal-download",
+                                    crate::i18n::tr(
                                         lang,
                                         "Get free .conf",
                                         "Descargar .conf gratis",
-                                    ))
+                                    ),
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.handle_vpn_action(
+                                        VpnBadgeAction::OpenProtonDownloads,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                            )
+                            .when(proton_installed, |row| {
+                                row.child(
+                                    settings_soft_button(
+                                        "vpn-modal-desktop",
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Open Proton App",
+                                            "Abrir app Proton",
+                                        ),
+                                        is_dark,
+                                        fg,
+                                    )
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.handle_vpn_action(
-                                            VpnBadgeAction::OpenProtonDownloads,
+                                            VpnBadgeAction::OpenDesktop,
                                             window,
                                             cx,
                                         );
                                     })),
-                            )
-                            .when(proton_installed, |row| {
-                                row.child(
-                                    Button::new("vpn-modal-desktop")
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::ExternalLink)
-                                        .label(crate::i18n::tr(
-                                            lang,
-                                            "Open Proton App",
-                                            "Abrir app Proton",
-                                        ))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.handle_vpn_action(
-                                                VpnBadgeAction::OpenDesktop,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
                                 )
                             }),
                     ),
@@ -348,11 +279,10 @@ impl AgentCockpitApp {
                 v_flex()
                     .w_full()
                     .p_3()
-                    .gap_2()
+                    .gap_1()
                     .rounded(crate::theme::radius::surface())
-                    .when(pal.high_contrast, |group| {
-                        group.bg(card_bg).border_1().border_color(border)
-                    })
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .map(|group| settings_section(group, tile_bg, float_pal.hairline))
                     .child(
                         h_flex()
                             .w_full()
@@ -360,65 +290,53 @@ impl AgentCockpitApp {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(
-                                v_flex()
-                                    .gap(ui_px(2.))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!(
-                                                "{} ({active_count}/5)",
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Apply VPN per CLI & Component",
-                                                    "Aplicar VPN por CLI y componente",
-                                                )
-                                            )),
+                            .pb_1()
+                            .child(modal_section_label(
+                                format!(
+                                    "{} ({active_count}/5)",
+                                    crate::i18n::tr(
+                                        lang,
+                                        "VPN ROUTING PER CLI",
+                                        "ENRUTAMIENTO VPN POR CLI",
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .text_color(muted)
-                                            .child(crate::i18n::tr(
-                                                lang,
-                                                "Choose exactly which engines route through Cockpit's VPN proxy.",
-                                                "Elige exactamente qué motores pasan por el proxy VPN de Cockpit.",
-                                            )),
-                                    ),
-                            )
+                                ),
+                                muted,
+                            ))
                             .child(
                                 h_flex()
                                     .items_center()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(
-                                        Button::new("vpn-route-all")
-                                            .xsmall()
-                                            .outline()
-                                            .label(crate::i18n::tr(lang, "All", "Todos"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.update_vpn_routing(
-                                                    VpnRoutingConfig::all_enabled(),
-                                                    cx,
-                                                );
-                                            })),
+                                        settings_soft_button(
+                                            "vpn-route-all",
+                                            crate::i18n::tr(lang, "All", "Todos"),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.update_vpn_routing(
+                                                VpnRoutingConfig::all_enabled(),
+                                                cx,
+                                            );
+                                        })),
                                     )
                                     .child(
-                                        Button::new("vpn-route-none")
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::tr(lang, "None", "Ninguno"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.update_vpn_routing(
-                                                    VpnRoutingConfig::all_disabled(),
-                                                    cx,
-                                                );
-                                            })),
+                                        settings_soft_button(
+                                            "vpn-route-none",
+                                            crate::i18n::tr(lang, "None", "Ninguno"),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.update_vpn_routing(
+                                                VpnRoutingConfig::all_disabled(),
+                                                cx,
+                                            );
+                                        })),
                                     ),
                             ),
                     )
-                    .child(toggle_row(
+                    .child(route_row(
                         "vpn-route-antigravity",
                         "Google · Antigravity (agy)",
                         crate::i18n::tr(
@@ -433,7 +351,7 @@ impl AgentCockpitApp {
                             this.update_vpn_routing(next, cx);
                         }),
                     ))
-                    .child(toggle_row(
+                    .child(route_row(
                         "vpn-route-codex",
                         "OpenAI · Codex CLI (codex)",
                         crate::i18n::tr(
@@ -448,7 +366,7 @@ impl AgentCockpitApp {
                             this.update_vpn_routing(next, cx);
                         }),
                     ))
-                    .child(toggle_row(
+                    .child(route_row(
                         "vpn-route-claude",
                         "Anthropic · Claude Code (claude)",
                         crate::i18n::tr(
@@ -463,7 +381,7 @@ impl AgentCockpitApp {
                             this.update_vpn_routing(next, cx);
                         }),
                     ))
-                    .child(toggle_row(
+                    .child(route_row(
                         "vpn-route-opencode",
                         "OpenCode (opencode)",
                         crate::i18n::tr(
@@ -478,7 +396,7 @@ impl AgentCockpitApp {
                             this.update_vpn_routing(next, cx);
                         }),
                     ))
-                    .child(toggle_row(
+                    .child(route_row(
                         "vpn-route-colab-apis",
                         crate::i18n::tr(
                             lang,
@@ -500,52 +418,36 @@ impl AgentCockpitApp {
             )
             // ── Card 3: Guard Policy ──
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .p_3()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .px_3()
+                    .py_1()
                     .rounded(crate::theme::radius::surface())
-                    .when(pal.high_contrast, |group| {
-                        group.bg(card_bg).border_1().border_color(border)
-                    })
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(ui_px(2.))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "VPN Guard Policy",
-                                        "Política de guardia VPN",
-                                    )),
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .map(|group| settings_section(group, tile_bg, float_pal.hairline))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "VPN Guard Policy", "Política de guardia VPN"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Controls what happens if a selected CLI runs while VPN is off.",
+                                "Define qué ocurre si un CLI seleccionado corre con el VPN apagado.",
                             )
-                            .child(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Controls what happens if a selected CLI runs while VPN is off.",
-                                        "Define qué ocurre si un CLI seleccionado corre con el VPN apagado.",
-                                    )),
-                            ),
-                    )
-                    .child(
-                        Button::new("vpn-modal-policy")
-                            .xsmall()
-                            .outline()
-                            .label(self.vpn_policy.label())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.handle_vpn_action(VpnBadgeAction::CyclePolicy, window, cx);
-                            })),
-                    ),
+                            .into(),
+                        ),
+                        settings_soft_button(
+                            "vpn-modal-policy",
+                            self.vpn_policy.label(),
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.handle_vpn_action(VpnBadgeAction::CyclePolicy, window, cx);
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    )),
             )
     }
 }

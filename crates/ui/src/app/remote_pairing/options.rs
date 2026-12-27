@@ -3,71 +3,13 @@ use super::*;
 impl AgentCockpitApp {
     pub(super) fn render_pair_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let fg = cx.theme().foreground;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let row_hover = pal.row_hover;
         let relay_cfg = orchestrator_runtime::relay_bridge::load_config();
         let relay_origin = orchestrator_runtime::relay_bridge::public_relay_origin();
-        let cloud_signed_in = self.cloud_session.is_some();
         v_flex()
             .gap_1p5()
-            .child(
-                div()
-                    .id("eq-toggle-cloud-login")
-                    .py_2()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(row_hover))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.equipos_show_cloud_login = !this.equipos_show_cloud_login;
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Icon::new(LucideIconName::LogIn)
-                                            .size(ui_px(13.))
-                                            .text_color(muted),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(if cloud_signed_in {
-                                                crate::i18n::t(
-                                                    "Cockpit Session (connected)",
-                                                    "Sesión Cockpit (conectada)",
-                                                )
-                                            } else {
-                                                crate::i18n::t(
-                                                    "Connect without QR · Google or email",
-                                                    "Conectar sin QR · Google o correo",
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                Icon::new(if self.equipos_show_cloud_login {
-                                    LucideIconName::ChevronDown
-                                } else {
-                                    LucideIconName::ChevronRight
-                                })
-                                .size(ui_px(13.))
-                                .text_color(muted),
-                            ),
-                    ),
-            )
-            .when(self.equipos_show_cloud_login, |col| {
-                col.child(self.render_cloud_session_card(true, cx))
-            })
             .child(
                 div()
                     .id("eq-toggle-advanced")

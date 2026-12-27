@@ -111,18 +111,7 @@ impl AgentCockpitApp {
                         .text_size(ui_px(18.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(fg)
-                        .child(crate::i18n::tr(lang, "Settings", "Configuración"))
-                        .child(
-                            Button::new("collapse-settings-rail")
-                                .small()
-                                .ghost()
-                                .icon(LucideIconName::ChevronLeft)
-                                .tooltip(crate::i18n::tr(lang, "Hide settings menu", "Ocultar menú de ajustes"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.modal_rail_collapsed = true;
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(crate::i18n::tr(lang, "Settings", "Configuración")),
                 )
             })
             .when(is_narrow_drawer, |col| {
@@ -155,6 +144,42 @@ impl AgentCockpitApp {
                                 })),
                         ),
                 )
+            })
+            .child({
+                let has_query = !self.settings_search_input.read(cx).value().trim().is_empty();
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(ui_px(14.))
+                    .pb(ui_px(6.))
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Input::new(&self.settings_search_input)
+                                    .xsmall()
+                                    .prefix(Icon::new(LucideIconName::Search).size(ui_px(12.5)).text_color(muted)),
+                            ),
+                    )
+                    .when(has_query, |row| {
+                        row.child(
+                            Button::new("clear-settings-search")
+                                .xsmall()
+                                .ghost()
+                                .rounded_full()
+                                .icon(LucideIconName::Close)
+                                .tooltip(crate::i18n::tr(lang, "Clear search", "Limpiar búsqueda"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.settings_search_input.update(cx, |input, cx| {
+                                        input.set_value(String::new(), window, cx);
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                    })
             })
             .child(self.render_account_menu_contents(is_fullscreen, Some(active_modal), cx))
             .child(

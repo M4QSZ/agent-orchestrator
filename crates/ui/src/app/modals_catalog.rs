@@ -102,61 +102,6 @@ impl AgentCockpitApp {
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_accounts_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
-        let pal = floating_palette(is_dark);
-        let surface = modal_surface_bg(is_dark);
-        let kind = self.account_tab;
-        let muted = cx.theme().muted_foreground;
-        let supports = accounts::supports_profiles(kind);
-
-        v_flex()
-            .gap_3()
-            .child(self.render_account_switcher_body("modal-acc", false, cx))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .map(|group| settings_section(group, surface, pal.hairline))
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(ui_px(11.))
-                            .text_color(muted)
-                            .whitespace_normal()
-                            .child(if supports {
-                                crate::i18n::t(
-                                    "Each profile stores an independent session so you can switch accounts in 1 click.",
-                                    "Cada perfil guarda una sesión independiente para alternar cuentas en 1 clic.",
-                                )
-                            } else if kind == AgentKind::OpenCode {
-                                crate::i18n::t(
-                                    "OpenCode unifies free models with your connected providers (Copilot, OpenRouter, Google…).",
-                                    "OpenCode unifica modelos gratis con tus proveedores conectados (Copilot, OpenRouter, Google…).",
-                                )
-                            } else {
-                                crate::i18n::t(
-                                    "Antigravity and Google Gemini automatically record their limits in Quotas.",
-                                    "Antigravity y Google Gemini registran sus límites automáticamente en Cuotas.",
-                                )
-                            }),
-                    )
-                    .child(
-                        Button::new("modal-acc-open-usage")
-                            .xsmall()
-                            .ghost()
-                            .label(crate::i18n::t("View quotas", "Ver cuotas"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_modal = Some(ActiveModal::Quotas);
-                                this.refresh_all_accounts_telemetry(cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
+        self.render_account_switcher_body("modal-acc", false, cx)
     }
 }

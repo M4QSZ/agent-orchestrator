@@ -18,9 +18,9 @@ impl AgentCockpitApp {
         let ok_color = gpui::rgb_to_hsla(theme_pal.ok);
         let err_color = gpui::rgb_to_hsla(theme_pal.err);
 
-        match &self.pair_check {
+        let card_body: gpui::AnyElement = match &self.pair_check {
             PairCheck::Checking => h_flex()
-                .py_3()
+                .py_2()
                 .items_center()
                 .gap_2()
                 .child(crate::usage_ring::orbital_arc(
@@ -39,7 +39,6 @@ impl AgentCockpitApp {
             PairCheck::Problem { reason } => v_flex()
                 .id("pair-problem")
                 .gap_2()
-                .py_2()
                 .child(
                     h_flex()
                         .gap_2()
@@ -58,17 +57,17 @@ impl AgentCockpitApp {
                 )
                 .child(
                     h_flex().gap_1p5().child(
-                        Button::new("pair-recheck")
-                            .xsmall()
-                            .outline()
-                            .icon(LucideIconName::RefreshCw)
-                            .label(crate::i18n::t("Retry", "Reintentar"))
-                            .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
+                        settings_soft_button(
+                            "pair-recheck",
+                            crate::i18n::t("Retry", "Reintentar"),
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
                     ),
                 )
                 .into_any_element(),
             PairCheck::Idle => h_flex()
-                .py_2()
                 .justify_between()
                 .items_center()
                 .gap_2()
@@ -77,7 +76,7 @@ impl AgentCockpitApp {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             div()
                                 .text_sm()
@@ -85,16 +84,18 @@ impl AgentCockpitApp {
                                 .child(crate::i18n::t("QR code", "Código QR")),
                         )
                         .child(div().text_xs().text_color(muted).child(crate::i18n::t(
-                            "Scan with Cockpit on your phone or another PC.",
+                            "Scan from Cockpit on your phone or another PC.",
                             "Escanéalo desde Cockpit en tu teléfono u otro PC.",
                         ))),
                 )
                 .child(
-                    Button::new("pair-start-qr")
-                        .xsmall()
-                        .secondary()
-                        .label(crate::i18n::t("Show QR", "Mostrar QR"))
-                        .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
+                    settings_soft_button(
+                        "pair-start-qr",
+                        crate::i18n::t("Show QR", "Mostrar QR"),
+                        is_dark,
+                        fg,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
                 )
                 .into_any_element(),
             PairCheck::ReadyLan | PairCheck::Ready => {
@@ -118,7 +119,6 @@ impl AgentCockpitApp {
                     h_flex()
                         .w_full()
                         .gap_4()
-                        .py_2()
                         .items_center()
                         .flex_wrap()
                         .when_some(qr.clone(), |row, qr| row.child(crate::pairing::render(qr)))
@@ -139,22 +139,12 @@ impl AgentCockpitApp {
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
                                                 .child(crate::i18n::t(
-                                                    "Scan with Cockpit on your phone",
-                                                    "Escanea con Cockpit en tu teléfono",
+                                                    "Scan QR or enter code",
+                                                    "Escanea el QR o usa el código",
                                                 )),
                                         )
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(status_dot(net_dot))
-                                                .child(div().text_size(ui_px(10.5)).text_color(muted).child(net_label)),
-                                        ),
+                                        .child(settings_status_text(net_label, net_dot, muted)),
                                 )
-                                .child(div().text_xs().text_color(muted).child(crate::i18n::t(
-                                    "Open Devices › Scan QR or enter this code:",
-                                    "Abre Equipos › Escanear QR o introduce este código:",
-                                )))
                                 .child(
                                     h_flex()
                                         .items_center()
@@ -194,7 +184,6 @@ impl AgentCockpitApp {
                         .into_any_element()
                 } else if expired {
                     h_flex()
-                        .py_2()
                         .justify_between()
                         .items_center()
                         .gap_2()
@@ -217,6 +206,11 @@ impl AgentCockpitApp {
                     div().into_any_element()
                 }
             }
-        }
+        };
+
+        settings_select_card("pair-qr-card", false, is_dark)
+            .w_full()
+            .p_3p5()
+            .child(card_body)
     }
 }

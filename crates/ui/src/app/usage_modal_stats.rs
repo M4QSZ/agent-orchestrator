@@ -36,7 +36,6 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
-        let row_hover = pal.row_hover;
         let red_col = theme_pal.err;
         let lang = self.ui_language;
         let is_en = lang == crate::i18n::UiLanguage::En;
@@ -215,48 +214,37 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1p5()
                             .child(
-                                h_flex()
-                                    .p(ui_px(2.))
-                                    .gap(ui_px(2.))
-                                    .rounded(crate::theme::radius::control())
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .children(
-                                        [
-                                            accounts::UsagePeriod::Hour,
-                                            accounts::UsagePeriod::Day,
-                                            accounts::UsagePeriod::Month,
-                                            accounts::UsagePeriod::Year,
-                                            accounts::UsagePeriod::All,
-                                        ]
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(ix, p)| {
-                                            let active = self.usage_period == p;
-                                            div()
-                                                .id(("usage-period-btn", ix))
-                                                .px_2()
-                                                .py(ui_px(3.))
-                                                .rounded(crate::theme::radius::compact())
-                                                .cursor_pointer()
-                                                .text_size(ui_px(11.))
-                                                .when(active, |d| {
-                                                    d.bg(pal.pill_active_bg)
-                                                        .text_color(fg)
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                })
-                                                .when(!active, |d| {
-                                                    d.text_color(muted)
-                                                        .hover(move |s| s.bg(row_hover).text_color(fg))
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.usage_period = p;
-                                                    cx.notify();
-                                                }))
-                                                .child(period_label(p))
-                                        }),
-                                    ),
+                                settings_segmented_shell(is_dark).p(px(2.)).children(
+                                    [
+                                        accounts::UsagePeriod::Hour,
+                                        accounts::UsagePeriod::Day,
+                                        accounts::UsagePeriod::Month,
+                                        accounts::UsagePeriod::Year,
+                                        accounts::UsagePeriod::All,
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(ix, p)| {
+                                        let active = self.usage_period == p;
+                                        let lbl = period_label(p);
+                                        settings_segment(
+                                            ("usage-period-btn", ix),
+                                            active,
+                                            lbl,
+                                            is_dark,
+                                            fg,
+                                            muted,
+                                        )
+                                        .h(ui_px(22.))
+                                        .px(ui_px(9.))
+                                        .text_size(ui_px(11.))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.usage_period = p;
+                                            cx.notify();
+                                        }))
+                                        .child(lbl)
+                                    }),
+                                ),
                             )
                             .child(
                                 Clipboard::new("copy-cockpit-stats-report")
@@ -694,15 +682,11 @@ impl AgentCockpitApp {
                                         .child(format!("{} tok · {}t", fmt_tokens(r.tokens), r.turns)),
                                 )
                                 .child(if r.is_free {
-                                    menu_pill_badge(
-                                        format!("$0 · val ${:.2}", r.api_cost_usd),
-                                        true,
-                                        true,
-                                        is_dark,
-                                        fg,
-                                        muted,
-                                    )
-                                    .into_any_element()
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(format!("$0 · val ${:.2}", r.api_cost_usd))
+                                        .into_any_element()
                                 } else {
                                     div()
                                         .text_xs()

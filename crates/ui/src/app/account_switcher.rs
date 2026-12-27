@@ -37,12 +37,10 @@ impl AgentCockpitApp {
         let seg_active_bg = pal.pill_active_bg;
         let seg_hover_bg = pal.row_hover;
 
-        let (status_pill_text, status_pill_active, status_pill_green, status_dot_col) =
+        let (status_pill_text, status_dot_col) =
             match telemetry.auth_state.as_ref() {
                 Some(accounts::AuthState::TokenNeedsRefresh { .. }) => (
                     crate::i18n::t("Auto-refresh on next turn", "Token se renovará al usar"),
-                    true,
-                    true,
                     theme_pal.warn,
                 ),
                 Some(accounts::AuthState::ProbeError {
@@ -54,38 +52,26 @@ impl AgentCockpitApp {
                     } else {
                         crate::i18n::t("Verifying…", "Comprobando…")
                     },
-                    true,
-                    false,
                     theme_pal.warn,
                 ),
                 Some(accounts::AuthState::SessionExpired) => (
                     crate::i18n::t("Session expired", "Sesión expirada"),
-                    false,
-                    false,
                     theme_pal.warn,
                 ),
                 Some(accounts::AuthState::CliUnavailable) => (
                     crate::i18n::t("CLI not installed", "CLI no instalado"),
-                    false,
-                    false,
                     theme_pal.warn,
                 ),
                 Some(accounts::AuthState::Connected) => (
                     crate::i18n::t("Connected", "Conectado"),
-                    true,
-                    true,
                     theme_pal.ok,
                 ),
                 _ if telemetry.logged_in => (
                     crate::i18n::t("Connected", "Conectado"),
-                    true,
-                    true,
                     theme_pal.ok,
                 ),
                 _ => (
                     crate::i18n::t("Signed out", "Sin sesión"),
-                    false,
-                    true,
                     theme_pal.warn,
                 ),
             };
@@ -118,9 +104,9 @@ impl AgentCockpitApp {
         v_flex()
             .gap(if compact { ui_px(8.) } else { ui_px(12.) })
             .child(
-                h_flex()
+                settings_segmented_shell(is_dark)
                     .w_full()
-                    .gap(ui_px(4.)).items_center().flex_wrap()
+                    .flex_wrap()
                     .children(
                         [
                             AgentKind::ClaudeCode,
@@ -133,50 +119,46 @@ impl AgentCockpitApp {
                         .map(|(ix, k)| {
                             let active = k == kind;
                             let tip = self.exact_engine_hover_summary(k);
-                            div()
-                                .id((prefix, ix))
-                                .when(!compact, |d| d.flex_grow(1.).min_w(ui_px(118.)))
-                                .px_2p5()
-                                .min_h(ui_px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
-                                .cursor_pointer()
-                                .text_size(if compact { ui_px(11.) } else { ui_px(12.) })
-                                .when(active, |d| d.bg(seg_active_bg).text_color(fg).font_weight(gpui::FontWeight::SEMIBOLD))
-                                .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(seg_hover_bg).text_color(fg)))
+                            let lbl = if self.simple_mode {
+                                match k {
+                                    AgentKind::ClaudeCode => "Claude",
+                                    AgentKind::CodexCli => "ChatGPT",
+                                    AgentKind::Antigravity => "Gemini",
+                                    AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
+                                }
+                            } else if compact {
+                                kind_short(k)
+                            } else {
+                                k.display_name()
+                            };
+                            settings_segment((prefix, ix), active, lbl, is_dark, fg, muted)
+                                .when(!compact, |d| d.flex_1().min_w(ui_px(110.)))
+                                .when(compact, |d| d.text_size(ui_px(11.)).px_2())
                                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.account_tab = k;
                                     this.account_notice = None;
                                     cx.notify();
                                 }))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_1p5()
-                                        .child(if self.simple_mode && k == AgentKind::Antigravity {
-                                            crate::usage_ring::provider_mark_by_slug("gemini", kind_accent(k, is_dark), 14.)
-                                        } else if self.simple_mode && k == AgentKind::OpenCode {
-                                            Icon::new(LucideIconName::Sparkles)
-                                                .size(ui_px(13.))
-                                                .text_color(gpui::rgb_to_hsla(theme_pal.ok))
-                                                .into_any_element()
-                                        } else {
-                                            crate::usage_ring::provider_mark(k, kind_accent(k, is_dark), 14.)
-                                        })
-                                        .child(if self.simple_mode {
-                                            match k {
-                                                AgentKind::ClaudeCode => "Claude",
-                                                AgentKind::CodexCli => "ChatGPT",
-                                                AgentKind::Antigravity => "Gemini",
-                                                AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
-                                            }
-                                        } else if compact {
-                                            kind_short(k)
-                                        } else {
-                                            k.display_name()
-                                        }),
-                                )
+                                .child(if self.simple_mode && k == AgentKind::Antigravity {
+                                    crate::usage_ring::provider_mark_by_slug(
+                                        "gemini",
+                                        kind_accent(k, is_dark),
+                                        14.,
+                                    )
+                                } else if self.simple_mode && k == AgentKind::OpenCode {
+                                    Icon::new(LucideIconName::Sparkles)
+                                        .size(ui_px(13.))
+                                        .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                        .into_any_element()
+                                } else {
+                                    crate::usage_ring::provider_mark(
+                                        k,
+                                        kind_accent(k, is_dark),
+                                        14.,
+                                    )
+                                })
+                                .child(lbl)
                         }),
                     ),
             )
@@ -254,12 +236,9 @@ impl AgentCockpitApp {
                             ),
                     )
                     .when(!compact, |row| {
-                        row.child(menu_pill_badge(
+                        row.child(settings_status_text(
                             status_pill_text,
-                            status_pill_active,
-                            status_pill_green,
-                            is_dark,
-                            fg,
+                            status_dot_col,
                             muted,
                         ))
                     }),
@@ -350,7 +329,10 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Plus)
-                                    .tooltip(crate::i18n::t("Add another separate account", "Añadir otra cuenta separada"))
+                                    .tooltip(crate::i18n::t(
+                                        "Add another account. Each profile stores an independent session so you can switch in 1 click.",
+                                        "Añadir otra cuenta. Cada perfil guarda una sesión independiente para alternar cuentas en 1 clic.",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
                             )
                             .into_any_element()
@@ -370,35 +352,32 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .items_center()
                             .flex_wrap()
-                            .child(
-                                Button::new((prefix, 4001usize))
-                                    .xsmall()
-                                    .disabled(disable_actions)
-                                    .loading(is_busy)
-                                    .when(!telemetry.logged_in, |b| b.primary())
-                                    .when(telemetry.logged_in, |b| b.outline())
-                                    .icon(LucideIconName::LogIn)
-                                    .label(if kind == AgentKind::OpenCode {
-                                        if telemetry.providers.iter().any(|p| p == "github-copilot") {
-                                            crate::i18n::t("Reconnect Copilot", "Reconectar Copilot")
+                            .when(!telemetry.logged_in, |r| {
+                                r.child(
+                                    Button::new((prefix, 4001usize))
+                                        .xsmall()
+                                        .disabled(disable_actions)
+                                        .loading(is_busy)
+                                        .primary()
+                                        .icon(LucideIconName::LogIn)
+                                        .label(if kind == AgentKind::OpenCode {
+                                            crate::i18n::t(
+                                                "Connect Copilot Free",
+                                                "Conectar Copilot Free",
+                                            )
                                         } else {
-                                            crate::i18n::t("Connect Copilot Free", "Conectar Copilot Free")
-                                        }
-                                    } else if telemetry.logged_in {
-                                        crate::i18n::t("Switch", "Cambiar")
-                                    } else {
-                                        match self.detected_clis.map(|v| v[kind_slot(kind)]) {
-                                            Some(false) => crate::i18n::t("Install & connect", "Instalar y conectar"),
-                                            Some(true) => crate::i18n::t("Activate CLI", "Activar CLI"),
-                                            None => crate::i18n::t("Sign in", "Entrar"),
-                                        }
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.login_current_account(cx);
-                                    })),
-                            )
+                                            crate::i18n::t("Sign in", "Entrar")
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.login_current_account(cx);
+                                        })),
+                                )
+                            })
                             .when(
-                                kind == AgentKind::CodexCli && !engine_login_active && !compact,
+                                !telemetry.logged_in
+                                    && kind == AgentKind::CodexCli
+                                    && !engine_login_active
+                                    && !compact,
                                 |r| {
                                     r.child(
                                         Button::new((prefix, 4005usize))
@@ -420,19 +399,57 @@ impl AgentCockpitApp {
                                     )
                                 },
                             )
-                            .child(
-                                Button::new((prefix, 4002usize))
-                                    .xsmall()
-                                    .disabled(disable_actions)
-                                    .loading(is_busy)
-                                    .ghost()
-                                    .icon(LucideIconName::LogOut)
-                                    .label(crate::i18n::t("Sign out", "Salir"))
-                                    .tooltip(crate::i18n::t("Sign out of this service/profile", "Cerrar sesión de este servicio/perfil"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.logout_current_account(cx);
-                                    })),
+                            .when(
+                                telemetry.logged_in
+                                    && kind == AgentKind::OpenCode
+                                    && !telemetry.providers.iter().any(|p| p == "github-copilot"),
+                                |r| {
+                                    r.child(
+                                        settings_soft_button(
+                                            (prefix, 4001usize),
+                                            crate::i18n::t(
+                                                "Connect Copilot Free",
+                                                "Conectar Copilot Free",
+                                            ),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .when(disable_actions, |b| b.opacity(0.5))
+                                        .when(!disable_actions, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| {
+                                                this.login_current_account(cx);
+                                            }))
+                                        }),
+                                    )
+                                },
                             )
+                            .when(telemetry.logged_in, |r| {
+                                r.child(
+                                    settings_soft_button(
+                                        (prefix, 4002usize),
+                                        crate::i18n::t("Sign out", "Salir"),
+                                        is_dark,
+                                        fg,
+                                    )
+                                    .when(disable_actions, |b| b.opacity(0.5))
+                                    .when(!disable_actions, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.logout_current_account(cx);
+                                        }))
+                                    })
+                                    .tooltip(|w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::t(
+                                                "Sign out of this service/profile",
+                                                "Cerrar sesión de este servicio/perfil",
+                                            )
+                                            .into(),
+                                            w,
+                                            cx,
+                                        )
+                                    }),
+                                )
+                            })
                             .child(
                                 Button::new((prefix, 4003usize))
                                     .xsmall()
@@ -440,7 +457,7 @@ impl AgentCockpitApp {
                                     .loading(is_busy)
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label(crate::i18n::t("Refresh", "Actualizar"))
+                                    .tooltip(crate::i18n::t("Refresh", "Actualizar"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.check_account_status(cx);
                                     })),
@@ -498,48 +515,71 @@ impl AgentCockpitApp {
                 )
             })
             .child(
-                h_flex()
+                div()
+                    .id((prefix, 4980usize))
                     .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .pt_1()
+                    .px_2p5()
+                    .py_2()
+                    .rounded(crate::theme::radius::control())
                     .border_t_1()
                     .border_color(pal.hairline)
-                    .when(!compact, |row| {
-                        row.child(
-                            div()
-                                .text_size(ui_px(10.5))
-                                .text_color(muted)
-                                .truncate()
-                                .child(crate::i18n::t(
-                                    "Own API keys, OpenRouter, or local models",
-                                    "Claves API propias, OpenRouter o modelos locales",
-                                )),
-                        )
-                    })
-                    .child(
-                        Button::new((prefix, 4980usize))
-                            .xsmall()
-                            .ghost()
-                            .icon(LucideIconName::Plug)
-                            .label(if self.custom_models.is_empty() {
-                                crate::i18n::t("BYOK / Custom API", "BYOK / API propia").to_string()
-                            } else {
-                                let count = self.custom_models.len();
-                                crate::i18n::format_text!(
-                                    "BYOK / Custom API ({count})",
-                                    "BYOK / API propia ({count})"
-                                )
-                            })
-                            .tooltip(crate::i18n::t(
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(seg_hover_bg))
+                    .tooltip(|w, cx| {
+                        make_wrapped_tooltip(
+                            crate::i18n::t(
                                 "Configure BYOK API keys and custom providers in Models",
                                 "Configurar claves API propias y proveedores externos en Modelos",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_modal = Some(ActiveModal::Models);
-                                cx.notify();
-                            })),
+                            )
+                            .into(),
+                            w,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_modal = Some(ActiveModal::Models);
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(LucideIconName::Plug)
+                                            .size(ui_px(13.))
+                                            .text_color(muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(12.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child(if self.custom_models.is_empty() {
+                                                crate::i18n::t(
+                                                    "Own API keys",
+                                                    "Claves API propias",
+                                                )
+                                                .to_string()
+                                            } else {
+                                                let count = self.custom_models.len();
+                                                crate::i18n::format_text!(
+                                                    "Own API keys ({count})",
+                                                    "Claves API propias ({count})"
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                Icon::new(LucideIconName::ChevronRight)
+                                    .size(ui_px(14.))
+                                    .text_color(muted),
+                            ),
                     ),
             )
             .when_some(self.account_notice.clone(), |card, msg| {

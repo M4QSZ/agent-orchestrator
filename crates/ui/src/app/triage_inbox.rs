@@ -72,9 +72,6 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let float_pal = floating_palette(is_dark);
-        let surface = modal_surface_bg(is_dark);
-        let row_hover = float_pal.row_hover;
         let pal = crate::theme::current_palette();
         let err_col = pal.err;
         let ok_col = pal.ok;
@@ -195,18 +192,15 @@ impl AgentCockpitApp {
                     2 => ok_col,
                     _ => if is_dark { rgb(0x8e8e98) } else { rgb(0x71717a) },
                 };
-                h_flex()
-                    .id(("triage-row", ix))
+                settings_select_card(("triage-row", ix), false, is_dark)
                     .w_full()
                     .px_3()
                     .py_2p5()
-                    .rounded(crate::theme::radius::control())
-                    .map(|row| settings_section(row, surface, float_pal.hairline))
+                    .flex()
                     .justify_between()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(row_hover).border_color(float_pal.border))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.active_modal = None;
                         this.switch_to_thread(tid, window, cx);
@@ -220,24 +214,7 @@ impl AgentCockpitApp {
                                 h_flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap_1()
-                                            .px_2()
-                                            .py(ui_px(1.5))
-                                            .rounded_full()
-                                            .bg(float_pal.pill_bg)
-                                            .child(status_dot(dot_col))
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(10.))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(fg)
-                                                    .child(item.status_tag),
-                                            ),
-                                    )
+                                    .child(settings_status_text(item.status_tag, dot_col, muted))
                                     .child(
                                         div()
                                             .flex_1()
@@ -260,10 +237,7 @@ impl AgentCockpitApp {
                     )
                     .when(item.has_diff, |row| {
                         row.child(
-                            Button::new(("triage-diff-btn", ix))
-                                .xsmall()
-                                .outline()
-                                .label("Diff")
+                            settings_soft_button(("triage-diff-btn", ix), "Diff", is_dark, fg)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.active_modal = None;
@@ -319,9 +293,7 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let float_pal = floating_palette(is_dark);
-        let surface = modal_surface_bg(is_dark);
-        let row_hover = float_pal.row_hover;
+        let pal = crate::theme::current_palette();
         let proj = self
             .active_thread_ref()
             .map(|t| t.working_dir.clone())
@@ -347,36 +319,32 @@ impl AgentCockpitApp {
                     )
                     .when(active_id.is_some(), |hdr| {
                         hdr.child(
-                            Button::new("preset-clear-btn")
-                                .xsmall()
-                                .ghost()
-                                .label(crate::i18n::t("Clear preset", "Quitar preset"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_preset_id = None;
-                                    this.active_preset_instructions = None;
-                                    cx.notify();
-                                })),
+                            settings_soft_button(
+                                "preset-clear-btn",
+                                crate::i18n::t("Clear preset", "Quitar preset"),
+                                is_dark,
+                                fg,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_preset_id = None;
+                                this.active_preset_instructions = None;
+                                cx.notify();
+                            })),
                         )
                     }),
             )
             .children(list.into_iter().enumerate().map(|(ix, preset)| {
                 let is_active = active_id.as_deref() == Some(preset.id.as_str());
                 let p_apply = preset.clone();
-                h_flex()
-                    .id(("preset-card", ix))
+                settings_select_card(("preset-card", ix), is_active, is_dark)
                     .w_full()
                     .px_3()
                     .py_2p5()
-                    .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .map(|row| settings_section(row, surface, float_pal.hairline))
-                    .when(is_active, |row| {
-                        row.bg(float_pal.row_active).border_color(float_pal.row_active_border)
-                    })
+                    .flex()
                     .justify_between()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(row_hover).border_color(float_pal.border))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.apply_preset_profile(&p_apply, cx);
                         this.active_modal = None;
@@ -409,18 +377,21 @@ impl AgentCockpitApp {
                             )
                             .child(div().text_size(ui_px(11.)).text_color(muted).child(preset.description.clone())),
                     )
-                    .child(menu_pill_badge(
-                        if is_active {
-                            crate::i18n::t("Active", "Activo")
-                        } else {
-                            crate::i18n::t("Apply", "Aplicar")
-                        },
-                        is_active,
-                        true,
-                        is_dark,
-                        fg,
-                        muted,
-                    ))
+                    .child(if is_active {
+                        settings_status_text(
+                            crate::i18n::t("Active", "Activo"),
+                            pal.ok,
+                            muted,
+                        )
+                        .into_any_element()
+                    } else {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(ui_px(11.5))
+                            .text_color(muted)
+                            .child(crate::i18n::t("Apply", "Aplicar"))
+                            .into_any_element()
+                    })
             }))
     }
 }

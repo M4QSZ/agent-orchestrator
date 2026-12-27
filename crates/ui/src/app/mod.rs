@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use gpui::{
     Anchor, Animation, AnimationExt as _, AppContext as _, ClipboardEntry, ColorExt as _, Context,
-    Entity, ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled, StyledImage as _, Task, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
+    ElementId, Entity, ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement, PathPromptOptions, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, StyledImage as _, Task, Window, div,
+    prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::base::Disableable as _;
@@ -173,6 +174,8 @@ mod turn_plan;
 mod turn_steer_fork;
 mod turn_verify;
 mod types;
+mod settings_primitives;
+mod settings_search;
 mod ui_primitives;
 mod updates;
 mod usage_grid;
@@ -208,6 +211,8 @@ use self::thread_manage::strip_prefix_case_insensitive;
 use self::thread_types::*;
 use self::tooltips_hover::*;
 use self::types::*;
+use self::settings_primitives::*;
+use self::settings_search::*;
 use self::ui_primitives::*;
 use self::usage_grid::*;
 use self::window_chrome::*;

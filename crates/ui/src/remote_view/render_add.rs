@@ -8,53 +8,26 @@ impl AgentCockpitApp {
     /// Renderiza el contenedor principal con pestañas (`Este equipo`, equipos guardados y `Añadir PC`).
     pub(in crate::app) fn render_equipos(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
-        let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let row_hover = pal.row_hover;
         let tab = self.peers.tab.clone();
         let tab_pill = move |id: gpui::SharedString,
                              selected: bool,
                              icon: LucideIconName,
                              label: String,
                              dot: Option<gpui::Rgba>| {
-            div()
-                .id(id)
-                .px_2p5()
-                .py(ui_px(4.))
-                .rounded(crate::theme::radius::control())
-                .cursor_pointer()
-                .text_xs()
-                .when(selected, |d| {
-                    d.bg(pal.pill_active_bg)
-                        .text_color(fg)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+            settings_segment(id, selected, label.clone(), is_dark, fg, muted)
+                .child(Icon::new(icon).size(ui_px(12.5)).text_color(if selected { fg } else { muted }))
+                .when_some(dot, |row, dot| {
+                    row.child(div().size(ui_px(6.)).rounded_full().bg(dot))
                 })
-                .when(!selected, |d| {
-                    d.text_color(muted)
-                        .hover(move |s| s.bg(row_hover).text_color(fg))
-                })
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .child(Icon::new(icon).size(ui_px(12.5)).text_color(if selected { fg } else { muted }))
-                        .when_some(dot, |row, dot| {
-                            row.child(div().size(ui_px(6.)).rounded_full().bg(dot))
-                        })
-                        .child(label),
-                )
+                .child(label)
         };
         v_flex()
             .gap_3()
             .child(
-                h_flex()
-                    .p(ui_px(2.5))
-                    .gap(ui_px(2.))
+                settings_segmented_shell(is_dark)
                     .flex_wrap()
-                    .items_center()
-                    .rounded(crate::theme::radius::control())
-                    .map(|tabs| settings_section(tabs, pal.pill_bg, pal.hairline))
                     .child(
                         tab_pill(
                             "eq-tab-local".into(),
@@ -101,11 +74,10 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let surface = modal_surface_bg(is_dark);
+        let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()
-            .child(self.render_cloud_session_card(true, cx))
-            .child(div().h(ui_px(1.)).my_2().bg(pal.hairline))
             .child(
                 div()
                     .text_base()
@@ -113,9 +85,9 @@ impl AgentCockpitApp {
                     .child(crate::i18n::t("Link another computer", "Vincular otro equipo")),
             )
             .child(
-                div().text_sm().text_color(muted).whitespace_normal().child(crate::i18n::t(
-                    "Open Devices → This computer on the other PC. Select it on Wi-Fi or enter its link and 8-digit code.",
-                    "Abre Equipos → Este equipo en el otro PC. Selecciónalo por Wi-Fi o introduce su enlace y código de 8 dígitos.",
+                div().text_xs().text_color(muted).truncate().child(crate::i18n::t(
+                    "Open Devices → This computer on the other PC to get its link and 8-digit code.",
+                    "Abre Equipos → Este equipo en el otro PC para ver su enlace y código.",
                 )),
             )
             .child(
@@ -136,17 +108,17 @@ impl AgentCockpitApp {
                                     .child(crate::i18n::t("Computers found on your Wi-Fi", "Equipos detectados en tu Wi-Fi")),
                             )
                             .child(
-                                Button::new("peer-scan-lan")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(if self.peers.lan_scanning {
-                                        "Buscando…"
+                                settings_soft_button(
+                                    "peer-scan-lan",
+                                    if self.peers.lan_scanning {
+                                        crate::i18n::t("Scanning…", "Buscando…")
                                     } else {
-                                        "Buscar en Wi-Fi"
-                                    })
-                                    .loading(self.peers.lan_scanning)
-                                    .on_click(cx.listener(|this, _, _, cx| this.scan_lan_peers(cx))),
+                                        crate::i18n::t("Scan Wi-Fi", "Buscar en Wi-Fi")
+                                    },
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.scan_lan_peers(cx))),
                             ),
                     )
                     .when(self.peers.lan_found.is_empty() && !self.peers.lan_scanning, |col| {

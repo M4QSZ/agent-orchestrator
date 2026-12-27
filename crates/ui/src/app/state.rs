@@ -479,6 +479,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) modal_standalone: bool,
     pub(in crate::app) compact_modal_menu_open: bool,
     pub(in crate::app) modal_rail_collapsed: bool,
+    pub(in crate::app) settings_search_input: Entity<InputState>,
+    pub(in crate::app) _settings_search_sub: gpui::Subscription,
     pub(in crate::app) prev_view_key: (Option<ThreadId>, Option<PathBuf>),
     pub(in crate::app) view_anim_seq: u64,
     pub(in crate::app) view_anim_at: Option<std::time::Instant>,

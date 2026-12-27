@@ -131,6 +131,26 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let settings_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Search settings…",
+                "Buscar ajustes…",
+            ))
+        });
+        let _settings_search_sub = cx.subscribe_in(
+            &settings_search_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    let q = state.read(cx).value().to_string();
+                    if let Some(first) = search_settings_items(&q).first() {
+                        this.open_settings_search_item(first.id, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        );
         let project_hub_chat_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
                 "Filter project chats…",
@@ -1368,6 +1388,8 @@ impl AgentCockpitApp {
             modal_standalone: false,
             compact_modal_menu_open: false,
             modal_rail_collapsed: false,
+            settings_search_input,
+            _settings_search_sub,
             prev_view_key: (None, None),
             view_anim_seq: 0,
             view_anim_at: None,

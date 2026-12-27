@@ -537,23 +537,14 @@ impl AgentCockpitApp {
                                     ),
                             )
                             .child(
-                                h_flex()
+                                div()
                                     .id(("live-quota-pill", slot_ix))
                                     .flex_shrink_0()
-                                    .px_2()
-                                    .py(ui_px(2.))
-                                    .gap_1()
-                                    .items_center()
-                                    .rounded_full()
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(if theme_pal.high_contrast && needs_connect {
-                                        theme_pal.warn
-                                    } else {
-                                        pal.hairline
-                                    })
                                     .when(needs_connect, |el| {
-                                        el.cursor_pointer()
+                                        el.px_1p5()
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .cursor_pointer()
                                             .hover(move |s| s.bg(row_hover))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.account_tab = kind;
@@ -561,14 +552,7 @@ impl AgentCockpitApp {
                                                 cx.notify();
                                             }))
                                     })
-                                    .child(status_dot(pill_dot))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(9.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(if needs_connect { fg } else { muted })
-                                            .child(badge_text),
-                                    ),
+                                    .child(settings_status_text(badge_text, pill_dot, muted)),
                             ),
                     )
                     .child(div().w_full().h(px(1.)).bg(pal.hairline))
@@ -723,26 +707,13 @@ pub(in crate::app) fn render_usage_2x2_grid(
                                     .child(quota_engine_title(kind)),
                             ),
                     )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .px_2()
-                            .py(ui_px(1.5))
-                            .gap_1()
-                            .items_center()
-                            .rounded_full()
-                            .bg(pal.pill_bg)
-                            .child(status_dot(pill_dot))
-                            .child(
-                                div()
-                                    .text_size(ui_px(9.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(muted)
-                                    .child(tel.plan_label.clone().unwrap_or_else(|| {
-                                        quota_engine_fallback_badge(kind, lang).to_string()
-                                    })),
-                            ),
-                    ),
+                    .child(settings_status_text(
+                        tel.plan_label.clone().unwrap_or_else(|| {
+                            quota_engine_fallback_badge(kind, lang).to_string()
+                        }),
+                        pill_dot,
+                        muted,
+                    )),
             )
             .child(div().w_full().h(px(1.)).bg(pal.hairline))
             .when(tel.windows.is_empty(), |card| {

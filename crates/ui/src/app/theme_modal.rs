@@ -254,18 +254,22 @@ impl AgentCockpitApp {
         let glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
         let glass_paused_by_game = glass_now && self.game_mode;
         let lang = self.ui_language;
-        let state_label = |on| if on {
-            crate::i18n::tr(lang, "ON", "SÍ")
-        } else {
-            crate::i18n::tr(lang, "OFF", "NO")
-        };
+        let is_dark = pal.is_dark;
+        let is_en = lang == crate::i18n::UiLanguage::En;
         let active_spec_owned = resolve_theme_spec(active_preset.spec(), mono_now, hc_now);
         let active_spec = &active_spec_owned;
-        let is_default = active_preset == ThemePreset::default()
-            && !mono_now
-            && !hc_now
-            && glass_now
-            && glass_pct == crate::theme::DEFAULT_GLASS_OPACITY_PCT;
+        let light_mode_label = crate::i18n::tr(lang, "Light mode", "Modo claro");
+        let glass_label = crate::i18n::tr(lang, "Glass", "Vidrio");
+        let mono_label = crate::i18n::tr(lang, "Monochrome", "Monocromático");
+        let hc_label = crate::i18n::tr(lang, "High contrast", "Alto contraste");
+        let glass_sub: Option<SharedString> = if glass_now && hc_now {
+            Some(crate::i18n::tr(lang, "Paused by high contrast", "Pausado por alto contraste").into())
+        } else if glass_paused_by_game {
+            Some(crate::i18n::tr(lang, "Paused in Game Mode", "Pausado en Modo Juego").into())
+        } else {
+            None
+        };
+        let toggle_cols = if width < 460. { 1 } else { 2 };
 
         let picker = crate::theme::selector::picker::<Self>(
             active_preset, self.theme_group, (mono_now, hc_now), width,
@@ -283,23 +287,23 @@ impl AgentCockpitApp {
         let current_pct = glass_pct.clamp(min_pct, max_pct);
         let frac = crate::theme::glass_opacity_t(current_pct);
         let accent = cx.theme().primary;
-        let track_inactive = if pal.is_dark {
+        let track_inactive = if is_dark {
             gpui::rgba(0xffffff24)
         } else {
             gpui::rgba(0x0000001c)
         };
-        let tick_inactive = if pal.is_dark {
+        let tick_inactive = if is_dark {
             gpui::hsla(0.0, 0.0, 1.0, 0.24)
         } else {
             gpui::hsla(0.0, 0.0, 0.0, 0.22)
         };
-        let thumb_bg = if pal.is_dark { pal.popover } else { pal.card };
-        let thumb_border = if pal.is_dark {
+        let thumb_bg = if is_dark { pal.popover } else { pal.card };
+        let thumb_border = if is_dark {
             gpui::rgba(0xffffff44)
         } else {
             gpui::rgba(0x00000028)
         };
-        let pill_well_bg = if pal.is_dark {
+        let pill_well_bg = if is_dark {
             gpui::rgba(0xffffff0d)
         } else {
             gpui::rgba(0x00000008)
@@ -318,209 +322,40 @@ impl AgentCockpitApp {
                     .justify_between()
                     .gap_2()
                     .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(active_spec.name),
+                    )
+                    .child(
                         h_flex()
                             .items_center()
                             .gap_2()
                             .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(active_spec.name),
+                                settings_segmented_shell(is_dark)
+                                    .child(
+                                        settings_segment("theme-lang-es", !is_en, "ES", is_dark, fg, muted)
+                                            .child("ES")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if this.ui_language != crate::i18n::UiLanguage::Es {
+                                                    this.toggle_ui_language(window, cx);
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        settings_segment("theme-lang-en", is_en, "EN", is_dark, fg, muted)
+                                            .child("EN")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if this.ui_language != crate::i18n::UiLanguage::En {
+                                                    this.toggle_ui_language(window, cx);
+                                                }
+                                            })),
+                                    ),
                             )
-                            .child(menu_pill_badge(
-                                if active_spec.is_dark {
-                                    crate::i18n::tr(lang, "DARK", "OSCURO")
-                                } else {
-                                    crate::i18n::tr(lang, "LIGHT", "CLARO")
-                                },
-                                false,
-                                false,
-                                pal.is_dark,
-                                fg,
-                                muted,
-                            )),
-                    )
-                    .when(!is_default, |row| {
-                        row.child(
-                            Button::new("theme-reset-default")
-                                .small()
-                                .ghost()
-                                .rounded_full()
-                                .label("Original")
-                                .tooltip(crate::i18n::tr(
-                                    lang,
-                                    "Reset to Cockpit",
-                                    "Volver a Cockpit",
-                                ))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.set_theme_full(
-                                        ThemePreset::default(),
-                                        false,
-                                        false,
-                                        true,
-                                        crate::theme::DEFAULT_GLASS_OPACITY_PCT,
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    // Row 1: Light/Dark | Language | Fullscreen
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(3)
-                            .gap_2()
-                            .child({
-                                let is_dark_mode = pal.is_dark;
-                                h_flex()
-                                    .id("theme-light-dark-toggle")
-                                    .map(|b| {
-                                        cockpit_button::keyboard_button(
-                                            b,
-                                            if is_dark_mode {
-                                                crate::i18n::tr(lang, "Switch to light mode", "Cambiar a modo claro")
-                                            } else {
-                                                crate::i18n::tr(lang, "Switch to dark mode", "Cambiar a modo oscuro")
-                                            },
-                                        )
-                                    })
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            if is_dark_mode {
-                                                crate::i18n::tr(lang, "Switch to light theme", "Cambiar a tema claro")
-                                            } else {
-                                                crate::i18n::tr(lang, "Switch to dark theme", "Cambiar a tema oscuro")
-                                            }
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_quick_light_dark(window, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .min_w_0()
-                                            .child(
-                                                Icon::new(if is_dark_mode {
-                                                    LucideIconName::Sun
-                                                } else {
-                                                    LucideIconName::Moon
-                                                })
-                                                .size(ui_px(12.5))
-                                                .flex_shrink_0()
-                                                .text_color(fg),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(fg)
-                                                    .truncate()
-                                                    .child(if is_dark_mode {
-                                                        crate::i18n::tr(lang, "Light mode", "Modo claro")
-                                                    } else {
-                                                        crate::i18n::tr(lang, "Dark mode", "Modo oscuro")
-                                                    }),
-                                            ),
-                                    )
-                            })
-                            .child({
-                                let lang_now = self.ui_language;
-                                let is_en = lang_now == crate::i18n::UiLanguage::En;
-                                h_flex()
-                                    .id("theme-lang-toggle")
-                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Switch to Spanish", "Cambiar a inglés")))
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(is_en, |row| row.bg(pal.pill_active_bg))
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(
-                                                lang_now,
-                                                "Switch interface language between English (EN) and Spanish (ES).",
-                                                "Cambiar idioma de la interfaz entre Español (ES) e Inglés (EN).",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_ui_language(window, cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .truncate()
-                                            .child(crate::i18n::tr(lang_now, "Language", "Idioma")),
-                                    )
-                                    .child(menu_pill_badge(
-                                        if is_en { "EN" } else { "ES" },
-                                        is_en,
-                                        true,
-                                        pal.is_dark,
-                                        fg,
-                                        muted,
-                                    ))
-                            })
                             .child(
-                                h_flex()
-                                    .id("theme-fullscreen-toggle")
-                                    .map(|b| {
-                                        cockpit_button::keyboard_button(
-                                            b,
-                                            crate::i18n::tr(lang, "Toggle fullscreen (F11)", "Pantalla completa (F11)"),
-                                        )
-                                    })
+                                settings_soft_button("theme-fullscreen-toggle", "F11", is_dark, fg)
                                     .aria_keyshortcuts("F11")
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
                                     .tooltip(move |w, cx| {
                                         make_wrapped_tooltip(
                                             crate::i18n::tr(
@@ -535,230 +370,147 @@ impl AgentCockpitApp {
                                     })
                                     .on_click(cx.listener(|_this, _, window, _cx| {
                                         window.toggle_fullscreen();
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .min_w_0()
-                                            .child(
-                                                Icon::new(LucideIconName::Maximize2)
-                                                    .size(ui_px(12.5))
-                                                    .flex_shrink_0()
-                                                    .text_color(fg),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(fg)
-                                                    .truncate()
-                                                    .child(crate::i18n::tr(lang, "Fullscreen", "Pantalla completa")),
-                                            ),
-                                    )
-                                    .child(menu_pill_badge("F11", false, true, pal.is_dark, fg, muted)),
-                            ),
-                    )
-                    // Row 2: Glass | Monochrome | High contrast
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(3)
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .id("theme-glass-toggle")
-                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Glass", "Vidrio")))
-                                    .aria_toggled(glass_now.into())
-                                    .when(glass_now && hc_now, |el| el.aria_description(crate::i18n::tr(
-                                        lang,
-                                        "High contrast has paused the glass effect.",
-                                        "El vidrio está en pausa por el alto contraste.",
-                                    )))
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(glass_now, |row| row.bg(pal.pill_active_bg))
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(
-                                                lang,
-                                                if cfg!(target_os = "macos") {
-                                                    "Native Liquid Glass across every background, sidebar, modal, and card. Pauses in Game Mode."
-                                                } else if cfg!(target_os = "windows") {
-                                                    "Native Acrylic / Mica glass across every background, sidebar, modal, and card. Pauses in Game Mode."
-                                                } else {
-                                                    "Compositor translucency across every background, sidebar, modal, and card. Pauses in Game Mode."
-                                                },
-                                                if cfg!(target_os = "macos") {
-                                                    "Vidrio líquido nativo en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
-                                                } else if cfg!(target_os = "windows") {
-                                                    "Vidrio Acrylic / Mica nativo en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
-                                                } else {
-                                                    "Translucidez del compositor en todos los fondos, barras, modales y tarjetas. Se pausa en Modo Juego."
-                                                },
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.set_theme_full(
-                                            this.theme_preset,
-                                            this.theme_monochrome_accent,
-                                            this.theme_high_contrast,
-                                            !this.theme_glass,
-                                            this.theme_glass_opacity_pct,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .truncate()
-                                            .child(crate::i18n::tr(lang, "Glass", "Vidrio")),
-                                    )
-                                    .child(menu_pill_badge(
-                                        if glass_now && hc_now {
-                                            crate::i18n::tr(lang, "PAUSED", "EN PAUSA")
-                                        } else if glass_paused_by_game {
-                                            crate::i18n::tr(lang, "GAME", "JUEGO")
-                                        } else {
-                                            state_label(glass_now)
-                                        },
-                                        self.effective_glass_active(),
-                                        true,
-                                        pal.is_dark,
-                                        fg,
-                                        muted,
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .id("theme-mono-toggle")
-                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Monochrome", "Monocromático")))
-                                    .aria_toggled(mono_now.into())
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(mono_now, |row| row.bg(pal.pill_active_bg))
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(
-                                                lang,
-                                                "Adapts accents, selection, and status colors to a monochrome scale in the active theme's own hue.",
-                                                "Adapta acentos, selección y semánticos a una escala monocromática en el matiz propio del tema activo.",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.set_theme_preset(
-                                            this.theme_preset,
-                                            !this.theme_monochrome_accent,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .truncate()
-                                            .child(crate::i18n::tr(lang, "Monochrome", "Monocromático")),
-                                    )
-                                    .child(menu_pill_badge(
-                                        state_label(mono_now),
-                                        mono_now,
-                                        true,
-                                        pal.is_dark,
-                                        fg,
-                                        muted,
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .id("theme-hc-toggle")
-                                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "High contrast", "Alto contraste")))
-                                    .aria_toggled(hc_now.into())
-                                    .w_full()
-                                    .min_w_0()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_full()
-                                    .when(hc_now, |row| row.bg(pal.pill_active_bg))
-                                    .when(hc_now, |row| {
-                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
-                                    })
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .tooltip(move |w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::tr(
-                                                lang,
-                                                "WCAG AAA high contrast adapted to each of the 23 themes' own color hue (dark and light).",
-                                                "Alto contraste (WCAG AAA) adaptado al color propio de cada uno de los 23 temas (oscuros y claros).",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.set_theme_options(
-                                            this.theme_preset,
-                                            this.theme_monochrome_accent,
-                                            !this.theme_high_contrast,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .truncate()
-                                            .child(crate::i18n::tr(lang, "High contrast", "Alto contraste")),
-                                    )
-                                    .child(menu_pill_badge(
-                                        state_label(hc_now),
-                                        hc_now,
-                                        true,
-                                        pal.is_dark,
-                                        fg,
-                                        muted,
-                                    )),
+                                    })),
                             ),
                     ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .grid()
+                    .grid_cols(toggle_cols)
+                    .gap_x_6()
+                    .gap_y_1()
+                    .child(settings_row(
+                        light_mode_label,
+                        None,
+                        settings_switch("theme-light-dark-toggle", !is_dark, light_mode_label, is_dark)
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    if is_dark {
+                                        crate::i18n::tr(lang, "Switch to light theme", "Cambiar a tema claro")
+                                    } else {
+                                        crate::i18n::tr(lang, "Switch to dark theme", "Cambiar a tema oscuro")
+                                    }
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_quick_light_dark(window, cx);
+                            }))
+                            .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        glass_label,
+                        glass_sub,
+                        settings_switch("theme-glass-toggle", glass_now, glass_label, is_dark)
+                            .when(glass_now && hc_now, |el| {
+                                el.aria_description(crate::i18n::tr(
+                                    lang,
+                                    "High contrast has paused the glass effect.",
+                                    "El vidrio está en pausa por el alto contraste.",
+                                ))
+                            })
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    crate::i18n::tr(
+                                        lang,
+                                        if cfg!(target_os = "macos") {
+                                            "Native Liquid Glass across every surface. Pauses in Game Mode."
+                                        } else if cfg!(target_os = "windows") {
+                                            "Native Acrylic / Mica glass across every surface. Pauses in Game Mode."
+                                        } else {
+                                            "Compositor translucency across every surface. Pauses in Game Mode."
+                                        },
+                                        if cfg!(target_os = "macos") {
+                                            "Vidrio líquido nativo en todas las superficies. Se pausa en Modo Juego."
+                                        } else if cfg!(target_os = "windows") {
+                                            "Vidrio Acrylic / Mica nativo en todas las superficies. Se pausa en Modo Juego."
+                                        } else {
+                                            "Translucidez del compositor en todas las superficies. Se pausa en Modo Juego."
+                                        },
+                                    )
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set_theme_full(
+                                    this.theme_preset,
+                                    this.theme_monochrome_accent,
+                                    this.theme_high_contrast,
+                                    !this.theme_glass,
+                                    this.theme_glass_opacity_pct,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        mono_label,
+                        None,
+                        settings_switch("theme-mono-toggle", mono_now, mono_label, is_dark)
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Adapts accents, selection, and status colors to a monochrome scale.",
+                                        "Adapta acentos, selección y semánticos a una escala monocromática.",
+                                    )
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set_theme_preset(
+                                    this.theme_preset,
+                                    !this.theme_monochrome_accent,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(settings_row(
+                        hc_label,
+                        None,
+                        settings_switch("theme-hc-toggle", hc_now, hc_label, is_dark)
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    crate::i18n::tr(
+                                        lang,
+                                        "WCAG AAA high contrast adapted to the active theme's hue.",
+                                        "Alto contraste (WCAG AAA) adaptado al matiz del tema activo.",
+                                    )
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set_theme_options(
+                                    this.theme_preset,
+                                    this.theme_monochrome_accent,
+                                    !this.theme_high_contrast,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .into_any_element(),
+                        fg,
+                        muted,
+                    )),
             );
 
         if glass_now && !hc_now {

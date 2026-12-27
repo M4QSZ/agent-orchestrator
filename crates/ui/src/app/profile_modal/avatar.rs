@@ -33,11 +33,7 @@ impl AgentCockpitApp {
                             .hover(|s| s.opacity(0.86))
                             .tooltip(|w, cx| {
                                 make_wrapped_tooltip(
-                                    crate::i18n::t(
-                                        "Click or drop an image to change your photo",
-                                        "Haz clic o arrastra una imagen para cambiar tu foto",
-                                    )
-                                    .into(),
+                                    crate::i18n::t("Change photo", "Cambiar foto").into(),
                                     w,
                                     cx,
                                 )
@@ -77,50 +73,31 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_1p5()
-                    .child(
-                        Button::new("profile-pick-avatar")
-                            .small()
-                            .outline()
-                            .label(if has_avatar {
-                                crate::i18n::t("Change photo", "Cambiar foto")
-                            } else {
-                                crate::i18n::t("Choose photo", "Elegir foto")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.pick_profile_avatar(cx);
-                            })),
-                    )
-                    .when(has_avatar, |row| {
-                        row.child(
-                            Button::new("profile-remove-avatar")
-                                .small()
-                                .ghost()
-                                .label(crate::i18n::t("Remove", "Quitar"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Err(error) =
-                                        user_profile::remove_avatar_image(&mut this.user_profile)
-                                    {
-                                        let label = crate::i18n::t(
-                                            "Could not remove photo.",
-                                            "No se pudo quitar la foto.",
-                                        );
-                                        this.profile_notice = Some(format!("{label} {error}"));
-                                        cx.notify();
-                                        return;
-                                    }
-                                    this.avatar_revision = this.avatar_revision.wrapping_add(1);
-                                    this.profile_notice = Some(
-                                        crate::i18n::t("Photo removed.", "Foto eliminada.").into(),
-                                    );
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
+            .when(has_avatar, |row| {
+                row.child(
+                    Button::new("profile-remove-avatar")
+                        .small()
+                        .ghost()
+                        .label(crate::i18n::t("Remove", "Quitar"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Err(error) =
+                                user_profile::remove_avatar_image(&mut this.user_profile)
+                            {
+                                let label = crate::i18n::t(
+                                    "Could not remove photo.",
+                                    "No se pudo quitar la foto.",
+                                );
+                                this.profile_notice = Some(format!("{label} {error}"));
+                                cx.notify();
+                                return;
+                            }
+                            this.avatar_revision = this.avatar_revision.wrapping_add(1);
+                            this.profile_notice = Some(
+                                crate::i18n::t("Photo removed.", "Foto eliminada.").into(),
+                            );
+                            cx.notify();
+                        })),
+                )
+            })
     }
 }
