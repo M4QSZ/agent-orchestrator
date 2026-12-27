@@ -16,6 +16,10 @@ import { updateMetadata } from "./seo.js";
 import { I18N, bindLanguage, initialLanguage, themeTitle, translatePage } from "./locale.js";
 import { setupPlayer } from "./demo.js";
 import { setupGallery } from "./gallery.js";
+import { setupCleanHomeUrl, setupHeaderScroll, setupResponsiveNavbar, syncNavbarLayout } from "./navigation.js";
+import { setupMotion } from "./motion.js";
+import { setupFinder } from "./finder.js";
+import { loadIosRelease, renderCockpitNews } from "./releases.js";
 
 const FALLBACK_THEMES = [
   { id: "cockpit-graphite", name: "Cockpit Graphite", short_name: "Graphite", bg: "#18181c", border: "#2b2b34", primary: "#e8e8ed" },
@@ -63,7 +67,7 @@ function applyI18n(lang) {
   }
   renderDownloadPanel();
   renderIosReleaseStatus();
-  renderCockpitNews();
+  renderCockpitNews(state);
   syncNavbarLayout(true);
   window.dispatchEvent(new CustomEvent("cockpit:lang", { detail: state.lang }));
 }
@@ -307,172 +311,6 @@ async function loadRealThemeTokens() {
   } catch {}
 }
 
-// The static card is the fallback; a newer GitHub release replaces its version, date and notes.
-function renderCockpitNews() {
-  const card = document.getElementById("cockpit-news");
-  const release = state.latestRelease;
-  if (!card || !release?.tag_name || !release.published_at) return;
-  const title = card.querySelector("h3");
-  const shown = title.textContent.split(" v")[1] || "";
-  const version = release.tag_name.replace(/^v/, "");
-  if (version.localeCompare(shown, undefined, { numeric: true }) < 0) return;
-  if (version === shown && !card.dataset.live) return;
-  card.dataset.live = "true";
-  title.textContent = "Cockpit v" + version;
-  const time = card.querySelector("time");
-  time.dateTime = release.published_at.slice(0, 10);
-  time.removeAttribute("data-i18n");
-  time.textContent = new Date(release.published_at).toLocaleDateString(state.lang, { year: "numeric", month: "short", day: "numeric" });
-  const notes = String(release.body || "").split(/\r?\n/)
-    .filter((line) => line.startsWith("- "))
-    .slice(0, 3)
-    .map((line) => line.slice(2).replaceAll("`", ""))
-    .join(" ");
-  const text = card.querySelector("p");
-  text.removeAttribute("data-i18n");
-  text.lang = notes ? "en" : state.lang;
-  text.textContent = notes || I18N[state.lang].newsFallback;
-}
-
-let releasesRequested = false;
-
-async function loadIosRelease() {
-  if (releasesRequested) return;
-  releasesRequested = true;
-  try {
-    const response = await fetch("https://api.github.com/repos/M4QSZ/agent-orchestrator/releases?per_page=8");
-    if (!response.ok) return;
-    const releases = await response.json();
-    if (!Array.isArray(releases) || releases.length === 0) return;
-
-    state.latestRelease = releases[0];
-    renderCockpitNews();
-    const latestTag = releases[0]?.tag_name || null;
-    state.platformReleases = {};
-    for (const [pid, pl] of Object.entries(PLATFORMS)) {
-      for (const rel of releases) {
-        if (!Array.isArray(rel?.assets)) continue;
-        const match = rel.assets.find((asset) => asset.name === pl.artifact && asset.state === "uploaded");
-        if (match?.browser_download_url) {
-          state.platformReleases[pid] = { url: match.browser_download_url, tag: rel.tag_name };
-          break;
-        }
-      }
-    }
-    renderDownloadPanel();
-
-    for (const rel of releases) {
-      if (!Array.isArray(rel?.assets)) continue;
-      const ipa = rel.assets.find((asset) => asset.name === "Cockpit-iOS.ipa" && asset.state === "uploaded");
-      if (ipa?.browser_download_url) {
-        state.iosIpa = {
-          status: "ready",
-          url: ipa.browser_download_url,
-          tag: rel.tag_name,
-          latestTag,
-        };
-        renderIosReleaseStatus();
-        return;
-      }
-    }
-
-    state.iosIpa = {
-      status: "building",
-      url: releases[0]?.html_url || "https://github.com/M4QSZ/agent-orchestrator/releases/latest",
-      tag: null,
-      latestTag,
-    };
-    renderIosReleaseStatus();
-  } catch {
-    // Keep the direct latest/download/Cockpit-iOS.ipa URL usable if GitHub's API is unavailable.
-  }
-}
-
-let lastNavbarWidth = 0;
-
-function isPopoverOpen(el) {
-  try {
-    return el.matches(":popover-open");
-  } catch {
-    return el.classList.contains(":popover-open");
-  }
-}
-
-function syncNavbarLayout(force = false) {
-  const header = document.getElementById("site-header");
-  const inner = header?.querySelector(".topbar-inner");
-  const menu = document.getElementById("site-menu");
-  const menuBtn = header?.querySelector(".menu-button");
-  if (!header || !inner || !menu) return;
-
-  const width = inner.clientWidth;
-  const wasWide = header.classList.contains("is-wide");
-  if (!force && (width === lastNavbarWidth || (!wasWide && width < lastNavbarWidth))) {
-    lastNavbarWidth = width;
-    return;
-  }
-  lastNavbarWidth = width;
-
-  const wasOpen = !wasWide && menu.hasAttribute("popover") && isPopoverOpen(menu);
-  header.classList.add("is-measuring", "is-wide");
-  menu.removeAttribute("popover");
-  const fitsWide = inner.scrollWidth <= inner.clientWidth + 1;
-
-  if (!fitsWide) {
-    header.classList.remove("is-wide");
-    menu.setAttribute("popover", "auto");
-    if (wasOpen && typeof menu.showPopover === "function") {
-      try { menu.showPopover(); } catch {}
-    }
-  } else if (menuBtn) {
-    menuBtn.setAttribute("aria-expanded", "false");
-  }
-
-  requestAnimationFrame(() => header.classList.remove("is-measuring"));
-}
-
-function setupResponsiveNavbar() {
-  const header = document.getElementById("site-header");
-  const menu = document.getElementById("site-menu");
-  const menuBtn = header?.querySelector(".menu-button");
-  if (!header || !menu) return;
-
-  // Graceful local fallback for older browsers without native Popover API (no external CDN polyfill).
-  if (!Object.hasOwn(HTMLElement.prototype, "popover") && menuBtn) {
-    menuBtn.addEventListener("click", () => {
-      if (!menu.hasAttribute("popover")) return;
-      const open = menu.classList.toggle(":popover-open");
-      menuBtn.setAttribute("aria-expanded", String(open));
-    });
-  }
-
-  menu.addEventListener("toggle", (event) => {
-    if (menuBtn) menuBtn.setAttribute("aria-expanded", String(event.newState === "open"));
-  });
-
-  menu.querySelectorAll("a[href^='#']").forEach((link) => {
-    link.addEventListener("click", () => {
-      if (menu.hasAttribute("popover") && isPopoverOpen(menu)) {
-        if (typeof menu.hidePopover === "function") {
-          menu.hidePopover();
-        } else {
-          menu.classList.remove(":popover-open");
-          if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
-        }
-      }
-    });
-  });
-
-  if (typeof ResizeObserver !== "undefined") {
-    const ro = new ResizeObserver(() => syncNavbarLayout(false));
-    ro.observe(header);
-    ro.observe(header.querySelector(".topbar-inner"));
-  }
-  document.fonts.ready.then(() => syncNavbarLayout(true));
-  window.addEventListener("resize", () => syncNavbarLayout(false));
-  syncNavbarLayout(true);
-}
-
 // Native lazy loading can prefetch more than a screen ahead on mobile.
 function whenNear(element, run, margin = 260) {
   if (!("IntersectionObserver" in window)) return run();
@@ -497,265 +335,11 @@ function setupTours() {
       if (event.target === dialog) dialog.close();
     });
   });
-  const header = document.getElementById("site-header");
-  let lastGlass;
-  const syncGlass = () => {
-    const glass = window.scrollY > 24;
-    if (lastGlass === glass) return;
-    lastGlass = glass;
-    header.classList.toggle("scrolled", glass);
-  };
-  syncGlass();
-  window.addEventListener("scroll", syncGlass, { passive: true });
-}
-
-// Every scene has a permanent owner. Only visible scenes participate in a frame.
-function setupMotion() {
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const fine = matchMedia("(hover: hover) and (pointer: fine)");
-  const controls = document.querySelectorAll(".motion-toggle");
-  const key = "cockpit_web_pause";
-  let paused = false;
-  try { paused = localStorage.getItem(key) === "1"; } catch {}
-  let frame = 0;
-  const visible = new Set();
-  const scenes = new Map();
-  const atlas = document.querySelector('[data-universe="atlas"]');
-  const trace = atlas.querySelector(".trace");
-  const line = trace.querySelector("path");
-  const star = trace.querySelector("circle");
-  // Same coordinates as the vertices in both atlas SVGs.
-  const points = [[3,395],[128,258],[304,304],[343,151],[500,101],[567,180],[687,149],[1160,6],[1210,158],[1130,194],[1310,270],[1480,185],[1530,290],[1630,279],[1365,300],[1501,504],[1417,570],[1478,701],[1260,749],[1207,677],[1075,807],[875,775],[764,953],[1,741],[151,643],[289,740],[399,669],[537,741],[605,900],[716,904],[206,339],[165,462],[306,541],[369,471],[377,387],[302,304]];
-
-  function drawTrace({ pointer, rect }) {
-    if (!pointer) return trace.classList.remove("active");
-    const x = pointer.x - rect.left, y = pointer.y - rect.top;
-    const w = rect.width, h = rect.height;
-    let a, b, first = Infinity, second = Infinity;
-    for (const [u, v] of points) {
-      const px = u * w / 1600, py = v * h / 960;
-      const d = (x - px) ** 2 + (y - py) ** 2;
-      if (d >= second) continue;
-      if (d < first) {
-        [a, b, first, second] = [[px, py], a, d, first];
-      } else {
-        b = [px, py];
-        second = d;
-      }
-    }
-    trace.setAttribute("viewBox", [0, 0, w, h].join(" "));
-    line.setAttribute("d", "M" + a + "L" + x + "," + y + "L" + b);
-    star.setAttribute("cx", x);
-    star.setAttribute("cy", y);
-    trace.classList.add("active");
-  }
-
-  function paint() {
-    frame = 0;
-    // Read bounds together before touching styles. Never translate the title or the eclipse.
-    for (const view of visible) view.rect = view.scene.getBoundingClientRect();
-    for (const view of visible) {
-      const { scene, pointer, rect, layers } = view;
-      const scroll = Math.max(-500, Math.min(500, innerHeight / 2 - rect.top - rect.height / 2));
-      const dx = pointer ? ((pointer.x - rect.left) / rect.width - .5) * 26 : 0;
-      const dy = pointer ? ((pointer.y - rect.top) / rect.height - .5) * 18 : 0;
-      for (const layer of layers) {
-        const x = Math.round(dx * layer.depth);
-        const y = Math.round(dy * layer.depth + scroll * layer.drift);
-        if (x === layer.x && y === layer.y) continue;
-        layer.x = x;
-        layer.y = y;
-        layer.el.style.transform = "translate3d(" + x + "px," + y + "px,0)";
-      }
-      if (scene === atlas) drawTrace(view);
-    }
-  }
-  function schedule() {
-    if (visible.size && !frame) frame = requestAnimationFrame(paint);
-  }
-  function sync() {
-    const enabled = !paused && !reduced.matches && !document.hidden;
-    const running = enabled && !document.querySelector("dialog[open]");
-    document.documentElement.classList.toggle("motion-enabled", enabled);
-    visible.clear();
-    for (const view of scenes.values()) {
-      const active = running && view.inView;
-      view.scene.classList.toggle("moving", active);
-      if (active) visible.add(view);
-      else view.pointer = null;
-      if (reduced.matches) {
-        for (const layer of view.layers) {
-          layer.el.style.removeProperty("transform");
-          layer.x = layer.y = undefined;
-        }
-      }
-    }
-    if (!atlas.classList.contains("moving")) trace.classList.remove("active");
-    for (const control of controls) {
-      control.hidden = reduced.matches;
-      control.dataset.label = paused ? "resume" : "pause";
-      control.setAttribute("aria-label", t(control.dataset.label));
-    }
-    if (!visible.size && frame) {
-      cancelAnimationFrame(frame);
-      frame = 0;
-    }
-    schedule();
-  }
-  // The sticky bar covers the last part of the previous scene at an anchor.
-  // Edge contact alone also counts as intersection in the browser.
-  const header = document.getElementById("site-header");
-  let observer, barHeight;
-  function observeScenes() {
-    if (!("IntersectionObserver" in window) || barHeight === header.offsetHeight) return;
-    barHeight = header.offsetHeight;
-    observer?.disconnect();
-    observer = new IntersectionObserver((entries, source) => {
-      if (source !== observer) return;
-      for (const entry of entries) scenes.get(entry.target).inView = entry.isIntersecting;
-      sync();
-    }, { rootMargin: "-" + (barHeight + 1) + "px 0px -1px" });
-    for (const scene of scenes.keys()) observer.observe(scene);
-  }
-  for (const scene of document.querySelectorAll(".scene")) {
-    const layers = [
-      [".starfield", -.38, .046], [".polar", .66, .05], [".ringed", .9, -.055],
-      [".belt", 1.1, -.09], [".system", .62, 0], [".copper", .46, .04],
-      [".ember-disc, .ember-moons", -.65, .042],
-    ].flatMap(([selector, depth, drift]) =>
-      Array.from(scene.querySelectorAll(selector), el => ({ el, depth, drift })));
-    const view = { scene, layers, inView: !("IntersectionObserver" in window), pointer: null };
-    scenes.set(scene, view);
-    scene.addEventListener("pointermove", event => {
-      if (!visible.has(view) || !fine.matches || event.pointerType === "touch") return;
-      view.pointer = { x: event.clientX, y: event.clientY };
-      schedule();
-    }, { passive: true });
-    scene.addEventListener("pointerleave", () => { view.pointer = null; schedule(); });
-  }
-  for (const control of controls) {
-    control.addEventListener("click", () => {
-      paused = !paused;
-      try { localStorage.setItem(key, paused ? "1" : "0"); } catch {}
-      sync();
-    });
-  }
-  observeScenes();
-  if ("ResizeObserver" in window) new ResizeObserver(observeScenes).observe(header);
-  const modals = new MutationObserver(sync);
-  for (const dialog of document.querySelectorAll("dialog")) {
-    modals.observe(dialog, { attributes: true, attributeFilter: ["open"] });
-  }
-  window.addEventListener("scroll", schedule, { passive: true });
-  window.addEventListener("resize", schedule);
-  document.addEventListener("visibilitychange", sync);
-  reduced.addEventListener("change", sync);
-  sync();
-}
-
-// Index the translated content on first use, including collapsed details.
-function setupFinder() {
-  const dialog = document.getElementById("finder");
-  const input = dialog.querySelector("input");
-  const list = document.getElementById("matches");
-  const status = document.getElementById("match-count");
-  const opener = document.querySelector(".search-trigger");
-  const normalize = value => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
-  const label = item => item.querySelector("summary span, .feature-title, h2").textContent;
-  const items = [...document.querySelectorAll(".topic-grid details, .studios details, [data-shot], #developers, #descargar, #planes")];
-  let entries;
-
-  function reveal() {
-    const target = document.getElementById(location.hash.slice(1));
-    if (!items.includes(target)) return;
-    if (target.matches("details")) target.open = true;
-    if (target.matches("[data-shot]")) target.click();
-    const focus = target.querySelector("summary, h2") || target;
-    if (dialog.open) dialog.close();
-    focus.focus({ preventScroll: true });
-    target.scrollIntoView({ block: "start" });
-  }
-  function showMatches() {
-    const words = normalize(input.value).split(/\s+/).filter(Boolean);
-    const matches = entries.filter(entry => words.length
-      ? words.every(word => entry.index.includes(word))
-      : entry.suggested);
-    if (words.length) {
-      const score = entry => words.filter(word => normalize(entry.title).includes(word)).length;
-      matches.sort((a, b) => score(b) - score(a));
-    }
-    const links = matches.map(({ item, group, title }) => {
-      const link = document.createElement("a");
-      link.href = "#" + item.id;
-      const badge = document.createElement("span");
-      badge.textContent = group;
-      link.append(badge, title);
-      link.addEventListener("click", event => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        if (location.hash !== link.hash) history.pushState(null, "", link.hash);
-        reveal();
-      });
-      return link;
-    });
-    list.replaceChildren(...links);
-    list.scrollTop = 0;
-    status.textContent = !words.length ? t("suggested") :
-      matches.length ? t("matches") + " " + matches.length : t("noMatches");
-  }
-
-  function open() {
-    if (document.querySelector("dialog[open]")) return;
-    entries = items.map(item => {
-      const section = item.closest(".product");
-      const group = item.id === "developers" ? t("developers") : section?.querySelector("h2").textContent || "Cockpit";
-      const title = label(item);
-      const body = item.querySelector(".developer-list, p, .feature-copy")?.textContent || "";
-      const context = item.id === "descargar" ? Object.values(t("platformNotes")).join(" ") : "";
-      const suggested = item.matches(".topic-grid details:first-child, #descargar, #planes");
-      return { item, group, title, suggested, index: normalize([group, title, body, context].join(" ")) };
-    });
-    input.value = "";
-    showMatches();
-    dialog.showModal();
-    input.focus();
-  }
-
-  opener.addEventListener("click", open);
-  input.addEventListener("input", showMatches);
-  dialog.addEventListener("keydown", event => {
-    if (event.key === "Enter" && event.target === input) {
-      event.preventDefault();
-      list.firstElementChild?.click();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (event.target === input) list.firstElementChild?.focus();
-      else if (list.contains(event.target)) {
-        const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
-        (next || input).focus();
-      }
-    }
-  });
-  document.addEventListener("keydown", event => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.altKey && !event.shiftKey) {
-      if (document.querySelector("dialog[open]")) return;
-      event.preventDefault();
-      open();
-    }
-  });
-  window.addEventListener("hashchange", reveal);
-  if (location.hash) reveal();
+  setupHeaderScroll();
 }
 
 function init() {
-  function cleanHomeUrl() {
-    if (location.hash !== "#top") return;
-    history.replaceState(history.state, "", location.pathname + location.search);
-    // Interrupt any smooth scroll still heading to a previous section.
-    window.scrollTo({ top: 0 });
-  }
-  cleanHomeUrl();
-  window.addEventListener("hashchange", cleanHomeUrl);
+  setupCleanHomeUrl();
   const params = new URLSearchParams(location.search);
   function loadPlans() {
     document.getElementById("plan-styles").media = "all";
@@ -766,10 +350,11 @@ function init() {
   } else {
     whenNear(document.getElementById("planes"), loadPlans, 1100);
   }
-  if (getIosGuideTarget()) void loadIosRelease();
+  const loadReleases = () => loadIosRelease(state, { renderDownloadPanel, renderIosReleaseStatus });
+  if (getIosGuideTarget()) void loadReleases();
   else {
-    whenNear(document.getElementById("descargar"), loadIosRelease, 850);
-    whenNear(document.getElementById("updates"), loadIosRelease, 850);
+    whenNear(document.getElementById("descargar"), loadReleases, 850);
+    whenNear(document.getElementById("updates"), loadReleases, 850);
   }
   setupResponsiveNavbar();
 
@@ -785,8 +370,8 @@ function init() {
   renderPlatformTabs();
   applyI18n(state.lang);
   setupTours();
-  setupMotion();
-  setupFinder();
+  setupMotion(t);
+  setupFinder(t);
 
   const copyBtn = document.getElementById("copy-command");
   if (copyBtn) {

@@ -79,6 +79,7 @@ Todas las herramientas corren a **`$0` / `0` GPU** en Windows, macOS y Linux. Ll
    - Llama **`cockpit_self_rebuild { "apply_and_restart": true }`**.
 
 ## 5. Reglas técnicas críticas (no romper)
+- **Tamaño del código para todos los agentes y subagentes:** apunta a 150 líneas por archivo. Al superar 150 revisa la cohesión. Al superar 300 separa responsabilidades independientes. Para superar 500 explica en un comentario de las primeras 30 líneas por qué la separación perjudicaría al módulo. Usa el prefijo `cockpit-size:` seguido de una razón técnica de al menos 5 palabras y 24 caracteres. No compactes código para cumplir. Aplica el criterio también al editar archivos existentes y al usar herramientas externas a `fs_patch`.
 - **Windows:** Cero ventanas cmd visibles (`creation_flags(0x0800_0000)` en todo `Command` externo).
 - **Multiplataforma:** Mantener soporte limpio para Windows, macOS y Linux en rutas, fuentes (`crate::theme::MONO_FONT`), audio, anti-sleep y bloqueo de instancia única.
 - **OpenCode v2.3.0:** `opencode run` usa `--format json --print-logs --log-level error --title cockpit --auto`.

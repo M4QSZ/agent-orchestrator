@@ -300,7 +300,7 @@ pub(super) fn collect_post_edit_feedback(
     content_lf: &str,
     verify_inline: bool,
 ) -> String {
-    let mut out = String::new();
+    let mut out = crate::hooks::source_size::feedback(resolved, content_lf).to_owned();
     let is_json = resolved
         .extension()
         .and_then(|e| e.to_str())

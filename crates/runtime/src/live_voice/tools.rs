@@ -13,6 +13,17 @@ use super::screen_stream;
 use super::voice_reflex::VoiceReflex;
 use super::{LiveVoiceContext, LiveVoiceEvent};
 
+mod input;
+mod screen;
+
+use input::{
+    execute_pc_act,
+    execute_pc_focus_window,
+    execute_pc_keyboard,
+    execute_pc_mouse,
+};
+use screen::{execute_pc_annotate, execute_pc_inspect, execute_pc_screenshot};
+
 const REFLEX_DEDUP_WINDOW: Duration = Duration::from_millis(1800);
 
 /// Deduplicador ligero de reflejos locales `<10ms` para evitar que un comando ejecutado
@@ -127,82 +138,6 @@ pub fn spawn_live_tool(
     });
 }
 
-fn execute_pc_screenshot(
-    video_tx: &flume::Sender<Vec<u8>>,
-    ev_tx: &flume::Sender<LiveVoiceEvent>,
-) -> Value {
-    match screen_stream::capture_adaptive_live_frame(true) {
-        Ok(Some(jpeg)) => {
-            let bytes = jpeg.len();
-            let _ = video_tx.try_send(jpeg);
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_screenshot".into(),
-                summary: format!("Captured desktop frame ({} KB)", bytes / 1024),
-            });
-            json!({ "ok": true, "message": "Fresh privacy-masked desktop frame streamed to vision input." })
-        }
-        Ok(None) => json!({
-            "ok": false,
-            "error": "Screen capture permission is not granted. Use `pc_inspect_screen` (Accessibility) instead."
-        }),
-        Err(e) => json!({ "ok": false, "error": e }),
-    }
-}
-
-fn execute_pc_annotate(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let label = args
-        .get("label")
-        .and_then(Value::as_str)
-        .unwrap_or("Aquí")
-        .trim();
-    let ttl_ms = args
-        .get("ttl_ms")
-        .and_then(Value::as_u64)
-        .unwrap_or(4500)
-        .clamp(1000, 15000);
-
-    let rect = if let Some(target) = args
-        .get("target")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let hit = pc_control::cached_ui_tree()
-            .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
-            .or_else(|| {
-                pc_control::inspect_ui_tree(None, 80)
-                    .ok()
-                    .and_then(|snap| pc_control::find_best_ui_node(&snap.nodes, target, None).cloned())
-            });
-        match hit {
-            Some(node) if node.width > 0 && node.height > 0 => [node.x, node.y, node.width, node.height],
-            _ => {
-                return json!({
-                    "ok": false,
-                    "error": format!("No accessible control matching `{target}`. Pass explicit x/y/width/height.")
-                });
-            }
-        }
-    } else if let (Some(x), Some(y)) = (
-        args.get("x").and_then(Value::as_i64),
-        args.get("y").and_then(Value::as_i64),
-    ) {
-        let w = args.get("width").and_then(Value::as_i64).unwrap_or(120).clamp(16, 2000) as i32;
-        let h = args.get("height").and_then(Value::as_i64).unwrap_or(44).clamp(16, 1200) as i32;
-        [x as i32, y as i32, w, h]
-    } else {
-        return json!({ "ok": false, "error": "Provide `target` or (`x`, `y`)." });
-    };
-
-    crate::pc_overlay::clear_pc_control_abort();
-    crate::pc_overlay::set_annotation(rect, label, ttl_ms);
-    let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-        tool: "pc_annotate".into(),
-        summary: format!("Guide: {label}"),
-    });
-    json!({ "ok": true, "rect": rect, "label": label, "ttl_ms": ttl_ms })
-}
-
 pub(crate) fn normalize_voice_dispatch_model(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|s| {
         !s.is_empty()
@@ -210,120 +145,6 @@ pub(crate) fn normalize_voice_dispatch_model(raw: Option<&str>) -> Option<&str> 
             && !s.eq_ignore_ascii_case("default")
             && !s.eq_ignore_ascii_case("current")
     })
-}
-
-fn execute_pc_inspect(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let win = args.get("window").and_then(Value::as_str);
-    let max_nodes = args
-        .get("max_nodes")
-        .and_then(Value::as_u64)
-        .unwrap_or(45)
-        .clamp(10, 90) as usize;
-    crate::pc_overlay::clear_pc_control_abort();
-    let _ = crate::pc_overlay::begin_pc_action("Voz · Inspeccionando UI");
-    let windows: Vec<String> = pc_control::list_windows()
-        .into_iter()
-        .take(10)
-        .map(|w| {
-            if w.active {
-                format!("*{}", w.title.chars().take(48).collect::<String>())
-            } else {
-                w.title.chars().take(48).collect()
-            }
-        })
-        .collect();
-    match pc_control::inspect_ui_tree(win, max_nodes) {
-        Ok(snap) => {
-            let controls: Vec<String> = snap
-                .nodes
-                .iter()
-                .map(|n| format!("#{} [{}] {} ({},{})", n.id, n.control_type, n.name, n.cx, n.cy))
-                .collect();
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_inspect_screen".into(),
-                summary: format!("{} ({} controls)", snap.window_title, controls.len()),
-            });
-            json!({
-                "ok": true,
-                "window": snap.window_title,
-                "windows": windows,
-                "controls": controls,
-            })
-        }
-        Err(e) => json!({ "ok": false, "windows": windows, "error": e }),
-    }
-}
-
-fn execute_pc_act(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let target = args
-        .get("target")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    if target.is_empty() {
-        return json!({ "ok": false, "error": "Missing `target`." });
-    }
-    let action = args.get("action").and_then(Value::as_str).unwrap_or("click");
-    let text = args.get("text").and_then(Value::as_str);
-    let window = args.get("window").and_then(Value::as_str);
-    let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
-    crate::pc_overlay::clear_pc_control_abort();
-    match pc_control::act_on_ui_control_with_confirm(window, target, None, action, text, confirm) {
-        Ok(msg) => {
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_act".into(),
-                summary: format!("{action} {target}"),
-            });
-            json!({ "ok": true, "message": msg })
-        }
-        Err(e) => json!({ "ok": false, "error": e }),
-    }
-}
-
-fn execute_pc_keyboard(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let text = args.get("text").and_then(Value::as_str);
-    let keys = args.get("keys").and_then(Value::as_str);
-    if text.is_none() && keys.is_none() {
-        return json!({ "ok": false, "error": "Provide `text` or `keys`." });
-    }
-    crate::pc_overlay::clear_pc_control_abort();
-    match pc_control::keyboard_action(text, keys) {
-        Ok(()) => {
-            let summary = keys
-                .map(|k| format!("key {k}"))
-                .unwrap_or_else(|| "typed text".into());
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_keyboard".into(),
-                summary,
-            });
-            json!({ "ok": true })
-        }
-        Err(e) => json!({ "ok": false, "error": e }),
-    }
-}
-
-fn execute_pc_mouse(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let act = match args.get("action").and_then(Value::as_str).unwrap_or("click") {
-        "move" => MouseAction::Move,
-        "double_click" => MouseAction::DoubleClick,
-        "right_click" => MouseAction::RightClick,
-        "scroll" => MouseAction::Scroll,
-        _ => MouseAction::Click,
-    };
-    let x = args.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let y = args.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let delta = args.get("scroll_delta").and_then(Value::as_i64).unwrap_or(-4) as i32;
-    crate::pc_overlay::clear_pc_control_abort();
-    match pc_control::mouse_action(act, x, y, None, None, delta) {
-        Ok(()) => {
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_mouse".into(),
-                summary: format!("{act:?} ({x}, {y})"),
-            });
-            json!({ "ok": true })
-        }
-        Err(e) => json!({ "ok": false, "error": e }),
-    }
 }
 
 fn execute_pc_launch_app(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
@@ -362,28 +183,6 @@ fn execute_pc_launch_app(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) ->
                 summary: format!("Opened {target}"),
             });
             json!({ "ok": true, "launched": target })
-        }
-        Err(e) => json!({ "ok": false, "error": e }),
-    }
-}
-
-fn execute_pc_focus_window(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    if title.is_empty() {
-        return json!({ "ok": false, "error": "Missing `title`." });
-    }
-    crate::pc_overlay::clear_pc_control_abort();
-    match pc_control::focus_window(title) {
-        Ok(msg) => {
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "pc_focus_window".into(),
-                summary: format!("Focused {title}"),
-            });
-            json!({ "ok": true, "message": msg })
         }
         Err(e) => json!({ "ok": false, "error": e }),
     }

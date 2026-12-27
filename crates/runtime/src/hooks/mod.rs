@@ -9,6 +9,7 @@ mod handlers;
 mod lifecycle;
 mod sandbox;
 mod security;
+pub mod source_size;
 mod trust;
 
 #[cfg(test)]

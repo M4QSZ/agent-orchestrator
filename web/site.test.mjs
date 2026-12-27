@@ -182,8 +182,11 @@ test("the eclipse and each product have one fixed, independently pausable sky", 
     assert.ok(section.includes('id="' + app + '-features"'));
     assert.equal((section.match(/class="motion-toggle"/g) || []).length, 1);
   }
-  assert.doesNotMatch(page + read("./app.js"), /data-sky=|cockpit_suite_universe|scene-menu/);
-  assert.match(read("./app.js"), /prefers-reduced-motion: reduce/);
+  const app = read("./app.js");
+  const motion = read("./motion.js");
+  assert.doesNotMatch(page + app + motion, /data-sky=|cockpit_suite_universe|scene-menu/);
+  assert.match(app, /setupMotion\(t\)/);
+  assert.match(motion, /prefers-reduced-motion: reduce/);
   assert.ok(read("./images/eclipse.svg").includes('viewBox="-400 -300 2400 1600"'));
   assert.match(css, /\.universe \.nebula\s*\{[^}]+inset: 50% auto auto 50%/);
 });

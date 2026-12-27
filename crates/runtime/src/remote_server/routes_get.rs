@@ -1,3 +1,4 @@
+// cockpit-size: El orden de las rutas GET determina qué respuesta recibe cada URL y comparte el contexto de autenticación.
 //! Enrutador HTTP principal, cliente Web PWA embebido (Android/iPhone/Desktop) y endpoints `GET /v1/*`.
 
 use std::net::IpAddr;
@@ -16,7 +17,7 @@ use super::security::{
 };
 use super::types::{DESKTOP_CLIENT, DeviceRequest, DeviceResponse, PORT, Remote};
 
-pub(super) const WEB_CLIENT_HTML: &str = include_str!("../web_client.html");
+pub(super) const WEB_CLIENT_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/web_client.html"));
 
 impl Remote {
     /// Punto de entrada HTTP: valida origen anti-CSRF, sirve la PWA web o despacha la API `/v1/*`.

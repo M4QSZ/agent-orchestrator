@@ -2,10 +2,10 @@
 // and read document.title or window.webCheck. No agents, accounts or browser
 // permissions are used. The page script talks to an in-memory HTTP fixture.
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { readWebClient } from "./web-client.mjs";
 import { randomUUID } from "node:crypto";
 
-const source = readFileSync(new URL("../crates/runtime/src/web_client.html", import.meta.url), "utf8");
+const source = readWebClient();
 const runs = new Map();
 
 function setup() {
@@ -68,7 +68,7 @@ async function verify() {
     check(document.documentElement.lang===lang, "document language");
     const light=matchMedia("(prefers-color-scheme:light)").matches;
     check(document.documentElement.style.colorScheme===(light?"light":"dark") &&
-      getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()===(light?"#ffffff":"#0d0d0f"),
+      getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()===(light?"#f5f6fa":"#18181c"),
       "selected Cockpit palette is applied");
     check(label("otp")===(en?"Pairing code":"Código de emparejamiento") &&
       label("lbl")===(en?"Browser name":"Nombre del navegador"), "pairing fields");
@@ -121,7 +121,10 @@ async function verify() {
     check(el("feed").tabIndex===0 && el("feed").querySelector("article").getAttribute("aria-label")===
       (en?"Agent reply":"Respuesta del agente"), "keyboard-accessible history and speaker");
     check(!say.length, "silent history");
-    checkRow(["drawerOpen","titleBtn","diffBtn","transportBtn"],"header touch targets");
+    checkRow(["drawerOpen","titleBtn","transportBtn"],"header touch targets");
+    checkRow(["composerPlusBtn","txt","primaryInline"],"compact composer touch targets");
+    input.focus();
+    await waitFor(()=>getComputedStyle(el("aiPill")).visibility==="visible");
     checkRow(["aiPill","micBtn","primaryAction"],"composer touch targets");
     check(el("feed").clientHeight>=60 && el("txt").offsetHeight>=44 &&
       el("dock").getBoundingClientRect().bottom<=innerHeight+1,"composer and history fit");
@@ -131,7 +134,10 @@ async function verify() {
     toggle.click();
     check(menu.open && toggle.getAttribute("aria-expanded")==="true" && document.activeElement===el("drawerClose"),
       "drawer opens with keyboard focus");
-    checkEntrance(menu.querySelector(".Drawer-sheet"),"drawer motion policy");
+    const slider=menu.querySelector(".Drawer-scroller");
+    const motion=matchMedia("(prefers-reduced-motion:no-preference)").matches;
+    check(getComputedStyle(slider).scrollBehavior===(motion?"smooth":"auto"),"drawer motion policy");
+    await waitFor(()=>slider.scrollLeft===0);
     const selected=list.querySelector("[aria-current=true]");
     check(selected?.offsetHeight>=44 && el("drawerClose").offsetHeight>=44 && el("thm").offsetHeight>=44,"drawer touch targets");
     selected.focus();
@@ -141,15 +147,23 @@ async function verify() {
     await waitFor(()=>!menu.open && toggle.getAttribute("aria-expanded")==="false");
     check(document.activeElement===toggle,"drawer selection returns focus");
     const diff=el("diffDialog");
+    el("transportBtn").focus();
+    el("transportBtn").click();
+    check(el("rightPanelDlg").open, "right panel opens");
+    await Promise.all(el("rightPanelDlg").getAnimations().map(a=>a.finished));
+    checkRow(["diffBtn"], "diff touch target in right panel");
     el("diffBtn").focus();
     el("diffBtn").click();
-    checkEntrance(diff,"diff motion policy");
+    const dialogStyle=getComputedStyle(diff);
+    const duration=parseFloat(dialogStyle.transitionDuration)*1000;
+    check(diff.open && dialogStyle.transitionProperty.includes("opacity") &&
+      duration>0 && duration<300 && (motion || dialogStyle.transform==="none"),"diff motion policy");
     await waitFor(()=>el("diffBody").children.length);
-    check(el("diffRefresh").offsetHeight>=44 && diff.querySelector("button[type=submit]").offsetHeight>=44,
+    check(el("diffRefresh").offsetHeight>=44 && el("diffCloseBtn").offsetHeight>=44,
       "diff touch targets");
-    diff.querySelector("button[type=submit]").click();
+    el("diffCloseBtn").click();
     await waitFor(()=>!diff.open && !el("diffBody").children.length);
-    check(document.activeElement===el("diffBtn"),"diff closed, focus restored and DOM released");
+    check(document.activeElement===el("transportBtn"),"diff closed, focus restored and DOM released");
     const watch=new MutationObserver(()=>{});
     watch.observe(document.querySelector(".app"),{subtree:true,childList:true,characterData:true});
     render();
@@ -194,9 +208,10 @@ async function verify() {
     check(!shown("steer") && document.activeElement===input, "guidance restores focus");
     await el("primaryAction").onclick();
     await poll(true);
-    check(say.at(-1).includes(en?"Turn complete":"Turno terminado"), "completion");
+    const completion=(en?"Chat complete":"Chat completado")+" · QA: OK";
+    check(say.at(-1)===completion, "completion");
     await poll(true);
-    check(say.filter(s => s.includes(en?"Turn complete":"Turno terminado")).length===1, "completion deduplication");
+    check(say.filter(s => s===completion).length===1, "completion deduplication");
     const state=await fetch(location.pathname+"/counts").then(r=>r.json());
     check(state.prompt===1 && state.steer===1 && state.stop===1, "single HTTP delivery");
     // Synthetic rejection and fast replies between polls. No additional HTTP writes.
@@ -214,7 +229,7 @@ async function verify() {
       await poll(true);
       await poll(true);
       check(say.filter(s=>s===(en?"New reply.":"Nueva respuesta.")).length===1, "fast reply announced once");
-      const saved=el("feed").lastElementChild;
+      const saved=el("feedList").lastElementChild;
       const updated=structuredClone(next);
       const turns=updated.threads[0].turns;
       turns.at(-1).text="QA 5";
@@ -222,16 +237,16 @@ async function verify() {
       updated.threads[0].model="A model name that cannot fit on a compact screen";
       api=async()=>({ok:true,data:updated});
       await poll(true);
-      check(el("feed").lastElementChild!==saved && el("feed").lastElementChild.textContent.includes("QA 5") &&
-        el("feed").lastElementChild.querySelector(".mod-name").textContent==="example","changed turn refreshed");
+      check(el("feedList").lastElementChild!==saved && el("feedList").lastElementChild.textContent.includes("QA 5") &&
+        el("feedList").lastElementChild.querySelector(".mod-name").textContent==="example","changed turn refreshed");
       checkRow(["aiPill","micBtn","primaryAction"],"long model name fits");
       const edited=structuredClone(updated);
       edited.threads[0].turns.at(-1).modified_files[0].name="renamed";
       edited.threads[0].turns.shift();
       api=async()=>({ok:true,data:edited});
       await poll(true);
-      check(steps()===step && shown(detail.id) && el("feed").children.length===turns.length-1 &&
-        el("feed").lastElementChild.querySelector(".mod-name").textContent==="renamed","rolling history retains expanded steps and updates metadata");
+      check(steps()===step && shown(detail.id) && el("feedList").children.length===turns.length-1 &&
+        el("feedList").lastElementChild.querySelector(".mod-name").textContent==="renamed","rolling history retains expanded steps and updates metadata");
       Object.defineProperty(document, "ariaNotify", {value:undefined});
       el("micBtn").click();
       check(el("liveAnnounce").getAttribute("role")==="status" &&
@@ -251,7 +266,7 @@ async function verify() {
         error.textContent===(en?"Session expired. Pair again with a new code.":"La sesión caducó. Empareja de nuevo con un código nuevo."),
         "expired session and focus");
       check(!el("toastRegion").children.length && !list.children.length,"session overlays released");
-      check(!localStorage.getItem("cockpit_web_token_v1:"+location.pathname) && !el("feed").children.length,
+      check(!localStorage.getItem("cockpit_web_token_v1:"+location.pathname) && !el("feedList").children.length,
         "expired session cleared");
     } finally {
       window.fetch=realFetch;

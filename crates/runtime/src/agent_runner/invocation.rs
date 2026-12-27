@@ -1,3 +1,4 @@
+// cockpit-size: El prefijo, el presupuesto de contexto y el volcado a disco deben conservar el mismo orden de argumentos CLI.
 //! Ensamblado de la invocación CLI headless: expansión de contexto, hints de dominio,
 //! límites de longitud multiplataforma y ocultación de secretos en el comando mostrado.
 
@@ -451,7 +452,7 @@ fn prepare_expanded_prompt(
 
     // KV-cache prefix order: collect static harness blocks into `static_prefix` so they sit at
     // offset 0 BEFORE volatile `[Cockpit prior context]` / `[Workspace Snapshot]` / `<user_prompt>`.
-    let mut static_prefix = String::new();
+    let mut static_prefix = String::from(crate::hooks::source_size::RULE);
 
     if spec.cloud_no_mcp {
         append_once(
@@ -970,6 +971,7 @@ mod turn1_hygiene_tests {
             false,
         );
         assert!(!resumed_prompt.contains("[Media Hygiene]"));
+        assert!(resumed_prompt.contains(crate::hooks::source_size::RULE.trim()));
         assert!(!resumed_prompt.contains("[Workspace Snapshot]"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1048,5 +1050,6 @@ mod turn1_hygiene_tests {
         let (sub_prompt, _) =
             prepare_expanded_prompt(&sub, &bridge_state, &allow_all, false, false, true, false);
         assert!(!sub_prompt.contains("[Host]"));
+        assert!(sub_prompt.contains(crate::hooks::source_size::RULE.trim()));
     }
 }

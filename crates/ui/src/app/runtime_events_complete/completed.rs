@@ -1,0 +1,841 @@
+// cockpit-size: Las transiciones de fin de turno dependen del orden de cierre, métricas, persistencia y activación de la cola.
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn handle_completed_event(
+        &mut self,
+        agent_id: AgentId,
+        exit_code: Option<i32>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+                orchestrator_runtime::diagnostics::clear_recovery_async(agent_id);
+                if self.watchdog_killed_runs.remove(&agent_id) {
+                    self.finish_usage(agent_id, false);
+                    self.turn_started_at.remove(&agent_id);
+                    self.first_delta_at.remove(&agent_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.turn_model_ids.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    self.delegation_logged.remove(&agent_id);
+                    return false;
+                }
+                let mut pending_bug: Option<(AgentKind, String, String, Vec<String>)> = None;
+                let mut trace_payload: Option<(
+                    AgentKind,
+                    String,
+                    String,
+                    Vec<String>,
+                    u32,
+                    usize,
+                    usize,
+                    u64,
+                    u64,
+                    u64,
+                    Option<f64>,
+                )> = None;
+                let mut meta: Option<(
+                    ThreadId,
+                    usize,
+                    AgentKind,
+                    bool,
+                    Option<String>,
+                    bool,
+                    bool,
+                    u64,
+                    Option<String>,
+                )> = None;
+                let thread_is_persistent = self
+                    .run_to_thread
+                    .get(&agent_id)
+                    .and_then(|(tid, _)| self.threads.iter().find(|t| t.id == *tid))
+                    .is_some_and(|th| {
+                        self.is_thread_persistent(th)
+                            && !th.marathon.as_ref().is_some_and(|m| m.active)
+                            && self
+                                .persistent_runs
+                                .get(&th.id)
+                                .is_some_and(|p| p.matches_run(agent_id))
+                    });
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    if thread.active_run_id != Some(agent_id)
+                        && !thread.turns[turn_ix].status.is_active()
+                    {
+                        return false;
+                    }
+                    let t_id = thread.id;
+                    let mut interrupted = false;
+                    if thread.active_run_id == Some(agent_id) {
+                        thread.active_run_id = None;
+                        interrupted = std::mem::take(&mut thread.interrupting);
+                    }
+                    if !thread.turns[turn_ix].is_user
+                        && let Some(cleaned) = persistence_mode::strip_silent_placeholder_lines(
+                            &thread.turns[turn_ix].markdown_text,
+                        )
+                    {
+                        let turn = &mut thread.turns[turn_ix];
+                        turn.markdown_text = cleaned;
+                        turn.frozen_markdown = None;
+                        turn.markdown_state = None;
+                    }
+                    let has_actionable_plan = thread.turns[turn_ix]
+                        .task_plan
+                        .as_ref()
+                        .or(thread.action_plan.as_ref())
+                        .is_some_and(persistence_mode::actionable);
+                    let turn = &mut thread.turns[turn_ix];
+                    let turn_kind = turn.kind;
+                    let manually_stopped = interrupted || turn.status_reason.as_deref() == Some("Stopped by user")
+                        || turn.status_reason.as_deref() == Some("Detenido");
+                    let executed_work = turn.tools.iter().any(|(k, _)| k != STEER_TOOL_KEY)
+                        || !turn.modified_files.is_empty();
+                    let silent_persistent_step = is_valid_silent_persistent_step(
+                        turn.is_user,
+                        exit_code,
+                        turn.error_text.is_some(),
+                        &turn.markdown_text,
+                        executed_work,
+                        thread_is_persistent,
+                        has_actionable_plan,
+                    );
+                    // `agy.exe` can exit with code 2 after finishing `agent_response: DONE` (e.g. a non-fatal
+                    // denied action in `accept-edits` or a long resumed conversation). When text was already
+                    // delivered and no explicit error was reported, treat the turn as completed instead of a crash.
+                    let agy_completed_with_exit2 = turn_kind == AgentKind::Antigravity
+                        && exit_code == Some(2)
+                        && turn.error_text.is_none()
+                        && !turn.markdown_text.trim().is_empty();
+                    if manually_stopped {
+                        turn.status = AgentStatus::Idle;
+                    } else if turn.status.is_active() || turn.status == AgentStatus::Idle {
+                        turn.status = if exit_code == Some(0) || exit_code.is_none() || agy_completed_with_exit2 {
+                            AgentStatus::Completed
+                        } else {
+                            AgentStatus::Error
+                        };
+                    }
+                    if !manually_stopped && turn.status == AgentStatus::Completed
+                        && let Err(reason) = orchestrator_runtime::hooks::source_size::check_files(
+                            &thread.working_dir, turn.modified_files.iter().map(|m| m.path.as_str()),
+                        )
+                    {
+                        turn.status = AgentStatus::Error;
+                        turn.error_text = Some(reason);
+                    }
+                    let err_hint = if !manually_stopped
+                        && !agy_completed_with_exit2
+                        && (turn.status == AgentStatus::Error
+                            || turn.error_text.is_some()
+                            || exit_code.is_some_and(|c| c != 0)
+                            || (!turn.is_user
+                                && !silent_persistent_step
+                                && turn.markdown_text.trim().is_empty()))
+                    {
+                        if exit_code == Some(0) && turn.markdown_text.trim().is_empty() && turn.error_text.is_none() {
+                            let eng = format!("{turn_kind:?}");
+                            orchestrator_runtime::telemetry::record_silent_failure(
+                                "empty_response",
+                                &eng,
+                                "exit 0 with empty markdown and no explicit error",
+                            );
+                        }
+                        let tail = collect_turn_ansi_tail(&turn.ansi_lines, 40);
+                        let message = prefer_failure_text(
+                            turn.error_text.as_deref(),
+                            tail.iter().rev().map(String::as_str),
+                        ).map(str::to_owned).unwrap_or_else(|| match (turn_kind, exit_code) {
+                            (AgentKind::Antigravity, Some(2)) => "Antigravity cerró con código 2 sin texto final (acción bloqueada en 'Editar archivos' o hilo muy largo >1000 pasos — usa Compactar o Acceso total).".to_string(),
+                            (_, Some(code)) => format!("El agente terminó sin completar la respuesta (código {code})."),
+                            (_, None) => "El agente terminó sin completar la respuesta.".to_string(),
+                        });
+                        if turn.error_text.as_deref() != Some(message.as_str()) && !is_usage_failure(&message) {
+                            pending_bug = Some((turn_kind, turn.model_label.clone(), message.clone(), tail));
+                        }
+                        turn.status = AgentStatus::Error;
+                        turn.error_text = Some(message.clone());
+                        Some(message)
+                    } else {
+                        None
+                    };
+                    let turn_ok = !manually_stopped
+                        && turn.status == AgentStatus::Completed
+                        && (!turn.markdown_text.trim().is_empty() || silent_persistent_step);
+                    let turn_tok = turn.usage.input + turn.usage.output;
+                    let turn_model_key = format!("{} · {}", kind_short(turn_kind), turn.model_label);
+                    let turn_proj = thread
+                        .working_dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let now_ts = chrono::Utc::now().timestamp();
+                    if turn_ok && !turn.modified_files.is_empty() {
+                        let df = orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                            ts_utc: now_ts,
+                            model_key: turn_model_key.clone(),
+                            accepted: true,
+                            hunks: turn.modified_files.len() as u32,
+                        };
+                        orchestrator_runtime::telemetry::append_event(&df);
+                    }
+                    // Exclude cached input tokens and scale baseline by tool steps so high-cache
+                    // multi-tool turns don't trigger false burn-anomaly alarms.
+                    let uncached_in = if matches!(turn_kind, AgentKind::CodexCli | AgentKind::Antigravity) {
+                        turn.usage.input.saturating_sub(turn.usage.cache)
+                    } else {
+                        turn.usage.input
+                    };
+                    let effective_burn_tok = uncached_in.saturating_add(turn.usage.output);
+                    let dynamic_baseline = 45_000u64.saturating_add((turn.tools.len() as u64).saturating_mul(8_000));
+                    if let Some(reason) = orchestrator_runtime::telemetry::detect_turn_anomaly(
+                        effective_burn_tok,
+                        dynamic_baseline,
+                        turn.tools.len() as u32,
+                        turn.modified_files.len() as u32,
+                    ) {
+                        let anom = orchestrator_runtime::telemetry::TelemetryEvent::BurnAnomaly {
+                            ts_utc: now_ts,
+                            model_key: turn_model_key.clone(),
+                            tokens: effective_burn_tok,
+                            tool_calls: turn.tools.len() as u32,
+                            modified_files: turn.modified_files.len() as u32,
+                            reason,
+                        };
+                        orchestrator_runtime::telemetry::append_event(&anom);
+                    }
+                    if let Some(err_txt) = err_hint.as_deref() {
+                        let eval_case = orchestrator_runtime::telemetry::EvalCase {
+                            ts_utc: now_ts,
+                            project: turn_proj,
+                            model_key: turn_model_key,
+                            category: format!("{:?}", classify_failure(err_txt)),
+                            prompt_preview: clip_chars(&thread.title, 160),
+                            error_summary: clip_chars(err_txt, 180),
+                        };
+                        orchestrator_runtime::telemetry::append_eval_case(&eval_case);
+                    }
+                    let turn_err_short = turn
+                        .error_text
+                        .as_deref()
+                        .map(|s| s.chars().take(90).collect::<String>());
+                    if !manually_stopped || interrupted {
+                        turn.status_reason = interrupted.then(|| "Interrumpido para enviar otro mensaje".into());
+                    }
+                    let mut parsed_plan_to_fold = false;
+                    if turn.task_plan.is_none()
+                        && !turn.markdown_text.is_empty()
+                        && let Some(parsed) = orchestrator_core::TaskPlan::from_markdown_checklists(&turn.markdown_text)
+                            .filter(|p| p.leaf_counts().1 >= 3)
+                    {
+                        let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+                        let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
+                            let (d, t) = p.leaf_counts();
+                            t > 0 && d == t && p.reopened_labels().is_empty()
+                        });
+                        if !had_thread_plan || prev_all_done {
+                            thread.action_plan = Some(parsed.clone());
+                            thread.action_plan_collapsed = false;
+                        }
+                        turn.task_plan = Some(parsed);
+                        turn.show_tasks = true;
+                        parsed_plan_to_fold = true;
+                    }
+                    let slot = kind_slot(turn_kind);
+                    if turn_ok && err_hint.is_none() && thread.active_turn_ix == Some(turn_ix)
+                        && thread.cli_sessions[slot].is_some()
+                    {
+                        thread.cli_synced_turns[slot] = turn_ix + 1;
+                    }
+                    if let Some(error) = err_hint.as_deref() {
+                        if turn_kind == AgentKind::OpenCode && is_opencode_drain_session_error(error) {
+                            // Clear stale OpenCode session ID so retries start on a clean session.
+                            thread.cli_sessions[slot] = None;
+                        } else if turn_kind == AgentKind::Antigravity
+                            && (is_agy_stale_session_error(error) || is_agy_interrupted_error(error))
+                        {
+                            // Clear broken AGY conversation_id on INVALID_ARGUMENT / 400 / interrupted and force compaction.
+                            thread.cli_sessions[slot] = None;
+                            thread.compact_pending = true;
+                        }
+                        if !thread.queued_prompts.is_empty() {
+                            thread.queue_paused = true;
+                        }
+                        if thread.active_turn_ix == Some(turn_ix) && classify_failure(error) != FailureKind::Quota {
+                            thread.auto_resume_at = None;
+                            thread.auto_resume_prompt = None;
+                        }
+                    }
+                    let tool_seq: Vec<String> = turn
+                        .tools
+                        .iter()
+                        .filter(|(k, _)| k != STEER_TOOL_KEY)
+                        .take(32)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let tool_fails = turn
+                        .tools
+                        .iter()
+                        .filter(|(k, _)| k.starts_with('⚠'))
+                        .count() as u32;
+                    let tr_model_lbl = turn.model_label.clone();
+                    let tr_think_len = turn.thinking_text.len();
+                    let tr_mods_len = turn.modified_files.len();
+                    let tr_in = turn.usage.input;
+                    let tr_out = turn.usage.output;
+                    let tr_cache = turn.usage.cache;
+                    let tr_cost = turn.usage.has_cost.then_some(turn.usage.cost);
+                    let prev_user_prompt = thread.turns[..turn_ix]
+                        .iter()
+                        .rev()
+                        .find(|t| t.is_user)
+                        .map(|t| t.user_text.as_str())
+                        .unwrap_or(&thread.title);
+                    let task_class_label = format!(
+                        "{:?}",
+                        router::classify_prompt(prev_user_prompt, false)
+                    );
+                    if parsed_plan_to_fold {
+                        for (ix, earlier) in thread.turns.iter_mut().enumerate() {
+                            if ix < turn_ix && earlier.task_plan.is_some() {
+                                earlier.show_tasks = false;
+                            }
+                        }
+                    }
+                    trace_payload = Some((
+                        turn_kind,
+                        tr_model_lbl,
+                        task_class_label,
+                        tool_seq,
+                        tool_fails,
+                        tr_think_len,
+                        tr_mods_len,
+                        tr_in,
+                        tr_out,
+                        tr_cache,
+                        tr_cost,
+                    ));
+                    meta = Some((
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        interrupted,
+                        err_hint,
+                        manually_stopped,
+                        turn_ok,
+                        turn_tok,
+                        turn_err_short,
+                    ));
+                }
+                if !self.threads.iter().any(ChatThread::is_running) {
+                    orchestrator_runtime::pc_overlay::notify_stop_pc_control(false);
+                }
+                if let Some((
+                    t_id,
+                    turn_ix,
+                    turn_kind,
+                    interrupted,
+                    err_hint,
+                    manually_stopped,
+                    turn_ok,
+                    turn_tok,
+                    turn_err_short,
+                )) = meta
+                {
+                    self.finish_usage(agent_id, turn_ok);
+                    // Feed agent-touched & analyzed files into `autocomplete_usage.files` so `@file`
+                    // and ghost-text file frecency work automatically even without manual `@` prompts.
+                    if let Some(th) = self.threads.iter().find(|t| t.id == t_id)
+                        && let Some(tu) = th.turns.get(turn_ix)
+                    {
+                        let mut recorded_any = false;
+                        for f in tu
+                            .modified_files
+                            .iter()
+                            .map(|m| m.path.as_str())
+                            .take(8)
+                            .chain(tu.analyzed_files.iter().map(String::as_str).take(6))
+                        {
+                            let trimmed = f.trim();
+                            if !trimmed.is_empty() {
+                                self.autocomplete_usage.record_file(trimmed);
+                                recorded_any = true;
+                            }
+                        }
+                        if recorded_any {
+                            self.autocomplete_usage.save_async();
+                        }
+                    }
+                    self.sync_thread_plan_from_tasks_jsonl_async(t_id, cx);
+                    let is_active = self.active_thread == Some(t_id);
+                    let started_opt = self.turn_started_at.remove(&agent_id);
+                    let first_delta_opt = self.first_delta_at.remove(&agent_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    let mod_opt = self.turn_model_ids.remove(&agent_id);
+                    let elapsed_ms = started_opt
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    if !manually_stopped
+                        && let (Some(started), Some((mk, mid, mlabel))) = (started_opt, mod_opt)
+                    {
+                        let ms = started.elapsed().as_millis() as u64;
+                        router::record_turn_observation(
+                            &mut self.benchmarks,
+                            mk,
+                            &mid,
+                            &mlabel,
+                            ms,
+                            turn_tok,
+                            turn_ok,
+                            turn_err_short.clone(),
+                        );
+                        let snap = self.benchmarks.clone();
+                        std::thread::spawn(move || {
+                            let _ = router::save_benchmarks(&snap);
+                        });
+                        if let Some((
+                            tr_kind,
+                            tr_model,
+                            tr_class,
+                            tr_tools,
+                            tr_tool_fails,
+                            tr_think_chars,
+                            tr_mods,
+                            tr_in,
+                            tr_out,
+                            tr_cache,
+                            tr_cost,
+                        )) = trace_payload.take()
+                        {
+                            let ttft_ms = first_delta_opt
+                                .map(|fd| fd.saturating_duration_since(started).as_millis() as u64)
+                                .unwrap_or(ms);
+                            let secs = (ms as f64 / 1000.0).max(0.05);
+                            let tps = (tr_out as f64 / secs) as f32;
+                            let cache_pct = cache_hit_ratio_pct(tr_kind, tr_in, tr_cache);
+                            let eng_lbl = kind_short(tr_kind).to_string();
+                            let mkey = format!("{eng_lbl} · {tr_model}");
+                            let tt_ev = orchestrator_runtime::telemetry::TelemetryEvent::TurnTiming {
+                                ts_utc: chrono::Utc::now().timestamp(),
+                                engine: eng_lbl.clone(),
+                                model_key: mkey.clone(),
+                                ttft_ms,
+                                total_ms: ms,
+                                tokens_per_sec: tps,
+                                cache_hit_ratio_pct: cache_pct.clamp(0.0, 100.0),
+                            };
+                            self.telemetry_events.push(tt_ev);
+                            let timed_out = err_hint.as_deref().is_some_and(|e| {
+                                let l = e.to_ascii_lowercase();
+                                l.contains("timeout") || l.contains("silencio")
+                            });
+                            let fail_sig = orchestrator_runtime::telemetry::classify_failure_signature(
+                                &tr_tools,
+                                tr_tool_fails,
+                                false,
+                                false,
+                                timed_out,
+                                turn_ok,
+                            );
+                            let read_only = self.thread_access(t_id) == PermissionProfile::SafeReadOnly;
+                            let trace = orchestrator_runtime::telemetry::TrajectoryTrace {
+                                ts_utc: chrono::Utc::now().timestamp(),
+                                engine: eng_lbl.clone(),
+                                model: tr_model,
+                                task_class: tr_class,
+                                read_only,
+                                tool_sequence: tr_tools,
+                                tool_failures: tr_tool_fails,
+                                thinking_chars: tr_think_chars,
+                                thinking_aborted: false,
+                                loop_aborted: false,
+                                modified_files_count: tr_mods,
+                                input_tokens: tr_in,
+                                output_tokens: tr_out,
+                                latency_ms: elapsed_ms,
+                                cost_usd: tr_cost,
+                                success: turn_ok,
+                                failure_signature: fail_sig,
+                            };
+                            orchestrator_runtime::telemetry::record_turn_timing(
+                                &eng_lbl,
+                                &mkey,
+                                ttft_ms,
+                                ms,
+                                tps,
+                                cache_pct,
+                            );
+                            orchestrator_runtime::telemetry::append_trajectory_trace(&trace);
+                        }
+                    }
+                    // Fallback: a CLI may print the blocked-delegation error only on stderr.
+                    if !self.delegation_logged.remove(&agent_id) {
+                        let blocked = self.find_turn_mut(agent_id).and_then(|(thread, ix)| {
+                            collect_turn_ansi_tail(&thread.turns[ix].ansi_lines, 400)
+                                .into_iter()
+                                .find(|line| is_stderr_blocked_delegation_line(line))
+                        });
+                        if let Some(line) = blocked {
+                            self.record_tool_failure(agent_id, "mcp".into(), "delegación".into(), String::new(), line);
+                            self.delegation_logged.remove(&agent_id);
+                        }
+                    }
+                    self.quota_dirty = true;
+                    self.refresh_account_telemetry_after_turn(turn_kind, cx);
+                    if err_hint.as_deref().is_some_and(is_invalid_model_selection_error) {
+                        if turn_kind == AgentKind::Antigravity {
+                            orchestrator_runtime::accounts::invalidate_agy_models_cache();
+                        }
+                        self.sync_discovered_models_async(cx);
+                    }
+                    if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                        if !is_active && !manually_stopped {
+                            if err_hint.is_some() {
+                                th.needs_attention = Some("Error".into());
+                            } else if turn_ok {
+                                th.needs_attention = Some("Terminó".into());
+                            }
+                        }
+                    }
+                    self.refresh_thread_images_async(t_id, cx);
+                    if is_active && turn_ok && self.active_preset_id.as_deref() == Some("canva-studio")
+                        && let Some(canva_preview) = self.threads.iter().find(|t| t.id == t_id).and_then(|th| {
+                            th.cached_images
+                                .iter()
+                                .rev()
+                                .find(|it| {
+                                    let n = it
+                                        .path
+                                        .file_name()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    n.contains("before_after")
+                                        || n.contains("contact_sheet")
+                                        || n.contains("sales_mockup")
+                                        || n.contains("cutout")
+                                })
+                                .map(|it| it.path.clone())
+                        })
+                    {
+                        self.media_view = Some(canva_preview);
+                        self.subagent_view = None;
+                        self.right_panel_menu_open = false;
+                        self.right_panel_changes_open = false;
+                        self.right_panel_roblox_open = false;
+                        self.right_panel_terminal_open = false;
+                        self.right_panel_preview_open = false;
+                        self.right_panel_media_open = true;
+                        self.right_panel_open = true;
+                    }
+                    self.sync_tray_attention_badge();
+                    let retried_oc = !manually_stopped
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_retry_stale_session(t_id, turn_ix, turn_kind, hint, cx)
+                        });
+                    if !retried_oc
+                        && let Some((k, m_label, msg, tail)) = pending_bug
+                    {
+                        self.record_bug_entry(agent_id, k, m_label, exit_code, msg, tail);
+                    }
+                    let failed_over = !manually_stopped
+                        && !retried_oc
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_hot_failover(t_id, turn_ix, turn_kind, hint, cx)
+                        });
+                    let scheduled_resume = !retried_oc
+                        && !failed_over
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, hint)
+                        });
+                    let long_run_handled = self.handle_long_run_turn_finished(
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        turn_ok,
+                        manually_stopped,
+                        err_hint.as_deref(),
+                        retried_oc || failed_over || scheduled_resume,
+                        cx,
+                    );
+                    // Guaranteed Guiar fallback: if the user steered mid-turn but the engine only
+                    // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
+                    // note at the front so the correction is NEVER silently dropped or stranded.
+                    if !manually_stopped && !scheduled_resume {
+                        let might_have_steer = self.remote.is_some()
+                            || self.pending_steer_attachments.contains_key(&t_id)
+                            || self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                                .is_some_and(|t| t.turns.iter().any(turn_steer_fork::pending_steer));
+                        let mut steers = if might_have_steer {
+                            self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                                .map(turn_steer_fork::take_steers).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        // If the async peer_inbox write hadn't flushed yet when the turn ended,
+                        // fall back to the pending Guiar bubble text so nothing is lost.
+                        if steers.is_empty()
+                            && let Some(th) = self.threads.iter().find(|t| t.id == t_id && !t.is_trashed())
+                        {
+                            for turn in th.turns.iter().filter(|tu| turn_steer_fork::pending_steer(tu)) {
+                                if !turn.user_text.trim().is_empty() {
+                                    steers.push(turn.user_text.clone());
+                                }
+                            }
+                        }
+                        if !steers.is_empty() {
+                            let combined = steers.join("\n");
+                            let steer_model = self.thread_model(t_id);
+                            let steer_atts = self
+                                .pending_steer_attachments
+                                .remove(&t_id)
+                                .unwrap_or_default();
+                            if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                for turn in &mut th.turns {
+                                    // Unread inline steer moves to queued_prompts as its own next turn below,
+                                    // so strip any legacy inline marker from the finished turn to avoid duplication.
+                                    turn.tools.retain(|(k, v)| {
+                                        !(k == STEER_TOOL_KEY && v.starts_with("pending|"))
+                                    });
+                                }
+                                // Remove unread pending Guiar placeholder user bubbles so the promoted
+                                // queued follow-up turn renders cleanly once with zero duplication.
+                                th.turns.retain(|turn| !turn_steer_fork::pending_steer(turn));
+                                self.composers.edits.prepend(
+                                    th,
+                                    QueuedPrompt {
+                                        text: format!("[Corrección en vivo del usuario]\n{combined}"),
+                                        attachments: steer_atts,
+                                        model_kind: steer_model.kind,
+                                        model_id: steer_model.id.to_string(),
+                                        model_label: steer_model.label.to_string(),
+                                        effort: th.model_selection.as_ref().and_then(|s| saved_effort(s.effort.as_deref())),
+                                        routing_reason: Some("Guiar (aplicado al cerrar paso)".into()),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    let user_stopped = manually_stopped && !interrupted;
+                    if user_stopped
+                        && let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id)
+                        && let Some(m) = th.marathon.as_mut()
+                    {
+                        m.active = false;
+                    }
+                    if !manually_stopped && !scheduled_resume && !failed_over && !retried_oc {
+                        // Modo Maratón continuo: si no hay mensajes en cola y el maratón sigue activo,
+                        // verifica [MARATHON_DONE]/[MARATHON_BLOCKED], auto-compacta contexto periódicamente
+                        // para evitar degradación y encola el siguiente paso sin esperar confirmación humana.
+                        let maybe_next_step = self
+                            .threads
+                            .iter()
+                            .find(|t| t.id == t_id)
+                            .and_then(|th| {
+                                if th.queue_paused || !th.queued_prompts.is_empty() {
+                                    return None;
+                                }
+                                let m = th.marathon.as_ref().filter(|m| m.active)?;
+                                let last_ai = th
+                                    .turns
+                                    .iter()
+                                    .rev()
+                                    .find(|turn| !turn.is_user);
+                                let last_md = last_ai
+                                    .map(|turn| turn.markdown_text.as_str())
+                                    .unwrap_or("");
+                                let last_ctx_tok = last_ai
+                                    .map(dispatch_turns::turn_context_tokens_per_step)
+                                    .unwrap_or(0);
+                                Some((
+                                    m.goal.clone(),
+                                    m.step_count,
+                                    m.max_steps,
+                                    m.rebase_every_steps.max(4),
+                                    last_md.contains("[MARATHON_DONE]"),
+                                    last_md.contains("[MARATHON_BLOCKED"),
+                                    last_ctx_tok,
+                                ))
+                            });
+                        if let Some((goal, step_count, max_steps, rebase_every, is_done, is_blocked, last_ctx_tok)) = maybe_next_step {
+                            if is_done || is_blocked || step_count >= max_steps {
+                                if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                    if let Some(m) = th.marathon.as_mut() {
+                                        m.active = false;
+                                    }
+                                    th.needs_attention = Some(if is_done {
+                                        format!("Maratón completado en {step_count} pasos")
+                                    } else if is_blocked {
+                                        "Maratón pausado: requiere tu decisión".into()
+                                    } else {
+                                        format!("Maratón alcanzó el tope de {max_steps} pasos")
+                                    });
+                                }
+                            } else {
+                                let next_step = step_count + 1;
+                                let need_rebase = (next_step % rebase_every == 0) || last_ctx_tok > 110_000;
+                                let automatic = self.threads.iter().find(|t| t.id == t_id)
+                                    .and_then(|t| t.model_selection.as_ref()).is_some_and(routing::auto_enabled);
+                                let next_model = automatic.then(|| self.live_routing_preview(&goal, false)).flatten()
+                                    .and_then(|dec| {
+                                        self.available_models()
+                                            .into_iter()
+                                            .find(|m| m.kind == dec.kind && m.id == dec.model_id)
+                                    })
+                                    .unwrap_or_else(|| self.thread_model(t_id));
+                                if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                    if let Some(m) = th.marathon.as_mut() {
+                                        m.step_count = next_step;
+                                    }
+                                    if need_rebase {
+                                        th.compact_pending = true;
+                                    }
+                                    let rebase_note = if need_rebase {
+                                        " (sesión recién compactada para contexto limpio: revisa `cockpit_tasks` y `.cockpit/marathon_state.md`)"
+                                    } else {
+                                        ""
+                                    };
+                                    th.queued_prompts.push(QueuedPrompt {
+                                        text: format!(
+                                            "[Maratón paso {next_step}/{max_steps}{rebase_note}]\n\
+                                             Objetivo: {goal}\n\
+                                             Continúa con el siguiente paso pendiente sin pedir confirmación, verifica tu avance y actualiza `cockpit_tasks` / `.cockpit/marathon_state.md`. \
+                                             Solo termina con `[MARATHON_DONE]` cuando todo esté 100% verificado, o `[MARATHON_BLOCKED: <motivo>]` si requieres decisión humana."
+                                        ),
+                                        attachments: Vec::new(),
+                                        model_kind: next_model.kind,
+                                        model_id: next_model.id.to_string(),
+                                        model_label: next_model.label.to_string(),
+                                        effort: th
+                                            .model_selection
+                                            .as_ref()
+                                            .and_then(|s| saved_effort(s.effort.as_deref())),
+                                        routing_reason: Some(format!("Maratón {next_step}/{max_steps}")),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let mut persistent_delay_secs: Option<u64> = None;
+                    if turn_ok && !manually_stopped && !interrupted && !long_run_handled
+                        && !scheduled_resume && !failed_over && !retried_oc
+                        && self.composers.edits.get(t_id).is_none()
+                    {
+                        persistent_delay_secs = self.advance_persistent(t_id, agent_id, turn_ix);
+                    }
+                    if turn_ok && !manually_stopped && !interrupted {
+                        self.maybe_refresh_compaction_anchor_bg(t_id, cx);
+                    }
+                    let (queue_paused, has_queued) = self
+                        .threads
+                        .iter()
+                        .find(|t| t.id == t_id)
+                        .map(|th| (th.queue_paused, !th.queued_prompts.is_empty()))
+                        .unwrap_or((true, false));
+                    let editing_queue = self.composers.edits.get(t_id).is_some();
+                    if let Some(delay) = persistent_delay_secs.filter(|&d| d > 0)
+                        && should_advance_queue_on_complete(
+                            interrupted,
+                            manually_stopped,
+                            queue_paused,
+                            editing_queue,
+                            has_queued,
+                            scheduled_resume,
+                            retried_oc || failed_over,
+                        )
+                    {
+                        cx.spawn(async move |weak_self, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_secs(delay))
+                                .await;
+                            let _ = weak_self.update(cx, |this, cx| {
+                                let can_run = this
+                                    .threads
+                                    .iter()
+                                    .find(|t| t.id == t_id)
+                                    .is_some_and(|th| {
+                                        !th.is_trashed()
+                                            && !th.archived
+                                            && !th.queue_paused
+                                            && th.active_run_id.is_none()
+                                            && !th.queued_prompts.is_empty()
+                                    })
+                                    && this.composers.edits.get(t_id).is_none();
+                                if can_run {
+                                    this.pop_and_run_next_queued(t_id, cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    } else if should_advance_queue_on_complete(
+                        interrupted,
+                        manually_stopped,
+                        queue_paused,
+                        editing_queue,
+                        has_queued,
+                        scheduled_resume,
+                        retried_oc || failed_over,
+                    ) {
+                        self.pop_and_run_next_queued(t_id, cx);
+                    } else {
+                        // Stop-Gate automático post-turno: si el agente editó código verificable
+                        // en un chat normal (fuera de `/goal` o Maratón) y no hay cola pendiente,
+                        // verifica compilación/JSON + anti-reward-hacking y auto-repara hasta 1 vez.
+                        let auto_gate_target = if turn_ok
+                            && !manually_stopped
+                            && !scheduled_resume
+                            && !failed_over
+                            && !retried_oc
+                            && !long_run_handled
+                        {
+                            self.threads.iter().find(|t| t.id == t_id).and_then(|th| {
+                                if th.permission_profile == PermissionProfile::SafeReadOnly
+                                    || th.marathon.as_ref().is_some_and(|m| m.active)
+                                {
+                                    return None;
+                                }
+                                let turn = th.turns.get(turn_ix)?;
+                                let files: Vec<String> = turn
+                                    .modified_files
+                                    .iter()
+                                    .map(|m| m.path.clone())
+                                    .collect();
+                                turn_verify::has_verifiable_code_files(&files)
+                                    .then(|| (turn.id, th.working_dir.clone(), files))
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some((turn_id_gate, gate_cwd, gate_files)) = auto_gate_target {
+                            self.run_turn_verification_with_gate(
+                                Some(t_id),
+                                turn_id_gate,
+                                gate_cwd,
+                                gate_files,
+                                true,
+                                cx,
+                            );
+                        }
+                        if !manually_stopped
+                            && !interrupted
+                            && !retried_oc
+                            && !failed_over
+                            && !scheduled_resume
+                            && !long_run_handled
+                        {
+                            self.notify_desktop_turn_outcome(
+                                t_id,
+                                turn_ix,
+                                is_active,
+                                !turn_ok,
+                                err_hint.as_deref(),
+                            );
+                        }
+                        self.save_workspace_snapshot_durable();
+                    }
+                    return is_active;
+                }
+                false
+    }
+}

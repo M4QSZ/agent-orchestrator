@@ -1,3 +1,4 @@
+// cockpit-size: La secuencia de capturas depende de una única sesión y del estado visual dejado por cada paso.
 /**
  * Captures 100% REAL screenshots of Cockpit Desktop (GPUI native binary) across real themes
  * AND 100% REAL screenshots of Cockpit Mobile Web Client (crates/runtime/src/web_client.html)
@@ -8,6 +9,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { readWebClient } from "./web-client.mjs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,7 +110,7 @@ function makeMobileDemoState(themeId) {
 async function captureRealMobileScreenshots() {
   const browser = findHeadlessBrowser();
   if (!browser) throw new Error("Chrome/Edge headless not found for real mobile captures.");
-  const rawHtml = fs.readFileSync(path.join(repo, "crates/runtime/src/web_client.html"), "utf8");
+  const rawHtml = readWebClient();
   const patchedHtml = rawHtml.replace(
     "<script>",
     `<script>try{localStorage.setItem("cockpit_web_token_v1:","demo-showcase-token");localStorage.setItem("cockpit_web_theme_v1","sync");}catch{}</script>\n<script>`,

@@ -1,3 +1,4 @@
+// cockpit-size: La construcción y lectura de mensajes por protocolo comparten las opciones de caché y el cómputo de uso.
 //! Conector universal de APIs externas (cualquier endpoint OpenAI-compatible,
 //! Anthropic Messages nativo con Prompt Caching y Google Gemini nativo) más
 //! enrutamiento a motores locales (Ollama / LM Studio / llama.cpp).
@@ -537,6 +538,8 @@ pub fn universal_chat_with_options(
     messages: &[UniversalChatMessage],
     opts: &UniversalChatOptions<'_>,
 ) -> Result<UniversalChatResponse, String> {
+    let system = format!("{}{}", crate::hooks::source_size::RULE, system_prompt.unwrap_or_default());
+    let system_prompt = Some(system.as_str());
     let base = validate_provider_base_url(&cfg.base_url, cfg.is_local)?;
     let model = model_override
         .filter(|m| !m.trim().is_empty())

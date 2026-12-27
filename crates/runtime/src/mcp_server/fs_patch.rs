@@ -1,3 +1,4 @@
+// cockpit-size: Las variantes de parche comparten el bloqueo exclusivo y el mismo ciclo de validación antes de escribir.
 //! Parcheo atómico de archivos (`fs_patch`) con bloqueo exclusivo y verificación opcional.
 
 use super::*;
@@ -322,7 +323,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             cur_lf.clone()
         };
         let _ = crate::local_history::record_before_write(&resolved);
-        return match std::fs::write(path, final_content) {
+        return match crate::hooks::source_size::write_checked(&resolved, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
                 crate::speculative_cache::invalidate_path(&resolved);
@@ -385,7 +386,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             Err(e) => return err_text(e),
         };
         let _ = crate::local_history::record_before_write(&resolved);
-        return match std::fs::write(path, &res.updated_source) {
+        return match crate::hooks::source_size::write_checked(&resolved, &res.updated_source) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
                 crate::speculative_cache::invalidate_path(&resolved);
@@ -415,7 +416,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         };
         let final_content = if had_crlf { next_lf.replace('\n', "\r\n") } else { next_lf.clone() };
         let _ = crate::local_history::record_before_write(&resolved);
-        return match std::fs::write(path, final_content) {
+        return match crate::hooks::source_size::write_checked(&resolved, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
                 crate::speculative_cache::invalidate_path(&resolved);
@@ -435,7 +436,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = crate::local_history::record_before_write(&resolved);
-        return match std::fs::write(p, replacement) {
+        return match crate::hooks::source_size::write_checked(&resolved, replacement) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
                 crate::speculative_cache::invalidate_path(&resolved);
@@ -481,7 +482,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         next_lf.clone()
     };
     let _ = crate::local_history::record_before_write(&resolved);
-    match std::fs::write(path, final_content) {
+    match crate::hooks::source_size::write_checked(&resolved, final_content) {
         Ok(()) => {
             invalidate_read_dedup_for(path);
             crate::speculative_cache::invalidate_path(&resolved);
@@ -508,6 +509,20 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
 mod alias_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn oversized_multi_edit_preserves_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.ts");
+        std::fs::write(&file, "first\nlast\n").unwrap();
+        let result = handle_fs_patch(&json!({
+            "path": file,
+            "edits": [{"target": "first", "replacement": "changed"},
+                      {"target": "last", "replacement": "x\n".repeat(501)}]
+        }));
+        assert!(result.to_string().contains("cockpit-size:"), "{result}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "first\nlast\n");
+    }
 
     #[test]
     fn fs_patch_accepts_old_new_and_old_text_new_text_aliases() {
