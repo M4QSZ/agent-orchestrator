@@ -109,9 +109,9 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Icon::new(LucideIconName::Settings)
-                            .size(ui_px(14.))
+                            .size(ui_px(16.))
                             .flex_shrink_0()
-                            .text_color(gpui::Hsla { alpha: 0.60, ..muted }),
+                            .text_color(gpui::Hsla { alpha: 0.82, ..muted }),
                     ),
             )
             .child(self.render_footer_quota_rings(cx))
